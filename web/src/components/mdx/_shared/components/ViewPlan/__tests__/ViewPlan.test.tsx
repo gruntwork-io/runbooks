@@ -1,7 +1,7 @@
-import { describe, it, expect, vi } from "vitest"
+import { afterEach, describe, it, expect, vi } from "vitest"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { fireEvent, render, screen, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { ViewPlan } from "../ViewPlan"
 import type { LogEntry } from "@/hooks/useApiExec"
@@ -121,6 +121,35 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
 
 /** The open unit's detail, labelled by the unit. */
 const detail = (name: string) => screen.getByRole("region", { name })
+
+/**
+ * Hovers an element with the clock stopped, and says whether a tooltip shows
+ * just before `ms` and at `ms`. Radix waits on setTimeout, so fake timers pin
+ * its delay to the millisecond. The pointer moves by fireEvent: user-event
+ * under Testing Library waits on a real setTimeout(0) that vitest's fake
+ * clock never fires, since only a `jest` global tells it to advance one.
+ */
+function tooltipAfter(target: () => HTMLElement, ms: number, plan = stack()) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    render(<ViewPlan plan={plan} logs={LOGS} onShowInLogs={vi.fn()} />)
+    fireEvent.pointerMove(target(), { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(ms - 1)
+    })
+    const before = screen.queryAllByRole("tooltip").length > 0
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    const at = screen
+      .queryAllByRole("tooltip")
+      .map((t) => t.textContent)
+      .join("")
+    return { before, at }
+  } finally {
+    vi.useRealTimers()
+  }
+}
 const queryDetail = (name: string) => screen.queryByRole("region", { name })
 
 /** The selected resource, in OpenTofu plan notation, one string per line. */
@@ -137,6 +166,31 @@ const hasLine = (lines: string[], pattern: RegExp) =>
 async function openUnit(user: ReturnType<typeof userEvent.setup>, name: string) {
   if (unitRow(name).getAttribute("aria-expanded") !== "true") await user.click(unitRow(name))
   return detail(name)
+}
+
+/** The View Plan header: the panel's toggle, with the stack's totals. */
+const header = () => screen.getByRole("button", { name: /^View Plan/ })
+/** The header's bar of the stack's totals. */
+const totalsBar = () => within(header()).getByRole("img")
+/** A unit's bar segments, in bar order: buttons named "1 to destroy in <unit>". */
+const segmentsOf = (name: string) =>
+  screen.queryAllByRole("button", { name: new RegExp(` in ${escape(name)}$`) })
+/** A segment's fill: the aria-hidden span inside it. */
+const fillOf = (segment: Element) => segment.querySelector('[aria-hidden="true"]')!
+
+/**
+ * Interactive elements inside other interactive elements, which a screen
+ * reader or a click can't tell apart. None should be.
+ */
+function nestedInteractive(root: HTMLElement): string[] {
+  const INTERACTIVE =
+    'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"], [role="menuitem"]'
+  const named = (el: Element) =>
+    `${el.tagName.toLowerCase()} "${el.getAttribute("aria-label") ?? el.textContent?.slice(0, 40)}"`
+  return [...root.querySelectorAll(INTERACTIVE)].flatMap((el) => {
+    const outer = el.parentElement?.closest(INTERACTIVE)
+    return outer ? [`${named(el)} in ${named(outer)}`] : []
+  })
 }
 
 /** A unit's tab, by its words: "1 to destroy", "1 output". */
@@ -178,27 +232,137 @@ describe("ViewPlan", () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it("sums up the stack in its header, most destructive first and without zeros", () => {
+  it("sums up the stack in its header as one bar, named by the counts it has, most destructive first", () => {
     renderPlan()
-    const header = screen.getByRole("button", { name: /View Plan/ })
-    const text = header.textContent ?? ""
-    expect(text).toMatch(/2 to destroy/)
-    expect(text).toMatch(/1 to replace/)
-    expect(text).toMatch(/3 to change/)
-    expect(text).not.toMatch(/to create/)
-    expect(text.indexOf("to destroy")).toBeLessThan(text.indexOf("to replace"))
-    expect(text.indexOf("to replace")).toBeLessThan(text.indexOf("to change"))
-    expect(text).toMatch(/7 units/)
+    expect(totalsBar()).toHaveAccessibleName(
+      "2 to destroy, 1 to replace, 3 to change. OpenTofu's own log counts each replace as 1 to add + 1 to destroy",
+    )
+    expect(header()).toHaveAccessibleName(
+      /^View Plan\s*2 to destroy, 1 to replace, 3 to change\. OpenTofu's .*1 to destroy\s*7 units$/,
+    )
+    // The counts are the bar's name, not written beside it; none says 0.
+    expect(header().textContent).not.toMatch(/to destroy|to replace|to change|to create/)
+    expect(totalsBar()).not.toHaveAccessibleName(/0 to/)
+    expect(header()).toHaveTextContent(/7 units$/)
   })
 
-  it("explains in the replace count's tooltip that OpenTofu's log counts a replace as an add and a destroy", () => {
+  it("draws the header bar's segments by count, least destructive first, with a stub for a main action at zero", () => {
     renderPlan()
-    const replace = within(screen.getByRole("button", { name: /View Plan/ })).getByText(
-      /1 to replace/,
+    const [create, update, replace, destroy, ...rest] = [...totalsBar().children] as HTMLElement[]
+    expect(rest).toEqual([])
+    // No creates: a short line, not a block.
+    expect(create).toHaveClass("mx-0.5", "w-1.5", "shrink-0")
+    expect(create!.style.flex).toBe("")
+    expect(fillOf(create!)).toHaveClass("h-0.5", "bg-panel-success")
+    // The rest by count, each at least 6px.
+    expect([update, replace, destroy].map((s) => s!.style.flex)).toEqual([
+      "3 1 0px",
+      "1 1 0px",
+      "2 1 0px",
+    ])
+    for (const segment of [update!, replace!, destroy!]) expect(segment).toHaveClass("min-w-1.5")
+    expect(fillOf(update!)).toHaveClass("bg-panel-warning")
+    expect(fillOf(replace!).className).toMatch(/repeating-linear-gradient/)
+    expect(fillOf(destroy!)).toHaveClass("bg-panel-destructive-fill")
+    for (const segment of [create, update, replace, destroy] as HTMLElement[]) {
+      expect(segment.tagName).toBe("SPAN")
+      expect(segment).not.toHaveAttribute("tabindex")
+      expect(segment).not.toHaveAttribute("role")
+    }
+    // The bar is a picture in the header's button: nothing in it to click.
+    expect(within(header()).queryAllByRole("button")).toEqual([])
+  })
+
+  it.each([
+    [0, "0 to create"],
+    [1, "3 to change in 2 units"],
+    [
+      2,
+      "1 to replace in 1 unit. OpenTofu's own log counts each replace as 1 to add + 1 to destroy",
+    ],
+    [3, "2 to destroy in 2 units"],
+  ])("says header segment %i's count after a moment's hover: %s", async (index, says) => {
+    const { user } = renderPlan()
+    await user.hover(totalsBar().children[index]!)
+    // Not at once: the pointer may only be passing.
+    expect(screen.queryByRole("tooltip")).toBeNull()
+    const tips = await screen.findAllByRole("tooltip")
+    expect(tips.map((t) => t.textContent).join("")).toBe(says)
+    // Below the header, and out of the pointer's way.
+    const content = tips[0]!.closest("[data-side]")!
+    expect(content).toHaveAttribute("data-side", "bottom")
+    expect(content).toHaveClass("pointer-events-none", "px-2", "py-1", "text-xs")
+    // No title: the tooltip says it.
+    expect(header().querySelector("[title]")).toBeNull()
+  })
+
+  it("draws a plan's moves and imports first in its header bar, then stubs for the main actions it has none of", () => {
+    renderPlan(
+      summarizePlanDir([
+        {
+          relativePath: "live/app/tfplan.json",
+          content: {
+            json: {
+              format_version: "1.2",
+              resource_changes: [
+                {
+                  address: "aws_iam_role.ci",
+                  change: {
+                    actions: ["no-op"],
+                    importing: { id: "ci" },
+                    before: { n: 1 },
+                    after: { n: 1 },
+                  },
+                },
+                {
+                  address: "aws_s3_bucket.logs",
+                  previous_address: "aws_s3_bucket.log",
+                  change: { actions: ["no-op"], before: { id: "b" }, after: { id: "b" } },
+                },
+              ],
+            },
+          },
+        },
+      ])!,
+      [],
     )
-    const titled = replace.closest("[title]")
-    expect(titled?.getAttribute("title")).toMatch(/add/)
-    expect(titled?.getAttribute("title")).toMatch(/destroy/)
+    expect(totalsBar()).toHaveAccessibleName("1 to import, 1 to move")
+    const parts = [...totalsBar().children] as HTMLElement[]
+    expect(parts).toHaveLength(6)
+    // Move, then import, as blocks; then the four main actions as stubs.
+    expect(fillOf(parts[0]!)).toHaveClass("bg-info")
+    expect(fillOf(parts[1]!).className).toMatch(/shadow-\[inset_0_0_0_1\.5px_var\(--panel-info\)\]/)
+    const [create, update, replace, destroy] = parts.slice(2) as HTMLElement[]
+    for (const stub of [create!, update!, replace!, destroy!]) expect(stub).toHaveClass("w-1.5")
+    // A line 2px thick; update's is a cell 4px tall, ringed as its fill is, so
+    // it reads in the amber a deuteranope can't tell from the red beside it.
+    for (const stub of [create!, replace!, destroy!]) expect(fillOf(stub)).toHaveClass("h-0.5")
+    expect(fillOf(update!)).toHaveClass(
+      "h-1",
+      "rounded-none",
+      "bg-panel-warning",
+      "shadow-[inset_0_0_0_1px_var(--warning-foreground)]",
+    )
+    expect(fillOf(update!)).not.toHaveClass("h-0.5")
+    expect(header().textContent).not.toMatch(/to import|to move/)
+  })
+
+  it("names the header bar of a plan that changes nothing No changes, with a stub for each main action", () => {
+    renderPlan(
+      summarizePlanDir([
+        { relativePath: "subscriptions/prod/tfplan.json", content: { json: planOf("prod") } },
+      ])!,
+      [],
+    )
+    expect(totalsBar()).toHaveAccessibleName("No changes")
+    expect(header()).toHaveAccessibleName(/^View Plan\s*No changes\s*1 unit$/)
+    const stubs = [...totalsBar().children] as HTMLElement[]
+    expect(stubs.map((stub) => fillOf(stub).className.match(/bg-\S+/)?.[0])).toEqual([
+      "bg-panel-success",
+      "bg-panel-warning",
+      "bg-[repeating-linear-gradient(90deg,var(--panel-destructive)_0_2px,transparent_2px_4px)]",
+      "bg-panel-destructive",
+    ])
   })
 
   it("opens a plan of one unit on that unit", () => {
@@ -244,12 +408,17 @@ describe("ViewPlan", () => {
       )
     })
 
-    it("shows each unit's counts in its Create, Update, Replace and Destroy columns, leaving zeros blank", () => {
+    it("heads its columns Unit, Result and Changes, with no count columns and no legend", () => {
       renderPlan()
-      const row = unitRow("subscriptions/staging")
-      const cells = [...row.children].slice(-4).map((cell) => cell.textContent)
-      // Create is blank; Update 2, Replace 1, Destroy 1.
-      expect(cells).toEqual(["", "2", "1", "1"])
+      const units = screen.getByRole("region", { name: "Units" })
+      const head = units.firstElementChild as HTMLElement
+      expect(head).toHaveAttribute("aria-hidden", "true")
+      expect([...head.children].map((c) => c.textContent)).toEqual(["Unit", "Result", "Changes"])
+      // A row writes no count: its name and its segments' names say them.
+      expect(unitRow("subscriptions/staging").textContent).not.toMatch(/\d/)
+      // No legend's words anywhere on the panel.
+      expect(screen.queryAllByText(/^(Create|Update|Replace|Destroy)$/)).toEqual([])
+      expect(screen.getByTestId("view-plan").querySelector("i")).toBeNull()
     })
 
     it("says in the row why a failed, stopped-early or excluded unit has no plan", () => {
@@ -350,11 +519,30 @@ describe("ViewPlan", () => {
       await user.click(within(results).getByRole("button", { name: /1 failed/ }))
       expect(unitRow("subscriptions/qa")).toHaveAttribute("aria-expanded", "true")
     })
+
+    it("writes the result chips as plain icon and words, with no pill", () => {
+      renderPlan()
+      const results = screen.getByRole("group", { name: "Units by result" })
+      const chips = within(results).getAllByRole("button")
+      expect(chips.map((c) => c.textContent)).toEqual([
+        "2 with changes",
+        "2 with no changes",
+        "1 failed",
+        "1 stopped early",
+        "1 excluded",
+      ])
+      for (const chip of chips) {
+        expect(chip).toHaveClass("h-7", "rounded", "px-1", "text-xs")
+        expect(chip).not.toHaveClass("rounded-full")
+        expect(chip.className).not.toMatch(/(^|\s)border(\s|$|-)/)
+        expect(chip.querySelector("svg")).not.toBeNull()
+      }
+    })
   })
 
   describe("the bars", () => {
-    /** A unit's bar: the cell after its result, holding a segment per column with a count. */
-    const bar = (name: string) => unitRow(name).children[2] as HTMLElement
+    /** A unit's bar: the span holding its segments. */
+    const bar = (name: string) => segmentsOf(name)[0]!.parentElement as HTMLElement
     function plan(): PlanSummary {
       const resource = (address: string, actions: string[]) => ({
         address,
@@ -388,102 +576,632 @@ describe("ViewPlan", () => {
 
     it("is as long as its unit's share of the largest total, but never shorter than its segments", () => {
       renderPlan(plan())
-      // Three segments at 3px with 1px gaps: 11px at least.
-      expect(bar("live/big").style.width).toBe("max(11px, 100%)")
+      // Three segments at 6px with 1px gaps: 20px at least.
+      expect(bar("live/big").style.width).toBe("max(20px, 100%)")
       // 1/42 of the scale; jsdom keeps five decimals of the percentage.
-      expect(bar("live/small").style.width).toMatch(/^max\(3px, 2\.38\d*%\)$/)
+      expect(bar("live/small").style.width).toMatch(/^max\(6px, 2\.38\d*%\)$/)
     })
 
-    it("splits its length among its segments by count, each at least 3px", () => {
+    it("splits its length among its segments by count, each at least 6px and as tall as the row", () => {
       renderPlan(plan())
-      const segments = [...bar("live/big").children] as HTMLElement[]
+      const segments = segmentsOf("live/big")
       expect(segments.map((s) => s.style.flex)).toEqual(["40 1 0px", "1 1 0px", "1 1 0px"])
       for (const segment of segments) {
-        expect(segment).toHaveClass("min-w-[3px]")
-        expect(segment).not.toHaveClass("shrink-0")
+        expect(segment.style.minWidth).toBe("6px")
+        // Stretched to the bar's height, the row's.
+        expect(segment.className).not.toMatch(/(^|\s)(h-|self-)/)
       }
+      expect(bar("live/big")).toHaveClass("flex", "h-9")
+      expect(bar("live/big")).not.toHaveClass("items-center")
+      expect(unitRow("live/big")).toHaveClass("h-9")
       // The bar doesn't clip a segment that runs past it: none does.
       expect(bar("live/big")).not.toHaveClass("overflow-hidden")
     })
 
-    it("has a segment only for the columns with a count, in the columns' order", () => {
+    it("has a segment only for the actions with a count, least destructive first, each in its action's fill", () => {
       renderPlan(plan())
-      const segments = [...bar("live/big").children] as HTMLElement[]
+      const segments = segmentsOf("live/big")
+      expect(segments.map((s) => s.getAttribute("aria-label"))).toEqual([
+        "40 to create in live/big",
+        "1 to change in live/big",
+        "1 to destroy in live/big",
+      ])
+      // Create is an outline, update solid amber, destroy solid red; the fill is drawn, not read.
+      expect(fillOf(segments[0]!).className).toMatch(
+        /shadow-\[inset_0_0_0_1\.5px_var\(--panel-success\)\]/,
+      )
+      // Update is a solid amber with a ring in a dark amber, which the panel
+      // can see where the pale amber alone can't.
+      expect(fillOf(segments[1]!)).toHaveClass(
+        "bg-panel-warning",
+        "shadow-[inset_0_0_0_1px_var(--warning-foreground)]",
+      )
+      expect(fillOf(segments[2]!)).toHaveClass("bg-panel-destructive-fill")
+      for (const segment of segments) expect(segment).toHaveTextContent(/^$/)
+    })
+
+    it("draws a segment for every kind of change, moves first and destroys last", () => {
+      const unit: PlanUnit = {
+        name: "live/every",
+        planned: true,
+        counts: { add: 1, change: 2, destroy: 3, replace: 4, import: 5, forget: 6, move: 7 },
+        resources: [],
+        outputs: [],
+      }
+      renderPlan({ totals: unit.counts, units: [unit] }, [])
+      const segments = segmentsOf("live/every")
+      expect(segments.map((s) => s.getAttribute("aria-label"))).toEqual([
+        "7 to move in live/every",
+        "5 to import in live/every",
+        "1 to create in live/every",
+        "2 to change in live/every",
+        "6 to forget in live/every",
+        "4 to replace in live/every",
+        "3 to destroy in live/every",
+      ])
+      expect(segments.map((s) => s.style.flex)).toEqual(
+        ["7", "5", "1", "2", "6", "4", "3"].map((n) => `${n} 1 0px`),
+      )
+      expect(fillOf(segments[0]!)).toHaveClass("bg-info")
+      expect(fillOf(segments[1]!).className).toMatch(/var\(--panel-info\)/)
+      // Forget is the amber hatch, as replace is the red one, each ringed in
+      // its own color. The hatch's angle isn't pinned.
+      // Forget's strong stripe is update's fill, so the two read as one family.
+      const forget = fillOf(segments[4]!).className
+      expect(forget).toMatch(/repeating-linear-gradient\(\d+deg,var\(--panel-warning\)_/)
+      expect(forget).toMatch(/shadow-\[inset_0_0_0_1px_var\(--warning-foreground\)\]/)
+      // Replace's is destroy's.
+      const replace = fillOf(segments[5]!).className
+      expect(replace).toMatch(/repeating-linear-gradient\(\d+deg,var\(--panel-destructive-fill\)_/)
+      expect(replace).toMatch(/shadow-\[inset_0_0_0_1px_var\(--panel-destructive-fill\)\]/)
+    })
+
+    it("hatches a replace", () => {
+      renderPlan()
+      const replace = screen.getByRole("button", { name: "1 to replace in subscriptions/staging" })
+      expect(fillOf(replace).className).toMatch(/repeating-linear-gradient/)
+    })
+
+    it("sits beside its row's button, not in it, and lets a click beside the bar through to the row", () => {
+      renderPlan()
+      const row = unitRow("subscriptions/staging")
+      const segments = segmentsOf("subscriptions/staging")
       expect(segments).toHaveLength(3)
-      // Create is an outline, update solid amber, destroy solid red.
-      expect(segments[0]!.className).toMatch(/shadow-\[inset/)
-      expect(segments[1]).toHaveClass("bg-warning")
-      expect(segments[2]).toHaveClass("bg-destructive")
+      const overlay = bar("subscriptions/staging").parentElement!
+      for (const segment of segments) {
+        expect(row).not.toContainElement(segment)
+        expect(segment).toHaveClass("pointer-events-auto")
+      }
+      expect(overlay).toHaveClass("pointer-events-none", "absolute", "inset-x-0", "top-0", "h-9")
+      expect(overlay.parentElement).toBe(row.parentElement)
+      expect(row.parentElement).toHaveClass("relative")
     })
   })
 
-  describe("the bars' legend", () => {
-    /** The legend: the hidden key with a swatch per column. */
-    const legend = (container: HTMLElement) =>
-      [...container.querySelectorAll<HTMLElement>('[aria-hidden="true"]')].find((el) =>
-        el.querySelector("i"),
-      ) ?? null
-
-    it("keys the bars above the units, beside the result chips, at the right", () => {
-      const { container } = renderPlan()
-      const key = legend(container)!
-      expect(key).not.toBeNull()
-      expect([...key.children].map((item) => item.textContent)).toEqual([
-        "Create",
-        "Update",
-        "Replace",
-        "Destroy",
-      ])
-      const units = screen.getByRole("region", { name: "Units" })
-      expect(key.compareDocumentPosition(units) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      const chips = screen.getByRole("group", { name: "Units by result" })
-      expect(key.parentElement).toBe(chips.parentElement)
-      expect(key).toHaveClass("ml-auto")
-      // Only where the bars show: a wide block.
-      expect(key).toHaveClass("hidden", "@2xl:flex")
+  describe("a unit's row", () => {
+    it("lays out its unit, result and bar on the same columns as the bar's overlay, with the result at 8rem", () => {
+      renderPlan()
+      const row = unitRow("subscriptions/staging")
+      const overlay = segmentsOf("subscriptions/staging")[0]!.closest("div")!
+      const columns = (el: Element) =>
+        [...el.classList]
+          .filter((c) => /grid-cols-|gap-x-|^px-/.test(c))
+          .sort((a, b) => a.localeCompare(b))
+      expect(row).toHaveClass(
+        "grid-cols-[minmax(0,2fr)_8rem_minmax(3rem,1fr)]",
+        "@2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(7.5rem,16rem)]",
+      )
+      expect(columns(overlay)).toEqual(columns(row))
     })
 
-    it("has no legend when no unit has a bar", () => {
-      const files: PlanDirFile[] = [
-        { relativePath: "subscriptions/prod/tfplan.json", content: { json: planOf("prod") } },
-        {
-          relativePath: "report.json",
-          content: {
-            json: [
-              report("subscriptions/prod", "succeeded"),
-              report("subscriptions/qa", "failed", { Reason: "run error", Cause: QA_CAUSE }),
-              report("subscriptions/sandbox", "excluded", { Reason: "exclude block" }),
-            ],
+    it("gives a row with a note room to wrap it, under the unit's name when narrow and beside it when wide", () => {
+      renderPlan()
+      const row = unitRow("subscriptions/qa")
+      const note = [...row.children].at(-1)!
+      expect(note).toHaveTextContent(/\S/)
+      // Narrow: the whole row's width on a second grid row, up to three lines,
+      // breaking inside a word if it must.
+      expect(note).toHaveClass(
+        "col-[1/-1]",
+        "line-clamp-3",
+        "whitespace-normal",
+        "[overflow-wrap:anywhere]",
+      )
+      // From @2xl: in the bar's column, on one line, as a row's bar is.
+      expect(note).toHaveClass(
+        "@2xl:col-[3/-1]",
+        "@2xl:block",
+        "@2xl:text-ellipsis",
+        "@2xl:whitespace-nowrap",
+      )
+      expect(note.className).not.toMatch(/(^|\s)truncate(\s|$)/)
+      // The row grows to fit it when narrow, and is a row's height when wide.
+      expect(row).toHaveClass(
+        "min-h-9",
+        "gap-y-0.5",
+        "py-1.5",
+        "@2xl:h-9",
+        "@2xl:gap-y-0",
+        "@2xl:py-0",
+      )
+      expect(row).not.toHaveClass("h-9")
+      // The row's name carries the whole note, whatever is cut on screen.
+      expect(row.getAttribute("aria-label")).toContain(note.textContent!)
+    })
+
+    it("keeps a row with a bar one row high, with no note beside its bar", () => {
+      renderPlan()
+      const row = unitRow("subscriptions/staging")
+      expect(row).toHaveClass("h-9")
+      expect(row.className).not.toMatch(/min-h-9|@2xl:h-9/)
+      expect(row.children).toHaveLength(2)
+    })
+
+    it("cuts a long result rather than wrap it, keeping its icon", () => {
+      renderPlan()
+      const result = within(unitRow("subscriptions/qa")).getByText("Failed")
+      expect(result).toHaveClass("min-w-0", "truncate")
+      expect(result.parentElement).toHaveClass("flex", "min-w-0")
+      expect(result.parentElement!.children).toHaveLength(2)
+    })
+
+    it("cuts a long parent path from its start, keeping the part by the leaf, and the leaf whole", () => {
+      renderPlan(
+        summarizePlanDir([
+          {
+            relativePath: "live/prod/us-east-1/networking/vpc/tfplan.json",
+            content: { json: planOf("dev") },
           },
-        },
-      ]
-      const { container } = renderPlan(summarizePlanDir(files)!)
-      expect(legend(container)).toBeNull()
-      expect(screen.getByRole("group", { name: "Units by result" })).toBeInTheDocument()
+          { relativePath: "solo/tfplan.json", content: { json: planOf("staging") } },
+        ])!,
+      )
+      const row = unitRow("live/prod/us-east-1/networking/vpc")
+      expect(row).toHaveTextContent(/^live \/ prod \/ us-east-1 \/ networking \/ vpc/)
+      const bdi = row.querySelector("bdi")!
+      expect(bdi.textContent).toBe("live / prod / us-east-1 / networking")
+      expect(bdi.parentElement).toHaveClass(
+        "[direction:rtl]",
+        "min-w-0",
+        "overflow-hidden",
+        "text-ellipsis",
+      )
+      // The crumb is a container, so the parent can go when the cell is narrow.
+      const crumb = bdi.parentElement!.parentElement!
+      expect(crumb).toHaveClass("@container/crumb", "flex", "min-w-0", "whitespace-pre")
+      expect(bdi.parentElement).toHaveClass("@max-[5.5rem]/crumb:hidden")
+      // The leaf and the " / " before it are one tail, cut at the cell's end
+      // with an ellipsis when the leaf alone is longer than the cell. It leaves
+      // the parent 5 characters, no more, so a long leaf can't push the parent
+      // out; below 5.5rem, where the parent and the " / " are hidden, it has
+      // the cell.
+      const tail = bdi.parentElement!.nextElementSibling!
+      expect(tail).toHaveClass(
+        "shrink-0",
+        "overflow-hidden",
+        "text-ellipsis",
+        "whitespace-pre",
+        "max-w-[calc(100%-5ch)]",
+        "@max-[5.5rem]/crumb:max-w-full",
+      )
+      expect(tail).not.toHaveClass("max-w-full")
+      expect(tail.children[0]).toHaveClass("@max-[5.5rem]/crumb:hidden")
+      expect(tail.textContent).toBe(" / vpc")
+      expect(tail.children).toHaveLength(2)
+      // textContent, not toHaveTextContent, which collapses the spaces.
+      expect(tail.children[0]!.textContent).toBe(" / ")
+      expect(tail.children[1]!.textContent).toBe("vpc")
+      expect(tail.children[1]).toHaveClass("font-semibold")
+
+      // A unit at the top has no parent to cut.
+      const solo = unitRow("solo")
+      expect(solo.querySelector("bdi")).toBeNull()
+      expect(solo.querySelector(".\\[direction\\:rtl\\]")).toBeNull()
+      expect(solo).toHaveTextContent(/^solo/)
+      // Its leaf is cut the same way, with no separator before it.
+      const soloTail = within(solo).getByText("solo").parentElement!
+      expect(soloTail).toHaveClass("max-w-full", "shrink-0", "overflow-hidden", "text-ellipsis")
+      expect(soloTail.className).not.toMatch(/calc|crumb/)
+      expect(soloTail.children).toHaveLength(1)
     })
 
-    it("shows a one-unit plan's legend where the bars show, without result chips", () => {
-      const files: PlanDirFile[] = [
-        { relativePath: "subscriptions/dev/tfplan.json", content: { json: planOf("dev") } },
-      ]
-      const { container } = renderPlan(summarizePlanDir(files)!)
-      const key = legend(container)!
-      expect(key).not.toBeNull()
-      expect(screen.queryByRole("group", { name: "Units by result" })).toBeNull()
-      expect(key.parentElement).toHaveClass("hidden", "@2xl:flex")
+    it("shows the row as hovered while the pointer is on its bar, and as picked when open", async () => {
+      const { user } = renderPlan()
+      const row = unitRow("subscriptions/staging")
+      const group = row.parentElement!
+      expect(group).toHaveClass("group/row", "relative")
+      expect(group).toContainElement(segmentsOf("subscriptions/staging")[0]!)
+      // Hovered through its group, which holds the bar, not by its own :hover.
+      expect(row).toHaveClass("group-hover/row:bg-foreground/5")
+      expect(row.className).not.toMatch(/(^|\s)hover:bg-/)
+      await user.click(row)
+      expect(row).toHaveClass("bg-panel-selected")
+      expect(row).not.toHaveClass("group-hover/row:bg-foreground/5")
+      // The detail sits outside the group: hovering it doesn't light the row.
+      expect(group).not.toContainElement(detail("subscriptions/staging"))
+    })
+  })
+
+  describe("a unit bar's segments", () => {
+    /** The open unit's selected resource, by its list button's text. */
+    const currentIn = (unit: HTMLElement) =>
+      within(within(unit).getByRole("navigation"))
+        .getAllByRole("button")
+        .filter((b) => b.getAttribute("aria-current") === "true")
+        .map((b) => b.textContent)
+    const selectedIn = (unit: HTMLElement) =>
+      within(unit)
+        .getAllByRole("tab")
+        .filter((t) => t.getAttribute("aria-selected") === "true")
+        .map((t) => t.textContent)
+
+    it("names each segment by its count, action and unit, in bar order", () => {
+      renderPlan()
+      expect(segmentsOf("subscriptions/staging").map((s) => s.getAttribute("aria-label"))).toEqual([
+        "2 to change in subscriptions/staging",
+        "1 to replace in subscriptions/staging",
+        "1 to destroy in subscriptions/staging",
+      ])
+      expect(segmentsOf("subscriptions/dev").map((s) => s.getAttribute("aria-label"))).toEqual([
+        "1 to change in subscriptions/dev",
+        "1 to destroy in subscriptions/dev",
+      ])
+      // Units with nothing to draw have none.
+      for (const name of ["subscriptions/qa", "subscriptions/dr", "subscriptions/sandbox"]) {
+        expect(segmentsOf(name)).toEqual([])
+      }
     })
 
-    it("shows nothing in that row for a one-unit plan with no bars", () => {
-      const files: PlanDirFile[] = [
-        { relativePath: "subscriptions/prod/tfplan.json", content: { json: planOf("prod") } },
-      ]
-      const { container } = renderPlan(summarizePlanDir(files)!)
-      expect(legend(container)).toBeNull()
-      expect(screen.queryByRole("group", { name: "Units by result" })).toBeNull()
-      const units = screen.getByRole("region", { name: "Units" })
-      const row = units.previousElementSibling as HTMLElement
-      expect(row).toHaveClass("hidden")
-      expect(row).not.toHaveClass("@2xl:flex")
+    it("says a segment's name in a tooltip at once when the keyboard reaches it", async () => {
+      const { user } = renderPlan()
+      act(() => unitRow("subscriptions/staging").focus())
+      await user.tab()
+      for (const [i, name] of ["2 to change", "1 to replace", "1 to destroy"].entries()) {
+        if (i > 0) await user.keyboard("{ArrowRight}")
+        const segment = screen.getByRole("button", { name: `${name} in subscriptions/staging` })
+        expect(segment).toHaveFocus()
+        // No delay for the keyboard.
+        const tips = screen.getAllByRole("tooltip")
+        expect(tips.map((t) => t.textContent).join("")).toBe(`${name} in subscriptions/staging`)
+        expect(tips[0]!.closest("[data-side]")).toHaveAttribute("data-side", "top")
+      }
+    })
+
+    it("says a segment's name in a tooltip on hover", async () => {
+      const { user } = renderPlan()
+      await user.hover(
+        screen.getByRole("button", { name: "1 to replace in subscriptions/staging" }),
+      )
+      const tips = await screen.findAllByRole("tooltip")
+      expect(tips.map((t) => t.textContent).join("")).toBe("1 to replace in subscriptions/staging")
+    })
+
+    it("opens its unit on its action's tab, at the tab's first resource, and the unit keeps that tab", async () => {
+      const { user } = renderPlan()
+      await user.click(screen.getByRole("button", { name: "2 to change in subscriptions/staging" }))
+      expect(unitRow("subscriptions/staging")).toHaveAttribute("aria-expanded", "true")
+      const unit = detail("subscriptions/staging")
+      expect(selectedIn(unit)).toEqual(["2 to change"])
+      expect(currentIn(unit)).toEqual(["federated_credentialterraform_data"])
+      expect(tofuLines()[0]).toBe(
+        "  # terraform_data.federated_credential will be updated in-place",
+      )
+
+      // Closed and opened again by its row, it's on the tab the segment opened.
+      await user.click(unitRow("subscriptions/staging"))
+      await user.click(unitRow("subscriptions/staging"))
+      expect(selectedIn(detail("subscriptions/staging"))).toEqual(["2 to change"])
+    })
+
+    it("moves an open unit to another tab without closing it", async () => {
+      const { user } = renderPlan()
+      await user.click(
+        screen.getByRole("button", { name: "1 to destroy in subscriptions/staging" }),
+      )
+      expect(selectedIn(detail("subscriptions/staging"))).toEqual(["1 to destroy"])
+      await user.click(
+        screen.getByRole("button", { name: "1 to replace in subscriptions/staging" }),
+      )
+      expect(unitRow("subscriptions/staging")).toHaveAttribute("aria-expanded", "true")
+      expect(selectedIn(detail("subscriptions/staging"))).toEqual(["1 to replace"])
+      expect(tofuLines()[1]).toBe('-/+ resource "terraform_data" "managed_identity" {')
+      // A second click on the same segment leaves it open.
+      await user.click(
+        screen.getByRole("button", { name: "1 to replace in subscriptions/staging" }),
+      )
+      expect(unitRow("subscriptions/staging")).toHaveAttribute("aria-expanded", "true")
+    })
+
+    it("opens another unit in place of the open one", async () => {
+      const { user } = renderPlan()
+      await openUnit(user, "subscriptions/dev")
+      await user.click(
+        screen.getByRole("button", { name: "1 to destroy in subscriptions/staging" }),
+      )
+      expect(unitRow("subscriptions/dev")).toHaveAttribute("aria-expanded", "false")
+      expect(selectedIn(detail("subscriptions/staging"))).toEqual(["1 to destroy"])
+    })
+
+    it("opens its tab from the keyboard, with Enter or Space", async () => {
+      const { user } = renderPlan()
+      act(() =>
+        screen.getByRole("button", { name: "1 to replace in subscriptions/staging" }).focus(),
+      )
+      await user.keyboard("{Enter}")
+      expect(selectedIn(detail("subscriptions/staging"))).toEqual(["1 to replace"])
+      act(() => screen.getByRole("button", { name: "1 to change in subscriptions/dev" }).focus())
+      await user.keyboard(" ")
+      expect(selectedIn(detail("subscriptions/dev"))).toEqual(["1 to change"])
+    })
+
+    describe("as a toolbar", () => {
+      const STAGING = "subscriptions/staging"
+      const toolbar = (name: string) => screen.getByRole("toolbar", { name: `Changes in ${name}` })
+      /** The segments a Tab reaches: one per bar. */
+      const stopsOf = (name: string) =>
+        segmentsOf(name)
+          .filter((segment) => segment.getAttribute("tabindex") === "0")
+          .map((segment) => segment.getAttribute("aria-label"))
+      const segment = (name: string) =>
+        screen.getByRole("button", { name: `${name} in ${STAGING}` })
+
+      it("is a toolbar named for its unit, holding its segments, with only its first a Tab stop", () => {
+        renderPlan()
+        expect(within(toolbar(STAGING)).getAllByRole("button")).toEqual(segmentsOf(STAGING))
+        expect(segmentsOf(STAGING).map((s) => s.getAttribute("tabindex"))).toEqual([
+          "0",
+          "-1",
+          "-1",
+        ])
+        // A bar per unit with counts, none for the rest.
+        const bars = screen.getAllByRole("toolbar").map((t) => t.getAttribute("aria-label"))
+        expect(bars).toContain("Changes in subscriptions/dev")
+        expect(bars).not.toContain("Changes in subscriptions/qa")
+        for (const bar of screen.getAllByRole("toolbar")) {
+          const name = bar.getAttribute("aria-label")!.replace(/^Changes in /, "")
+          expect(stopsOf(name), name).toHaveLength(1)
+        }
+      })
+
+      it("shares its name with the open unit's tabs, as a different element", async () => {
+        const { user } = renderPlan()
+        await openUnit(user, STAGING)
+        const tabs = within(detail(STAGING)).getByRole("tablist")
+        expect(tabs).toHaveAccessibleName(`Changes in ${STAGING}`)
+        expect(toolbar(STAGING)).not.toBe(tabs)
+        expect(toolbar(STAGING)).not.toContainElement(tabs)
+      })
+
+      it("moves along its segments with the arrows, wrapping at the ends, and to the ends with Home and End", async () => {
+        const { user } = renderPlan()
+        act(() => segment("2 to change").focus())
+        for (const [key, to] of [
+          ["ArrowRight", "1 to replace"],
+          ["ArrowRight", "1 to destroy"],
+          ["ArrowRight", "2 to change"],
+          ["ArrowLeft", "1 to destroy"],
+          ["ArrowLeft", "1 to replace"],
+          ["Home", "2 to change"],
+          ["Home", "2 to change"],
+          ["End", "1 to destroy"],
+          ["End", "1 to destroy"],
+        ] as const) {
+          await user.keyboard(`{${key}}`)
+          expect(segment(to), `${key} to ${to}`).toHaveFocus()
+          // The stop goes with the focus.
+          expect(stopsOf(STAGING)).toEqual([`${to} in ${STAGING}`])
+        }
+        // Moving along opens nothing.
+        expect(unitRow(STAGING)).toHaveAttribute("aria-expanded", "false")
+      })
+
+      it("takes only the arrows, Home and End, leaving every other key to the page", () => {
+        renderPlan()
+        act(() => segment("1 to replace").focus())
+        // fireEvent returns false when a handler prevented the key's default.
+        for (const key of ["ArrowRight", "ArrowLeft", "Home", "End"]) {
+          expect(fireEvent.keyDown(document.activeElement!, { key }), key).toBe(false)
+        }
+        act(() => segment("1 to replace").focus())
+        for (const key of ["ArrowDown", "ArrowUp", "PageDown", "a", "Tab", "Enter", " "]) {
+          expect(fireEvent.keyDown(segment("1 to replace"), { key }), key).toBe(true)
+          expect(segment("1 to replace")).toHaveFocus()
+        }
+      })
+
+      it("leaves the bar with one Tab, and comes back to the segment it left in either direction", async () => {
+        const { user } = renderPlan()
+        act(() => unitRow(STAGING).focus())
+        await user.tab()
+        expect(segment("2 to change")).toHaveFocus()
+        await user.keyboard("{End}")
+        await user.tab()
+        // Past the rest of the bar, to the next row.
+        const next = document.activeElement as HTMLElement
+        expect(next).toHaveAttribute("aria-expanded", "false")
+        expect(next).not.toBe(unitRow(STAGING))
+        expect(toolbar(STAGING)).not.toContainElement(next)
+        await user.tab({ shift: true })
+        expect(segment("1 to destroy")).toHaveFocus()
+        await user.tab({ shift: true })
+        expect(unitRow(STAGING)).toHaveFocus()
+        await user.tab()
+        expect(segment("1 to destroy")).toHaveFocus()
+      })
+
+      it("keeps each bar's stop its own", async () => {
+        const { user } = renderPlan()
+        act(() => segment("2 to change").focus())
+        await user.keyboard("{End}")
+        expect(stopsOf(STAGING)).toEqual([`1 to destroy in ${STAGING}`])
+        expect(stopsOf("subscriptions/dev")).toEqual(["1 to change in subscriptions/dev"])
+      })
+
+      it("keeps a clicked segment as its stop, so Shift+Tab from the unit's tabs comes back to it", async () => {
+        const { user } = renderPlan()
+        await user.click(segment("1 to replace"))
+        expect(segment("1 to replace")).toHaveFocus()
+        expect(stopsOf(STAGING)).toEqual([`1 to replace in ${STAGING}`])
+        await user.tab()
+        expect(within(detail(STAGING)).getByRole("tab", { name: "1 to replace" })).toHaveFocus()
+        await user.tab({ shift: true })
+        expect(segment("1 to replace")).toHaveFocus()
+      })
+
+      it("opens the tab of the segment the arrows reached, with Enter", async () => {
+        const { user } = renderPlan()
+        act(() => unitRow(STAGING).focus())
+        await user.tab()
+        await user.keyboard("{ArrowRight}{Enter}")
+        expect(within(detail(STAGING)).getByRole("tab", { name: "1 to replace" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        )
+        expect(segment("1 to replace")).toHaveFocus()
+      })
+
+      it("falls back to its first segment when the one it kept is gone from a new plan", async () => {
+        const { user, rerender } = renderPlan()
+        act(() => segment("2 to change").focus())
+        await user.keyboard("{End}")
+        expect(stopsOf(STAGING)).toEqual([`1 to destroy in ${STAGING}`])
+        const next = stack()
+        const changed: PlanSummary = {
+          ...next,
+          units: next.units.map((unit) =>
+            unit.name === STAGING ? { ...unit, counts: { ...unit.counts, destroy: 0 } } : unit,
+          ),
+        }
+        rerender(<ViewPlan plan={changed} logs={LOGS} />)
+        expect(segmentsOf(STAGING).map((s) => s.getAttribute("aria-label"))).toEqual([
+          `2 to change in ${STAGING}`,
+          `1 to replace in ${STAGING}`,
+        ])
+        // Still one stop: a bar a Tab can't reach would be lost to the keyboard.
+        expect(stopsOf(STAGING)).toEqual([`2 to change in ${STAGING}`])
+      })
+    })
+
+    describe("tooltips", () => {
+      const replace = () =>
+        screen.getByRole("button", { name: "1 to replace in subscriptions/staging" })
+
+      it("waits 300ms into a hover before showing a segment's tooltip", () => {
+        expect(tooltipAfter(replace, 300)).toEqual({
+          before: false,
+          at: "1 to replace in subscriptions/staging",
+        })
+      })
+
+      it("waits 300ms into a hover on the header's bar too", () => {
+        expect(tooltipAfter(() => totalsBar().children[3] as HTMLElement, 300)).toEqual({
+          before: false,
+          at: "2 to destroy in 2 units",
+        })
+      })
+
+      it("shows a segment's tooltip above it, out of the pointer's way, and drops it as the pointer leaves", async () => {
+        const { user } = renderPlan()
+        await user.hover(replace())
+        const tips = await screen.findAllByRole("tooltip")
+        const content = tips[0]!.closest("[data-side]")!
+        expect(content).toHaveAttribute("data-side", "top")
+        expect(content).toHaveClass("pointer-events-none", "px-2", "py-1", "text-xs")
+        // No grace to move onto it: it can't hold the pointer over the row above.
+        await user.unhover(replace())
+        expect(screen.queryByRole("tooltip")).toBeNull()
+      })
+
+      it("moves its tooltip to the next segment the pointer reaches", async () => {
+        const { user } = renderPlan()
+        await user.hover(replace())
+        await screen.findAllByRole("tooltip")
+        await user.hover(screen.getByRole("button", { name: "1 to change in subscriptions/dev" }))
+        const tips = await screen.findAllByRole("tooltip")
+        expect(tips.map((t) => t.textContent).join("")).toBe("1 to change in subscriptions/dev")
+      })
+    })
+
+    it("comes in Tab order after its row, as one stop, and before the open unit's tabs", async () => {
+      const { user } = renderPlan()
+      await user.click(unitRow("subscriptions/staging"))
+      expect(unitRow("subscriptions/staging")).toHaveFocus()
+      await user.tab()
+      expect(
+        screen.getByRole("button", { name: "2 to change in subscriptions/staging" }),
+      ).toHaveFocus()
+      await user.tab()
+      expect(
+        within(detail("subscriptions/staging")).getByRole("tab", { name: "1 to destroy" }),
+      ).toHaveFocus()
+      await user.tab()
+      expect(
+        within(detail("subscriptions/staging")).getByRole("button", { name: "Show in logs" }),
+      ).toHaveFocus()
+    })
+
+    it("gives a unit with only imports a bar, not a note", () => {
+      renderPlan(
+        summarizePlanDir([
+          { relativePath: "subscriptions/dev/tfplan.json", content: { json: planOf("dev") } },
+          {
+            relativePath: "live/app/tfplan.json",
+            content: {
+              json: {
+                format_version: "1.2",
+                resource_changes: [
+                  {
+                    address: "aws_iam_role.ci",
+                    change: {
+                      actions: ["no-op"],
+                      importing: { id: "ci" },
+                      before: { n: 1 },
+                      after: { n: 1 },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ])!,
+      )
+      expect(segmentsOf("live/app").map((s) => s.getAttribute("aria-label"))).toEqual([
+        "1 to import in live/app",
+      ])
+      expect(unitRow("live/app")).toHaveAccessibleName("live/app: Planned, 1 to import")
+      expect(unitRow("live/app")).not.toHaveTextContent(/import/)
+    })
+  })
+
+  describe("the panel's structure", () => {
+    it("never puts one control inside another", async () => {
+      const { user } = renderPlan()
+      const panel = screen.getByTestId("view-plan")
+      expect(nestedInteractive(panel)).toEqual([])
+      // With a unit open on a resource tab, then its outputs, and the fold open.
+      const unit = await openUnit(user, "subscriptions/staging")
+      expect(nestedInteractive(panel)).toEqual([])
+      await user.click(within(unit).getByRole("tab", { name: "1 output" }))
+      expect(nestedInteractive(panel)).toEqual([])
+      await user.click(screen.getByRole("button", { name: /2 units have no changes/ }))
+      await openUnit(user, "subscriptions/prod")
+      expect(nestedInteractive(panel)).toEqual([])
+    })
+
+    it("never puts one control inside another in a unit with a folded run", () => {
+      const unit: PlanUnit = {
+        name: "platform/rbac",
+        planned: true,
+        counts: { add: 4, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
+        resources: ["a", "b", "c", "d"].map((key) => ({
+          address: `terraform_data.role_assignment["${key}"]`,
+          action: "create" as const,
+          attributes: [],
+        })),
+        outputs: [],
+      }
+      renderPlan({ totals: unit.counts, units: [unit] }, LOGS)
+      expect(screen.getByRole("button", { name: /role_assignment\s*× 4/ })).toBeInTheDocument()
+      expect(nestedInteractive(screen.getByTestId("view-plan"))).toEqual([])
     })
   })
 
@@ -764,13 +1482,17 @@ describe("ViewPlan", () => {
         const selected = tab === tabOf(unit, "1 to destroy")
         expect(tab).toHaveAttribute("aria-selected", String(selected))
         expect(tab.tabIndex).toBe(selected ? 0 : -1)
+        const label = tab.querySelector("span[data-text]")!
+        expect(label).toHaveAttribute("data-text", tab.textContent)
+        const underline = tab.querySelectorAll("span.absolute.inset-x-0.bottom-0")
         if (selected) {
-          expect(tab).toHaveClass("font-semibold")
-          expect(tab.className).toMatch(
-            /shadow-\[inset_0_-2px_0_var\(--color-panel-destructive\)\]/,
-          )
+          expect(label).toHaveClass("font-semibold")
+          expect(underline).toHaveLength(1)
+          expect(underline[0]).toHaveAttribute("aria-hidden", "true")
+          expect(underline[0]).toHaveClass("h-[3px]", "bg-panel-destructive-fill")
         } else {
-          expect(tab).not.toHaveClass("font-semibold")
+          expect(label).not.toHaveClass("font-semibold")
+          expect(underline).toHaveLength(0)
         }
       }
       expect(current(unit)).toEqual(["legacyterraform_data"])
@@ -937,6 +1659,9 @@ describe("ViewPlan", () => {
       expect(within(unit).getByRole("button", { name: "Show in logs" })).toHaveFocus()
       await user.tab({ shift: true })
       expect(tabOf(unit, "24 to create")).toHaveFocus()
+      // Back to the row's bar, one stop, then the row.
+      await user.tab({ shift: true })
+      expect(screen.getByRole("button", { name: "24 to create in platform/rbac" })).toHaveFocus()
       await user.tab({ shift: true })
       expect(unitRow("platform/rbac")).toHaveFocus()
     })
@@ -1128,9 +1853,18 @@ describe("ViewPlan", () => {
       const copy = within(unit).getByRole("button", {
         name: "Copy address terraform_data.managed_identity",
       })
-      const header = copy.parentElement!
-      expect(header.children).toHaveLength(2)
-      expect(header).toHaveTextContent(/^terraform_data\.managed_identity$/)
+      const paneHeader = copy.parentElement!
+      expect(paneHeader.children).toHaveLength(2)
+      expect(paneHeader).toHaveTextContent(/^terraform_data\.managed_identity$/)
+    })
+
+    it("shows Show in logs' tooltip to the keyboard too, when Tab reaches it", async () => {
+      const { user } = renderPlan()
+      const unit = await openUnit(user, "subscriptions/staging")
+      await user.click(tabOf(unit, "1 to destroy"))
+      await user.tab()
+      expect(within(unit).getByRole("button", { name: "Show in logs" })).toHaveFocus()
+      expect(await screen.findByRole("tooltip")).toHaveTextContent("Show in logs")
     })
 
     it("has Show in logs and Copy unit path as icon buttons beside the tabs, not in them", async () => {
@@ -1158,6 +1892,278 @@ describe("ViewPlan", () => {
 
       await user.hover(logs)
       expect(await screen.findByRole("tooltip")).toHaveTextContent("Show in logs")
+    })
+
+    it("opens a tab clicked again as it was: the same resource, the same marks", async () => {
+      const { user } = renderPlan()
+      const unit = await openUnit(user, "subscriptions/staging")
+      await user.click(tabOf(unit, "2 to change"))
+      await selectResource(user, unit, /role_definition/)
+      await user.click(tabOf(unit, "2 to change"))
+      expect(current(unit)).toEqual(["role_definitionterraform_data"])
+      expect(tofuLines()[0]).toBe("  # terraform_data.role_definition will be updated in-place")
+      const tab = tabOf(unit, "2 to change")
+      expect(tab.querySelector("span[data-text]")).toHaveClass("font-semibold")
+      expect(tab.querySelectorAll("span.absolute.inset-x-0.bottom-0")).toHaveLength(1)
+    })
+
+    it("keeps every tab as wide as its bold words, so opening one moves none", () => {
+      renderPlan(rbac(), [])
+      for (const tab of within(detail("platform/rbac")).getAllByRole("tab")) {
+        const label = tab.querySelector("span[data-text]")!
+        expect(label).toHaveAttribute("data-text", tab.textContent)
+        // A hidden bold copy of the words, which the browser sizes the label by.
+        expect(label).toHaveClass(
+          "inline-flex",
+          "flex-col",
+          "after:invisible",
+          "after:h-0",
+          "after:font-semibold",
+          "after:content-[attr(data-text)_/_'']",
+        )
+      }
+    })
+
+    it("draws a tab's focus ring inside it, where the scrolling row can't cut it off", () => {
+      renderPlan(rbac(), [])
+      for (const tab of within(detail("platform/rbac")).getAllByRole("tab")) {
+        expect(tab).toHaveClass("focus-visible:outline-2", "focus-visible:-outline-offset-2")
+      }
+    })
+
+    it("shows a failed unit's error above its tabs' panel", async () => {
+      const { user } = renderPlan(
+        withReport(
+          [report("subscriptions/qa", "failed", { Reason: "run error", Cause: QA_CAUSE })],
+          [{ relativePath: "subscriptions/qa/tfplan.json", content: { json: planOf("staging") } }],
+        ),
+      )
+      const unit = await openUnit(user, "subscriptions/qa")
+      const said = within(unit).getByText("The plan failed (run error). Terragrunt reported:")
+      const cause = within(unit).getByText(/HTTP status 401/)
+      expect(cause.tagName).toBe("PRE")
+      expect(cause).toHaveTextContent(/exit status 1$/)
+      const follows = (a: Node, b: Node) =>
+        !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(follows(within(unit).getByRole("tablist"), said)).toBe(true)
+      expect(follows(said, cause)).toBe(true)
+      expect(follows(cause, within(unit).getByRole("tabpanel"))).toBe(true)
+      // Once.
+      expect(within(unit).getAllByText(/HTTP status 401/)).toHaveLength(1)
+    })
+
+    it("puts a failed unit's error before the note that its plan errored partway", async () => {
+      const { user } = renderPlan(
+        withReport(
+          [report("live/half", "failed", { Reason: "run error", Cause: "Error: boom" })],
+          [
+            {
+              relativePath: "live/half/tfplan.json",
+              content: {
+                json: {
+                  format_version: "1.2",
+                  errored: true,
+                  resource_changes: [
+                    {
+                      address: "a.b",
+                      change: { actions: ["update"], before: { n: 1 }, after: { n: 2 } },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        ),
+      )
+      const unit = await openUnit(user, "live/half")
+      const failed = within(unit).getByText("The plan failed (run error). Terragrunt reported:")
+      const partway = within(unit).getByText("The plan errored partway. This is what it got to.")
+      expect(
+        failed.compareDocumentPosition(partway) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+    })
+
+    describe("where the tabs are wider than the row", () => {
+      // jsdom has no layout: each tab is laid out 100px wide, 10px apart, in a
+      // tablist `width` wide, and the tablist keeps the scrollLeft it's given,
+      // within its range. The open tab is kept 24px clear of a fading edge.
+      const width = { current: 250 }
+      const restore: (() => void)[] = []
+      function stub(proto: object, name: string, descriptor: PropertyDescriptor) {
+        const original = Object.getOwnPropertyDescriptor(proto, name)
+        Object.defineProperty(proto, name, { configurable: true, ...descriptor })
+        restore.push(() =>
+          original
+            ? Object.defineProperty(proto, name, original)
+            : delete (proto as Record<string, unknown>)[name],
+        )
+      }
+      const resized: (() => void)[] = []
+      function layOut() {
+        width.current = 250
+        const scrolled = new WeakMap<Element, number>()
+        const isTab = (el: Element) => el.getAttribute("role") === "tab"
+        const isList = (el: Element) => el.getAttribute("role") === "tablist"
+        stub(HTMLElement.prototype, "offsetLeft", {
+          get(this: HTMLElement) {
+            return isTab(this) ? [...this.parentElement!.children].indexOf(this) * 110 : 0
+          },
+        })
+        stub(HTMLElement.prototype, "offsetWidth", {
+          get(this: HTMLElement) {
+            return isTab(this) ? 100 : 0
+          },
+        })
+        stub(Element.prototype, "clientWidth", {
+          get(this: Element) {
+            return isList(this) ? width.current : 0
+          },
+        })
+        stub(Element.prototype, "scrollWidth", {
+          get(this: Element) {
+            return isList(this) ? this.querySelectorAll('[role="tab"]').length * 110 - 10 : 0
+          },
+        })
+        stub(Element.prototype, "scrollLeft", {
+          get(this: Element) {
+            return scrolled.get(this) ?? 0
+          },
+          // As a browser does: never past either end.
+          set(this: Element, value: number) {
+            const max = this.scrollWidth - this.clientWidth
+            scrolled.set(this, Math.max(0, Math.min(value, max)))
+          },
+        })
+        resized.length = 0
+        vi.stubGlobal(
+          "ResizeObserver",
+          class {
+            constructor(callback: () => void) {
+              resized.push(callback)
+            }
+            observe() {}
+            disconnect() {}
+          },
+        )
+      }
+      afterEach(() => {
+        while (restore.length) restore.pop()!()
+        vi.unstubAllGlobals()
+      })
+      const tablist = () => within(detail("platform/rbac")).getByRole("tablist")
+      /** Which of the tablist's edges fade, for more tabs past them. */
+      const fades = () => {
+        const mask = tablist().style.maskImage
+        return {
+          start: mask.startsWith("linear-gradient(to right, transparent"),
+          end: mask.endsWith("transparent)"),
+          none: mask === "",
+        }
+      }
+
+      it("scrolls the open tab into view as it opens, and fades the edges with more past them", async () => {
+        layOut()
+        // Four tabs, 430px, in 250px.
+        const { user } = renderPlan(rbac(), [])
+        const unit = detail("platform/rbac")
+        expect(tablist().scrollLeft).toBe(0)
+        expect(fades()).toEqual({ start: false, end: true, none: false })
+
+        await user.click(tabOf(unit, "1 output"))
+        // Its end, 430, 24px past the row's end: as far as the row goes.
+        expect(tablist().scrollLeft).toBe(180)
+        expect(fades()).toEqual({ start: true, end: false, none: false })
+
+        await user.click(tabOf(unit, "1 to destroy"))
+        expect(tablist().scrollLeft).toBe(0)
+
+        await user.click(tabOf(unit, "24 to create"))
+        // 220 to 320, and 24px clear of the end's fade: 344 - 250.
+        expect(tablist().scrollLeft).toBe(94)
+        expect(fades()).toEqual({ start: true, end: true, none: false })
+        // 110, 24px clear of the start's fade: 86.
+        await user.click(tabOf(unit, "1 to change"))
+        expect(tablist().scrollLeft).toBe(86)
+      })
+
+      it("leaves the row where it is for a tab well inside it", async () => {
+        layOut()
+        width.current = 300
+        const { user } = renderPlan(rbac(), [])
+        const unit = detail("platform/rbac")
+        await user.click(tabOf(unit, "24 to create"))
+        // 344 - 300.
+        expect(tablist().scrollLeft).toBe(44)
+        // 110 to 210 sits inside 44 to 344, clear of both fades.
+        await user.click(tabOf(unit, "1 to change"))
+        expect(tablist().scrollLeft).toBe(44)
+      })
+
+      it("moves focus along the tabs without scrolling the page, keeping the tab it reaches in view", async () => {
+        layOut()
+        const { user } = renderPlan(rbac(), [])
+        const unit = detail("platform/rbac")
+        await user.click(tabOf(unit, "1 to destroy"))
+        const focus = vi.spyOn(HTMLElement.prototype, "focus")
+        await user.keyboard("{End}")
+        expect(tabOf(unit, "1 output")).toHaveFocus()
+        expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+        expect(tablist().scrollLeft).toBe(180)
+        await user.keyboard("{ArrowLeft}")
+        // 220, 24px clear of the start's fade.
+        expect(tablist().scrollLeft).toBe(180)
+        await user.keyboard("{ArrowLeft}")
+        expect(tablist().scrollLeft).toBe(86)
+        focus.mockRestore()
+      })
+
+      it("scrolls a tab the reader left past the edge into view when the unit opens again", async () => {
+        layOut()
+        const { user } = renderPlan(rbac(), [])
+        await user.click(tabOf(detail("platform/rbac"), "1 output"))
+        await user.click(unitRow("platform/rbac"))
+        expect(queryDetail("platform/rbac")).toBeNull()
+        await user.click(unitRow("platform/rbac"))
+        // A new tablist, scrolled as it mounts.
+        expect(tablist().scrollLeft).toBe(180)
+        expect(fades()).toEqual({ start: true, end: false, none: false })
+      })
+
+      it("scrolls only the tab row, never the page", async () => {
+        layOut()
+        const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView")
+        const { user } = renderPlan(rbac(), [])
+        await user.click(tabOf(detail("platform/rbac"), "1 output"))
+        await user.keyboard("{Home}{End}{ArrowLeft}")
+        expect(scrollIntoView).not.toHaveBeenCalled()
+        scrollIntoView.mockRestore()
+      })
+
+      it("fades its edges again as the reader scrolls it", () => {
+        layOut()
+        renderPlan(rbac(), [])
+        tablist().scrollLeft = 100
+        fireEvent.scroll(tablist())
+        expect(fades()).toEqual({ start: true, end: true, none: false })
+        tablist().scrollLeft = 180
+        fireEvent.scroll(tablist())
+        expect(fades()).toEqual({ start: true, end: false, none: false })
+        tablist().scrollLeft = 0
+        fireEvent.scroll(tablist())
+        expect(fades()).toEqual({ start: false, end: true, none: false })
+      })
+
+      it("fades nothing once the row is wide enough for every tab, and fades again when it isn't", () => {
+        layOut()
+        renderPlan(rbac(), [])
+        expect(resized.length).toBeGreaterThan(0)
+        width.current = 500
+        act(() => resized.forEach((callback) => callback()))
+        expect(fades()).toEqual({ start: false, end: false, none: true })
+        width.current = 250
+        act(() => resized.forEach((callback) => callback()))
+        expect(fades()).toEqual({ start: false, end: true, none: false })
+      })
     })
   })
 
@@ -1489,8 +2495,9 @@ describe("ViewPlan", () => {
       )
       const row = unitRow("live/partial")
       expect(row).toHaveAccessibleName("live/partial: Failed, 1 to change")
-      const cells = [...row.children].slice(-4).map((cell) => cell.textContent)
-      expect(cells).toEqual(["", "1", "", ""])
+      expect(segmentsOf("live/partial").map((s) => s.getAttribute("aria-label"))).toEqual([
+        "1 to change in live/partial",
+      ])
 
       await user.click(row)
       const unit = detail("live/partial")
@@ -1624,9 +2631,7 @@ describe("ViewPlan", () => {
     it("counts a moved or imported resource that also changes under both", () => {
       renderPlan(plan())
       // As tofu's Plan: line counts an import that also changes in both.
-      expect(screen.getByRole("button", { name: /View Plan/ })).toHaveTextContent(
-        /1 to forget.*2 to change.*2 to import.*2 to move/,
-      )
+      expect(totalsBar()).toHaveAccessibleName("1 to forget, 2 to change, 2 to import, 2 to move")
     })
 
     it("says where a moved resource moved from", async () => {
@@ -1663,12 +2668,146 @@ describe("ViewPlan", () => {
       )
       expect(lines[1]).toBe('  . resource "aws_instance" "legacy" {')
     })
+
+    /** The list of a tab of live/app, by each button's text, in the summary's order: sorted here. */
+    async function listOf(user: ReturnType<typeof userEvent.setup>, tab: string) {
+      const unit = detail("live/app")
+      await user.click(tabOf(unit, tab))
+      return within(within(unit).getByRole("navigation"))
+        .getAllByRole("button")
+        .map((b) => b.textContent ?? "")
+        .sort((a, b) => a.localeCompare(b))
+    }
+
+    it("lists a resource imported or moved as well as changed under both tabs, saying what else happens", async () => {
+      const { user } = renderPlan(plan())
+      expect(tabNames(detail("live/app"))).toEqual([
+        "1 to forget",
+        "2 to change",
+        "2 to import",
+        "2 to move",
+      ])
+      expect(await listOf(user, "2 to change")).toEqual([
+        "assetsaws_s3_bucket · also moved",
+        "deployaws_iam_role · also imported",
+      ])
+      expect(await listOf(user, "2 to import")).toEqual([
+        "ciaws_iam_role",
+        "deployaws_iam_role · also updated",
+      ])
+      expect(await listOf(user, "2 to move")).toEqual([
+        "assetsaws_s3_bucket · also updated",
+        "logsaws_s3_bucket",
+      ])
+      expect(await listOf(user, "1 to forget")).toEqual(["legacyaws_instance"])
+    })
+
+    it("lists as many resources under each tab as the tab counts", async () => {
+      const { user } = renderPlan(plan())
+      for (const tab of tabNames(detail("live/app"))) {
+        expect((await listOf(user, tab!)).length).toBe(Number(tab!.split(" ")[0]))
+      }
+    })
+
+    it("opens the same list from the bar's segment as from the tab", async () => {
+      const { user } = renderPlan(plan())
+      await user.click(screen.getByRole("button", { name: "2 to change in live/app" }))
+      const unit = detail("live/app")
+      expect(within(unit).getByRole("tab", { name: "2 to change" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      )
+      expect(
+        within(within(unit).getByRole("navigation"))
+          .getAllByRole("button")
+          .map((b) => b.textContent ?? "")
+          .sort((a, b) => a.localeCompare(b)),
+      ).toEqual(["assetsaws_s3_bucket · also moved", "deployaws_iam_role · also imported"])
+    })
+
+    it("opens each rare action's tab from its segment, at its first resource", async () => {
+      const { user } = renderPlan(plan())
+      for (const name of ["2 to move", "2 to import", "1 to forget"]) {
+        await user.click(screen.getByRole("button", { name: `${name} in live/app` }))
+        const unit = detail("live/app")
+        expect(within(unit).getByRole("tab", { name })).toHaveAttribute("aria-selected", "true")
+        const items = within(within(unit).getByRole("navigation")).getAllByRole("button")
+        expect(items[0], name).toHaveAttribute("aria-current", "true")
+      }
+    })
+
+    it("names both other actions of a resource imported, moved and changed, and notes a run's members after their keys", async () => {
+      const both = (key: string) => ({
+        address: `aws_iam_role.team["${key}"]`,
+        previous_address: `aws_iam_role.old["${key}"]`,
+        change: {
+          actions: ["update"],
+          importing: { id: key },
+          before: { name: key, path: "/" },
+          after: { name: key, path: "/ci/" },
+        },
+      })
+      const { user } = renderPlan(
+        summarizePlanDir([
+          {
+            relativePath: "live/team/tfplan.json",
+            content: {
+              json: {
+                format_version: "1.2",
+                resource_changes: [
+                  {
+                    address: "aws_iam_role.lead",
+                    previous_address: "aws_iam_role.boss",
+                    change: {
+                      actions: ["update"],
+                      importing: { id: "lead" },
+                      before: { name: "lead", path: "/" },
+                      after: { name: "lead", path: "/ci/" },
+                    },
+                  },
+                  ...["a", "b", "c"].map(both),
+                ],
+              },
+            },
+          },
+        ])!,
+        [],
+      )
+      const unit = detail("live/team")
+      const listed = async (tab: string) => {
+        await user.click(within(unit).getByRole("tab", { name: tab }))
+        return within(within(unit).getByRole("navigation"))
+          .getAllByRole("button")
+          .map((b) => b.textContent)
+      }
+      expect(await listed("4 to change")).toEqual([
+        "leadaws_iam_role · also imported and moved",
+        "team × 3aws_iam_role",
+      ])
+      // Its members, once it's open: the note after each key.
+      await user.click(within(unit).getByRole("button", { name: /team\s*× 3/ }))
+      expect(
+        within(within(unit).getByRole("navigation"))
+          .getAllByRole("button")
+          .map((b) => b.textContent)
+          .slice(2),
+      ).toEqual([
+        'team["a"] · also imported and moved',
+        'team["b"] · also imported and moved',
+        'team["c"] · also imported and moved',
+      ])
+      expect((await listed("4 to import"))[0]).toBe("leadaws_iam_role · also updated and moved")
+      expect((await listed("4 to move"))[0]).toBe("leadaws_iam_role · also updated and imported")
+      for (const note of within(unit).getAllByText(/^· also /)) {
+        expect(note).toHaveClass("font-sans", "text-panel-muted-foreground")
+      }
+    })
   })
 
   describe("on the panel's surface", () => {
     it("writes the header's unit count in the panel's gray", () => {
       renderPlan()
-      const count = within(screen.getByRole("button", { name: /View Plan/ })).getByText("· 7 units")
+      const count = within(header()).getByText("7 units")
       expect(count).toHaveClass("text-panel-muted-foreground")
     })
 
