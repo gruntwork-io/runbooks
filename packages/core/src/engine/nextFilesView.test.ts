@@ -805,6 +805,52 @@ describe("a task's next files", () => {
       )
     })
 
+    it("is refused OutputChanged by a Generate after a reset, over a file a person changed before it, as an Update is: the reset forgets no file the block wrote", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* asAgent(rb.confirm)
+          yield* asAgent(rb.start())
+          yield* rb.wait
+          // A person's edit to what the block wrote, then the agent resets the block and runs it again.
+          yield* rb.write("main.txt", "one\nmine\n")
+          yield* asAgent(rb.reset)
+          // As for an Update, the agent waits for the block to check what it would write.
+          yield* rb.wait
+          const refused = { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
+          expect(yield* asAgent(rb.start())).toEqual(refused)
+          expect(yield* rb.read("main.txt")).toBe("one\nmine\n")
+          // Nothing the agent did let it past: the person's Generate shows the edit, and writes over it once they have.
+          const shown = yield* rb.rendered()
+          expect(rb.listed(shown)).toEqual([
+            ["main.txt", "modified", ["deletion one", "deletion mine", "addition one"]],
+          ])
+          expect((yield* rb.start(shown.version))._tag).toBe("Started")
+          yield* rb.wait
+          expect(yield* rb.read("main.txt")).toBe("one\n")
+        }),
+        AGENTS,
+      )
+    })
+
+    it("may Generate after a reset over the files as the block wrote them", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* asAgent(rb.confirm)
+          yield* asAgent(rb.start())
+          yield* rb.wait
+          yield* asAgent(rb.reset)
+          yield* rb.wait
+          expect((yield* asAgent(rb.start()))._tag).toBe("Started")
+          expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
+        }),
+        AGENTS,
+      )
+    })
+
     describe("while confirmAgentRuns is on", () => {
       const CONFIRMED: SettingsChange = { agentAccess: true, confirmAgentRuns: true }
 
