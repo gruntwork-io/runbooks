@@ -74,6 +74,8 @@ export interface FakeLogin {
    * signs in, as an SSO login does, is not fixed.
    */
   readonly fixedTargets?: true
+  /** The type of credential it is, which `names.authType` gives a run as an output: `service_account`. */
+  readonly authType?: string
 }
 
 export interface FakeMethod {
@@ -126,11 +128,21 @@ export interface FakeScript {
   /** What every name it sets starts with: `FAKE` gives FAKE_TOKEN and FAKE_ACCOUNT. */
   readonly prefix: string
   /**
-   * The name of each value `env` gives, by part: `token`, a level's name,
-   * a setting's name, `credentialsFile`. Given, it is every name: a part it
-   * leaves out gives no value. Absent, each part is named from `prefix`.
+   * The name or names of each value `env` gives, by part: `token`, a
+   * level's name, a setting's name, `credentialsFile`, `principal` (the
+   * login's), `authType` (its type, as an output only). Given, it is every
+   * name: a part it leaves out gives no value. Absent, each part is named
+   * from `prefix`.
    */
-  readonly names?: { readonly [part: string]: string }
+  readonly names?: { readonly [part: string]: string | ReadonlyArray<string> }
+  /**
+   * The variable an `env` source reads the token from, and a `values`
+   * source holds it under, where `env` gives it under none or another name:
+   * the Google plugin reads GOOGLE_CREDENTIALS and never sets it. A
+   * `values` source that lacks it holds the credentials file `env` wrote,
+   * which holds the token. Absent, the name `names.token` gives.
+   */
+  readonly tokenVariable?: string
   /**
    * The settings `configure` takes, each with the values it may have, as
    * the Azure plugin's `cloud` is `public` or `usgovernment`. Another value
@@ -285,26 +297,33 @@ export const FAKE_SCRIPT: FakeScript = {
   file: true,
 }
 
-/** The name `env` gives a part's value: `FAKE_TOKEN`, `FAKE_ACCOUNT`; none for a part `names` leaves out. */
+/** The names `env` gives a part's value under: `FAKE_TOKEN`, `FAKE_ACCOUNT`; none for a part `names` leaves out. */
 export const fakeName = (
   script: Pick<FakeScript, "prefix" | "names">,
   part: string,
-): string | undefined => {
-  if (script.names === undefined) return `${script.prefix}_${part.toUpperCase()}`
-  return Object.hasOwn(script.names, part) ? script.names[part] : undefined
+): ReadonlyArray<string> => {
+  if (script.names === undefined) return [`${script.prefix}_${part.toUpperCase()}`]
+  const named = Object.hasOwn(script.names, part) ? script.names[part] : undefined
+  return named === undefined ? [] : typeof named === "string" ? [named] : named
 }
 
 /** Every name the fake may set: its `configure`'s `names`. */
 export const fakeNames = (
-  script: Pick<FakeScript, "prefix" | "names" | "levels" | "settings" | "file" | "fieldNames">,
+  script: Pick<
+    FakeScript,
+    "prefix" | "names" | "levels" | "settings" | "file" | "fieldNames" | "tokenVariable"
+  >,
 ) => [
-  ...[
-    "token",
-    ...script.levels.map((level) => level.name),
-    ...Object.keys(script.settings ?? {}),
-    ...(script.file === true ? ["credentialsFile"] : []),
-  ].flatMap((part) => fakeName(script, part) ?? []),
+  ...(script.names === undefined
+    ? [
+        "token",
+        ...script.levels.map((level) => level.name),
+        ...Object.keys(script.settings ?? {}),
+        ...(script.file === true ? ["credentialsFile"] : []),
+      ].flatMap((part) => fakeName(script, part))
+    : Object.values(script.names).flat()),
   ...Object.values(script.fieldNames ?? {}).flat(),
+  ...(script.tokenVariable === undefined ? [] : [script.tokenVariable]),
 ]
 
 /** The file `env` names, in the state directory. */
@@ -374,10 +393,14 @@ export const fakeCredentialPlugin =
           const unaccepted = script.settingChecks?.(wire.settings ?? {})
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
           const takes = script.settings ?? {}
-          const settings = Object.entries(wire.settings ?? {}).filter(([setting]) =>
-            Object.hasOwn(takes, setting),
+          const settings = Object.entries(wire.settings ?? {}).filter(
+            ([setting]) =>
+              Object.hasOwn(takes, setting) ||
+              (script.names !== undefined && Object.hasOwn(script.names, setting)),
           )
-          const refused = settings.find(([setting, value]) => !takes[setting]?.includes(value))
+          const refused = settings.find(
+            ([setting, value]) => Object.hasOwn(takes, setting) && !takes[setting]?.includes(value),
+          )
           if (refused !== undefined)
             return yield* invalid(
               `settings.${refused[0]} is none of ${takes[refused[0]]?.join(", ")}.`,
@@ -516,6 +539,37 @@ export const fakeCredentialPlugin =
           return { token: text.replace(/\r?\n$/, ""), method: "tokenFile" }
         })
 
+      /**
+       * The token a `values` source holds: under the token's name, or else in
+       * the credentials file `env` wrote, whose path it holds, as the plugin
+       * finds its own login again. A file it can't read holds none.
+       */
+      const tokenInValues = (
+        script: FakeScript,
+        tokenName: string | undefined,
+        values: { readonly [name: string]: string },
+      ) =>
+        Effect.gen(function* () {
+          if (tokenName !== undefined && Object.hasOwn(values, tokenName)) return values[tokenName]
+          const file = fakeName(script, "credentialsFile")
+            .map((name) => (Object.hasOwn(values, name) ? values[name] : undefined))
+            .find((value) => value !== undefined)
+          if (file === undefined) return undefined
+          const files = yield* FileSystem
+          const text = yield* Effect.orElseSucceed(files.readFile(file), () => "")
+          try {
+            const held: unknown = JSON.parse(text)
+            return typeof held === "object" &&
+              held !== null &&
+              "token" in held &&
+              typeof held.token === "string"
+              ? held.token
+              : undefined
+          } catch {
+            return undefined
+          }
+        })
+
       const detect = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.DetectParams, params, "detect")
@@ -526,7 +580,7 @@ export const fakeCredentialPlugin =
             if (refused !== undefined) return yield* invalid(refused)
           }
           // A script that names no token value has none to find.
-          const tokenName = fakeName(script, "token")
+          const tokenName = script.tokenVariable ?? fakeName(script, "token")[0]
           for (const source of wire.sources) {
             const named = script.named ?? {}
             if (source.kind === "named" && !Object.hasOwn(named, source.name))
@@ -538,7 +592,7 @@ export const fakeCredentialPlugin =
                   : { ...(yield* fromEnv(`${source.prefix ?? ""}${tokenName}`)), source: "env" }
                 : source.kind === "values"
                   ? {
-                      token: tokenName === undefined ? undefined : source.values[tokenName],
+                      token: yield* tokenInValues(script, tokenName, source.values),
                       source: source.from,
                       method: source.from,
                     }
@@ -689,38 +743,54 @@ export const fakeCredentialPlugin =
               return yield* refusal("expired", "The credential has expired: sign in again.")
           }
           const values: Array<Wire.EnvValue> = []
-          const tokenName = fakeName(script, "token")
-          if (tokenName !== undefined)
+          for (const name of fakeName(script, "token"))
             values.push({
-              name: tokenName,
+              name,
               value: state.login.token,
               sensitive: !faulty("secretNotSensitive"),
               to: ["env"],
               file: false,
             })
-          for (const [level, target] of state.selected) {
-            const name = fakeName(script, level)
-            if (target !== null && name !== undefined)
+          for (const [level, target] of state.selected)
+            if (target !== null)
+              for (const name of fakeName(script, level))
+                values.push({
+                  name,
+                  value: target.id,
+                  sensitive: false,
+                  to: ["env", "output"],
+                  file: false,
+                })
+          for (const [setting, value] of config.settings)
+            for (const name of fakeName(script, setting))
+              values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
+          // As the plugin gives the account, and the type of credential, only when the script names them.
+          if (script.names !== undefined) {
+            for (const name of fakeName(script, "principal"))
               values.push({
                 name,
-                value: target.id,
+                value: state.login.principal,
                 sensitive: false,
                 to: ["env", "output"],
                 file: false,
               })
-          }
-          for (const [setting, value] of config.settings) {
-            const name = fakeName(script, setting)
-            if (name !== undefined)
-              values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
+            if (state.login.authType !== undefined)
+              for (const name of fakeName(script, "authType"))
+                values.push({
+                  name,
+                  value: state.login.authType,
+                  sensitive: false,
+                  to: ["output"],
+                  file: false,
+                })
           }
           for (const [field, value] of state.fields) {
             const named = script.fieldNames?.[field] ?? []
             for (const name of typeof named === "string" ? [named] : named)
               values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
           }
-          const fileName = fakeName(script, "credentialsFile")
-          if (script.file === true && fileName !== undefined) {
+          const fileNames = fakeName(script, "credentialsFile")
+          if (script.file === true && fileNames.length > 0) {
             const file = faulty("fileOutsideStateDir")
               ? path.join(path.dirname(stateDir), CREDENTIALS_FILE)
               : path.join(stateDir, CREDENTIALS_FILE)
@@ -736,13 +806,8 @@ export const fakeCredentialPlugin =
                 message: "The credentials file could not be written.",
               })),
             )
-            values.push({
-              name: fileName,
-              value: file,
-              sensitive: false,
-              to: ["env"],
-              file: true,
-            })
+            for (const name of fileNames)
+              values.push({ name, value: file, sensitive: false, to: ["env"], file: true })
           }
           if (faulty("undeclaredName"))
             values.push({

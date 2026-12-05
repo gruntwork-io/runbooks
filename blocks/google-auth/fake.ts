@@ -3,9 +3,12 @@
  * named sources, as the Google plugin describes them, answered from memory,
  * for `runbooks test` and the app's dev mode (`blocks/fakes.ts`). A login
  * is found by its token in GOOGLE_CREDENTIALS, where the plugin reads an
- * inline key, and a run gets that, the project, and a credentials file
- * under GOOGLE_APPLICATION_CREDENTIALS, readable by its owner only. Its
- * logins:
+ * inline key, and never given a run: as the plugin does, it gives a run the
+ * credentials file under GOOGLE_APPLICATION_CREDENTIALS and
+ * CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE, readable by its owner only, the
+ * project under its three names, the account as CLOUDSDK_CORE_ACCOUNT, the
+ * block's zone under its two, and the credential's type as the output
+ * GOOGLE_AUTH_TYPE. Its logins:
  *
  * - Service Account Key `fake-google-key-0001`: a service account of the
  *   project fake-project-prod, which it comes with, as a key comes with its
@@ -27,8 +30,7 @@
  * and a block setting other than `defaultRegion` and `defaultZone`, or one
  * of those that is no name, are refused in the plugin's words.
  *
- * Unlike the plugin, it reads no key file or client file, and tells no
- * credential type: its env gives no GOOGLE_AUTH_TYPE.
+ * Unlike the plugin, it reads no key file or client file.
  */
 import type { FakeScript } from "@runbooks/core/credential/fake"
 
@@ -98,10 +100,14 @@ const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_
 
 export const GOOGLE_FAKE: FakeScript = {
   prefix: "GOOGLE",
+  // A login is found by its token in GOOGLE_CREDENTIALS, which the plugin reads and never sets.
+  tokenVariable: "GOOGLE_CREDENTIALS",
   names: {
-    token: "GOOGLE_CREDENTIALS",
-    project: "GOOGLE_CLOUD_PROJECT",
-    credentialsFile: "GOOGLE_APPLICATION_CREDENTIALS",
+    project: ["GOOGLE_CLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT", "GOOGLE_PROJECT"],
+    credentialsFile: ["GOOGLE_APPLICATION_CREDENTIALS", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"],
+    principal: "CLOUDSDK_CORE_ACCOUNT",
+    authType: "GOOGLE_AUTH_TYPE",
+    defaultZone: ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
   },
   fieldNames: { defaultRegion: REGION_NAMES },
   fieldChecks: { defaultRegion: regionCheck },
@@ -155,6 +161,7 @@ export const GOOGLE_FAKE: FakeScript = {
       token: "fake-google-key-0001",
       principal: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
       kind: "serviceAccount",
+      authType: "service_account",
       scopes: EVERY_SCOPE,
       targets: { project: "fake-project-prod" },
     },
@@ -162,12 +169,14 @@ export const GOOGLE_FAKE: FakeScript = {
       token: "fake-google-user-0001",
       principal: "fake-user@example.com",
       kind: "user",
+      authType: "authorized_user",
       scopes: EVERY_SCOPE,
     },
     {
       token: "fake-google-gcloud-0001",
       principal: "fake-gcloud@example.com",
       kind: "user",
+      authType: "authorized_user",
       scopes: EVERY_SCOPE,
       targets: { project: "fake-project-dev" },
     },
@@ -175,6 +184,7 @@ export const GOOGLE_FAKE: FakeScript = {
       token: "fake-google-adc-0001",
       principal: "fake-adc@example.com",
       kind: "user",
+      authType: "authorized_user",
       scopes: DEFAULT_SCOPES,
     },
   ],
