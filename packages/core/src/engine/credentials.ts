@@ -114,6 +114,7 @@ import {
   type CredentialState,
   type CredentialStateTag,
   type LevelChoice,
+  MAX_FORM_TARGETS,
   type MethodLookView,
   type MethodView,
   providerWords,
@@ -357,6 +358,27 @@ const levelLookView = (look: LevelLook, level: Level): LevelChoice["look"] => ({
         },
       }),
 })
+
+/**
+ * The first MAX_FORM_TARGETS of a level's targets, the one the provider
+ * marks as the default in the place of the last if it is past them, and
+ * how many were left out, when any were: what a form lists
+ * (`LevelChoice`).
+ */
+const cutTargets = (
+  targets: ReadonlyArray<Target>,
+): Pick<LevelChoice, "options" | "optionsMore"> => {
+  if (targets.length <= MAX_FORM_TARGETS) return { options: targets }
+  const first = targets.slice(0, MAX_FORM_TARGETS)
+  const marked = targets.find((target) => target.default === true)
+  return {
+    options:
+      marked === undefined || first.includes(marked)
+        ? first
+        : [...first.slice(0, MAX_FORM_TARGETS - 1), marked],
+    optionsMore: targets.length - MAX_FORM_TARGETS,
+  }
+}
 
 /**
  * The levels the sign-in form asks (`CredentialRequest.levelLooks`): each
@@ -991,7 +1013,11 @@ export function makeCredentials(
             opened.provider.targets(level.name, parentOf(levels, level, {}, pins), Option.none()),
           ).pipe(
             Effect.map((options): ReadonlyArray<LevelChoice> => [
-              { level, look: levelLookView(look, level), options },
+              {
+                level,
+                look: levelLookView(look, level),
+                ...cutTargets(options),
+              },
             ]),
             Effect.orElseSucceed((): ReadonlyArray<LevelChoice> => []),
           ),
