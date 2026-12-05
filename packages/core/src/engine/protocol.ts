@@ -2524,6 +2524,14 @@ export const ActResult = Schema.Union([
     message: Schema.optionalKey(Schema.String),
   }),
   /**
+   * A ChangeTarget, or a ChooseTarget on a Ready block, that could not list
+   * the targets at `level`: the provider failed, or did not answer. The
+   * block stays as it was. `message` is the provider's words, redacted of
+   * secrets, cut to a page and with each invisible character marked, as
+   * any of its words in a state.
+   */
+  Schema.TaggedStruct("ListingFailed", { level: Schema.String, message: Schema.String }),
+  /**
    * A ChangeTarget, or a ChooseTarget on a Ready block, while a run that
    * uses the block's login is running (`by`, the runs in the runbook's
    * order): the target the login selects is not moved under a run. A first
