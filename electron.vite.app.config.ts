@@ -112,7 +112,13 @@ export default defineConfig({
     // The palette's version row (packages/app-renderer/src/main.tsx).
     define: { __RUNBOOKS_VERSION__: JSON.stringify(appVersion()) },
     worker: { plugins: () => [workerBuilds()] },
-    optimizeDeps: { rolldownOptions: { plugins: [workerBuilds()] } },
+    optimizeDeps: {
+      // The page's modules don't import the worker's packages: it is a
+      // module of its own, started by URL (files/syntax.tsx). Naming it
+      // has the server pre-bundle them as it starts.
+      entries: ["index.html", "src/files/syntaxWorker.ts"],
+      rolldownOptions: { plugins: [workerBuilds()] },
+    },
     build: {
       outDir: path.join(OUT, "renderer"),
       rolldownOptions: {
