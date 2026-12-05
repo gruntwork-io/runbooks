@@ -4523,6 +4523,71 @@ describe("changing a ready block's target", () => {
     expect(argsOf("cloud", "select")).toEqual([])
   })
 
+  it("names the level a block that offers a change has a button for: the first it does not pin", async () => {
+    const levelOf = (block: string) =>
+      withCloud(block, { cloud: changing() }, (rb) =>
+        Effect.map(rb.until("cloud", "Ready"), (state) =>
+          state._tag === "Ready" ? state.change : undefined,
+        ),
+      )
+    expect(await levelOf('<CloudLogin id="cloud" account="111" offersChange={true} />')).toEqual({
+      level: "role",
+      label: "Role",
+    })
+    // With the account not pinned, the first level is the account, and the role is chosen after it.
+    expect(
+      await withCloud(
+        '<CloudLogin id="cloud" offersChange={true} />',
+        { cloud: changing() },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Found")
+            yield* rb.act("cloud", { _tag: "Confirm" })
+            const state = yield* rb.until("cloud", "Ready")
+            return state._tag === "Ready" ? state.change : undefined
+          }),
+      ),
+    ).toEqual({ level: "account", label: "Account" })
+    // Nothing to change when every level is pinned.
+    expect(
+      await levelOf('<CloudLogin id="cloud" account="111" role="Admin" offersChange={true} />'),
+    ).toBeUndefined()
+  })
+
+  it("names no level for a block that does not offer a change, though the engine takes one", async () => {
+    await withCloud(BLOCK, { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.until("cloud", "Ready")).not.toHaveProperty("change")
+        expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "ChoosingTarget")
+      }),
+    )
+  })
+
+  it("names the level again on the Ready that Cancel goes back to, and on the one a change makes", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" offersChange={true} />',
+      { cloud: changing() },
+      (rb) =>
+        Effect.gen(function* () {
+          const ready = yield* rb.until("cloud", "Ready")
+          const change = { level: "role", label: "Role" }
+          expect(ready).toMatchObject({ change })
+          yield* rb.act("cloud", changeRole)
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", { _tag: "Cancel" })
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({ change })
+          yield* rb.act("cloud", changeRole)
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+            identity: who("111", "ReadOnly"),
+            change,
+          })
+        }),
+    )
+  })
+
   /** A task that takes the block's login and runs until it is stopped. */
   const JOB = '<Script id="job" label="job" ends={["never"]} envFrom={["cloud"]} />'
 
