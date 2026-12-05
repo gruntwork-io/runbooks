@@ -98,6 +98,13 @@ export const BlockErrorCode = Schema.Literals([
   "cycle",
   /** A file the block names is missing, or resolves outside the runbook's folder. */
   "badFile",
+  /**
+   * A task names roles (`TaskBlock.reaches`) and its `envFrom` names no
+   * credential block that lists them, or two.
+   */
+  "noRoleSource",
+  /** A task names a role (`TaskBlock.reaches`) that the credential block in its `envFrom` does not list. */
+  "unknownRole",
 ])
 export type BlockErrorCode = typeof BlockErrorCode.Type
 
