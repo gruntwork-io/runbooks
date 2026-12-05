@@ -1303,6 +1303,49 @@ describe("parseRunbook", () => {
       ])
     })
 
+    // Earlier versions filled these in too: each reads the values whole, or by a key a function takes.
+    it("warns at a `.inputs` or `.outputs` a script reads whole", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        [
+          'echo {{ index .inputs "x" }}',
+          "echo {{ .inputs }}",
+          "echo {{ toJson .inputs }}",
+          "{{ range $k, $v := .inputs }}echo $k{{ end }}",
+          'echo {{ index .outputs "b" "k" }}',
+          "echo {{ .outputs.b }}",
+        ].join("\n"),
+      )
+      const warnings = warningsOf(result)
+      expect(warnings.map(({ code, location: { span } }) => [code, span.start.line])).toEqual(
+        [1, 2, 3, 4, 5, 6].map((line) => ["referenceInScript", line]),
+      )
+      // What the author acts on: the value to move, and an `env` entry to write for each.
+      expect(warnings[0]?.message).toContain("`.inputs`")
+      expect(warnings[0]?.message).toContain('env={{ NAME: "{{ .inputs.NAME }}" }}')
+      expect(warnings[4]?.message).toContain("`.outputs`")
+      expect(warnings[4]?.message).toContain('env={{ NAME: "{{ .outputs.BLOCK.NAME }}" }}')
+    })
+
+    // Each is another tool's: its `inputs` or `outputs` goes on from a name, or has no dot.
+    it("gives no warning for another tool's template that names inputs or outputs", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        [
+          "docker inspect -f '{{json .Config.Labels.inputs}}' web",
+          "docker inspect -f '{{ .State.outputs }}' web",
+          "echo '${{ inputs.env }}' '${{ needs.b.outputs.x }}' '${{ fromJSON(needs.a.outputs.matrix).include }}'",
+          "echo '{{ inputs.x }} {{ outputs.a.b }} {{ item.outputs.foo.bar }}'",
+          "echo '{{#inputs}}{{.}}{{/inputs}}'",
+          'ansible -m debug -a "msg={{ hostvars.inputs.x }}"',
+          "echo '{{ $labels.inputs }} {{ .Labels.outputs.x.y }} {{ $.Params.outputs.a.b }}'",
+          "awk '{{print $1}}' f",
+          "echo '{{ \"{{ .inputs.x }}\" }}' '{{/* .inputs.x */}}'",
+        ].join("\n"),
+      )
+      expect(warningsOf(result)).toEqual([])
+    })
+
     it("counts the references in scripts past the warnings it lists", () => {
       const references = Array.from(
         { length: MAX_WARNINGS + 2 },
