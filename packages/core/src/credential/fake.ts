@@ -40,7 +40,7 @@ import {
   type Identity,
   type Reached,
   type ReachStatus,
-  type SignInEvent,
+  type SignInPrompt,
 } from "./provider.ts"
 
 /** A login the fake knows, by the token that signs in as it. */
@@ -767,8 +767,8 @@ const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: s
 }
 
 /** The prompts a method shows the person, as a sign-in's events. */
-const promptsOf = (method: FakeMethod | undefined): ReadonlyArray<SignInEvent> =>
-  (method?.prompts ?? []).map((kind): SignInEvent => {
+const promptsOf = (method: FakeMethod | undefined): ReadonlyArray<SignInPrompt> =>
+  (method?.prompts ?? []).map((kind): SignInPrompt => {
     switch (kind) {
       case "openUrl":
         return {
@@ -883,14 +883,7 @@ export const withFakeReach = (
           const prompts = Stream.fromIterable(promptsOf(method))
           if (reach.waits === true) return Stream.concat(prompts, Stream.never)
           return prompts.pipe(
-            Stream.concat(
-              Stream.fromEffect(
-                Effect.sync((): SignInEvent => {
-                  signedInTo.add(id)
-                  return { _tag: "SignedIn", identity: who }
-                }),
-              ),
-            ),
+            Stream.concat(Stream.drain(Stream.fromEffect(Effect.sync(() => signedInTo.add(id))))),
           )
         }),
       ),

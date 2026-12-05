@@ -713,7 +713,7 @@ describe("the fake's reach and signInTo", () => {
     expect(result.same).toBe(true)
   })
 
-  it("signs in to one target, which then answers reachable, and leaves the identity and the chosen target as they were", async () => {
+  it("signs in to one target, which then answers reachable, and leaves the chosen target as it was", async () => {
     const result = await withFake(
       (provider) =>
         Effect.gen(function* () {
@@ -734,14 +734,8 @@ describe("the fake's reach and signInTo", () => {
         }),
       { script: REACHING },
     )
-    expect(result.events).toHaveLength(1)
-    expect(result.events[0]).toMatchObject({
-      _tag: "SignedIn",
-      identity: {
-        principal: "fake-user@example.com",
-        targets: { account: { id: "111111111111" } },
-      },
-    })
+    // The token method shows the person nothing: the stream ends once the sign-in has.
+    expect(result.events).toEqual([])
     expect(result.answers.map(({ id, status }) => [id, status])).toEqual([
       ["222222222222", "reachable"],
       ["111111111111", "reachable"],

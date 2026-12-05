@@ -1825,8 +1825,6 @@ export function makeCredentials(
           bounded(
             Stream.runForEach(run(level, row.id), (event) => {
               switch (event._tag) {
-                case "SignedIn":
-                  return Effect.void
                 case "OpenUrl":
                   return show({
                     url: event.url,
