@@ -1730,31 +1730,66 @@ describe("a card's syntax colours", () => {
     expect(tokens("past.tf")).toEqual([])
   })
 
-  it("colours the generated files' first characters to a total, in the panel's order, and the rest plain", async () => {
-    const full = ["1.tf", "2.tf", "3.tf", "4.tf", "5.tf"]
+  it("colours the open cards to a total of characters, in the panel's order, skipping a card that would pass it", async () => {
+    // To 32,576 characters; then a card that would pass the total; then
+    // one that reaches it exactly; then one a character past it.
+    const sizes = [
+      ["1.tf", MAX_CHARS],
+      ["2.tf", MAX_CHARS],
+      ["3.tf", MAX_CHARS],
+      ["4.tf", 8000],
+      ["5.tf", MAX_CHARS],
+      ["6.tf", 192],
+      ["7.tf", 1],
+    ] as const
+    expect(3 * MAX_CHARS + 8000 + 192).toBe(BUDGET)
     await shown({
       generated: {
         folder: FOLDER,
         files: [
           // Plain, so it counts for nothing.
           text("0-notes.txt", hclOf(MAX_CHARS)),
-          ...full.map((path) => text(path, hclOf(MAX_CHARS))),
-          // Past the total: the rest are plain, however short.
-          text("6.tf", HCL),
+          ...sizes.map(([path, size]) => text(path, hclOf(size))),
         ],
       },
     })
-    await screen.findByTestId("code-file-6.tf")
+    await screen.findByTestId("code-file-7.tf")
     await colours()
-    expect(BUDGET / MAX_CHARS).toBe(4)
-    expect([...full, "6.tf"].map((path) => [path, tokens(path).length > 0])).toEqual([
+    expect(sizes.map(([path]) => [path, tokens(path).length > 0])).toEqual([
       ["1.tf", true],
       ["2.tf", true],
       ["3.tf", true],
       ["4.tf", true],
       ["5.tf", false],
-      ["6.tf", false],
+      ["6.tf", true],
+      ["7.tf", false],
     ])
+  })
+
+  it("counts a folded card for nothing: one opened past folded ones that would pass the total colours", async () => {
+    const big = ["1.tf", "2.tf", "3.tf", "4.tf", "5.tf"]
+    await shown({
+      generated: {
+        folder: FOLDER,
+        // More than 25 files: every card starts folded.
+        files: [
+          ...big.map((path) => text(path, hclOf(MAX_CHARS))),
+          text("6.tf", HCL),
+          ...Array.from({ length: 20 }, (_, i) => text(`pad-${i}.txt`, "pad\n")),
+        ],
+      },
+    })
+    const open = async (path: string) => {
+      const card = await screen.findByTestId(`code-file-${path}`)
+      await userEvent.click(within(card).getByRole("button", { name: path }))
+      await colours()
+    }
+    await open("6.tf")
+    expect(tokens("6.tf").length).toBeGreaterThan(0)
+    // Opened next, the last card at the limit colours too: both are within the total.
+    await open("5.tf")
+    expect(tokens("5.tf").length).toBeGreaterThan(0)
+    expect(tokens("6.tf").length).toBeGreaterThan(0)
   })
 
   it("shows the largest file the engine gives as plain text", async () => {
