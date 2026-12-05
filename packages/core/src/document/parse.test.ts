@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
 import { Effect, Result, Schema } from "effect"
 import {
@@ -21,6 +21,7 @@ import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
+import * as nearestModule from "./nearest.ts"
 import { parseRunbook, writtenProps } from "./parse.ts"
 
 const id = Schema.decodeSync(BlockId)
@@ -2201,6 +2202,36 @@ describe("parseRunbook", () => {
       expect(doc.warnings.at(-1)?.message).toBe(
         "And 2 more `env` values that read a field no form has from here on, not listed one by one.",
       )
+    })
+
+    // The parse runs when a runbook opens, before it is trusted, and the
+    // search compares each field with every field the forms have.
+    it("searches for a suggestion only for a warning it lists", () => {
+      const searches = (reads: number) => {
+        const search = spyOn(nearestModule, "nearest")
+        try {
+          const env = Array.from(
+            { length: reads },
+            (_, index) => `V${index}: "{{ .inputs.region${index} }}"`,
+          )
+          const doc = parsed(
+            [
+              form("config", "region"),
+              `<Run id="a" command="ls" inputsId="config" env={{ ${env.join(", ")} }} />`,
+            ].join("\n\n"),
+          )
+          return [
+            doc.warnings.filter(({ suggestion }) => suggestion !== undefined).length,
+            search.mock.calls.length,
+          ]
+        } finally {
+          search.mockRestore()
+        }
+      }
+      // Each read's field is `region` and a number, so each listed warning suggests `region`.
+      expect(searches(MAX_WARNINGS)).toEqual([MAX_WARNINGS, MAX_WARNINGS])
+      // The reads past the warnings listed are counted, and searched for no more.
+      expect(searches(MAX_WARNINGS + 50)).toEqual([MAX_WARNINGS, MAX_WARNINGS])
     })
   })
 })
