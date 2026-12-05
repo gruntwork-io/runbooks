@@ -230,7 +230,8 @@ describe("a block's frame", () => {
               _tag: "ConfigError",
               code: "badProp",
               message: hostile,
-              location: { file: RUNBOOK, span: SPAN },
+              // Another file than the runbook, so the error says whose line it is.
+              location: { file: `/work/demo/vars/${hostile}.yml`, span: SPAN },
             },
           ],
         }),
