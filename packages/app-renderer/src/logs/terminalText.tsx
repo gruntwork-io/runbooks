@@ -11,7 +11,7 @@
  */
 import ansiToReact from "ansi-to-react"
 import type { ReactElement } from "react"
-import { hasCsi, stripAnsi, stripNonColorAnsi } from "./ansi.ts"
+import { drawnText, hasCsi, stripAnsi } from "./ansi.ts"
 
 // ansi-to-react is CommonJS that sets __esModule and exports.default. Vite
 // gives an importer in a "type": "module" package Node's interop, so in the
@@ -46,7 +46,7 @@ function Linked({ text }: { readonly text: string }) {
 
 /** One line of output, drawn as today's log view draws it. */
 export function TerminalText({ text }: { readonly text: string }) {
-  const cleaned = stripNonColorAnsi(text)
+  const cleaned = drawnText(text)
   return (
     <span className="terminal-text">
       {hasCsi(cleaned) ? (
