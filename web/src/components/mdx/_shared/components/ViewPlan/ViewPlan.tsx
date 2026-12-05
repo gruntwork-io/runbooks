@@ -238,7 +238,18 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
                           if (next instanceof HTMLElement) next.focus()
                         }}
                         onClick={() => openOn(unit.name, action)}
-                        className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-foreground"
+                        className={cn(
+                          "pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125",
+                          // The focus ring is between two halos in the row's own
+                          // surface: segments are 1px apart, so a ring on its
+                          // own would touch a neighbour's fill, and the ring
+                          // itself never touches a fill. Raised, so a later
+                          // segment or row doesn't paint over the halo.
+                          "focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground",
+                          isOpen
+                            ? "focus-visible:shadow-[0_0_0_4px_var(--panel-selected,var(--surface-neutral-selected))]"
+                            : "focus-visible:shadow-[0_0_0_4px_var(--panel,var(--muted))]",
+                        )}
                         style={{ flex: `${count} 1 0`, minWidth: `${SEGMENT_MIN}px` }}
                       >
                         <SegmentFill action={action} />
