@@ -310,6 +310,32 @@ function runFixtures(
   }
 }
 
+/**
+ * Copies testdata/ into `work` and applies there each behaviour-change
+ * patch that rewrites a fixture: the fixtures as the gate runs them. The
+ * patches it applied, or why it could not.
+ */
+export function patchedFixtures(
+  work: string,
+): { readonly applied: ReadonlyArray<string> } | { readonly problem: string } {
+  const { apply, mixed } = fixturePatches(
+    FIXTURE_FOLDERS,
+    patchFiles().map((name) => ({ name, files: filesIn(name) })),
+  )
+  if (mixed.length > 0)
+    return {
+      problem: `These patches change a fixture and a file outside the fixtures, so the gate can't apply them: ${mixed.join(", ")}. Split each into a fixture patch and the rest.`,
+    }
+  cpSync(path.join(ROOT, "testdata"), path.join(work, "testdata"), { recursive: true })
+  const patched = Bun.spawnSync(
+    ["git", "apply", ...apply.map((patch) => path.join(PATCH_DIR, patch))],
+    { cwd: work, stderr: "pipe" },
+  )
+  if (patched.exitCode !== 0)
+    return { problem: `git apply of the fixture patches failed:\n${patched.stderr.toString()}` }
+  return { applied: apply }
+}
+
 /** Runs the gate over the fixtures `wanted` names, or every one: code 0 when every fixture passed, 1 otherwise. */
 export function main(wanted: ReadonlyArray<string>, options: GateOptions): GateRun {
   const stopped = { code: 1, summary: undefined } as const
@@ -318,28 +344,16 @@ export function main(wanted: ReadonlyArray<string>, options: GateOptions): GateR
     console.error(`Not fixtures the baseline names: ${unknown.join(", ")}`)
     return stopped
   }
-  const { apply, mixed } = fixturePatches(
-    FIXTURE_FOLDERS,
-    patchFiles().map((name) => ({ name, files: filesIn(name) })),
-  )
-  if (mixed.length > 0) {
-    console.error(
-      `These patches change a fixture and a file outside the fixtures, so the gate can't apply them: ${mixed.join(", ")}. Split each into a fixture patch and the rest.`,
-    )
-    return stopped
-  }
   const work = mkdtempSync(path.join(tmpdir(), "baseline-gate-"))
   try {
-    cpSync(path.join(ROOT, "testdata"), path.join(work, "testdata"), { recursive: true })
-    const patched = Bun.spawnSync(
-      ["git", "apply", ...apply.map((patch) => path.join(PATCH_DIR, patch))],
-      { cwd: work, stderr: "pipe" },
-    )
-    if (patched.exitCode !== 0) {
-      console.error(`git apply of the fixture patches failed:\n${patched.stderr.toString()}`)
+    const patched = patchedFixtures(work)
+    if ("problem" in patched) {
+      console.error(patched.problem)
       return stopped
     }
-    console.log(`Applied ${apply.length} behaviour-change patches: ${apply.join(", ")}`)
+    console.log(
+      `Applied ${patched.applied.length} behaviour-change patches: ${patched.applied.join(", ")}`,
+    )
     const ran = runFixtures(work, run, options)
     if (ran === undefined) return stopped
     const summary = describeVerdict(ran.verdict, work, run.length)

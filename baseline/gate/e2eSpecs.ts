@@ -30,6 +30,7 @@ import type { BehaviourChange } from "../behaviour-changes.ts"
 import { caseIn, codeOf, faultsOf, linesAt, type Proof, skipsOf, spanOf } from "./fakes.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
+const E2E = path.join(ROOT, "e2e")
 
 /** One of the old app's specs the baseline names. */
 export type OldSpec = (typeof E2E_SPECS)[number] | (typeof STEP_0_E2E_SPECS)[number]
@@ -1596,6 +1597,29 @@ interface Stale extends SpecProof {
  * credit an `expect(` of the test's own.
  */
 export const ASSERTION_HELPERS = ["expectCleanRunbook"] as const
+
+/**
+ * Whether a file, by its path from the root, is a spec `just app-test-e2e`
+ * runs: one in e2e/ itself that exists and that its Playwright config's
+ * `testMatch` matches.
+ */
+export async function playwrightRuns(): Promise<(file: string) => boolean> {
+  const config: {
+    readonly default: { readonly testDir?: string; readonly testMatch?: string }
+  } = await import(path.join(E2E, "playwright.config.ts"))
+  const { testDir = ".", testMatch } = config.default
+  if (typeof testMatch !== "string")
+    throw new Error("e2e/playwright.config.ts has no testMatch string to read the specs it runs.")
+  const matches = new Bun.Glob(testMatch)
+  return (file) => {
+    const full = path.join(ROOT, file)
+    return (
+      path.dirname(full) === E2E &&
+      existsSync(full) &&
+      matches.match(path.relative(path.join(E2E, testDir), full))
+    )
+  }
+}
 
 /** Where ASSERTION_HELPERS are. */
 const FIXTURES = "e2e/fixtures.ts"
