@@ -1185,8 +1185,17 @@ describe("the MCP tools", () => {
       const act = tools.find((tool) => tool.name === "act_on_block")
       expect(JSON.stringify(act?.inputSchema)).toContain('"SignInTo"')
       expect(act?.description).toContain("SignInTo")
+      expect(act?.description).toContain("needsSignIn")
       const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
-      for (const key of ["reach", "pendingOn", "needsMfa", "notNeeded", "SigningInTo"])
+      for (const key of [
+        "reach",
+        "pendingOn",
+        "needsMfa",
+        "notNeeded",
+        "SigningInTo",
+        "needsSignIn",
+        "Choice",
+      ])
         expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
     })
   })

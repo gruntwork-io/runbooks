@@ -2321,6 +2321,34 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     ).toEqual([{ level: "tenant", id: FABRIKAM }])
   })
 
+  it("makes an agent's sign-in to that tenant wait for the person's approval, and signs in once they approve it", async () => {
+    const seen = await trusted(CLI, (s) =>
+      Effect.gen(function* () {
+        yield* chooseFabrikam(s)
+        yield* needing(s)
+        const asked = yield* s.agent.ActOnCredential({
+          session: s.session,
+          block: blockId("azure"),
+          action: { _tag: "SignInTo", level: "tenant", id: FABRIKAM },
+        })
+        const before = s.calls().filter((call) => call.method === "signInTo").length
+        if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+        yield* s.client.ResolveApproval({
+          session: s.session,
+          approval: asked.approval,
+          approve: true,
+        })
+        yield* choose(s, "azure", "subscription", FABRIKAM_PROD)
+        return { asked, before, ready: yield* once(s, "azure", "Ready") }
+      }),
+    )
+    expect(seen.asked._tag).toBe("AwaitingApproval")
+    expect(seen.before).toBe(0)
+    expect(seen.ready.credential).toMatchObject({
+      identity: { targets: { tenant: { id: FABRIKAM } } },
+    })
+  })
+
   it("takes a sign-in to that tenant only, and only while it is the choice that wants one", async () => {
     const seen = await trusted(CLI, (s) =>
       Effect.gen(function* () {
