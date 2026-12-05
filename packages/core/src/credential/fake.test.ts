@@ -577,6 +577,46 @@ describe("the fake credential plugin", () => {
     expect(left.values.map(([name]) => name)).not.toContain("FAKE_DEFAULT_REGION")
   })
 
+  it("gives a run a sign-in field under each of the names fieldNames lists for it, as the Google plugin gives a region under three", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "token",
+          label: "Token",
+          fields: [
+            { name: "token", label: "Token", required: true, secret: true },
+            { name: "region", label: "Region", required: false, secret: false },
+          ],
+        },
+      ],
+      fieldNames: { region: ["FAKE_REGION", "FAKE_COMPUTE_REGION", "FAKE_REGION_ALIAS"] },
+    }
+    const run = (fields: Record<string, string>) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const names = (yield* provider.describe).names
+            yield* signIn(provider, "token", fields)
+            const values = yield* revealedEnv(provider)
+            return { names, values: values.map(({ name, value }) => [name, value]) }
+          }),
+        { script },
+      )
+    const given = await run({ token: TOKEN, region: "us-west-2" })
+    expect(given.names).toEqual(
+      expect.arrayContaining(["FAKE_REGION", "FAKE_COMPUTE_REGION", "FAKE_REGION_ALIAS"]),
+    )
+    for (const name of ["FAKE_REGION", "FAKE_COMPUTE_REGION", "FAKE_REGION_ALIAS"])
+      expect(given.values).toContainEqual([name, "us-west-2"])
+    // Present and empty, or left out, gives none of them.
+    for (const fields of [{ token: TOKEN, region: "" }, { token: TOKEN }]) {
+      const none = await run(fields)
+      expect(none.values.map(([name]) => name)).not.toContain("FAKE_REGION")
+      expect(none.values.map(([name]) => name)).not.toContain("FAKE_COMPUTE_REGION")
+    }
+  })
+
   it("never gives a run a secret sign-in field, though a script names it in fieldNames, and still gives the field beside it", async () => {
     const NOTE = "note-secret-4411"
     const script: FakeScript = {
