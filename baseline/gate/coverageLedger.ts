@@ -1,9 +1,10 @@
 /**
  * The tests that cover a cell of the block coverage matrix (./coverage.ts)
  * that no fixture shows: reset, reload, trust, and what only a unit, engine
- * or e2e test drives. Each names its file and a test's or a describe's
- * title, as written, which `ledgerProblems` checks is there. A reload here
- * is also a session opened again with what its blocks held.
+ * or e2e test drives. Each names its file and a test's title, as written,
+ * which `ledgerProblems` checks is a test there that runs and asserts, and
+ * is its block's. A reload here is also a session opened again with what
+ * its blocks held.
  */
 import type { BlockClass } from "@runbooks/blocks-core/contract"
 import type { Interaction } from "./coverage.ts"
@@ -88,7 +89,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
 
   // Command
-  of(["Command"])(["reloadEdit"], "blocks/command/block.test.ts", "across a reload"),
+  of(["Command"])(
+    ["reloadEdit"],
+    "blocks/command/block.test.ts",
+    "keeps its run when only its title and the messages it shows change, and starts over when its command does",
+  ),
   of(["Command"])(
     ["reloadEdit"],
     "e2e/watch-mode.spec.ts",
@@ -125,8 +130,8 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
   of(["DirPicker"])(
     ["trust"],
-    "blocks/dir-picker/View.test.tsx",
-    "says before trust that it lists folders once the runbook is trusted, and draws no dropdown, so no empty list",
+    "blocks/dir-picker/block.test.ts",
+    "names what its read does, for the trust prompt: it lists the folders under its root",
   ),
 
   // Iframe
@@ -248,7 +253,12 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   of(["GitClone"])(
     ["reloadEdit"],
     "blocks/git-clone/block.test.ts",
-    "a resumed GitClone's check (checkResumed)",
+    "finds nothing gone while the folder is a checkout's top folder, as git finds it",
+  ),
+  of(["GitClone"])(
+    ["reloadEdit"],
+    "blocks/git-clone/block.test.ts",
+    "keeps a run that made no repository, and starts no git for it",
   ),
   of(["GitClone"])(
     ["formFeedsTask"],
@@ -284,7 +294,11 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   ),
 
   // The credential blocks
-  of(["AwsAuth"])(["reloadEdit"], "blocks/aws-auth/block.test.ts", "AwsAuth across a reload"),
+  of(["AwsAuth"])(
+    ["reloadEdit"],
+    "blocks/aws-auth/block.test.ts",
+    "keeps its login when only its title changes, and carries none over to an account it pins anew",
+  ),
   of(["AwsAuth"])(
     ["waits"],
     "blocks/aws-auth/block.test.ts",

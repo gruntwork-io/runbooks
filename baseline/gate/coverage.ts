@@ -19,8 +19,9 @@
  *   runs covers its chapter.
  * - By a test the ledger names (`LEDGER`, in ./coverageLedger.ts), by its
  *   file and title: one that drives that block, or, marked `class`, a toy of
- *   its class through the engine. Each named test must be in its file
- *   (`ledgerProblems`).
+ *   its class through the engine. Each named test must be a test in its
+ *   file that runs and asserts, and a block's own must be in its folder or
+ *   an e2e spec that names it (`ledgerProblems`).
  *
  * An alias's cell no test of its own covers is covered as the block it
  * names, if that block's is: the same block, with a prop or more locked.
@@ -48,8 +49,10 @@ import type { TreeNode } from "@runbooks/core/document/tree"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { FIXTURES } from "../baseline.ts"
 import { AGENT_REFUSED, blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../step3.ts"
+import { folderOf } from "../../scripts/docs/props-table.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
+import { caseFaultOf, codeOf } from "./fakes.ts"
 import { patchedFixtures } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -414,14 +417,6 @@ const fixtureEvidence = Effect.fnUntraced(function* (reg: Registry, gateRoot: st
   return { found, unread: unread as ReadonlyArray<Unread> }
 })
 
-/** A test's or describe's call and its title, written in one kind of quote: `it("…"`, `test.describe.serial('…'`. */
-const TEST_CALL =
-  /\b(?:it|test|describe)(?:\.(?:skip|only|serial|each|if|skipIf|todo|fixme|describe))*(?:\([^()]*\))?\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*?)\1/g
-
-/** The titles of the tests and describes in `text`, a test file's, each with its whitespace runs as one space. */
-export const testTitles = (text: string): ReadonlySet<string> =>
-  new Set([...text.matchAll(TEST_CALL)].map((match) => (match[2] ?? "").replace(/\s+/g, " ")))
-
 /** The test files the ledger names, as its check reads them. */
 export interface TestFiles {
   /** A file's text, by its path from the root, or undefined where there is no such file. */
@@ -441,34 +436,57 @@ export async function repoTestFiles(): Promise<TestFiles> {
   }
 }
 
+/** The block a tag names, or the one its alias names: the tag its folder is named for. */
+const baseTagOf = (reg: Registry, tag: string): string => {
+  const entry = reg[tag]
+  return entry !== undefined && isAlias(entry) ? entry.of : tag
+}
+
+/**
+ * Whether `code`, a spec's text with its comments blanked, names a block:
+ * its tag as a word, as `<Inputs` or a title does, or its folder in a path,
+ * as `blocks/inputs` or `"blocks", "inputs"` to `path.join`.
+ */
+const namesBlock = (code: string, tag: string, folder: string): boolean =>
+  new RegExp(`\\b${tag}\\b|\\bblocks(?:/|["'\`]\\s*,\\s*["'\`])${folder}\\b`, "u").test(code)
+
 /**
  * What is wrong with `ledger`, one line each: a file that isn't there, a
- * title its file doesn't hold, a tag the registry doesn't have.
+ * test that is no test that runs and asserts (`caseFaultOf`: a describe,
+ * a skipped or todo test, a title in a comment or string, a body that
+ * asserts nothing), an e2e file Playwright doesn't run, a tag the registry
+ * doesn't have, and a test that isn't its block's. A block's test is in
+ * its folder, or in an e2e spec that names the block, as a spec drives
+ * several; a block's name may appear nowhere else in the tests.
  */
 export function ledgerProblems(
   reg: Registry,
   files: TestFiles,
   ledger: ReadonlyArray<LedgerEntry> = LEDGER,
 ): ReadonlyArray<string> {
-  const titles = new Map<string, ReadonlySet<string> | undefined>()
-  const titlesOf = (file: string) => {
-    if (!titles.has(file)) {
-      const text = files.text(file)
-      titles.set(file, text === undefined ? undefined : testTitles(text))
-    }
-    return titles.get(file)
-  }
   return ledger.flatMap((entry) => {
-    const inFile = titlesOf(entry.file)
-    if (inFile === undefined)
+    const source = files.text(entry.file)
+    if (source === undefined)
       return [`${entry.file} is not there, which the ledger names for "${entry.title}"`]
+    const test = `${entry.file}'s "${entry.title}"`
+    const fault = caseFaultOf(source, entry.title, entry.file)
+    const named = codeOf(source, entry.file).text
+    const inE2e = entry.file.startsWith("e2e/")
     return [
-      ...(inFile.has(entry.title)
-        ? []
-        : [`${entry.file} has no test or describe titled "${entry.title}"`]),
-      ...("tags" in entry ? entry.tags : [])
-        .filter((tag) => !Object.hasOwn(reg, tag))
-        .map((tag) => `${entry.file} "${entry.title}": ${tag} is no block in the registry`),
+      ...(fault === undefined ? [] : [`${test} ${fault}`]),
+      ...(inE2e && !files.runs(entry.file)
+        ? [`${test} is in e2e/, but ${entry.file} is not a spec Playwright runs`]
+        : []),
+      ...("tags" in entry ? entry.tags : []).flatMap((tag) => {
+        if (!Object.hasOwn(reg, tag)) return [`${test}: ${tag} is no block in the registry`]
+        const folder = folderOf(baseTagOf(reg, tag))
+        return entry.file.startsWith(`blocks/${folder}/`) ||
+          (inE2e && namesBlock(named, tag, folder))
+          ? []
+          : [
+              `${test} is not ${tag}'s: it is not in blocks/${folder}/, nor an e2e spec that names ${tag} or its folder`,
+            ]
+      }),
     ]
   })
 }

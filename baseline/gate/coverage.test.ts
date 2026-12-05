@@ -44,28 +44,20 @@ describe("the block coverage matrix", () => {
     ])
   })
 
-  it("names a ledger's title its file doesn't hold, a file that isn't there, and a tag that is no block", () => {
+  it("names a title its file doesn't hold, a file that isn't there, and a tag that is no block", () => {
     const covers: ReadonlyArray<Interaction> = ["trust"]
+    const file = "blocks/command/block.test.ts"
+    const title = "is refused before the session is trusted, having read nothing but the runbook"
     expect(
       ledgerProblems(registry, repoFiles, [
-        { tags: ["Command"], covers, file: "blocks/command/block.test.ts", title: "no such test" },
-        {
-          tags: ["Command"],
-          covers,
-          file: "blocks/command/none.test.ts",
-          title: "across a reload",
-        },
-        {
-          tags: ["Commands"],
-          covers,
-          file: "blocks/command/block.test.ts",
-          title: "across a reload",
-        },
+        { tags: ["Command"], covers, file, title: "no such test" },
+        { tags: ["Command"], covers, file: "blocks/command/none.test.ts", title },
+        { tags: ["Commands"], covers, file, title },
       ]),
     ).toEqual([
-      'blocks/command/block.test.ts has no test or describe titled "no such test"',
-      'blocks/command/none.test.ts is not there, which the ledger names for "across a reload"',
-      'blocks/command/block.test.ts "across a reload": Commands is no block in the registry',
+      expect.stringContaining(`${file}'s "no such test" is no it(...) or test(...) call in code`),
+      `blocks/command/none.test.ts is not there, which the ledger names for "${title}"`,
+      `${file}'s "${title}": Commands is no block in the registry`,
     ])
   })
 })
