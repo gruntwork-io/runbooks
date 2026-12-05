@@ -4454,13 +4454,13 @@ describe("changing a ready block's target", () => {
   it("goes back to the Ready it was on Cancel: the same state and values, and no call to the provider", async () => {
     await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
-        const ready = yield* rb.until("cloud", "Ready")
+        const wasReady = yield* rb.until("cloud", "Ready")
         const outputs = (yield* rb.outputs).cloud
         yield* rb.act("cloud", changeRole)
         yield* rb.until("cloud", "ChoosingTarget")
         const made = calls.length
         expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
-        expect(yield* rb.until("cloud", "Ready")).toEqual(ready)
+        expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
         expect(calls.length).toBe(made)
         expect((yield* rb.outputs).cloud).toEqual(outputs)
         // A run gets the values it would have had.
@@ -4492,7 +4492,7 @@ describe("changing a ready block's target", () => {
         Effect.gen(function* () {
           yield* rb.until("cloud", "Found")
           yield* rb.act("cloud", { _tag: "Confirm" })
-          const ready = yield* rb.until("cloud", "Ready")
+          const wasReady = yield* rb.until("cloud", "Ready")
           yield* rb.act("cloud", { _tag: "ChangeTarget", level: "account" })
           expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
             level: { name: "account" },
@@ -4504,7 +4504,7 @@ describe("changing a ready block's target", () => {
             chosen: { account: { id: "222" } },
           })
           expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
-          expect(yield* rb.until("cloud", "Ready")).toEqual(ready)
+          expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
         }),
     )
     expect(argsOf("cloud", "select")).toEqual([])
@@ -4513,11 +4513,11 @@ describe("changing a ready block's target", () => {
   it("goes back from the choice an id the level does not list opens", async () => {
     await withCloud(BLOCK, { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
-        const ready = yield* rb.until("cloud", "Ready")
+        const wasReady = yield* rb.until("cloud", "Ready")
         yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Nope" })
         yield* rb.until("cloud", "ChoosingTarget")
         expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
-        expect(yield* rb.until("cloud", "Ready")).toEqual(ready)
+        expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
       }),
     )
     expect(argsOf("cloud", "select")).toEqual([])
@@ -4570,9 +4570,9 @@ describe("changing a ready block's target", () => {
       { cloud: changing() },
       (rb) =>
         Effect.gen(function* () {
-          const ready = yield* rb.until("cloud", "Ready")
+          const wasReady = yield* rb.until("cloud", "Ready")
           const change = { level: "role", label: "Role" }
-          expect(ready).toMatchObject({ change })
+          expect(wasReady).toMatchObject({ change })
           yield* rb.act("cloud", changeRole)
           yield* rb.until("cloud", "ChoosingTarget")
           yield* rb.act("cloud", { _tag: "Cancel" })
@@ -4594,12 +4594,12 @@ describe("changing a ready block's target", () => {
   it("is refused while a run that takes the block's login is running, and taken once it has ended", async () => {
     await withCloud(runbookOf(BLOCK, JOB), { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
-        const ready = yield* rb.until("cloud", "Ready")
+        const wasReady = yield* rb.until("cloud", "Ready")
         yield* rb.start("job")
         expect(yield* rb.status("job")).toEqual({ _tag: "Running" })
         const inUse: ActResult = { _tag: "InUse", by: [blockId("job")] }
         expect(yield* rb.act("cloud", changeRole)).toEqual(inUse)
-        expect(yield* credentialOf(rb, "cloud")).toMatchObject({ credential: ready })
+        expect(yield* credentialOf(rb, "cloud")).toMatchObject({ credential: wasReady })
         yield* rb.stop("job")
         expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "Accepted" })
         yield* rb.until("cloud", "ChoosingTarget")
@@ -4696,9 +4696,9 @@ describe("Check again after a sign-in failed", () => {
             lastError: { kind: "accessDenied", message: MFA },
           })
           expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
-          const found = yield* rb.until("cloud", "Found")
-          expect(found).toMatchObject({ identity: who("111") })
-          expect(found).not.toHaveProperty("lastError")
+          const asFound = yield* rb.until("cloud", "Found")
+          expect(asFound).toMatchObject({ identity: who("111") })
+          expect(asFound).not.toHaveProperty("lastError")
           yield* rb.act("cloud", { _tag: "Confirm" })
           yield* rb.until("cloud", "Ready")
         }),
