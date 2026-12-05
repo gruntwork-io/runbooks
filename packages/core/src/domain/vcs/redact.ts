@@ -106,9 +106,14 @@ const SHAPE_PATTERNS = [/gh[pousr]_[A-Za-z0-9_]{20,}/g, /github_pat_\w{20,}/g, /
  * reads whole, so redaction looks past it. Redaction keeps ESC, which
  * marking marks: ESC starts an ANSI colour sequence in log text, so a
  * pattern's value stops at it, and the sequence's reset is not taken out
- * with the value.
+ * with the value. A tab and a line break are kept too, so a value stops at
+ * the end of its line. Each character of a run is checked, so an invisible
+ * character just before one of these doesn't take it into the run.
  */
-export const SPLITTING_RUN = new RegExp(String.raw`(?![\t\n\r${ESC}])[${INVISIBLE_CLASS}]+`, "gu")
+export const SPLITTING_RUN = new RegExp(
+  String.raw`(?:(?![\t\n\r${ESC}])[${INVISIBLE_CLASS}])+`,
+  "gu",
+)
 
 /** Where a secret is in a text: from `start` up to `end`. */
 type Span = readonly [start: number, end: number]

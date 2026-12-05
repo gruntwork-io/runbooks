@@ -213,6 +213,20 @@ describe("redactSecrets: ANSI colour around a value", () => {
   })
 })
 
+// A run of invisible characters stops before ESC, a tab or a line break wherever they fall in it, not only at its start.
+describe("redactSecrets: an invisible character just before ESC, a tab or a line break", () => {
+  it.each([
+    ["token=fakeopaque0042\u200b\x1b[0m done", "\x1b[0m done"],
+    ["token=fakeopaque0042\u200b\nnextword", "\nnextword"],
+    ["token=fakeopaque0042\u200b\tnextword", "\tnextword"],
+    ["token=fakeopaque0042\u3164\r\nnextword", "\r\nnextword"],
+  ])("redacts the value in %j and keeps what follows", (text, kept) => {
+    const redacted = redactSecrets(text)
+    expect(redacted).not.toContain("fakeopaque0042")
+    expect(redacted.slice(redacted.length - kept.length)).toBe(kept)
+  })
+})
+
 describe("redactSecrets — exact-match registry", () => {
   it("redacts GitLab's unprefixed 64-hex OAuth tokens once registered — the only safe way", () => {
     const oauthToken = "9".repeat(32) + "a".repeat(32) // 64 hex chars, no prefix
