@@ -184,13 +184,13 @@ export function UnitDetail({
       className="overflow-hidden rounded-sm border border-border bg-panel"
     >
       {/* One row at any width: the tabs scroll sideways, and the buttons stay on the right. */}
-      <div className="flex items-stretch gap-2.5 border-b border-border pr-1.5 pl-3">
+      <div className="flex items-stretch gap-2.5 border-b border-border pr-1.5 pl-1.5">
         {tabs.length > 0 && (
           <div
             ref={tablistRef}
             role="tablist"
             aria-label={`Changes in ${unit.name}`}
-            className="relative flex min-w-0 flex-1 gap-x-3.5 overflow-x-auto [scrollbar-width:none]"
+            className="relative flex min-w-0 flex-1 gap-x-1 overflow-x-auto [scrollbar-width:none]"
           >
             {tabs.map(({ key, text }, index) => {
               const selected = key === tab
@@ -210,8 +210,9 @@ export function UnitDetail({
                   onClick={() => openTab(key)}
                   onKeyDown={(event) => moveFrom(event, index)}
                   className={cn(
-                    // The focus ring inside the tab, where the tablist's scrolling doesn't cut it off.
-                    "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground",
+                    // The focus ring inside the tab, where the tablist's scrolling
+                    // doesn't cut it off, and the padding keeps the label clear of it.
+                    "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-1.5 text-xs whitespace-nowrap text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground",
                     !selected && "hover:shadow-[inset_0_-2px_0_var(--border)]",
                   )}
                 >

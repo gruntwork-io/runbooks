@@ -58,6 +58,13 @@ const barTotal = (counts: PlanCounts): number =>
 const SEGMENT_MIN = 6
 
 /**
+ * How far a unit bar's tooltip stands off its segment, so that its arrow
+ * doesn't sit on the segment's focus ring, which reaches 3px out. The arrow's
+ * tip is about 2px out before any offset, so this leaves it about 3px clear.
+ */
+const UNIT_BAR_TIP_OFFSET = 4
+
+/**
  * SEGMENT_MIN as classes, for the header's bar: as its least width, and as a
  * none line's width. A none line keeps clear of its neighbours, so two in a
  * row don't run together.
@@ -222,7 +229,7 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
                 {segments.map(({ action, count, text }, index) => {
                   const says = `${text} in ${unit.name}`
                   return (
-                    <BarTip key={action} text={says} side="top">
+                    <BarTip key={action} text={says} side="top" sideOffset={UNIT_BAR_TIP_OFFSET}>
                       <button
                         type="button"
                         aria-label={says}
@@ -430,16 +437,23 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
 function BarTip({
   text,
   side,
+  sideOffset,
   children,
 }: {
   text: string
   side: "top" | "bottom"
+  /** How far the arrow stands off the segment. For one with a focus ring, past the ring. */
+  sideOffset?: number
   children: ReactElement
 }) {
   return (
     <Tooltip delayDuration={300} disableHoverableContent>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side={side} className="pointer-events-none px-2 py-1 text-xs">
+      <TooltipContent
+        side={side}
+        sideOffset={sideOffset}
+        className="pointer-events-none px-2 py-1 text-xs"
+      >
         {text}
       </TooltipContent>
     </Tooltip>
