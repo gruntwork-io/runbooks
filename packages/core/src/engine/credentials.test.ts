@@ -27,6 +27,7 @@ import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
   type CredentialStateTag,
+  MAX_FORM_TARGETS,
   MAX_PROVIDER_WORDS,
   MAX_UNMET_NAME,
   TRANSITIONS,
@@ -3918,6 +3919,27 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       ["glpat-FOR-GITLAB-COM", "gitlab.com"],
       ["glpat-FOR-CORP", "gitlab.corp.example"],
     ])
+  })
+
+  it("lists at most MAX_FORM_TARGETS targets at a level, keeping the one the provider marks, and counts the rest", async () => {
+    const MANY = Array.from({ length: MAX_FORM_TARGETS + 20 }, (_, i) => ({
+      id: `host${i}.example`,
+      name: `host${i}.example`,
+      ...(i === MAX_FORM_TARGETS + 10 ? { default: true as const } : {}),
+    }))
+    await withCloud(FORM_BLOCK, { git: formGit(() => MANY) }, (rb) =>
+      Effect.gen(function* () {
+        const signedOut = yield* rb.until("git", "SignedOut")
+        const choice = signedOut._tag === "SignedOut" ? signedOut.choices?.[0] : undefined
+        expect(choice?.options).toHaveLength(MAX_FORM_TARGETS)
+        expect(choice?.optionsMore).toBe(20)
+        // The first ones, in order, and the one marked in the place of the last.
+        expect(choice?.options.slice(0, MAX_FORM_TARGETS - 1)).toEqual(
+          MANY.slice(0, MAX_FORM_TARGETS - 1),
+        )
+        expect(choice?.options.at(-1)).toEqual(MANY[MAX_FORM_TARGETS + 10])
+      }),
+    )
   })
 
   it("lists the form's targets again at each Check again, as today's Reload reads the CLI's hosts again", async () => {
