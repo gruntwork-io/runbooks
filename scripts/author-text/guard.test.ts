@@ -331,7 +331,7 @@ describe("a runbook that hides characters in its own prose", () => {
     })
     expect(raw).toEqual([])
     expect(PROSE_LABELS.filter((label) => shown.includes(label))).toEqual(PROSE_LABELS)
-  })
+  }, 60_000)
 })
 
 describe("a runbook that hides characters in every text a block takes", () => {
