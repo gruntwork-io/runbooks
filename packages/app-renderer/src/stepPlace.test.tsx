@@ -172,12 +172,12 @@ async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
   return { commands }
 }
 
-/** What the title bar's status region says now: absent while there is none. */
-const said = () =>
-  screen
-    .queryAllByRole("status")
-    .filter((status) => status.closest(".title-bar-center") !== null)
-    .map((status) => status.textContent)
+/** The title bar's status regions. */
+const regions = () =>
+  screen.queryAllByRole("status").filter((status) => status.closest(".title-bar-center") !== null)
+
+/** What the title bar's status region says now: one string for each region it has. */
+const said = () => regions().map((status) => status.textContent)
 
 /** Jumps to the section `text` names, as the palette's Jump to section does. */
 function jumpTo(commands: Awaited<ReturnType<typeof page>>["commands"], text: string) {
@@ -194,10 +194,10 @@ const heard = async (words: string) => {
 }
 
 describe("the step count, after a jump", () => {
-  it("says nothing before the first", async () => {
+  it("has its status region from the start, empty, before any jump", async () => {
     await page()
     expect(screen.getByTestId("runbook-progress-count").textContent).toBe("0 of 4 steps done")
-    expect(said()).toEqual([])
+    expect(said()).toEqual([""])
   })
 
   it("says where its own click went: at the step", async () => {
@@ -244,12 +244,39 @@ describe("the step count, after a jump", () => {
     await heard("After step 3 of 3")
   })
 
-  it("says it again after a jump to the same place, drawing it empty first", async () => {
+  it("keeps the one status region it had from the start, and changes only its words", async () => {
     const { commands } = await page()
+    const [region, ...others] = regions()
+    expect(others).toEqual([])
+    jumpTo(commands, "Configure")
+    await heard("Before step 2 of 4")
+    jumpTo(commands, "End")
+    await heard("After step 4 of 4")
+    expect(regions().length).toBe(1)
+    expect(regions()[0]).toBe(region)
+  })
+
+  it("says it again after a jump to the same place, emptying the same region first", async () => {
+    const { commands } = await page()
+    const [region] = regions()
     jumpTo(commands, "End")
     await heard("After step 4 of 4")
     jumpTo(commands, "End")
     expect(said()).toEqual([""])
     await heard("After step 4 of 4")
+    expect(regions().length).toBe(1)
+    expect(regions()[0]).toBe(region)
+  })
+
+  it("keeps its region, and says nothing after a jump, while no step counts", async () => {
+    // Every step is hidden: none counts, and the title bar draws no count.
+    const { commands } = await page(
+      new Map([0, 2, 4, 5].map((index) => [index, { index, hidden: true }])),
+    )
+    expect(screen.queryByTestId("runbook-progress-count")).toBeNull()
+    expect(said()).toEqual([""])
+    jumpTo(commands, "End")
+    await act(() => Bun.sleep(200))
+    expect(said()).toEqual([""])
   })
 })
