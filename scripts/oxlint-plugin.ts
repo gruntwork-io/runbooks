@@ -89,14 +89,23 @@
  * OS's own words, which a person reads as the runbook's. A promise that can
  * reject for a reason the OS, a person or a runbook causes goes through
  * `Effect.tryPromise` with an error of its own; one Runbooks settles without
- * rejecting, through `neverRejects` (the same file as `bugInRunbooks`).
+ * rejecting, through `neverRejects` (the same file as `bugInRunbooks`, which
+ * dies through `orDie`, as only that file may). `Effect.promise` is missed
+ * when `Effect` is named otherwise: `import * as E from "effect/Effect"`,
+ * `import { Effect as Eff }`, `const E = Effect`, `(Effect as any).promise`,
+ * and `Effect[key]` for a key held in a variable.
  *
  * no-focused-tests: no test or describe is focused with `only`, in bun's,
  * Playwright's or Jest's forms (`it.only(`, `test.describe.serial.only(`).
  * A focused test runs alone and the rest of the run is reported as not
  * run, in a green run. Oxlint's own rule reads only the names a test
  * framework's module exports, and takes `it` from "bun:test" for no
- * test's. A key held in a variable (`test[key]`) can't be read.
+ * test's. It reads the names `test`, `it` and `describe` as written, so it
+ * misses `(it as any).only`, `const { only } = it`, a renamed or namespace
+ * import (`import { test as t }`, `import * as bun`), `const t = test`, a
+ * key held in a variable (`test[key]`), and Jest's `fit(` and `fdescribe(`.
+ * Playwright's `forbidOnly`, set when CI is, and bun's own error in CI stop
+ * a focused test, however it is named, when the tests run.
  *
  * clipboard-outside-owner: the window (not its tests), the blocks and the
  * kit copy through @runbooks/ui/clipboard, whose own file alone touches
@@ -104,8 +113,9 @@
  * refuses the member in each form it can be written; this refuses it read
  * by a call with its name as a string: `Reflect.get(navigator,
  * "clipboard")`, and `Reflect.getOwnPropertyDescriptor` and
- * `Object.getOwnPropertyDescriptor` of it. A name held in a variable
- * can't be read.
+ * `Object.getOwnPropertyDescriptor` of it. It misses a name built at run
+ * time (`"clip" + "board"`) or held in a variable, an aliased `Reflect`
+ * (`const R = Reflect`), and `document.execCommand("copy")`.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
