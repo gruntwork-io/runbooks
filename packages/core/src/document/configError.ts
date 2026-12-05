@@ -68,7 +68,9 @@ export const BlockErrorCode = Schema.Literals([
   /**
    * A prop's value does not decode with the block's schema. Also what the
    * engine finds in a block when a session opens: a form it cannot read, a
-   * form output naming a field the form does not have, props it cannot send.
+   * form output naming a field the form does not have, a read of a key of a
+   * field that is no map (`{{ .inputs.region.name }}` of a string field),
+   * props it cannot send.
    */
   "badProp",
   /** An alias locks the prop, so the author may not set it. */

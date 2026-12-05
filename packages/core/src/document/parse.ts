@@ -44,6 +44,7 @@ import {
   type Edge,
   type FrontMatter,
   type NodeFields,
+  type WrittenInput,
   type ParseResult,
   SharedProps,
 } from "./document.ts"
@@ -743,15 +744,30 @@ class Parse {
     })
   }
 
-  /** Each `{{ .outputs.<id>.<key> }}` in the files a block names, at its line in the file. */
+  /**
+   * Each `{{ .outputs.<id>.<key> }}` in the files a block names, at its line
+   * in the file, and each `{{ .inputs.<path> }}`, which joins the inputs its
+   * run is given (`NodeFields.inputs`) after its props'.
+   */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
+    const walked = this.blocks[named.index]
+    const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
     for (const { path: relative, text } of texts) {
       const inFile = {
         path: relative,
         location: namedFileLocation(this.options.file, relative),
       }
       for (const reference of templateReferences(text)) {
-        if (reference._tag !== "Output") continue
+        if (reference._tag === "Input") {
+          if (!inputs.has(reference.path))
+            inputs.set(reference.path, {
+              path: reference.path,
+              ...(named.prop !== undefined ? { prop: named.prop } : {}),
+              span: reference.span,
+              inFile: relative,
+            })
+          continue
+        }
         this.references.push({
           from: named.index,
           ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -763,6 +779,7 @@ class Parse {
         })
       }
     }
+    if (walked !== undefined) this.blocks[named.index] = { ...walked, inputs: [...inputs.values()] }
   }
 
   /** A warning at each reference in a script file (`scriptReferences`), at its line in the file. */
@@ -1190,8 +1207,8 @@ class Parse {
     // A task whose props were refused cannot say which are its scripts, so none of its own props is read.
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
-    // The inputs the block's run or request is given: from the props it doesn't only show.
-    const inputs = new Set<string>()
+    // The inputs the block's run or request is given, by path: from the props it doesn't only show.
+    const inputs = new Map<string, WrittenInput>()
     // A block may own a shared prop, as a display block its title: each prop is read once.
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
@@ -1216,7 +1233,9 @@ class Parse {
       }
       const shown = onlyShows(block, prop)
       const reads = this.templateReads(index, prop, value, at ?? span, shown)
-      if (!shown) for (const path of reads) inputs.add(path)
+      if (!shown)
+        for (const path of reads)
+          if (!inputs.has(path)) inputs.set(path, { path, prop, span: at ?? span })
     }
 
     this.blocks[index] = {
@@ -1226,7 +1245,7 @@ class Parse {
       ...(id ? { id: id.id, idAsWritten: id.asWritten } : {}),
       props: Result.isSuccess(props) ? props.success : undefined,
       shared: decodedShared,
-      inputs: [...inputs],
+      inputs: [...inputs.values()],
       ...(showWhen !== undefined ? { showWhen } : {}),
       span,
     }

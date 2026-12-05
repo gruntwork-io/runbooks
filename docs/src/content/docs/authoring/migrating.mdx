@@ -35,6 +35,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 | [Scripts declare their outputs](#scripts-declare-their-outputs) | An error on the block that reads an undeclared output |
 | [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. Nothing for `$REPO_FILES` |
 | [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
+| [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | Nothing: the app reports it when it opens the runbook, and `runbooks test` when a step runs the block |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
 | [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
@@ -142,6 +143,16 @@ Earlier versions waited for a block that a reference named and no block had, sho
 ```
 
 To update, fix the ID the error names. A hyphen and an underscore are the same in an ID, so `set-up` and `set_up` name one block.
+
+## A key of a field that isn't a map is an error
+
+Earlier versions waited forever for a block that read `{{ .inputs.region.name }}` when `region` was a string field, showing "Waiting for…". Only a `map` field has keys. Now a key of any other field, in a prop, an `env` value or a template's file, is a configuration error at its line, naming the field, its form and its type:
+
+```text
+`env` on <Command id="deploy"> reads {{ .inputs.region.name }}, but region is a string field of <Inputs id="config">, and only a map field has keys. Read {{ .inputs.region }}, or make region a map field.
+```
+
+`runbooks validate` doesn't report it, as it reads no form's fields. The app reports it when it opens the runbook, and a [runbook test](/authoring/testing/) reports it in the step that runs the block, so a test with no step for the block passes. When several places read the same key, the error names the first. To update, read the field itself, `{{ .inputs.region }}`, or make it a `map`.
 
 ## `envFrom` replaces the `*AuthId` props
 
@@ -412,6 +423,7 @@ See [GitPullRequest](/authoring/blocks/gitpullrequest/).
 - A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block.
 - Outputs are text: an output holding `{{ }}` isn't rendered as a template.
 - `target="worktree"` needs `repository`.
+- `<Template>` waits for each value its files read under `.inputs`, such as `{{ .inputs.Owner }}`, to have one, as a Command waits for the values its `env` reads. An optional field with no `default` holds **Generate** while it's empty, where earlier versions rendered it empty.
 - `<TemplateInline>`: see [Generate](#templateinline-writes-its-file-on-generate) and [`generateFile="false"`](#generatefilefalse-writes-nothing) above. In instruction mode, it renders only in a session you trusted before.
 
 See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/blocks/templateinline/).
