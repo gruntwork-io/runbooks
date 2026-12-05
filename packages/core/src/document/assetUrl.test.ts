@@ -31,12 +31,19 @@ describe("assetUrl", () => {
     ["assets/..%5Crunbook.mdx", undefined],
     ["assets\\..\\runbook.mdx", undefined],
     ["assets/%E0%A4%A.png", undefined],
+    ["assets/a\u202eb\u{e0041}.png", `${ASSETS}/a%E2%80%AEb%F3%A0%81%81.png`],
     ["assets/.\t./runbook.mdx", undefined],
     ["assets/a.png\n", undefined],
     ["assets/a.png ", undefined],
     ["", undefined],
   ])("takes %j to %j", (url, asset) => {
     expect(assetUrl(url, SESSION)).toBe(asset)
+  })
+
+  it("writes each character a reader doesn't see in the path percent-encoded, which names the file as it was written", () => {
+    const url = assetUrl("./assets/a\u200bb.html", SESSION) ?? ""
+    expect(url).toBe(`${ASSETS}/a%E2%80%8Bb.html`)
+    expect(decodeURIComponent(new URL(url).pathname)).toBe("/a\u200bb.html")
   })
 
   it("names the file as the session's, whatever the session", () => {

@@ -4,6 +4,7 @@
  * and JUnit keep today's shapes.
  */
 import path from "node:path"
+import { markedInvisible, markedKeepingColour } from "@runbooks/core/document/invisible"
 import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { Schema } from "effect"
 import { describeFailure } from "./cliFailure.ts"
@@ -21,48 +22,75 @@ const indented = (lines: string, by: string) =>
     .map((line) => `${by}${line}`)
     .join("\n")
 
-function testLines(test: TestCaseReport, verbose: boolean): string[] {
-  const lines = [`  ${ICON[test.outcome]} ${test.name} (${seconds(test.durationMillis)})`]
-  if (test.message !== undefined) lines.push(indented(`Error: ${test.message}`, "    "))
+/**
+ * A line of the report, which a terminal draws. A test's name, a message
+ * and a block are a runbook's words and a script's, so each character a
+ * reader doesn't see in them is written as its code point, an escape
+ * sequence too: one that conceals text or draws it black on black would
+ * hide what it says. A failed step's log is the script's output as it
+ * printed it, so its colors stay (`colour`), which the docs promise, and
+ * its other escape sequences do not.
+ */
+interface Line {
+  readonly text: string
+  readonly colour: boolean
+}
+
+const plain = (words: string): Line => ({ text: words, colour: false })
+
+function testLines(test: TestCaseReport, verbose: boolean): Line[] {
+  const lines = [plain(`  ${ICON[test.outcome]} ${test.name} (${seconds(test.durationMillis)})`)]
+  if (test.message !== undefined) lines.push(plain(indented(`Error: ${test.message}`, "    ")))
   for (const step of test.steps) {
     if (verbose || !step.passed) {
       const exit = step.exitCode === undefined ? "" : `, exit ${step.exitCode}`
       lines.push(
-        `    ${step.passed ? "✓" : "✗"} ${step.block}: ${step.actual} (expected ${step.expected}${exit}, ${seconds(step.durationMillis)})`,
+        plain(
+          `    ${step.passed ? "✓" : "✗"} ${step.block}: ${step.actual} (expected ${step.expected}${exit}, ${seconds(step.durationMillis)})`,
+        ),
       )
     }
     // With --verbose every log has streamed to stderr already; the report repeats a failed step's.
-    if (step.log !== undefined && !step.passed) lines.push(indented(step.log, "      | "))
+    if (step.log !== undefined && !step.passed)
+      lines.push({ text: indented(step.log, "      | "), colour: true })
     for (const a of step.assertions)
       if (verbose || !a.passed)
-        lines.push(`      ${a.passed ? "✓" : "✗"} ${a.type}${a.message ? `: ${a.message}` : ""}`)
+        lines.push(
+          plain(`      ${a.passed ? "✓" : "✗"} ${a.type}${a.message ? `: ${a.message}` : ""}`),
+        )
   }
   for (const a of test.assertions)
     if (verbose || !a.passed)
-      lines.push(`    ${a.passed ? "✓" : "✗"} ${a.type}${a.message ? `: ${a.message}` : ""}`)
+      lines.push(plain(`    ${a.passed ? "✓" : "✗"} ${a.type}${a.message ? `: ${a.message}` : ""}`))
   return lines
 }
 
 function text(report: TestReport, cwd: string, verbose: boolean): string {
-  const lines: string[] = []
+  const lines: Line[] = []
   for (const runbook of report.runbooks) {
-    lines.push("", `=== ${shownPath(runbook.path, cwd)} ===`)
+    lines.push(plain(""), plain(`=== ${shownPath(runbook.path, cwd)} ===`))
     for (const problem of [...runbook.errors, ...runbook.warnings])
-      lines.push(...problemLines(problem, cwd).map((line) => `  ${line}`))
+      lines.push(...problemLines(problem, cwd).map((line) => plain(`  ${line}`)))
     for (const test of runbook.tests) lines.push(...testLines(test, verbose))
   }
   const { passed, failed, skipped, warnings } = report.summary
   const total = report.runbooks.reduce((n, r) => n + r.durationMillis, 0)
   lines.push(
-    "",
-    `Results: ${passed} passed, ${failed} failed, ${skipped} skipped${warnings > 0 ? `, ${warnings} ${warnings === 1 ? "warning" : "warnings"}` : ""} (total: ${seconds(total)})`,
+    plain(""),
+    plain(
+      `Results: ${passed} passed, ${failed} failed, ${skipped} skipped${warnings > 0 ? `, ${warnings} ${warnings === 1 ? "warning" : "warnings"}` : ""} (total: ${seconds(total)})`,
+    ),
   )
   if (report.fuzzSeed !== undefined)
     lines.push(
-      `Fuzz seed: ${report.fuzzSeed} (${fuzzSeedFlag(report.fuzzSeed)} draws the same values)`,
+      plain(
+        `Fuzz seed: ${report.fuzzSeed} (${fuzzSeedFlag(report.fuzzSeed)} draws the same values)`,
+      ),
     )
-  if (report.failure !== undefined) lines.push(describeFailure(report.failure))
-  return lines.join("\n")
+  if (report.failure !== undefined) lines.push(plain(describeFailure(report.failure)))
+  return lines
+    .map((line) => (line.colour ? markedKeepingColour(line.text) : markedInvisible(line.text)))
+    .join("\n")
 }
 
 /**

@@ -20,6 +20,7 @@ import { useState } from "react"
 import {
   type DiffLine,
   LIMITS,
+  markedOneLine,
   type RepositoryChange,
   type RepositoryDiff,
 } from "@runbooks/core/protocol"
@@ -81,7 +82,7 @@ export function Proportion({
 }
 
 /** The id of a file's card, which a tree item scrolls to. */
-export const diffCardId = (path: string) => `diff-file-${path}`
+export const diffCardId = (path: string) => `diff-file-${markedOneLine(path)}`
 
 export function DiffCard({
   file,
