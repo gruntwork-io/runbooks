@@ -346,7 +346,7 @@ describe("the trust prompt", () => {
     ).toEqual(["deploy.sh changed", ...counted])
   })
 
-  it("says what changed since as a status, which a screen reader announces as the prompt shows", () => {
+  it("says what changed since in a status region", () => {
     const named = {
       _tag: "Named",
       files: [{ path: "deploy.sh", change: "changed" }],

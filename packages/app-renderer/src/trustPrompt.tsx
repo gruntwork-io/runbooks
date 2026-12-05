@@ -106,7 +106,9 @@ const andMore = (count: number) => `and ${count} more ${count === 1 ? "file" : "
 
 /**
  * What changed since the person chose to trust the runbook until it
- * changed: a status, which a screen reader announces as the prompt shows.
+ * changed, in a status region (`role="status"`). A live region drawn with
+ * its words already in it is announced unreliably, so this does not count
+ * on a screen reader announcing it as the prompt shows.
  * Each path is drawn as the engine names it, marked and cut
  * (`TrustChange.path`); two cut alike are listed by their place.
  */
