@@ -8,7 +8,13 @@
  */
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, TaskFailed, type TaskEvent } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  type RootedPath,
+  TaskFailed,
+  type TaskEvent,
+} from "@runbooks/blocks-core/contract"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -103,7 +109,28 @@ const writer = defineTask({
   instruction: () => [],
 })
 
-const REGISTRY = { ...TOY_REGISTRY, Writer: writer }
+/**
+ * A task that renders its output but, against its contract, names no `output`
+ * path: a fault in Runbooks, which no runbook can cause.
+ */
+const unplaced = defineTask({
+  name: "Unplaced",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["files"],
+  outputs: () => ({}),
+  paths: () => ({}) as { readonly output: RootedPath },
+  renderOutput: () => Effect.void,
+  run: () => Stream.empty,
+  instruction: () => [],
+})
+
+const REGISTRY = { ...TOY_REGISTRY, Writer: writer, Unplaced: unplaced }
 
 /** A toy form's block, its fields written as YAML lines. */
 const form = (open: string, fields: ReadonlyArray<string>) =>
@@ -407,6 +434,31 @@ describe("a task's next files", () => {
         expect(rb.listed(now)).toEqual([
           ["main.txt", "modified", ["deletion one", "addition three"]],
         ])
+      }),
+    )
+  })
+
+  it("fail a run whose block names no output path as a bug in Runbooks, not in the runbook", async () => {
+    await withEngine(
+      '<Unplaced id="gen" />',
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const opening = yield* engine.openSession({ path: RUNBOOK })
+        if (opening._tag !== "Opened") throw new Error("The runbook did not open.")
+        const { session, trust } = opening.session
+        yield* engine.trustSession({ session, hash: trust.hash })
+        const target = { session, block: blockId("gen") }
+        expect((yield* engine.runBlock(target))._tag).toBe("Started")
+        const failed = yield* eventually(
+          Effect.map(engine.getBlock(target), (view) => asTask(view).status),
+          (status) => status?._tag === "Failed",
+        )
+        expect(failed).toMatchObject({
+          _tag: "Failed",
+          error: {
+            message: expect.stringContaining("This is a bug in Runbooks, not in the runbook"),
+          },
+        })
       }),
     )
   })
