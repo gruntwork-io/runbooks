@@ -35,6 +35,7 @@ const RULES = [
   "no-import-meta-in-core-or-blocks",
   "no-test-import-in-core-or-blocks",
   "die-outside-bug-in-runbooks",
+  "no-focused-tests",
 ]
 
 interface Finding {
@@ -913,6 +914,44 @@ describe("die-outside-bug-in-runbooks", () => {
     expect(found[0]?.message).toContain(
       "die through bugInRunbooks (packages/core/src/errors/bug.ts), whose message says so",
     )
+  })
+})
+
+describe("no-focused-tests", () => {
+  // A `test.only` left in a spec ran that one test and reported the rest as
+  // not run, in a green run. Oxlint's own rule reads only the names a
+  // test framework's module exports, and misses `it` from "bun:test".
+  it("reports a test or describe focused with only, in bun's, Playwright's and Jest's forms, and not a comment, a string or another receiver", () => {
+    const code = [
+      'import { describe, it } from "bun:test"',
+      'import { test } from "@playwright/test"',
+      'it.only("a", () => {})',
+      'test.only("b", () => {})',
+      'describe.only("c", () => {})',
+      'test.describe.only("d", () => {})',
+      'test.describe.serial.only("e", () => {})',
+      'test["only"]("f", () => {})',
+      "export const g = it.only",
+      "export const h = test.describe.parallel.only",
+      '// it.only("i", () => {})',
+      'export const j = "it.only(\\"j\\")"',
+      "export const k = [1].only",
+      "export const l = (suite: { only: () => void }) => suite.only()",
+      'it("m", () => {})',
+      'it.skip("n", () => {})',
+      'test.describe("o", () => {})',
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.test.ts": code,
+      "e2e/a.spec.ts": code,
+      "baseline/gate/helper.ts": code,
+    }).filter((f) => f.rule === "no-focused-tests")
+    expect(brief(found)).toEqual(
+      ["baseline/gate/helper.ts", "e2e/a.spec.ts", "packages/core/src/a.test.ts"].flatMap((file) =>
+        [3, 4, 5, 6, 7, 8, 9, 10].map((line) => `no-focused-tests ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toContain("Remove `only`")
   })
 })
 
