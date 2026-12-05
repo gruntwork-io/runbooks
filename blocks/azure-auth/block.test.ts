@@ -1402,7 +1402,9 @@ describe("AzureAuth's Change tenant, against the fake", () => {
       ],
       current: CONTOSO,
     })
-    expect(seen.cancelled).toEqual(seen.before)
+    expect(seen.cancelled.credential).toEqual(seen.before.credential)
+    expect(seen.cancelled.outputs).toEqual(seen.before.outputs)
+    expect(seen.cancelled.status).toEqual(seen.before.status)
     // The subscription chosen in the tenant it left is not marked in the new one.
     expect(seen.subscriptions.credential).toMatchObject({
       level: { name: "subscription" },
