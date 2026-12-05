@@ -34,9 +34,12 @@
  * blue button, "Confirming…" in that box while it is checked, a
  * signed-in card tinted green, warnings in amber, and
  * today's small outline Buttons for the rest (`@runbooks/ui/button`).
- * Signed out, Check again is today's blue text button above the tabs
- * (DetectionHint.tsx), after "No existing credentials found. Sign in
- * below." when detection found nothing, each tab has the icon its block
+ * Signed out, the levels the block's form asks come first, as today's
+ * GitAuth's host picker (`authChoices.tsx`), with Reload; without them,
+ * Check again is today's blue text button above the tabs
+ * (DetectionHint.tsx), after "No existing credentials found." and the
+ * block's words for it, or "Sign in below.", when detection found
+ * nothing. Each tab has the icon its block
  * gives it, the chosen one opens with the line saying what it does
  * (MethodGuide.tsx's `MethodLead`), each field has its block's
  * placeholder and line of help, a field its block lists values for is
@@ -63,6 +66,14 @@ import {
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import {
+  anyShown,
+  ChoiceFields,
+  ChoiceRows,
+  formTargets,
+  type Picked,
+  type Picks,
+} from "./authChoices.tsx"
 import { BlockLink } from "./blockLink.tsx"
 import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
@@ -97,6 +108,15 @@ export function AuthView({
   const keep = (method: string, field: string, text: string) =>
     setTyped((before) => new Map(before).set(method, new Map(before.get(method)).set(field, text)))
   const send = (action: Action) => act({ _tag: "ActOnCredential", action })
+  const formId = useId()
+  // What the person picked or typed at each level the form asks, and what the engine said of a typed one.
+  const [picks, setPicks] = useState<Picks>(() => new Map())
+  const [refused, setRefused] = useState<string>()
+  const pick = (level: string, picked: Picked) => {
+    setPicks((before) => new Map(before).set(level, picked))
+    setRefused(undefined)
+  }
+  const typedFields = useRef(new Map<string, HTMLInputElement>())
   if (state === undefined) return null
   switch (state._tag) {
     case "Detecting":
@@ -126,23 +146,48 @@ export function AuthView({
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </div>
       )
-    case "SignedOut":
+    case "SignedOut": {
+      const choices = state.choices ?? []
+      // The picker's Reload looks again, as today's GitAuth's did, in place of Check again.
+      const reloads = anyShown(choices)
+      const form = formTargets(choices, picks)
+      // A typed target goes by `ask`, so what the engine says of it shows at its field.
+      const signIn = (action: Action) => {
+        if (form.typed === undefined) return send(action)
+        Effect.runFork(
+          Effect.flatMap(ask({ _tag: "ActOnCredential", action }), (said) =>
+            Effect.sync(() => setRefused(said)),
+          ),
+        )
+      }
       return (
         <>
+          <ChoiceRows
+            id={formId}
+            choices={choices}
+            picks={picks}
+            pick={pick}
+            reload={() => send({ _tag: "CheckAgain" })}
+            focusTyped={(level) => typedFields.current.get(level)?.focus()}
+          />
           {state.lastError === undefined ? null : (
             <p className="form-error" role="alert">
               {"Not signed in: "}
               <ProviderText text={state.lastError.message} />
             </p>
           )}
-          <div className="auth-check-again">
-            {state.nothingFound === true ? (
-              <span>No existing credentials found. Sign in below.</span>
-            ) : null}
-            <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
-              Check again
-            </button>
-          </div>
+          {reloads && state.nothingFound !== true ? null : (
+            <div className="auth-check-again">
+              {state.nothingFound === true ? (
+                <span>{`No existing credentials found. ${state.nothingFoundHint ?? "Sign in below."}`}</span>
+              ) : null}
+              {reloads ? null : (
+                <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
+                  Check again
+                </button>
+              )}
+            </div>
+          )}
           <SignIn
             methods={state.methods}
             first={state.defaultMethod}
@@ -150,10 +195,30 @@ export function AuthView({
             choose={choose}
             typed={typed}
             keep={keep}
-            send={send}
+            send={signIn}
+            levels={{
+              fields: (
+                <ChoiceFields
+                  id={formId}
+                  choices={choices}
+                  picks={picks}
+                  pick={pick}
+                  refused={refused}
+                  fieldRef={(level) => (field) => {
+                    if (field === null) typedFields.current.delete(level)
+                    else typedFields.current.set(level, field)
+                  }}
+                />
+              ),
+              targets: form.targets,
+              typed: form.typed,
+              ready: form.ready,
+              key: form.key,
+            }}
           />
         </>
       )
+    }
     case "SigningIn":
       return (
         <>
@@ -419,6 +484,19 @@ function Targets({
   )
 }
 
+/**
+ * The levels a method's form asks (`authChoices.tsx`): their fields, the
+ * targets a SignIn sends and the text it typed, whether it can, and what
+ * the levels show, which the token typed is bound to.
+ */
+interface FormLevels {
+  readonly fields: ReactNode
+  readonly targets: Readonly<Record<string, string>> | undefined
+  readonly typed: Readonly<Record<string, string>> | undefined
+  readonly ready: boolean
+  readonly key: string
+}
+
 /** One tab per sign-in method, and the chosen one's form. */
 function SignIn({
   methods,
@@ -428,6 +506,7 @@ function SignIn({
   typed,
   keep,
   send,
+  levels,
 }: {
   readonly methods: ReadonlyArray<Method>
   readonly first: string | undefined
@@ -436,6 +515,7 @@ function SignIn({
   readonly typed: Typed
   readonly keep: (method: string, field: string, text: string) => void
   readonly send: (action: Action) => void
+  readonly levels: FormLevels
 }) {
   const id = useId()
   const method =
@@ -470,6 +550,7 @@ function SignIn({
         typed={typed.get(method.name)}
         keep={(field, text) => keep(method.name, field, text)}
         send={send}
+        levels={levels}
       />
     </>
   )
@@ -487,6 +568,7 @@ function MethodForm({
   typed,
   keep,
   send,
+  levels,
 }: {
   readonly id: string
   readonly method: Method
@@ -494,10 +576,20 @@ function MethodForm({
   readonly typed: ReadonlyMap<string, string> | undefined
   readonly keep: (field: string, text: string) => void
   readonly send: (action: Action) => void
+  /** The levels the form asks, above its fields: their targets go with the sign-in. */
+  readonly levels: FormLevels
 }) {
   const [secrets, setSecrets] = useState<ReadonlySet<string>>(() => new Set())
   // How many sign-ins the form sent: each draws its secret fields anew, empty and hidden.
   const [sent, setSent] = useState(0)
+  // What the levels showed when the secret fields were last drawn. A token typed while
+  // one target was shown is not sent to another: a change of what shows draws them anew.
+  const [shownFor, setShownFor] = useState(levels.key)
+  if (shownFor !== levels.key) {
+    setShownFor(levels.key)
+    setSecrets(new Set())
+    setSent((before) => before + 1)
+  }
   const shown = (field: Method["fields"][number]): string | undefined =>
     field.secret
       ? undefined
@@ -507,6 +599,7 @@ function MethodForm({
     field !== undefined && (field.secret ? secrets.has(field.name) : (shown(field) ?? "") !== "")
   const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
   const ready =
+    levels.ready &&
     method.fields.every((field) => !field.required || holds(field)) &&
     (method.oneOf ?? []).every((group) => group.some((name) => holds(fieldNamed(name))))
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -521,7 +614,13 @@ function MethodForm({
     setSecrets(new Set())
     // The page keeps no secret once it is sent, and shows none typed after.
     setSent((before) => before + 1)
-    send({ _tag: "SignIn", method: method.name, fields: Object.fromEntries(fields) })
+    send({
+      _tag: "SignIn",
+      method: method.name,
+      fields: Object.fromEntries(fields),
+      ...(levels.targets === undefined ? {} : { targets: levels.targets }),
+      ...(levels.typed === undefined ? {} : { typed: levels.typed }),
+    })
   }
   const holdsSecret = (name: string, holding: boolean) =>
     setSecrets((before) => {
@@ -543,6 +642,7 @@ function MethodForm({
           <CodeMarkdown tree={method.look.description} inline />
         </p>
       )}
+      {levels.fields}
       {method.fields.map((field) => {
         const fallback = Object.hasOwn(method.defaults, field.name)
           ? method.defaults[field.name]

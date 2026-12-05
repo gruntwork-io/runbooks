@@ -21,7 +21,33 @@ import {
 } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 
-export const Target = Schema.Struct({ id: Schema.String, name: Schema.String })
+/** The most places one target says it was found in (`Target.foundIn`), and the longest name of one. */
+const MAX_FOUND_IN = 10
+const MAX_FOUND_IN_CHARS = 32
+
+export const Target = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  /**
+   * Where the provider found it, by the source's short name, as today's
+   * GitAuth's host picker badges a host: a CLI's login (`gh`, `glab`) or
+   * the environment (`env`). An in-process provider's alone: the plugin
+   * protocol has none. Absent: the provider says nothing of where.
+   */
+  foundIn: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(MAX_FOUND_IN_CHARS))).check(
+      Schema.isMaxLength(MAX_FOUND_IN),
+    ),
+  ),
+  /**
+   * The target the provider starts a form on when the person has picked
+   * none, as today's host picker starts on the host the environment
+   * names, else the CLI's default, else the public one. At most one
+   * target of a listing has it. An in-process provider's alone: the
+   * plugin protocol has none. Absent: the provider has no choice.
+   */
+  default: Schema.optionalKey(Schema.Literal(true)),
+})
 export type Target = typeof Target.Type
 
 export const IdentityKind = Wire.Identity.schema.fields.kind

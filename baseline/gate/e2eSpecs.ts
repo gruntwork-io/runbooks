@@ -1024,7 +1024,13 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/git-auth.spec.ts",
         test: "other instance: a host typed under Other instance… is refused at its field when it isn't one, and signed in to with the token typed, the one request it gets, and the run that names the block gets that host",
-        asserts: 'await expect(hosts.getByRole("button").last()).toHaveText("Other instance…")',
+        asserts:
+          'await expect(picker.locator("option")).toHaveText(["github.com", "Other instance…"])',
+      },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "host picker: GitLabAuth asks for its host above its tabs, with where each was found; Reload lists a host glab's configuration gains; an http:// Instance URL is refused at its field; the host picked is signed in to",
+        asserts: "await expect(instance).toBeFocused()",
       },
       {
         file: "e2e/system-trust.spec.ts",
