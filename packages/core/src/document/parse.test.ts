@@ -1352,6 +1352,22 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toEqual([])
     })
 
+    // A script that writes a template for a later fill means its reference: the shell's quotes split it.
+    it("gives no warning for a reference whose braces the shell's quotes split, or in an earlier version's escape", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        [
+          "echo '{''{ .inputs.name }}' > name.tmpl",
+          "open='{''{'",
+          "cat > region.tmpl <<EOF",
+          "${open} .inputs.region }}",
+          "EOF",
+          "echo '{{`{{ .inputs.name }}`}}'",
+        ].join("\n"),
+      )
+      expect(warningsOf(result)).toEqual([])
+    })
+
     // A file a block names may hold a MiB, so a message quoting it whole, four
     // times, could fill what lists the warnings.
     it("quotes at most 60 characters of each name the script warning holds", () => {
