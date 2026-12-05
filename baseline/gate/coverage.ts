@@ -48,7 +48,13 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import type { TreeNode } from "@runbooks/core/document/tree"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { FIXTURES } from "../baseline.ts"
-import { AGENT_REFUSED, blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../step3.ts"
+import {
+  AGENT_REFUSED,
+  blockFolderOf,
+  NOT_DRIVEN,
+  type NotDriven,
+  STEP_3_FIXTURES,
+} from "../step3.ts"
 import { folderOf } from "../../scripts/docs/props-table.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
@@ -493,6 +499,27 @@ export function ledgerProblems(
   })
 }
 
+/**
+ * What is wrong with the specs `notDriven` (NOT_DRIVEN) says open each
+ * fixture of a block the window's step 3 spec does not drive, one line
+ * each: a spec that does not hold the fixture's name as a string. A fixture
+ * of an entry's `opens` is the entry's `spec`'s, and one of its `openedBy`
+ * is the spec it gives.
+ */
+export function notDrivenOpenProblems(
+  files: TestFiles,
+  notDriven: Readonly<Record<string, NotDriven>> = NOT_DRIVEN,
+): ReadonlyArray<string> {
+  return Object.entries(notDriven).flatMap(([folder, { spec, opens, openedBy = {} }]) =>
+    [
+      ...opens.map((name) => [spec, name] as const),
+      ...Object.entries(openedBy).map(([name, other]) => [other, name] as const),
+    ]
+      .filter(([file, name]) => !(files.text(`e2e/${file}`) ?? "").includes(JSON.stringify(name)))
+      .map(([file, name]) => `e2e/${file} does not open blocks/${folder}/testdata/${name}`),
+  )
+}
+
 /** A cell of the matrix. */
 export type Cell =
   | { readonly kind: "na" }
@@ -617,7 +644,8 @@ export const uncoveredMessage = ({
 /**
  * What is wrong with the matrix and what it reads, one line each, each
  * saying what to change: a fixture it couldn't read, a ledger entry that
- * doesn't hold, a block whose row covers no interaction but a client
+ * doesn't hold, a spec that doesn't open a fixture NOT_DRIVEN says it does
+ * (`notDrivenOpenProblems`), a block whose row covers no interaction but a client
  * running it, and a cell nothing covers.
  */
 export function coverageProblems(
@@ -631,6 +659,7 @@ export function coverageProblems(
   return [
     ...unread.map(({ folder, why }) => `${folder}: ${why}`),
     ...ledgerProblems(reg, files, ledger).map((problem) => `${LEDGER_FILE}: ${problem}`),
+    ...notDrivenOpenProblems(files),
     ...emptyRows(matrix).map(emptyRowMessage),
     ...uncoveredCells(matrix).map(uncoveredMessage),
   ]

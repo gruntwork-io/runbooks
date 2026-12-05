@@ -57,6 +57,7 @@ import { TOOLS } from "@runbooks/platform-node/mcp/contract"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { unwrittenSkipMessage, unwrittenSkips } from "../scripts/test-files/skips.ts"
 import { appVersion } from "@runbooks/cli/appVersion"
+import { notDrivenOpenProblems, repoTestFiles } from "./gate/coverage.ts"
 import {
   AGENT_REFUSED,
   BLOCK_TESTDATA,
@@ -137,7 +138,6 @@ describe("step 3's fixtures", () => {
         {
           chapter: {
             spec: "chapter.spec.ts",
-            // "chapters" is a string the spec holds, "a" is not.
             opens: ["a", "b"],
             how: "",
             unopened: { b: "why", gone: "why", c: " " },
@@ -149,8 +149,6 @@ describe("step 3's fixtures", () => {
     ).toEqual([
       "blocks/chapter/testdata/b is in both opens and unopened",
       "blocks/chapter/testdata/gone is named, and is no fixture step 3 runs",
-      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/a",
-      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/b",
       "blocks/chapter/testdata/c is unopened with no why",
       "blocks/ghost has no fixture step 3 runs",
     ])
@@ -164,7 +162,7 @@ describe("step 3's fixtures", () => {
         (name) => `blocks/chapter/testdata/${name} is in none of opens, openedBy and unopened`,
       ),
     )
-    // A fixture another spec opens: named there as a string, and in no other list.
+    // A fixture another spec opens: named, and in no other list.
     expect(
       notDrivenProblems(
         {
@@ -178,10 +176,24 @@ describe("step 3's fixtures", () => {
         },
         [...fixtures, "blocks/chapter/testdata/chapters/runbook_test.yml"],
       ),
+    ).toEqual(["blocks/chapter/testdata/b is in openedBy and in opens or unopened"])
+  })
+
+  it("name, for each fixture a spec opens, a spec that holds the fixture's name", async () => {
+    expect(notDrivenOpenProblems(await repoTestFiles())).toEqual([])
+    // "chapters" is a string chapter.spec.ts holds, "a" is not.
+    expect(
+      notDrivenOpenProblems(await repoTestFiles(), {
+        chapter: {
+          spec: "chapter.spec.ts",
+          opens: ["a", "chapters"],
+          openedBy: { b: "chapter.spec.ts" },
+          how: "",
+        },
+      }),
     ).toEqual([
-      "blocks/chapter/testdata/b is in openedBy and in opens or unopened",
-      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/a",
-      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/b",
+      expect.stringContaining("e2e/chapter.spec.ts does not open blocks/chapter/testdata/a"),
+      expect.stringContaining("e2e/chapter.spec.ts does not open blocks/chapter/testdata/b"),
     ])
   })
 
