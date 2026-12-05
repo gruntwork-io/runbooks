@@ -19,7 +19,7 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { Engine, MAX_REMOTE_RUNBOOKS } from "./engine.ts"
+import { Engine } from "./engine.ts"
 import {
   Caller,
   LIMITS,
@@ -391,9 +391,10 @@ describe("trusting a runbook until it changes", () => {
     expect(local.result.map((summary) => "remote" in summary)).toEqual([false])
   })
 
-  it(`keeps the ${MAX_REMOTE_RUNBOOKS} remote runbooks opened last, the one opened first going past them`, async () => {
+  it("keeps the 256 remote runbooks opened last, the one opened first going past them", async () => {
     const on = machine()
-    const clones = Array.from({ length: MAX_REMOTE_RUNBOOKS + 1 }, (_, n) => `/rb/clone${n}.mdx`)
+    // One more than the 256.
+    const clones = Array.from({ length: 257 }, (_, n) => `/rb/clone${n}.mdx`)
     for (const clone of clones) on.files[clone] = "# Remote\n"
     const [first = "", second = ""] = clones
     const last = clones.at(-1) ?? ""

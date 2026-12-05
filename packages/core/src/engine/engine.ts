@@ -360,7 +360,7 @@ export interface EngineOptions<R extends Registry> {
  * last: one older is a clone main removed long since, whose prompt would
  * only offer trust until it changes again.
  */
-export const MAX_REMOTE_RUNBOOKS = 256
+const MAX_REMOTE_RUNBOOKS = 256
 
 const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
