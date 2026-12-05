@@ -921,6 +921,13 @@ export interface Credentials {
    * target, empty for a role not needed or not known yet.
    */
   readonly roleEnv: (index: number) => ReadonlyMap<string, string>
+  /**
+   * Asks the provider now about the targets of the roles `roles` names (the
+   * names a task writes) of a Ready block, whatever it last said, and
+   * keeps the answers for the rows. Nothing for a block that is not Ready,
+   * or a role whose id is not known.
+   */
+  readonly recheck: (index: number, roles: ReadonlyArray<string>) => Effect.Effect<void>
 }
 
 export function makeCredentials(
@@ -2443,6 +2450,17 @@ export function makeCredentials(
           ? []
           : (rows ?? []).map((row) => [roleEnvName(reach.env, row.role), row.id ?? ""] as const),
       )
+    },
+
+    recheck: (index, roles) => {
+      const credential = at(index)
+      const { state } = credential
+      if (state?._tag !== "Ready") return Effect.void
+      const wanted = new Set(roles.map(roleKey))
+      const targets = (state.reach ?? []).flatMap(({ role, id }) =>
+        id !== undefined && wanted.has(roleKey(role)) ? [{ role, id }] : [],
+      )
+      return targets.length === 0 ? Effect.void : check(credential, targets)
     },
 
     check: (asked) =>
