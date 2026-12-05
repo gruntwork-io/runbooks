@@ -144,6 +144,22 @@ describe("loadRunbook", () => {
     ])
   })
 
+  it("quotes the name of the file a template reference is in as a path is quoted: marked, and cut at 1,024 characters", async () => {
+    const long = `scripts/${"n".repeat(2_000)}.sh`
+    for (const [file, quoted] of [
+      ["scripts/ship\u202E.sh", "scripts/ship<U+202E>.sh"],
+      ["scripts/a\nb.sh", "scripts/a<U+000A>b.sh"],
+      [long, `scripts/${"n".repeat(1_024 - "scripts/".length)}…`],
+    ] as const) {
+      const [error] = await refused({
+        [RUNBOOK]: `<Run id="ship" path="${file}" />`,
+        [`/rb/${file}`]: "#!/bin/bash\ncp {{ .outputs.biuld.path }} out\n",
+      })
+      const start = `${quoted}, a file <Run id="ship"> names, reads`
+      expect(error?.message.slice(0, start.length)).toBe(start)
+    }
+  })
+
   it("stops only the block whose file doesn't exist; the runbook opens", async () => {
     const result = await load({
       [RUNBOOK]:
