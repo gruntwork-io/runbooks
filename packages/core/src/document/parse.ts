@@ -42,6 +42,7 @@ import {
   type Edge,
   type FrontMatter,
   type NodeFields,
+  type WrittenInput,
   type ParseResult,
   SharedProps,
 } from "./document.ts"
@@ -645,7 +646,7 @@ class Parse {
    */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     const walked = this.blocks[named.index]
-    const inputs = new Set(walked?.inputs)
+    const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
     for (const { path: relative, text } of texts) {
       const inFile = {
         path: relative,
@@ -653,7 +654,13 @@ class Parse {
       }
       for (const reference of templateReferences(text)) {
         if (reference._tag === "Input") {
-          inputs.add(reference.path)
+          if (!inputs.has(reference.path))
+            inputs.set(reference.path, {
+              path: reference.path,
+              ...(named.prop !== undefined ? { prop: named.prop } : {}),
+              span: reference.span,
+              inFile: relative,
+            })
           continue
         }
         this.references.push({
@@ -667,7 +674,7 @@ class Parse {
         })
       }
     }
-    if (walked !== undefined) this.blocks[named.index] = { ...walked, inputs: [...inputs] }
+    if (walked !== undefined) this.blocks[named.index] = { ...walked, inputs: [...inputs.values()] }
   }
 
   /** Every error so far, in file order. `first` is one of them, so there is at least one. */
@@ -1038,8 +1045,8 @@ class Parse {
     // A task whose props were refused cannot say which are its scripts, so none of its own props is read.
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
-    // The inputs the block's run or request is given: from the props it doesn't only show.
-    const inputs = new Set<string>()
+    // The inputs the block's run or request is given, by path: from the props it doesn't only show.
+    const inputs = new Map<string, WrittenInput>()
     // A block may own a shared prop, as a display block its title: each prop is read once.
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
@@ -1048,7 +1055,9 @@ class Parse {
       const shown = onlyShows(block, prop)
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
       const reads = this.templateReads(index, prop, value, at ?? span, shown)
-      if (!shown) for (const path of reads) inputs.add(path)
+      if (!shown)
+        for (const path of reads)
+          if (!inputs.has(path)) inputs.set(path, { path, prop, span: at ?? span })
     }
 
     this.blocks[index] = {
@@ -1058,7 +1067,7 @@ class Parse {
       ...(id ? { id: id.id, idAsWritten: id.asWritten } : {}),
       props: Result.isSuccess(props) ? props.success : undefined,
       shared: decodedShared,
-      inputs: [...inputs],
+      inputs: [...inputs.values()],
       ...(showWhen !== undefined ? { showWhen } : {}),
       span,
     }

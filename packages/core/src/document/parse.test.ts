@@ -204,7 +204,11 @@ describe("parseRunbook", () => {
           "</Snippet>",
         ].join("\n\n"),
       )
-      expect(doc.blocks.map((block) => block.inputs)).toEqual([[], ["region"], []])
+      expect(doc.blocks.map((block) => block.inputs.map(({ path }) => path))).toEqual([
+        [],
+        ["region"],
+        [],
+      ])
       // A reference a block only shows is checked, but makes no edge.
       expect(doc.edges.map((edge) => [edge.from, edge.to, edge.source._tag])).toEqual([
         [1, 0, "Output"],
@@ -1146,10 +1150,9 @@ describe("parseRunbook", () => {
         `<Sh id="gen" title="{{ .inputs.name }}" description="{{ .inputs.note }}" shell="{{ .inputs.shell }}" env={{ A: "{{ .inputs.tags.env }}", B: "{{ .inputs.shell }}" }} command='echo {{ .inputs.region }}' />`,
       )
       expect(configErrors(result)).toEqual([])
-      expect(result._tag === "Parsed" && result.document.blocks[0]!.inputs).toEqual([
-        "shell",
-        "tags.env",
-      ])
+      expect(
+        result._tag === "Parsed" && result.document.blocks[0]!.inputs.map(({ path }) => path),
+      ).toEqual(["shell", "tags.env"])
     })
 
     it("reads none of a script block's own props when they are refused, only its shared ones", () => {
@@ -1386,7 +1389,7 @@ describe("parseRunbook", () => {
         inputsId: [id("config")],
       })
       expect(propsOf(doc.blocks[0])).toEqual({ account: "{{ .inputs.account }}" })
-      expect(doc.blocks[0]?.inputs).toEqual(["account"])
+      expect(doc.blocks[0]?.inputs.map(({ path }) => path)).toEqual(["account"])
     })
 
     it("gives a form or task block no inputs from the props it only shows, only from those it is given, and a credential block, which shows none, from each", () => {
@@ -1398,7 +1401,11 @@ describe("parseRunbook", () => {
         ].join("\n\n"),
       )
       expect(doc.warnings).toEqual([])
-      expect(doc.blocks.map((block) => block.inputs)).toEqual([["region"], [], ["account", "who"]])
+      expect(doc.blocks.map((block) => block.inputs.map(({ path }) => path))).toEqual([
+        ["region"],
+        [],
+        ["account", "who"],
+      ])
       // They are still the block's props.
       expect(propsOf(doc.blocks[0])).toMatchObject({ doneMessage: "Shipped to {{ .inputs.zone }}" })
     })
