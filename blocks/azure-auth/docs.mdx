@@ -244,7 +244,7 @@ While the list is open, the blocks that name the block in `envFrom` wait, as the
 
 ### A tenant that wants you to sign in again
 
-Choosing a tenant the sign-in can't use yet, such as one that requires multi-factor authentication, doesn't fail. The choice stays open, the card still shows the sign-in as it was, and the list says "*Tenant* needs you to sign in again", with the plugin's words and **Sign in to *tenant***. The button shows the page and code as any sign-in does, with **Cancel**. When it ends, the choice goes on as if you had just chosen that tenant: the subscriptions in it, which the account may not have listed before, or the change itself. If the sign-in fails, the list comes back saying why, and you can try again or choose another tenant. **Cancel** while signing in goes back to the sign-in as it was, or, for a block's first sign-in, signs it out: the sign-in lives in a process that ends when it is given up.
+Choosing a tenant the sign-in can't use yet, such as one that requires multi-factor authentication or one the account holds nothing in yet, doesn't fail, and doesn't list the tenant's subscriptions as none: the plugin says it has no account in the tenant, and nothing is listed until you sign in. The choice stays open, the card still shows the sign-in as it was, and the list says "*Tenant* needs you to sign in again", with the plugin's words and **Sign in to *tenant***. The button shows the page and code as any sign-in does, with **Cancel**. When it ends, the choice goes on as if you had just chosen that tenant: the subscriptions in it, which the account may not have listed before, or the change itself. If the sign-in fails, the list comes back saying why, and you can try again or choose another tenant. **Cancel** while signing in goes back to the sign-in as it was, or, for a block's first sign-in, signs it out: the sign-in lives in a process that ends when it is given up.
 
 A pinned tenant that wants it is asked the same way. An AI agent takes `SignInTo` with the list's `level` and `id`, which waits for your approval.
 
@@ -325,11 +325,12 @@ A check asks the sign-in for an access token in each tenant, and changes nothing
 
 The plugin sorts Entra's refusals by the error codes it gives. A tenant that wants MFA is **Needs MFA**, and one that wants consent or a new sign-in is **Needs sign-in**: **Sign in to** fixes both. An account that isn't in the tenant, or is disabled or locked there, or that conditional access blocks, is **No access**, which signing in doesn't fix. Any refusal with another code is **Couldn't check**, with the plugin's words, cut at 1,024 characters. So is:
 
-- an ID that isn't a tenant's ID, such as `ids[2] is not a tenant id`, which names the place in the list and not its text;
+- text that is neither a tenant's ID nor a domain, such as `ids[2] is not a tenant id`, which names the place in the list and not its text;
+- a domain no tenant in the sign-in has, as "no tenant in this sign-in has the domain *domain*";
 - a tenant `az` has never heard of, which Entra answers with a code the plugin doesn't sort;
 - a tenant with no answer in 30 seconds, as "no answer within 30s".
 
-IDs are asked as you wrote them, without spaces at either end, so a row shows the ID you gave. An ID of more than 256 characters isn't asked about: its row says so, with **Couldn't check**, and no ID. A block lists at most 20 roles, which the plugin takes in one check; it takes up to 100.
+A role's `id` can be a tenant's domain, which the plugin matches against the domains of the tenants the sign-in lists, whatever the case, and **Sign in to** passes to `az login --tenant`. IDs are asked as you wrote them, without spaces at either end, so a row shows the ID or domain you gave. An ID of more than 256 characters isn't asked about: its row says so, with **Couldn't check**, and no ID. A block lists at most 20 roles, which the plugin takes in one check; it takes up to 100.
 
 ### Waiting
 

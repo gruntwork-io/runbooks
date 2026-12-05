@@ -2444,14 +2444,18 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       needsSignIn: {
         id: FABRIKAM,
         name: "Fake Fabrikam",
-        message: expect.stringContaining("Sign in to Fake Fabrikam"),
+        message:
+          "Fake Fabrikam has no account in this sign-in: sign in to it to list its subscriptions.",
       },
     })
     // Not Ready, so nothing that needs the login runs on a tenant it was not given.
     expect(seen.view.status).toEqual({ _tag: "Idle" })
     // The plugin refused to list its subscriptions, so nothing was committed.
     expect(seen.selects).toEqual([])
-    expect(seen.listed.at(-1)?.params).toEqual({ level: "subscription", parent: FABRIKAM })
+    expect(seen.listed.map((call) => call.params)).toContainEqual({
+      level: "subscription",
+      parent: FABRIKAM,
+    })
   })
 
   it("keeps the choice open the same way when the subscription is pinned and the commit is what the plugin refuses", async () => {

@@ -1711,11 +1711,25 @@ export function makeCredentials(
         )
           picked[level.name] = { id: pin, name: pin }
       }
+      /** The choice asked again for `error`, when it names a target to sign in to; else `error`. */
+      const askAgain = (error: CredentialError) =>
+        Effect.flatMap(
+          needsSignIn(credential, opened, error, { identity, source, picked, from }),
+          (asking) => (asking === undefined ? Effect.fail(error) : Effect.succeed(asking)),
+        )
       const level = nextLevel(levels, "afterSignIn", picked, pins)
       if (level !== undefined) {
-        const options = yield* bounded(
-          opened.provider.targets(level.name, parentOf(levels, level, picked, pins), Option.none()),
+        const listed = yield* Effect.result(
+          bounded(
+            opened.provider.targets(
+              level.name,
+              parentOf(levels, level, picked, pins),
+              Option.none(),
+            ),
+          ),
         )
+        if (Result.isFailure(listed)) return yield* askAgain(listed.failure)
+        const options = listed.success
         const current =
           from === undefined ? undefined : currentOf(from.identity, levels, picked, level)
         return {
@@ -1734,15 +1748,7 @@ export function makeCredentials(
       const committed = changed
         ? yield* Effect.result(bounded(opened.provider.select(idsOf(picked))))
         : Result.succeed(identity)
-      if (Result.isFailure(committed)) {
-        const asking = yield* needsSignIn(credential, opened, committed.failure, {
-          identity,
-          source,
-          picked,
-          from,
-        })
-        return asking === undefined ? yield* committed.failure : asking
-      }
+      if (Result.isFailure(committed)) return yield* askAgain(committed.failure)
       const selected = committed.success
       const unmet = unmetPins(pins, selected)
       if (unmet.length > 0) return signedOut(credential, opened, pinMismatch(unmet, selected))
