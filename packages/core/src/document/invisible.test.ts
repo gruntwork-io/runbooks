@@ -5,6 +5,7 @@ import {
   INVISIBLE_CHARACTER,
   invisibleCharactersIn,
   MARK_PATTERN,
+  marksIn,
   markedInvisible,
   markedKeepingColour,
   markedOneLine,
@@ -108,6 +109,23 @@ describe("a text's invisible characters marked for a reader with no window", () 
     expect(markedInvisible("\u{e01ef}").match(marks)).toEqual(["[U+E01EF]"])
     const unmarked = ["[U+202]", "[u+202e]", "[U+202e]", "U+202E", "[U+202E ×]", "[U+1234567]"]
     expect(unmarked.filter((text) => new RegExp(MARK_PATTERN).test(text))).toEqual([])
+  })
+
+  it("finds the marks in a text a mark was copied into, each different one once, its code point and count read, at most as many as asked", () => {
+    const text = "a[U+00AD]b[U+200B ×1,200]c[U+00AD]d[U+202E]e[U+E0041]"
+    expect(marksIn(text, 3)).toEqual([
+      { text: "[U+00AD]", name: "U+00AD", count: 1 },
+      { text: "[U+200B ×1,200]", name: "U+200B", count: 1200 },
+      { text: "[U+202E]", name: "U+202E", count: 1 },
+    ])
+    expect(marksIn(text, 9).map(({ name }) => name)).toEqual([
+      "U+00AD",
+      "U+200B",
+      "U+202E",
+      "U+E0041",
+    ])
+    // The characters themselves are no mark, and nor is a code point written another way.
+    expect(marksIn("Caf\u00ADe \u202e U+202E [U+202]", 3)).toEqual([])
   })
 
   it("names a code point as Unicode does, in four hex digits at least", () => {

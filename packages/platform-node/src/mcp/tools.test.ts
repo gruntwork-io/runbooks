@@ -1850,7 +1850,7 @@ describe("the MCP tools, given a value an agent copied from a result, marks and 
       for (const [tool, args, where] of calls) {
         const sent = await call(mcp, tool, args)
         expect([tool, sent.isError, sent.text.includes(where)]).toEqual([tool, true, true])
-        expect(sent.text).toContain("itself, not the text")
+        expect(sent.text).toMatch(/itself, (\d+ times, )?not the text/u)
         expect(sent.text).not.toContain(SECRET_TYPED)
       }
       // A counted mark names its count.
