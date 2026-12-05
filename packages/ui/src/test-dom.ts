@@ -32,7 +32,7 @@ class NoResizeObserver {
 export function installDom(): () => void {
   if (installed !== undefined)
     throw new Error(
-      "Another test file installed a page in this global already, so this file's results would depend on which files ran before it. Run test files that install a page with `bun test --isolate`, as `just test-unit` does.",
+      "This global has a page already: this test file installed one before, or another test file did. A second would find what the first left, so results would depend on which files ran before it. Install a page once in each test file, and run test files that install a page with `bun test --isolate`, as `just test-unit` does.",
     )
   // Visual, so the window has requestAnimationFrame, as a browser's does.
   installed = new JSDOM("<!doctype html><html><body></body></html>", {
