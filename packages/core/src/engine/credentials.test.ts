@@ -4452,6 +4452,92 @@ describe("changing a ready block's target", () => {
     expect(argsOf("cloud", "targets")).toEqual([])
   })
 
+  it("goes back to the Ready it was on Cancel: the same state and values, and no call to the provider", async () => {
+    await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        const ready = yield* rb.until("cloud", "Ready")
+        const outputs = (yield* rb.outputs).cloud
+        yield* rb.act("cloud", changeRole)
+        yield* rb.until("cloud", "ChoosingTarget")
+        const made = calls.length
+        expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+        expect(yield* rb.until("cloud", "Ready")).toEqual(ready)
+        expect(calls.length).toBe(made)
+        expect((yield* rb.outputs).cloud).toEqual(outputs)
+        // A run gets the values it would have had.
+        expect(yield* rb.run("deploy")).toEqual(done)
+        expect(rb.envOf("deploy")).toMatchObject({
+          CLOUD_TOKEN: "tok-SECRET",
+          CLOUD_ACCOUNT: "111",
+        })
+      }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "ChoosingTarget", "Ready"])
+  })
+
+  it("goes back after a level was chosen and the next is waiting, with nothing selected", async () => {
+    const ACCOUNTS = [
+      { id: "111", name: "acct-111" },
+      { id: "222", name: "acct-222" },
+    ]
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      {
+        cloud: changing({
+          detect: () => found(who("111")),
+          targets: (level) => Effect.succeed(level === "account" ? ACCOUNTS : CHANGEABLE_ROLES),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          const ready = yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", { _tag: "ChangeTarget", level: "account" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "account" },
+            current: "111",
+          })
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: "222" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "role" },
+            chosen: { account: { id: "222" } },
+          })
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Ready")).toEqual(ready)
+        }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
+  })
+
+  it("goes back from the choice an id the level does not list opens", async () => {
+    await withCloud(BLOCK, { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        const ready = yield* rb.until("cloud", "Ready")
+        yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Nope" })
+        yield* rb.until("cloud", "ChoosingTarget")
+        expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+        expect(yield* rb.until("cloud", "Ready")).toEqual(ready)
+      }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
+  })
+
+  // Cancel of a first choice still signs the block out: there is no Ready to go back to.
+  // Fails if Cancel in a ChoosingTarget never signs out.
+  it("still signs a block out when Cancel gives up its first choice", async () => {
+    await withCloud(BLOCK, { cloud: selecting(CLOUD_INFO, roleNotChosen) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "ChoosingTarget")
+        expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+        expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+          lastError: { kind: "cancelled" },
+        })
+      }),
+    )
+  })
+
   it("is not taken before the block is Ready", async () => {
     await withCloud(
       '<CloudLogin id="cloud" />',
