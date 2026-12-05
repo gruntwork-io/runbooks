@@ -457,6 +457,23 @@ describe("trusting a runbook until it changes", () => {
     expect(on.database.rememberedTrust()).toEqual([])
   })
 
+  it("keeps every remote runbook that has a session open, past the bound, the last launched among them", async () => {
+    const on = machine()
+    const clones = Array.from({ length: 258 }, (_, n) => `/rb/clone${n}.mdx`)
+    for (const clone of clones) on.files[clone] = "# Remote\n"
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        for (const path of clones) yield* engine.launchRunbook({ path, remote: true })
+        return yield* engine.listSessions
+      }),
+    )
+    expect(result.map(({ path, remote }) => [path, remote])).toEqual(
+      clones.map((path) => [path, true]),
+    )
+  })
+
   it("trusts nothing for a remembered trust it can't read, and says why", async () => {
     const on = machine()
     on.database.putRememberedTrust({ runbook: RUNBOOK, hashes: "{", at: 0 })
