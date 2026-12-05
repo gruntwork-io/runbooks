@@ -602,3 +602,208 @@ describe("planLines", () => {
     }
   })
 })
+
+describe("an object that is null on one side and holds only nulls on the other", () => {
+  // Such an object has no parts to list, so the summary has just its marker:
+  // the path, which side is null, and whether it forces replacement. One line
+  // says it, signed as an object with parts would be. The marker doesn't say
+  // whether it was an object or a list, so either is written as {}.
+  const marker = (attributes: PlanResourceChange["attributes"]): PlanResourceChange => ({
+    address: "a.b",
+    action: "update",
+    attributes,
+  })
+  const lines = (attributes: PlanResourceChange["attributes"]) => text(marker(attributes))
+
+  /** A resource's summary as the real summarizer makes it from a plan's before and after. */
+  function through(before: unknown, after: unknown, replacePaths: string[][] = []) {
+    const plan = {
+      format_version: "1.2",
+      resource_changes: [
+        {
+          address: "a.b",
+          change: {
+            actions: ["update"],
+            before,
+            after,
+            ...(replacePaths.length > 0 ? { replace_paths: replacePaths } : {}),
+          },
+        },
+      ],
+    }
+    return summarizePlan("u", plan).resources[0]!
+  }
+
+  it("is a delete line at the top when it becomes null: - cfg = {} -> null", () => {
+    expect(lines([{ path: "cfg", nullSide: "after" }])).toEqual([
+      "  # a.b will be updated in-place",
+      '  ~ resource "a" "b" {',
+      "      - cfg = {} -> null",
+      "    }",
+    ])
+  })
+
+  it("is a create line at the top when it appears from null: + cfg = {}", () => {
+    expect(lines([{ path: "cfg", nullSide: "before" }])).toEqual([
+      "  # a.b will be updated in-place",
+      '  ~ resource "a" "b" {',
+      "      + cfg = {}",
+      "    }",
+    ])
+  })
+
+  it("is a change to null inside another object, lined up with its siblings", () => {
+    expect(
+      lines([
+        { path: "outer.cfg", nullSide: "after" },
+        { path: "outer.n", before: "1", after: "2" },
+      ]).slice(2, -1),
+    ).toEqual([
+      "      ~ outer = {",
+      "          ~ cfg = {} -> null",
+      "          ~ n   = 1 -> 2",
+      "        }",
+    ])
+  })
+
+  it("is a change from null inside another object, lined up with its siblings", () => {
+    expect(
+      lines([
+        { path: "outer.cfg", nullSide: "before" },
+        { path: "outer.n", before: "1", after: "2" },
+      ]).slice(2, -1),
+    ).toEqual([
+      "      ~ outer = {",
+      "          ~ cfg = null -> {}",
+      "          ~ n   = 1 -> 2",
+      "        }",
+    ])
+  })
+
+  it("closes with a comma as an element of a list", () => {
+    expect(
+      lines([
+        { path: "rules[0].port", before: "80", after: "443" },
+        { path: "rules[1]", nullSide: "after" },
+      ]).slice(2, -1),
+    ).toEqual([
+      "      ~ rules = [",
+      "          ~ {",
+      "              ~ port = 80 -> 443",
+      "            },",
+      "          ~ {} -> null,",
+      "        ]",
+    ])
+    expect(
+      lines([
+        { path: "rules[0].port", before: "80", after: "443" },
+        { path: "rules[1]", nullSide: "before" },
+      ]).slice(2, -1),
+    ).toEqual([
+      "      ~ rules = [",
+      "          ~ {",
+      "              ~ port = 80 -> 443",
+      "            },",
+      "          ~ null -> {},",
+      "        ]",
+    ])
+  })
+
+  it("says it forces replacement on its own line", () => {
+    expect(
+      lines([{ path: "cfg", nullSide: "after", forcesReplacement: true }]).slice(2, -1),
+    ).toEqual(["      - cfg = {} -> null # forces replacement"])
+    expect(
+      lines([{ path: "cfg", nullSide: "before", forcesReplacement: true }]).slice(2, -1),
+    ).toEqual(["      + cfg = {} # forces replacement"])
+  })
+
+  it("says it forces replacement once, on the outer object that holds it", () => {
+    expect(
+      lines([
+        { path: "outer.cfg", nullSide: "after", forcesReplacement: true },
+        { path: "outer.n", before: "1", after: "2" },
+      ]).slice(2, -1),
+    ).toEqual([
+      "      ~ outer = { # forces replacement",
+      "          ~ cfg = {} -> null",
+      "          ~ n   = 1 -> 2",
+      "        }",
+    ])
+  })
+
+  it("is the line an object that is empty, not null-valued, is written with at the top", () => {
+    // {} -> null is the same change to a reader, so it reads the same.
+    const empty = squashed(through({ cfg: {} }, { cfg: null }))
+    const nulls = squashed(through({ cfg: { k: null } }, { cfg: null }))
+    expect(nulls).toEqual(empty)
+    expect(nulls).toContain("- cfg = {} -> null")
+  })
+
+  it("leaves the unchanged count and the lines around it as they were", () => {
+    expect(text(through({ id: "a", cfg: { k: null } }, { id: "a", cfg: null }))).toEqual([
+      "  # a.b will be updated in-place",
+      '  ~ resource "a" "b" {',
+      "      - cfg = {} -> null",
+      "        # (1 unchanged attribute hidden)",
+      "    }",
+    ])
+    expect(text(through({ id: "a", cfg: null }, { id: "a", cfg: { k: null } }))).toEqual([
+      "  # a.b will be updated in-place",
+      '  ~ resource "a" "b" {',
+      "      + cfg = {}",
+      "        # (1 unchanged attribute hidden)",
+      "    }",
+    ])
+  })
+
+  it("says it forces replacement when the plan's replace_paths point at it", () => {
+    expect(
+      text(through({ n: 1, cfg: { k: null } }, { n: 2, cfg: null }, [["cfg"]])).slice(2, -1),
+    ).toEqual(["      - cfg = {} -> null # forces replacement", "      ~ n   = 1 -> 2"])
+  })
+
+  it("leaves an object that has parts as it was", () => {
+    expect(squashed(through({ cfg: { k: 1 } }, { cfg: null }))).toEqual([
+      "# a.b will be updated in-place",
+      '~ resource "a" "b" {',
+      "- cfg = {",
+      "- k = 1",
+      "} -> null",
+      "}",
+    ])
+  })
+
+  describe("at the limit on the changed attributes listed", () => {
+    const leaves = (count: number, value: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [`k${String(i).padStart(3, "0")}`, value]),
+      )
+    const atLimit = (leafCount: number, before: unknown, after: unknown) =>
+      text(
+        through(
+          { ...leaves(leafCount, 0), zconfig: before },
+          { ...leaves(leafCount, 1), zconfig: after },
+        ),
+      )
+
+    it("has a line for one that has no parts, which the limit keeps as its 100th", () => {
+      const created = atLimit(99, null, { a: null })
+      expect(created.slice(-2)).toEqual(["      + zconfig = {}", "    }"])
+      const deleted = atLimit(99, { a: null }, null)
+      expect(deleted.slice(-2)).toEqual(["      - zconfig = {} -> null", "    }"])
+    })
+
+    it("has none for one whose parts the limit cut: {} would say it was empty", () => {
+      const cut = atLimit(99, null, { a: 1, b: 2, c: 3 })
+      expect(cut.some((line) => line.includes("zconfig"))).toBe(false)
+      expect(cut.slice(-2)).toEqual(["        # (4 more changed attributes: see the log)", "    }"])
+    })
+
+    it("keeps an object with some of its parts as it was", () => {
+      const partly = atLimit(98, null, { a: 1, b: 2, c: 3 })
+      expect(partly.some((line) => line.endsWith("zconfig = {"))).toBe(true)
+      expect(partly.at(-2)).toBe("        # (2 more changed attributes: see the log)")
+    })
+  })
+})
