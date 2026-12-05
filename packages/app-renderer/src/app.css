@@ -249,6 +249,18 @@
   .markdown-body .trust ul {
     @apply list-disc pl-5;
   }
+  /*
+   * What changed since: up to 20 paths of up to 1,024 characters, each
+   * wrapped (by the markdown's own `word-wrap: break-word`), in a box that
+   * scrolls, so the prompt's button stays in view.
+   * The box has padding because a path's chip reaches 0.4px below its line
+   * (its vertical padding, with the font's own height, is taller than the
+   * line): a box with none scrolls to that however short its list, and
+   * shows a scrollbar.
+   */
+  .markdown-body .trust .trust-since ul {
+    @apply max-h-48 overflow-y-auto py-0.5;
+  }
   .trust code {
     @apply rounded bg-warning/15 px-1 text-xs;
   }
@@ -1020,13 +1032,17 @@
   .block .next-run-code > code {
     @apply bg-transparent p-0 whitespace-pre-wrap wrap-anywhere;
   }
-  /* An invisible character, by its code point (scriptText.tsx): amber, on the dark box and the light one alike, and in the runbook's name in the title bar. */
+  /* An invisible character, by its code point (scriptText.tsx): amber, on the dark box and the light one alike, in the runbook's text, in the Files panel's names and in the runbook's name in the title bar. Two classes, so github-markdown.css's `.markdown-body mark` doesn't win. */
   .block .next-run-invisible,
+  .runbook .next-run-invisible,
+  .files-panel .next-run-invisible,
   .app-header .next-run-invisible {
     @apply mx-px rounded-sm bg-amber-300 px-0.5 font-sans text-[10px] font-semibold text-black;
   }
   /* Where a text stops past its marks (scriptText.tsx), on the dark box and the light one alike. */
-  .block .next-run-cut {
+  .block .next-run-cut,
+  .runbook .next-run-cut,
+  .files-panel .next-run-cut {
     @apply mt-1 inline-block rounded-sm bg-amber-300 px-1 font-sans text-black;
   }
   .block .next-run-invisible-note {
@@ -1124,11 +1140,71 @@
   .auth-check-again button {
     @apply cursor-pointer text-sm font-medium text-info hover:underline;
   }
+  /*
+   * A level the sign-in form asks (authChoices.tsx), as today's GitAuth host
+   * picker (HostSelect.tsx): a muted label, a bordered select, the chosen
+   * target's badges in small capitals, and Reload in muted text.
+   */
+  .auth-choice {
+    @apply mb-4 flex flex-wrap items-center gap-2 text-sm;
+  }
+  .auth-choice > label {
+    @apply text-muted-foreground;
+  }
+  .block .auth-choice > select {
+    @apply w-auto rounded border border-border bg-background px-2 py-1 text-foreground;
+  }
+  .auth-more {
+    @apply text-muted-foreground;
+  }
+  .block .auth-badges {
+    @apply m-0 flex list-none items-center gap-1 p-0;
+  }
+  .auth-badges > li {
+    @apply rounded bg-muted px-1.5 py-0.5 text-[10px] tracking-wide text-muted-foreground uppercase;
+  }
+  .auth-reload {
+    @apply flex cursor-pointer items-center gap-1 text-muted-foreground transition-colors hover:text-foreground;
+  }
+  .auth-reload > svg {
+    @apply size-3.5;
+  }
   .auth-form .form-required {
     @apply text-destructive;
   }
   .block .auth-form input {
     @apply font-mono text-sm;
+  }
+  /*
+   * A field's picker (authView.tsx's Picker), as today's DefaultRegionPicker:
+   * the value in small muted mono beside its name, the placeholder muted, a
+   * check by the one picked. Its list's rows are text, not the mono of the
+   * form's other lists (.form-choices-popover), which they override.
+   */
+  .auth-picker-picked {
+    @apply flex items-center gap-2 truncate;
+  }
+  .auth-picker-value {
+    @apply font-mono text-xs text-muted-foreground;
+  }
+  .auth-picker-empty,
+  .auth-picker-none {
+    @apply text-muted-foreground;
+  }
+  .form-choices-popover.auth-picker-popover [cmdk-item] {
+    @apply font-sans text-sm;
+  }
+  .auth-picker-popover .auth-picker-value {
+    @apply w-[120px] shrink-0;
+  }
+  .auth-picker-label {
+    @apply truncate text-foreground;
+  }
+  .auth-picker-check {
+    @apply size-4 shrink-0 opacity-0;
+  }
+  [aria-checked="true"] > .auth-picker-check {
+    @apply opacity-100;
   }
   .auth-targets {
     @apply space-y-2;
@@ -1430,8 +1506,9 @@
   .form-choices-popover [cmdk-input] {
     @apply flex h-10 w-full border-b border-border bg-transparent px-3 py-3 text-sm outline-hidden placeholder:text-muted-foreground;
   }
+  /* Under <body>, outside the containers that set the color scheme: its scrollbar takes the dark theme's here. */
   .form-choices-popover [cmdk-list] {
-    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1;
+    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1 dark:scheme-dark;
   }
   .form-choices-popover [cmdk-item] {
     @apply relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 font-mono text-xs outline-hidden select-none;

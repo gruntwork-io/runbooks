@@ -81,7 +81,8 @@
     "runbooks/blocks-core-imports-only-effect": "error",
     "runbooks/no-throw-in-blocks": "error",
     "runbooks/no-import-meta-in-core-or-blocks": "error",
-    "runbooks/no-test-import-in-core-or-blocks": "error"
+    "runbooks/no-test-import-in-core-or-blocks": "error",
+    "runbooks/die-outside-bug-in-runbooks": "error"
   },
   "overrides": [
     {

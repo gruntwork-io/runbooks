@@ -398,38 +398,44 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       })
     })
 
-    it("forgets a runbook's trust by its whole path: a runbook whose path an SQL pattern of it would match keeps its own", async () => {
-      const forgotten = ["/a/r_b", "/a/100%"]
-      const kept = ["/a/rxb", "/a/100x", "/a/r_b2"]
-      const runbooks = [...forgotten, ...kept]
+    it("remembers and forgets a runbook's trust by its whole path: a runbook whose path a LIKE or GLOB pattern of it would match keeps its own", async () => {
+      const forgotten = ["/a/r_b", "/a/100%", "/a/g?b", "/a/g*", "/a/[gh]"]
+      const kept = ["/a/rxb", "/a/100x", "/a/r_b2", "/a/gxb", "/a/gxx", "/a/h"]
+      // Those kept are remembered first, so remembering the others after them replaces only their own rows.
+      const runbooks = [...kept, ...forgotten]
       const found = await withDatabase(
         Effect.gen(function* () {
           const db = yield* SessionDatabase
           for (const [at, runbook] of runbooks.entries()) {
             yield* db.putSession(session(`s${at}`, { runbook, trusted: Option.some(HASH) }))
-            yield* db.putRememberedTrust({ runbook, hashes: "h", at }, 10)
+            yield* db.putRememberedTrust({ runbook, hashes: "h", at }, runbooks.length)
           }
+          const remembered = yield* Effect.forEach(runbooks, (runbook) =>
+            Effect.map(db.rememberedTrust(runbook), Option.isSome),
+          )
           for (const runbook of forgotten) yield* db.forgetTrust(runbook)
-          return yield* Effect.forEach(runbooks, (runbook, at) =>
+          const after = yield* Effect.forEach(runbooks, (runbook, at) =>
             Effect.gen(function* () {
-              const remembered = yield* db.rememberedTrust(runbook)
+              const row = yield* db.rememberedTrust(runbook)
               const saved = yield* db.session(`s${at}`)
               return {
                 runbook,
-                remembered: Option.isSome(remembered),
+                remembered: Option.isSome(row),
                 trusted: Option.isSome(Option.flatMap(saved, ({ trusted }) => trusted)),
               }
             }),
           )
+          return { remembered, after }
         }),
       )
-      expect(found).toEqual(
-        runbooks.map((runbook) => ({
+      expect(found).toEqual({
+        remembered: runbooks.map(() => true),
+        after: runbooks.map((runbook) => ({
           runbook,
           remembered: kept.includes(runbook),
           trusted: kept.includes(runbook),
         })),
-      )
+      })
     })
 
     it("keeps the remembered trust of the runbooks chosen last, the later saved of two chosen at once", async () => {

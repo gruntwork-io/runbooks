@@ -47,7 +47,7 @@ const isFormat = (char: string): boolean => INVISIBLE_CHARACTER.test(char) || ch
  * Whether `char` shows as a blank: whitespace, or U+2800, the blank Braille
  * pattern, which is neither whitespace nor default-ignorable.
  */
-const isBlank = (char: string): boolean => /[\s⠀]/u.test(char)
+const isBlank = (char: string): boolean => /[\s\u2800]/u.test(char)
 
 /** `text` with each blank a space, and every control or format character gone. */
 const withoutControls = (text: string): string =>
