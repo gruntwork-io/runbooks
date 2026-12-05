@@ -525,27 +525,24 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
 }
 
 /**
- * The blocks, each once, whose outputs the field's options from an output or
- * the template it holds read, that are an earlier session's run's now.
+ * The blocks, each once, whose outputs the field's options from an output
+ * or the template it holds read, that are an earlier session's run's now.
+ * A part with a value entered in its place reads nothing, so a block counts
+ * while some part of the template that has none still reads it.
  */
 function earlierRunBlocks(
-  { field, value }: Entry,
-  holds: Holds | undefined,
   options: ReturnType<typeof optionsOf>,
+  read: TemplateRead | undefined,
   sources: FormSources,
 ): ReadonlyArray<BlockId> {
   if (sources.fromEarlierRun === undefined) return []
-  const template =
-    holds === "default"
-      ? field.default
-      : holds === "typed" && value !== undefined
-        ? reveal(value)
-        : undefined
-  const read = [
+  const blocks = [
     ...(options?._tag === "FromOutput" ? [toBlockId(options.block)] : []),
-    ...(template === undefined ? [] : outputsReadBy(template).keys()),
+    ...(read?.parts ?? []).flatMap((part) =>
+      part.entered === undefined ? [...outputsReadBy(part.written).keys()] : [],
+    ),
   ]
-  return [...new Set(read)].filter(sources.fromEarlierRun)
+  return [...new Set(blocks)].filter(sources.fromEarlierRun)
 }
 
 /** `check`, with the typed values known to read themselves failing (`selfReads`), and those it meets put in `found`. */
@@ -609,7 +606,7 @@ function checkOnce(
           ? { _tag: "Ready", value: shownOf(source) }
           : linkedOptions(source, sources.output)
     const optionsWaitFor = asked && options?._tag === "Waiting" ? [...options.outputs.keys()] : []
-    const fromEarlierRun = asked ? earlierRunBlocks(entry, given.template, source, sources) : []
+    const fromEarlierRun = asked ? earlierRunBlocks(source, given.read, sources) : []
     const waits = [
       ...(gives._tag === "Waiting"
         ? waitMessages(gives.outputs, given.template === "typed" ? "value" : "default")

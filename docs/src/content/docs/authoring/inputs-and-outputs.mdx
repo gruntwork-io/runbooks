@@ -219,7 +219,7 @@ A block's outputs come back with it when Runbooks [resumes a session](/commands/
 
 An `<AwsAuth>` or `<GoogleAuth>` sign-in, `dependsOn` and an `inputsId` give a block no badge. A block with no outputs has nothing to mark.
 
-A form field whose `default` or typed value reads such outputs, or whose options come from them, says so under its control: **From an earlier run of `<block>`. Run it again to refresh.** The name links to the block.
+A form field whose `default` or typed value reads such outputs, or whose options come from them, says so under its control: **From an earlier run of `<block>`. Run it again to refresh.** The name links to the block. A value you enter in place of a [chip](/authoring/boilerplate/#defaults-that-use-other-variables) no longer reads the block's outputs, so the line names only the blocks the field's other chips or its options still read, and goes when none does.
 
 Nothing waits for the badge. The block still runs, the outputs are still read, and so are the blocks and fields that use them. The badge goes when the block runs again, since a block's outputs are withdrawn while it runs. A block stopped while it ran again keeps its earlier outputs and the badge, and a reset removes both. A block that read the outputs of a block with the badge keeps its own badge when that block runs again, until it runs itself, since its own outputs were made from the earlier ones. An AI agent reads the badge as `fromEarlierRun` in `get_block`, and the field's line as `fromEarlierRun` on the field, which names the blocks.
 

@@ -713,8 +713,9 @@ const fieldViewFields = {
    * typed value read, that is from an earlier run now
    * (`BlockView.fromEarlierRun`), in the order they are read: what the
    * field comes to, or lists, may be out of date until each runs again.
-   * Absent when none is. The field is still read as it is, and holds
-   * nothing back.
+   * A part with a value entered in its place reads nothing, so a block
+   * stays while some other part still reads it. Absent when none is. The
+   * field is still read as it is, and holds nothing back.
    */
   fromEarlierRun: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
   /**
