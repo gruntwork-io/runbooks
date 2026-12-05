@@ -47,6 +47,13 @@ export interface PlanAttributeChange {
   readonly sensitive?: boolean
   /** Whether a change to this attribute is why the resource is replaced */
   readonly forcesReplacement?: boolean
+  /**
+   * Set on an entry of its own for an object or list that is null on one side,
+   * ahead of the entries for its leaves: `before` when it appears from null,
+   * `after` when it becomes null. OpenTofu writes the first as a create and the
+   * second as a delete, `-> null`, where a value emptied to `{}` is an update.
+   */
+  readonly nullSide?: "before" | "after"
 }
 
 export interface PlanResourceChange {
@@ -331,6 +338,23 @@ function diffLeaves(
         (before === undefined || before === null)))
 
   if (bothContainers || oneSidedContainer) {
+    // An object or list that is null on one side is a create or a delete as a
+    // whole, not an update of its parts.
+    const nullSide =
+      oneSidedContainer && path.length > 0
+        ? before === null
+          ? "before"
+          : after === null
+            ? "after"
+            : undefined
+        : undefined
+    if (nullSide) {
+      out.push({
+        path: formatPath(path),
+        nullSide,
+        ...(forcesReplacement ? { forcesReplacement: true } : {}),
+      })
+    }
     const keys = new Set<string | number>()
     // A value only known after apply is missing from `after`; its key is
     // only in the after_unknown mask.

@@ -44,6 +44,7 @@ const UNKNOWN: Token = { text: "(known after apply)", kind: "unknown" }
 const ARROW: Token = { text: " -> ", kind: "punct" }
 const FORCES: Token = { text: " # forces replacement", kind: "force" }
 const COMMA: Token = { text: ",", kind: "punct" }
+const NULL: Token = { text: "null", kind: "number" }
 const CUT_NOTE = "# (value cut at 300 characters)"
 const WINDOW_NOTE = "# (values cut to the 300 characters around the change)"
 
@@ -186,13 +187,21 @@ function emitValue(
   out.push(line(pad + 2, NONE, [{ text: list ? "]" : "}", kind: "punct" }, ...tail, ...after]))
 }
 
+/**
+ * What happens to the values under a node: created, updated, or removed with
+ * the whole object or list they're in.
+ */
+type Mode = "create" | "update" | "remove"
+
+const MODE_SIGN: Record<Mode, Sign> = { create: ADD, update: UPDATE, remove: DELETE }
+
 function emitLeaf(
   out: PlanLine[],
   attribute: PlanAttributeChange,
   pad: number,
   key: Key,
   width: number,
-  creating: boolean,
+  mode: Mode,
   showForces: boolean,
 ): void {
   const inList = typeof key === "number"
@@ -202,7 +211,7 @@ function emitLeaf(
 
   if (attribute.sensitive) {
     out.push(
-      line(pad, creating ? ADD : UPDATE, [
+      line(pad, MODE_SIGN[mode], [
         ...head,
         { text: "(sensitive value)", kind: "unknown" },
         ...after,
@@ -250,15 +259,9 @@ function emitLeaf(
   } else if (attribute.unknownAfter) {
     out.push(line(pad, ADD, [...head, UNKNOWN, ...forces]))
   } else if (before) {
-    out.push(
-      line(pad, DELETE, [
-        ...head,
-        ...before.tokens,
-        ARROW,
-        { text: "null", kind: "number" },
-        ...forces,
-      ]),
-    )
+    // Inside an object or list that goes as a whole, only the whole says `-> null`.
+    const gone = mode === "remove" ? [] : [ARROW, NULL]
+    out.push(line(pad, DELETE, [...head, ...before.tokens, ...gone, ...forces]))
   }
   if (cut) out.push(comment(pad + 2, windowed ? WINDOW_NOTE : CUT_NOTE))
 }
@@ -269,11 +272,14 @@ function emitNode(
   pad: number,
   key: Key,
   width: number,
-  creating: boolean,
+  mode: Mode,
   forcesShown: boolean,
 ): void {
+  // An object or list that is null on one side is created or removed whole.
+  const nullSide = node.attribute?.nullSide
+  const own: Mode = nullSide === "before" ? "create" : nullSide === "after" ? "remove" : mode
   if (node.children.size === 0) {
-    if (node.attribute) emitLeaf(out, node.attribute, pad, key, width, creating, !forcesShown)
+    if (node.attribute) emitLeaf(out, node.attribute, pad, key, width, own, !forcesShown)
     return
   }
   const keys = sortedKeys(node)
@@ -281,7 +287,7 @@ function emitNode(
   // "# forces replacement" goes on the outermost value that holds the cause.
   const forces = !forcesShown && forcesAny(node)
   out.push(
-    line(pad, creating ? ADD : UPDATE, [
+    line(pad, MODE_SIGN[own], [
       ...keyTokens(key, width),
       { text: list ? "[" : "{", kind: "punct" },
       ...(forces ? [FORCES] : []),
@@ -290,9 +296,15 @@ function emitNode(
   const childWidth = widthOf(keys)
   for (const childKey of keys) {
     const child = node.children.get(childKey)
-    if (child) emitNode(out, child, pad + 4, childKey, childWidth, creating, forcesShown || forces)
+    if (child) emitNode(out, child, pad + 4, childKey, childWidth, own, forcesShown || forces)
   }
-  out.push(line(pad + 2, NONE, [{ text: list ? "]" : "}", kind: "punct" }]))
+  out.push(
+    line(pad + 2, NONE, [
+      { text: list ? "]" : "}", kind: "punct" },
+      ...(own === "remove" && mode !== "remove" ? [ARROW, NULL] : []),
+      ...(typeof key === "number" ? [COMMA] : []),
+    ]),
+  )
 }
 
 const SIGN: Partial<Record<PlanAction, Sign>> = {
@@ -415,7 +427,17 @@ export function planLines(resource: PlanResourceChange): PlanLine[] {
   const width = widthOf(keys)
   for (const key of keys) {
     const node = root.children.get(key)
-    if (node) emitNode(out, node, NAME_COLUMN - 2, key, width, resource.action === "create", false)
+    if (node) {
+      emitNode(
+        out,
+        node,
+        NAME_COLUMN - 2,
+        key,
+        width,
+        resource.action === "create" ? "create" : "update",
+        false,
+      )
+    }
   }
   if (resource.omittedAttributes) {
     out.push(
