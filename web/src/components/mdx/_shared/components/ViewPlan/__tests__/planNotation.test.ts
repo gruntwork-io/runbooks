@@ -6,10 +6,14 @@ import type { PlanResourceChange } from "@/lib/planSummary"
 import { summarizePlan } from "../../../../../../../../src/domain/exec/planSummary"
 
 // The real plans of testdata/feature-demos/terragrunt-plan, summarized by the
-// real summarizer. The expected text follows what `tofu plan` printed for the
-// same plans, except where the summary can't say what tofu does: a replace
-// shows ±, as the summary can't tell -/+ from +/-, and values that don't
-// change aren't in the summary to show.
+// real summarizer. The expected text is modelled on what `tofu plan` (1.13.9)
+// printed for the same plans, but isn't the same text:
+// - Values that don't change aren't in the summary, so none is shown, and the
+//   unchanged count isn't tofu's: tofu always prints id, name and tags and
+//   counts only the rest as hidden, where the summary counts every top-level
+//   attribute that keeps its value.
+// - "# forces replacement" goes where the plan's replace_paths point. Tofu
+//   printed none for terraform_data's triggers_replace.
 const FIXTURES = resolve(
   __dirname,
   "../../../../../../../../testdata/test-fixtures/terragrunt-plans",
@@ -63,10 +67,10 @@ describe("planLines", () => {
     ])
   })
 
-  it("writes a replace with ±, and # forces replacement on the attribute that forces it", () => {
+  it("writes a replace that destroys first as -/+, and # forces replacement on the attribute that forces it", () => {
     expect(text(resource("staging", "terraform_data.managed_identity"))).toEqual([
       "  # terraform_data.managed_identity must be replaced",
-      '  ± resource "terraform_data" "managed_identity" {',
+      '-/+ resource "terraform_data" "managed_identity" {',
       '      ~ id               = "e275d528-422f-8900-f22a-cfa3ab5bf0a9" -> (known after apply)',
       "      ~ input            = {",
       '          ~ location = "eastus" -> "westus2"',
@@ -81,6 +85,56 @@ describe("planLines", () => {
       "        ]",
       "    }",
     ])
+  })
+
+  it("writes a create_before_destroy replace as +/-, at the line's start as tofu does", () => {
+    const lines = planLines({
+      address: "aws_instance.web",
+      action: "replace",
+      createBeforeDestroy: true,
+      attributes: [
+        { path: "ami", before: '"ami-1"', after: '"ami-2"', forcesReplacement: true },
+        { path: "id", before: '"i-1"', unknownAfter: true },
+      ],
+    })
+    expect(
+      lines.map((line) =>
+        line.tokens
+          .map((t) => t.text)
+          .join("")
+          .trimEnd(),
+      ),
+    ).toEqual([
+      "  # aws_instance.web must be replaced",
+      '+/- resource "aws_instance" "web" {',
+      '      ~ ami = "ami-1" -> "ami-2" # forces replacement',
+      '      ~ id  = "i-1" -> (known after apply)',
+      "    }",
+    ])
+    // The sign is one token, of the replace kind, whichever order it says.
+    const sign = lines[1]!.tokens.find((t) => t.text.trim() === "+/-")
+    expect(sign?.kind).toBe("replace")
+    const destroyFirst = planLines({
+      address: "aws_instance.web",
+      action: "replace",
+      attributes: [{ path: "ami", before: '"ami-1"', after: '"ami-2"', forcesReplacement: true }],
+    })
+    expect(destroyFirst[1]!.tokens.find((t) => t.text.trim() === "-/+")?.kind).toBe("replace")
+    expect(
+      JSON.stringify(planLines(resource("staging", "terraform_data.managed_identity"))),
+    ).not.toContain("±")
+  })
+
+  it("never writes a replace's sign for any other action", () => {
+    for (const action of ["create", "update", "delete", "forget"] as const) {
+      const header = text({
+        address: "a.b",
+        action,
+        createBeforeDestroy: true,
+        attributes: [],
+      })[1]!
+      expect(header).not.toMatch(/^[-+]\/[-+] /)
+    }
   })
 
   it("marks forces replacement once, on the outermost value that forces it", () => {
@@ -104,8 +158,11 @@ describe("planLines", () => {
   it("says how many top-level attributes it hides because they don't change", () => {
     const lines = squashed(resource("dev", "terraform_data.role_definition"))
     expect(lines).toContain("# (1 unchanged attribute hidden)")
-    // Inside the resource's braces.
-    expect(lines.indexOf("# (1 unchanged attribute hidden)")).toBeLessThan(lines.length - 1)
+    // Inside the resource's braces, at the attributes' name column (8), as tofu writes it.
+    expect(text(resource("dev", "terraform_data.role_definition")).slice(-2)).toEqual([
+      "        # (1 unchanged attribute hidden)",
+      "    }",
+    ])
 
     const two = squashed({
       address: "a.b",
@@ -128,13 +185,38 @@ describe("planLines", () => {
   })
 
   it("says why a resource is destroyed, and that a destroy's attributes aren't in the summary", () => {
-    expect(squashed(resource("dev", "terraform_data.legacy_role_assignment[0]"))).toEqual([
-      "# terraform_data.legacy_role_assignment[0] will be destroyed",
-      "# (because index [0] is out of range for count)",
-      '- resource "terraform_data" "legacy_role_assignment" {',
-      "# (attributes not shown for a destroy)",
-      "}",
+    expect(text(resource("dev", "terraform_data.legacy_role_assignment[0]"))).toEqual([
+      "  # terraform_data.legacy_role_assignment[0] will be destroyed",
+      "  # (because index [0] is out of range for count)",
+      '  - resource "terraform_data" "legacy_role_assignment" {',
+      "        # (attributes not shown for a destroy)",
+      "    }",
     ])
+  })
+
+  it("writes every comment inside the block at the attributes' name column", () => {
+    const at8 = (line: string) => /^ {8}# \(/.test(line)
+    const forget = text({ address: "a.b", action: "forget", attributes: [] })
+    expect(forget).toContain("        # (attributes not shown for a forget)")
+    const update = text({
+      address: "a.b",
+      action: "update",
+      attributes: [
+        { path: "name", before: '"a"', after: '"b"' },
+        { path: "output", before: `"${"x".repeat(299)}…`, after: '"y"' },
+      ],
+      omittedAttributes: 3,
+      unchangedAttributes: 2,
+    })
+    const comments = update.filter((line) => line.trim().startsWith("# ("))
+    expect(comments).toEqual([
+      "        # (value cut at 300 characters)",
+      "        # (3 more changed attributes: see the log)",
+      "        # (2 unchanged attributes hidden)",
+    ])
+    expect(comments.every(at8)).toBe(true)
+    // The attribute lines' names start at the same column, past a sign at 6.
+    expect(update.find((line) => /~ name\s+=/.test(line))).toMatch(/^ {6}~ name/)
   })
 
   it("adds no line for a reason it has no words for", () => {
@@ -160,6 +242,198 @@ describe("planLines", () => {
     expect(lines.join("\n")).toContain(cut)
     expect(lines.some((line) => line.includes("-> (known after apply)"))).toBe(true)
     expect(lines.some((line) => line.trim() === "# (value cut at 300 characters)")).toBe(true)
+  })
+
+  it("says a value cut around its change was cut there, not from its start", () => {
+    const lines = text({
+      address: "aws_iam_policy.p",
+      action: "update",
+      attributes: [
+        {
+          path: "policy",
+          before: `…${"a".repeat(290)}Allow…`,
+          after: `…${"a".repeat(290)}Deny…`,
+        },
+      ],
+    })
+    expect(lines.join("\n")).toContain(
+      `~ policy = …${"a".repeat(290)}Allow… -> …${"a".repeat(290)}Deny…`,
+    )
+    expect(lines).toContain("        # (values cut to the 300 characters around the first change)")
+    expect(lines.join("\n")).not.toContain("# (value cut at 300 characters)")
+  })
+
+  it("says when a cut value changes again past what it shows, under the cut's note", () => {
+    const windowed = text({
+      address: "a.b",
+      action: "update",
+      attributes: [
+        {
+          path: "policy",
+          before: `…${"a".repeat(290)}A…`,
+          after: `…${"a".repeat(290)}B…`,
+          changesPastCut: true,
+        },
+      ],
+    })
+    expect(windowed.slice(3, 5)).toEqual([
+      "        # (values cut to the 300 characters around the first change)",
+      "        # (more changes past this)",
+    ])
+    const head = text({
+      address: "a.b",
+      action: "update",
+      attributes: [
+        {
+          path: "data",
+          before: `"${"a".repeat(299)}…`,
+          after: `"${"b".repeat(299)}…`,
+          changesPastCut: true,
+        },
+      ],
+    })
+    expect(head.slice(3, 5)).toEqual([
+      "        # (value cut at 300 characters)",
+      "        # (more changes past this)",
+    ])
+    const once = text({
+      address: "a.b",
+      action: "update",
+      attributes: [{ path: "data", before: `"${"a".repeat(299)}…`, after: `"${"b".repeat(299)}…` }],
+    })
+    expect(once.join("\n")).not.toContain("more changes")
+  })
+
+  it("writes an attribute that becomes null with all it held, from the plan", () => {
+    const unit = summarizePlan("u", {
+      format_version: "1.2",
+      resource_changes: [
+        {
+          address: "terraform_data.x",
+          change: {
+            actions: ["update"],
+            before: { input: { a: "1", b: { c: "2" } } },
+            after: { input: null },
+          },
+        },
+      ],
+    })
+    expect(text(unit.resources[0]!).slice(2, -1)).toEqual([
+      "      - input = {",
+      '          - a = "1"',
+      "          - b = {",
+      '              - c = "2"',
+      "            }",
+      "        } -> null",
+    ])
+  })
+
+  it("writes a nested object that is null on one side as a change from or to null", () => {
+    // As OpenTofu 1.13.9 prints it: only a resource's own attribute is signed
+    // as a create or a delete.
+    expect(
+      text({
+        address: "a.b",
+        action: "update",
+        attributes: [
+          { path: "config.appear", nullSide: "before" },
+          { path: "config.appear.size", after: "2" },
+          { path: "config.gone", nullSide: "after" },
+          { path: "config.gone.size", before: "1" },
+        ],
+      }).slice(2, -1),
+    ).toEqual([
+      "      ~ config = {",
+      "          ~ appear = null -> {",
+      "              + size = 2",
+      "            }",
+      "          ~ gone   = {",
+      "              - size = 1",
+      "            } -> null",
+      "        }",
+    ])
+  })
+
+  it("writes an object that appears from null as a create, + on every line", () => {
+    expect(
+      text({
+        address: "a.b",
+        action: "update",
+        attributes: [
+          { path: "tags", nullSide: "before" },
+          { path: "tags.env", after: '"dev"' },
+          { path: "tags.team", after: '"ops"' },
+        ],
+      }),
+    ).toEqual([
+      "  # a.b will be updated in-place",
+      '  ~ resource "a" "b" {',
+      "      + tags = {",
+      '          + env  = "dev"',
+      '          + team = "ops"',
+      "        }",
+      "    }",
+    ])
+  })
+
+  it("writes an object or list that becomes null as a delete, closed with -> null", () => {
+    expect(
+      text({
+        address: "a.b",
+        action: "update",
+        attributes: [
+          { path: "list_goes", nullSide: "after" },
+          { path: "list_goes[0]", before: '"a"' },
+          { path: "list_goes[1]", before: '"b"' },
+          { path: "tags", nullSide: "after" },
+          { path: "tags.env", before: '"dev"' },
+        ],
+      }),
+    ).toEqual([
+      "  # a.b will be updated in-place",
+      '  ~ resource "a" "b" {',
+      "      - list_goes = [",
+      '          - "a",',
+      '          - "b",',
+      "        ] -> null",
+      "      - tags      = {",
+      '          - env = "dev"',
+      "        } -> null",
+      "    }",
+    ])
+  })
+
+  it("writes an object emptied to {} as an update, each value -> null", () => {
+    expect(
+      squashed({
+        address: "a.b",
+        action: "update",
+        attributes: [{ path: "tags.env", before: '"dev"' }],
+      }),
+    ).toEqual([
+      "# a.b will be updated in-place",
+      '~ resource "a" "b" {',
+      "~ tags = {",
+      '- env = "dev" -> null',
+      "}",
+      "}",
+    ])
+  })
+
+  it("closes a changed object in a list with },", () => {
+    expect(
+      text({
+        address: "a.b",
+        action: "update",
+        attributes: [{ path: "rules[1].port", before: "80", after: "443" }],
+      }).slice(2, -1),
+    ).toEqual([
+      "      ~ rules = [",
+      "          ~ {",
+      "              ~ port = 80 -> 443",
+      "            },",
+      "        ]",
+    ])
   })
 
   it("pretty-prints an object value that is added whole", () => {
@@ -208,6 +482,82 @@ describe("planLines", () => {
     expect(lines).toContain('~ "" = "e" -> "f"')
     // No line nests on the key's dot.
     expect(lines.join("\n")).not.toMatch(/~ k8s = |~ io\/role = /)
+  })
+
+  describe("headings, as OpenTofu 1.13 words them", () => {
+    const heading = (change: PlanResourceChange) => text(change).slice(0, 2)
+
+    it("says a tainted resource must be replaced", () => {
+      expect(
+        heading({
+          address: "module.app.aws_instance.web",
+          action: "replace",
+          actionReason: "replace_because_tainted",
+          attributes: [],
+        }),
+      ).toEqual([
+        "  # module.app.aws_instance.web is tainted, so it must be replaced",
+        '-/+ resource "aws_instance" "web" {',
+      ])
+    })
+
+    it("says a forget leaves the resource in place", () => {
+      expect(heading({ address: "aws_instance.legacy", action: "forget", attributes: [] })).toEqual(
+        [
+          "  # aws_instance.legacy will be removed from the OpenTofu state but will not be destroyed",
+          '  . resource "aws_instance" "legacy" {',
+        ],
+      )
+    })
+
+    it("names a resource a module no longer has without the module's path", () => {
+      expect(
+        text({
+          address: "module.app.aws_instance.old",
+          action: "delete",
+          actionReason: "delete_because_no_resource_config",
+          attributes: [],
+        })[1],
+      ).toBe("  # (because aws_instance.old is not in configuration)")
+      expect(
+        text({
+          address: 'module.app.data.aws_ami.old["x"]',
+          action: "delete",
+          actionReason: "delete_because_no_resource_config",
+          attributes: [],
+        })[1],
+      ).toBe("  # (because data.aws_ami.old is not in configuration)")
+    })
+
+    it("names the module a resource went with when the module is gone", () => {
+      expect(
+        text({
+          address: "module.gone.module.inner.aws_instance.x",
+          action: "delete",
+          actionReason: "delete_because_no_module",
+          attributes: [],
+        })[1],
+      ).toBe("  # (because module.gone.module.inner is not in configuration)")
+    })
+
+    it("words a replace asked for, or set off by replace_triggered_by", () => {
+      expect(
+        heading({
+          address: "a.b",
+          action: "replace",
+          actionReason: "replace_by_request",
+          attributes: [],
+        })[0],
+      ).toBe("  # a.b will be replaced, as requested")
+      expect(
+        heading({
+          address: "a.b",
+          action: "replace",
+          actionReason: "replace_by_triggers",
+          attributes: [],
+        })[0],
+      ).toBe("  # a.b will be replaced due to changes in replace_triggered_by")
+    })
   })
 
   it("names a data source, a resource in a module and one keyed by for_each from its address", () => {
