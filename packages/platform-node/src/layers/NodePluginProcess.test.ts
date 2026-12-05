@@ -469,6 +469,40 @@ describe("the binary that runs", () => {
     expect(readdirSync(runDir)).toEqual([])
   })
 
+  // Linux refuses to run a file while any process holds it open for writing, with ETXTBSY. A child
+  // forked while the copy is open holds its descriptor until that child runs its own program: a
+  // script another block starts, or another plugin's start, in the same process. A run on
+  // Linux CI failed `posix_spawn '/tmp/plugin-lXbDIQ/runbooks-credential-aws'` with it. macOS
+  // refuses nothing, so this holds what causes it: while the copy is open for writing, no
+  // callback of the process runs, so nothing can fork then. Whatever else runs, between the
+  // events of the loop, finds the copy absent or whole.
+  it("is never seen half-written by what else runs in the process, as a callback of its event loop", async () => {
+    const padding = `#${"x".repeat(1_022)}\n`
+    const text = `#!/bin/sh\nread -r request\n${SHELL_CONFIGURED}\nwhile read -r request; do :; done\n${padding.repeat(32_768)}`
+    writeFileSync(path.join(bin, BINARY), text, { mode: 0o755 })
+    const whole = Buffer.byteLength(text)
+    const seen = new Set<number>()
+    let looking = true
+    const look = () => {
+      try {
+        for (const folder of readdirSync(runDir))
+          for (const file of readdirSync(path.join(runDir, folder)))
+            seen.add(statSync(path.join(runDir, folder, file)).size)
+      } catch {
+        // The session's end removed the folder between the listing and the stat: no copy is left to see.
+      }
+      if (looking) setImmediate(look)
+    }
+    setImmediate(look)
+    await run(
+      Effect.map(open(), (session) => session.configured),
+      pinnedText(text),
+    )
+    looking = false
+    // A copy that fills in over many turns is seen at many sizes; one made at once at only its own.
+    expect([...seen].filter((size) => size !== whole)).toEqual([])
+  })
+
   /** Answers configure, then waits for standard input to close. */
   const PINNED_SCRIPT = [
     "#!/bin/sh",

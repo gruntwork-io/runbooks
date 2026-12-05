@@ -144,7 +144,7 @@ import {
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
-import { said } from "../domain/boilerplate/said.ts"
+import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -1268,7 +1268,7 @@ function keyedReadError(
   const { path, prop, span, inFile } = written
   const where =
     inFile !== undefined
-      ? `${inFile}, a file ${blockName(node)} names,`
+      ? `${saidPath(inFile)}, a file ${blockName(node)} names,`
       : prop === undefined
         ? blockName(node)
         : `\`${prop}\` on ${blockName(node)}`
@@ -1370,7 +1370,10 @@ const openError = (
     location: {
       file: at === undefined ? document.file : namedFileLocation(document.file, at.file),
       span: at === undefined ? (span ?? node.span) : pointSpan(at.line, at.column),
-      block: { tag: node.tag, ...(node.idAsWritten === undefined ? {} : { id: node.idAsWritten }) },
+      block: saidBlock({
+        tag: node.tag,
+        ...(node.idAsWritten === undefined ? {} : { id: node.idAsWritten }),
+      }),
       ...(prop === undefined ? {} : { prop }),
     },
     ...(suggestion === undefined ? {} : { suggestion }),
@@ -5341,10 +5344,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       location: {
         file: document.file,
         span: slot.node.span,
-        block: {
+        block: saidBlock({
           tag: slot.node.tag,
           ...(slot.node.idAsWritten === undefined ? {} : { id: slot.node.idAsWritten }),
-        },
+        }),
         prop: "envFrom",
       },
     })

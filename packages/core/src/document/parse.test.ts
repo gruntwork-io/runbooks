@@ -1534,9 +1534,67 @@ describe("parseRunbook", () => {
         read.mockRestore()
       }
     })
+
+    /** `count` blocks that name `scripts/use.sh`, one per paragraph. */
+    const namingTheFile = (count: number) =>
+      Array.from({ length: count }, (_, n) => `<Sh id="b${n}" path="scripts/use.sh" />`).join(
+        "\n\n",
+      )
+
+    // What a file costs must not grow with the blocks that name it: 6,000
+    // blocks naming a MiB of references held 1.6 GB of warnings that the
+    // document never lists.
+    it("builds no more warnings for a script file than it lists, however many blocks name it, and counts the rest", () => {
+      const blocks = 40
+      const built = warningsBuilt(() =>
+        withScripts(namingTheFile(blocks), "{{ .inputs.a }}\n".repeat(150)),
+      )
+      // Those it lists, the one past them that places the count, and the count itself.
+      expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
+      const warnings = warningsOf(built.result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${blocks * 150 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    })
+
+    it("warns for the first blocks that name a file, and counts the references of the rest", () => {
+      // Three references a block: the 34th block holds the 101st, the last one built.
+      const blocks = 40
+      const warnings = warningsOf(withScripts(namingTheFile(blocks), "{{ .inputs.a }}\n".repeat(3)))
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${blocks * 3 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    })
   })
 
   describe("which errors refuse the runbook", () => {
+    // What a reference names is written by the author, of any length: each name a message
+    // quotes is cut and marked, as a block's id is.
+    it("quotes at most 60 characters of each name a reference that has no block, or no output, is refused with", () => {
+      const name = "n".repeat(100_000)
+      const key = "k".repeat(100_000)
+      const cut = (letter: string) => `${letter.repeat(60)}…`
+      const refused = (source: string) => {
+        const [error, ...rest] = errors(source)
+        expect(rest).toEqual([])
+        expect(error?.message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+        return error?.message ?? ""
+      }
+      expect(refused(`<Run id="a" command="ls" dependsOn={["${name}"]} />`)).toContain(
+        `names "${cut("n")}"`,
+      )
+      const missing = refused(`<Run id="a" command="echo {{ .outputs.${name}.${key} }}" />`)
+      expect(missing).toContain(`{{ .outputs.${cut("n")}.${cut("k")} }}`)
+      expect(missing).toContain(`no block has the id "${cut("n")}"`)
+      expect(
+        refused(
+          `<Run id="b" command="ls" />\n\n<Run id="a" command="echo {{ .outputs.b.${key} }}" />`,
+        ),
+      ).toContain(`doesn't declare \`${cut("k")}\``)
+    })
+
     it("opens a runbook whose errors are all in blocks, each on its block, and the others run", () => {
       const result = parse(
         [
@@ -1572,6 +1630,26 @@ describe("parseRunbook", () => {
         ["unknownProp", 1, "<Run> has no `comand` prop, so it is ignored."],
       ])
       expect(doc.warnings[0]?.suggestion).toBe("command")
+    })
+
+    // A location is what a client reads to find the block, in every warning
+    // and error the block has: a 100,000-character id a warning's location
+    // held whole would be held again in each of them.
+    it("holds at most 60 characters of a block's id in the location of its warnings and errors, as its message quotes it", () => {
+      const longId = "i".repeat(100_000)
+      const warned = parsed(`<Run id="${longId}" command="ls" comand="pwd" />`).warnings
+      expect(warned.map(({ code }) => code)).toEqual(["unknownProp"])
+      expect(warned[0]?.location.block).toEqual({ tag: "Run", id: `${"i".repeat(60)}…` })
+      const refused = errors(`<Run id="${longId}" command={5} />`)
+      expect(refused.map(({ code }) => code)).toEqual(["badProp"])
+      expect(refused[0]?.location.block).toEqual({ tag: "Run", id: `${"i".repeat(60)}…` })
+    })
+
+    it("holds at most 60 characters of the tag of a block the runbook has none of in the location of its error", () => {
+      const tag = "U".repeat(100_000)
+      const refused = errors(`<${tag} id="x" />`)
+      expect(refused.map(({ code }) => code)).toEqual(["unknownBlock"])
+      expect(refused[0]?.location.block?.tag).toBe(`${"U".repeat(60)}…`)
     })
 
     it("ignores a front matter title that isn't text, with a warning at its line", () => {

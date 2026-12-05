@@ -2675,6 +2675,83 @@ describe("signing in", () => {
     expect(callsOf("git")).toEqual(["open", "describe", "targets"])
   })
 
+  // An action's text comes from a window or an agent, of any length: its refusal is the reply, so it
+  // may not hold the text whole. 1,100 characters hold the most a typed target takes, cut and marked.
+  it("echoes at most 1,100 characters of a method, level or target it does not offer, cut and marked", async () => {
+    const long = `${"i".repeat(100)}${"x".repeat(1_000_000)}`
+    const echoed = (result: { readonly _tag: string; readonly value?: string | null }) => {
+      const { _tag, value } = result
+      expect(_tag).toBe("NotOffered")
+      expect(typeof value).toBe("string")
+      expect(String(value).length).toBeLessThanOrEqual(1_100)
+      expect(String(value).startsWith("i".repeat(100))).toBe(true)
+      expect(String(value).endsWith("…")).toBe(true)
+    }
+    await withCloud(
+      '<GitLogin id="git" />',
+      { git: () => ({ info: GIT_INFO, targets: () => Effect.succeed(HOSTS) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          echoed(yield* rb.act("git", { _tag: "SignIn", method: long, fields: {} }))
+          yield* rb.act("git", { _tag: "SignIn", method: "token", fields: {} })
+          yield* rb.until("git", "ChoosingTarget")
+          echoed(yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: long }))
+          echoed(yield* rb.act("git", { _tag: "ChooseTarget", level: long, id: "github.com" }))
+          // What the person cannot tell from the text is shown: a break and an override are marked.
+          expect(
+            yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: "a\u202Eb\nc" }),
+          ).toMatchObject({ value: "a<U+202E>b<U+000A>c" })
+        }),
+    )
+  })
+
+  // The line a provider is sent holds each field, and holds at most 1 MiB: a field past it was
+  // blamed on the plugin ("sent a line of more than 1 MiB"). A field is cut off well before.
+  it("fails a sign-in whose field holds more than 32,768 characters before it calls its provider, naming the field and the limit", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make(`SECRET${"s".repeat(40_000)}`),
+          }
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })).toEqual({
+            _tag: "Accepted",
+          })
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state).toMatchObject({ lastError: { kind: "invalidParams" } })
+          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          // The field by the label the form shows, and the most it takes; never the text.
+          expect(message).toContain("Secret key")
+          expect(message).toContain("32,768")
+          expect(message).not.toContain("SECRET")
+        }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
+  it("takes a sign-in's field of exactly 32,768 characters", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make("s".repeat(32_768)),
+          }
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(callsOf("cloud")).toContain("signIn")
+  })
+
   it("refuses an action the block's state does not take, and changes nothing", async () => {
     await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {

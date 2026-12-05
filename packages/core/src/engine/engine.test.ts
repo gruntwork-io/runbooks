@@ -3829,6 +3829,8 @@ describe("Engine values", () => {
         expect(message).toContain(
           `Read {{ .inputs.${cut("n")} }}, or make ${cut("n")} a map field.`,
         )
+        // And so is the id the error's location holds.
+        expect(errors[0]?.location.block?.id).toBe(cut("r"))
       }),
     )
   })
