@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
-import { CARD_TIME_MS, makeColourer, PAGE_TIME_MS, type SyntaxWorker } from "./colourer.ts"
+import {
+  CARD_TIME_MS,
+  MIN_CARD_TIME_MS,
+  makeColourer,
+  PAGE_TIME_MS,
+  type SyntaxWorker,
+} from "./colourer.ts"
 import { type ColourRequest, isRecord } from "./syntaxMessages.ts"
 import type { Token } from "./syntaxTokens.ts"
 
@@ -374,15 +380,26 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
     // Each request's time, from its post to its answer or the worker's end, summed by page.
     const pageOf = new Map(asks.map((ask) => [ask.text, ask.pageIndex]))
     const perPage = [0, 0, 0]
+    const posted: Array<{ readonly page: number; readonly at: number; readonly held: number }> = []
     for (const worker of workers)
       for (const request of worker.requests) {
         const end =
           worker.repliedAt.get(request.id) ?? (worker.terminated ? worker.terminatedAt : now)
         const held = end - request.at
         perPage[pageOf.get(request.text)!]! += held
+        posted.push({ page: pageOf.get(request.text)!, at: request.at, held })
         if (held > CARD_TIME_MS)
           problems.push(`seed ${seed}: a card held a worker ${held} ms, over ${CARD_TIME_MS}`)
       }
+    // A worker is only asked for a card whose page has the least time left.
+    const before = [0, 0, 0]
+    for (const request of posted.sort((a, b) => a.at - b.at)) {
+      if (PAGE_TIME_MS - before[request.page]! < MIN_CARD_TIME_MS - 1e-6)
+        problems.push(
+          `seed ${seed}: page ${request.page} asked a worker with ${PAGE_TIME_MS - before[request.page]!} ms left`,
+        )
+      before[request.page]! += request.held
+    }
     for (const [index, held] of perPage.entries())
       if (held > PAGE_TIME_MS)
         problems.push(`seed ${seed}: page ${index} had ${held} ms, over ${PAGE_TIME_MS}`)
@@ -445,6 +462,40 @@ describe("the colourer's page time", () => {
     expect(workers).toHaveLength(3)
     expect(answers[3]).toBeUndefined()
     expect(workers.flatMap(({ requests }) => requests.map(({ text }) => text))).toEqual([
+      "a\n",
+      "b\n",
+      "c\n",
+    ])
+  })
+
+  /**
+   * Asks a page's fourth card after its first two timed out and its third
+   * folded `held` ms after its worker took it: the texts the workers were asked.
+   */
+  const askedAfterThirdFolds = async (held: number) => {
+    const { colourer, workers } = colourerOver()
+    const page = {}
+    const withdraws = ["a\n", "b\n", "c\n", "d\n"].map((text) =>
+      colourer.colour(page, text, "hcl", () => {}),
+    )
+    await flush()
+    await advance(CARD_TIME_MS)
+    await advance(CARD_TIME_MS)
+    await advance(held)
+    withdraws[2]!()
+    await flush()
+    return workers.flatMap(({ requests }) => requests.map(({ text }) => text))
+  }
+
+  it("gives a card a worker when its page has the least time left, and none when it has less", async () => {
+    const spent = PAGE_TIME_MS - 2 * CARD_TIME_MS
+    expect(await askedAfterThirdFolds(spent - MIN_CARD_TIME_MS)).toEqual([
+      "a\n",
+      "b\n",
+      "c\n",
+      "d\n",
+    ])
+    expect(await askedAfterThirdFolds(spent - MIN_CARD_TIME_MS + 0.5)).toEqual([
       "a\n",
       "b\n",
       "c\n",

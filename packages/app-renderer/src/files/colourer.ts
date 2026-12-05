@@ -10,7 +10,9 @@
  *   the next card gets a fresh worker.
  * - A page's cards get `PAGE_TIME_MS` in all, the time each took counted
  *   against its page: past that, the rest of its cards stay plain, so a
- *   page of such texts costs the worker no more than that.
+ *   page of such texts costs the worker no more than that. A card whose
+ *   page has less than `MIN_CARD_TIME_MS` left stays plain too: no worker
+ *   is started for a time in which it could colour nothing.
  * - A card that no longer wants its tokens (it folded, or its panel went)
  *   leaves the line, and if the worker is on it, the colourer ends the
  *   worker, its time so far counted.
@@ -46,6 +48,22 @@ export const CARD_TIME_MS = 1_000
  * between counts against its page, though the worker was not the cause.
  */
 export const PAGE_TIME_MS = 3_000
+
+/**
+ * The least time a page must have left for its next card to get a worker:
+ * what a worker needs to start and colour a card, rounded up. The last card
+ * a page's time allows is given exactly what is left, and its worker ends a
+ * hair either side of that, so a fraction of a millisecond can remain. With
+ * no minimum, that got a fourth worker, which could colour nothing in it.
+ *
+ * Measured in the built window: 30 sessions, each a fresh worker given 10
+ * files of up to 1,300 characters, in the 8 languages, on 16 cores: 15 at
+ * a load average of 73, 15 with 64 busy loops added, up to 168. A worker
+ * said it started 10.2 to 71.9 ms after it was made (median 18.5), and
+ * answered a card in 7.4 ms at most (median 1.0). A session's start and
+ * its slowest card took 75.7 ms at most.
+ */
+export const MIN_CARD_TIME_MS = 100
 
 /** A card's tokens, or undefined: the card stays plain. */
 type Answer = (tokens: ReadonlyArray<Token> | undefined) => void
@@ -177,7 +195,7 @@ export function makeColourer(start: () => SyntaxWorker): Colourer {
   /** Gives the worker the next card whose page has time left, starting one if none runs. */
   const next = () => {
     if (current !== undefined) return
-    while (queue[0] !== undefined && (broken || left(queue[0].page) <= 0))
+    while (queue[0] !== undefined && (broken || left(queue[0].page) < MIN_CARD_TIME_MS))
       queue.shift()?.answer(undefined)
     if (queue.length === 0) return
     running ??= begin()
