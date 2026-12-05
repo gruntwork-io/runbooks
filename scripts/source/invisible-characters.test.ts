@@ -46,6 +46,12 @@ describe("invisible format characters in source", () => {
       "1:3 U+206A",
       "1:5 U+E0041",
     ])
+    // A blank no reader tells from a space: the line and paragraph separators and the blank Braille pattern.
+    expect(invisibleIn("a\u2028b\u2029c\u2800")).toEqual([
+      "1:2 U+2028",
+      "1:4 U+2029",
+      "1:6 U+2800",
+    ])
     // Default-ignorable, no format character: drawn as nothing all the same.
     expect(invisibleIn("\u3164=\u034f\ufe00 \u{e0100}")).toEqual([
       "1:1 U+3164",
@@ -57,7 +63,7 @@ describe("invisible format characters in source", () => {
 
   it("pass written as an escape, as do the characters that are visible, and U+FE0F", () => {
     expect(invisibleIn("a\\u200bc \\u202e \\u{feff}")).toEqual([])
-    expect(invisibleIn("\u200a\u2010\u2029\u2030\ufefe\uff00 \u00e9 \u2764\ufe0f")).toEqual([])
+    expect(invisibleIn("\u200a\u2010\u2030\ufefe\uff00 \u00e9 \u2764\ufe0f")).toEqual([])
   })
 
   // A U+202E in

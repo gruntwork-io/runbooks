@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { markedInvisible } from "../../document/invisible.ts"
+import { INVISIBLE_CHARACTER, markedInvisible } from "../../document/invisible.ts"
 import {
   clearRegisteredSecrets,
   redactSecrets,
@@ -9,6 +9,7 @@ import {
   SECRET_ENDINGS,
   SECRET_WORDS,
   secretValues,
+  SPLITTING_RUN,
 } from "./redact.ts"
 
 afterEach(() => {
@@ -117,6 +118,48 @@ describe("redactSecrets: a secret split by a format character", () => {
     const text = `${before}${RLO}ghp_${`a${ZWSP}`.repeat(40)} end`
     // The last U+200B comes after the token, so it stays.
     expect(redactSecrets(text)).toBe(`${before}${RLO}[REDACTED]${ZWSP} end`)
+  })
+})
+
+// A person reads a secret whole when what splits it draws as nothing, so
+// redaction looks past every character the window marks, and U+FE0F.
+describe("redactSecrets: a token split by one invisible character", () => {
+  const FIRST = "a".repeat(18)
+  const SECOND = "b".repeat(18)
+
+  it.each([
+    ["a zero-width space", 0x200b],
+    ["the emoji colour selector", 0xfe0f],
+    ["the combining grapheme joiner", 0x034f],
+    ["the Hangul filler", 0x3164],
+    ["a text variation selector", 0xfe0e],
+    ["NUL", 0x00],
+    ["backspace", 0x08],
+    ["a supplementary variation selector", 0xe0100],
+    ["an unassigned default-ignorable code point", 0x2065],
+    ["the blank Braille pattern", 0x2800],
+    ["the line separator", 0x2028],
+    ["the paragraph separator", 0x2029],
+  ])("redacts ghp_ split by %s", (_, codePoint) => {
+    const split = `ghp_${FIRST}${String.fromCodePoint(codePoint)}${SECOND}`
+    expect(redactSecrets(`token ${split} end`)).toBe("token [REDACTED] end")
+  })
+})
+
+describe("what redaction looks past and what the window marks", () => {
+  // Marking passes U+FE0F for an emoji's sake, and redaction looks past ESC
+  // only where it would split ANSI colour, so each is the other's one exception.
+  it("are one set of characters, but ESC and U+FE0F", () => {
+    const marked = INVISIBLE_CHARACTER
+    const looked = new RegExp(SPLITTING_RUN.source, "u")
+    const onlyMarked: number[] = []
+    const onlyLooked: number[] = []
+    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
+      const character = String.fromCodePoint(codePoint)
+      if (marked.test(character) && !looked.test(character)) onlyMarked.push(codePoint)
+      if (looked.test(character) && !marked.test(character)) onlyLooked.push(codePoint)
+    }
+    expect({ onlyMarked, onlyLooked }).toEqual({ onlyMarked: [0x1b], onlyLooked: [0xfe0f] })
   })
 })
 
