@@ -1941,7 +1941,7 @@ describe("a form's fields nobody edited", () => {
     expect(savedValuesOf(edited)).not.toHaveProperty("unedited")
   })
 
-  it("count a field set back to what it started with as unedited, and one with a default that was cleared as edited", () => {
+  it("count a field set back to what it started with as unedited, and one cleared as edited", () => {
     const form = formOf(OLD)
     const typed = enter(form, { region: "eu", count: 4, tags: ["db"] }, "person", NONE).form
     const back = enter(typed, { region: "us-west-2", count: 3 }, "person", NONE).form
@@ -1953,16 +1953,8 @@ describe("a form's fields nobody edited", () => {
       "note",
       "token",
     ])
-    // `note` has no default, so emptying it leaves it as it started.
     const cleared = enter(form, { region: "", note: "" }, "person", NONE).form
-    expect(savedValuesOf(cleared).unedited).toEqual([
-      "count",
-      "debug",
-      "tags",
-      "pair",
-      "note",
-      "token",
-    ])
+    expect(savedValuesOf(cleared).unedited).toEqual(["count", "debug", "tags", "pair", "token"])
   })
 
   it('keep a text field typed in and cleared as edited, holding "" even once the runbook gives it a default, as today\'s app does; a number field cleared holds nothing, as it started', () => {
