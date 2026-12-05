@@ -144,7 +144,7 @@ import {
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
-import { said, saidBlock } from "../domain/boilerplate/said.ts"
+import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -1268,7 +1268,7 @@ function keyedReadError(
   const { path, prop, span, inFile } = written
   const where =
     inFile !== undefined
-      ? `${inFile}, a file ${blockName(node)} names,`
+      ? `${saidPath(inFile)}, a file ${blockName(node)} names,`
       : prop === undefined
         ? blockName(node)
         : `\`${prop}\` on ${blockName(node)}`

@@ -9,7 +9,7 @@ import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
 import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
 import type { Edge, EdgeSource, NodeFields } from "./document.ts"
-import { said } from "../domain/boilerplate/said.ts"
+import { said, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 
 /**
@@ -157,7 +157,7 @@ function what(reference: WrittenReference, from: GraphBlock): string {
   const { source, prop, targetAsWritten, inFile } = reference
   const where =
     inFile !== undefined
-      ? `${inFile.path}, a file ${blockName(from)} names,`
+      ? `${saidPath(inFile.path)}, a file ${blockName(from)} names,`
       : prop === undefined
         ? blockName(from)
         : `\`${prop}\` on ${blockName(from)}`
