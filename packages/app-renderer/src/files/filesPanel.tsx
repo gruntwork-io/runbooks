@@ -42,13 +42,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import type {
-  EngineClient,
-  GeneratedFiles,
-  GeneratedReview,
-  Repository,
-  ReviewedFile,
-  SessionId,
+import {
+  type EngineClient,
+  type GeneratedFiles,
+  type GeneratedReview,
+  markedOneLine,
+  type Repository,
+  type ReviewedFile,
+  type SessionId,
 } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { FollowingContext } from "../following.ts"
@@ -582,4 +583,4 @@ function Generated({
 }
 
 /** The id of a generated file's card, which a tree item scrolls to. */
-const cardId = (path: string) => `generated-file-${path}`
+const cardId = (path: string) => `generated-file-${markedOneLine(path)}`
