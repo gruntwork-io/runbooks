@@ -1,6 +1,7 @@
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DeviceCodePrompt } from "./DeviceCodePrompt"
+import type { AzureTenant } from "../types"
 import { TenantField } from "./TenantField"
 
 interface InteractiveSignInProps {
@@ -9,6 +10,8 @@ interface InteractiveSignInProps {
   tenantId: string
   setTenantId: (value: string) => void
   pinnedTenantId?: string | undefined
+  /** The tenants the Azure CLI knows, offered in the tenant field. */
+  tenants?: AzureTenant[]
   deviceCode: { verificationUri: string; userCode: string } | null
   onStart: () => void
   onCancel: () => void
@@ -20,6 +23,7 @@ export function InteractiveSignIn({
   tenantId,
   setTenantId,
   pinnedTenantId,
+  tenants,
   deviceCode,
   onStart,
   onCancel,
@@ -36,7 +40,9 @@ export function InteractiveSignIn({
         onChange={setTenantId}
         pinned={pinnedTenantId}
         disabled={authenticating}
-        hint="Guest in another organization's tenant? Enter that tenant to sign in to it directly."
+        label="Tenant to sign in to"
+        {...(tenants ? { tenants } : {})}
+        hint="You sign in to this tenant, including any multi-factor authentication it asks for. Choose a tenant the Azure CLI knows, or type a tenant ID or domain."
       />
 
       {authenticating && deviceCodeFlow && deviceCode && (

@@ -6,6 +6,7 @@ import { runAz, runAzJson, type AzContext } from "./cli.ts"
 import { decodeJwtPayload, principalFromClaims } from "./claims.ts"
 import type { AzurePrincipal } from "./claims.ts"
 import { AZ_CLOUD_NAMES, cloudOfAzName, type AzureCloud } from "./cloud.ts"
+import { classifyTokenError } from "./tenantRoles.ts"
 
 export interface AzureSubscription {
   readonly id: string
@@ -55,6 +56,8 @@ interface RawAccount {
   tenantId?: string
   state?: string
   isDefault?: boolean
+  tenantDisplayName?: string
+  tenantDefaultDomain?: string
 }
 
 const TENANT_LEVEL_NAME = /^N\/A\(tenant level account\)$/
@@ -91,6 +94,27 @@ export const listAccounts = (ctx: AzContext) =>
     Effect.map((raws) => (raws ?? []).flatMap((raw) => toSubscription(raw) ?? [])),
   )
 
+/**
+ * The tenants az's profile lists, with the names az saved for them. Read from
+ * the profile, so it works while a tenant wants MFA before it gives a token.
+ */
+export const listProfileTenants = (ctx: AzContext) =>
+  runAzJson<RawAccount[]>(ctx, ["account", "list", "--all"]).pipe(
+    Effect.map((raws) => {
+      const tenants: AzureTenant[] = []
+      for (const raw of raws ?? []) {
+        const tenantId = raw.tenantId?.toLowerCase()
+        if (!tenantId || tenants.some((t) => t.tenantId === tenantId)) continue
+        tenants.push({
+          tenantId,
+          ...(raw.tenantDisplayName ? { displayName: raw.tenantDisplayName } : {}),
+          ...(raw.tenantDefaultDomain ? { defaultDomain: raw.tenantDefaultDomain } : {}),
+        })
+      }
+      return tenants
+    }),
+  )
+
 export const listTenants = (ctx: AzContext) =>
   runAzJson<{ value?: Array<{ tenantId?: string; displayName?: string; defaultDomain?: string }> }>(
     ctx,
@@ -122,6 +146,9 @@ const INTERACTION_REQUIRED =
 
 export const needsInteraction = (message: string) => INTERACTION_REQUIRED.test(message)
 
+/** Entra's "you must use multi-factor authentication" errors. */
+export const needsMfa = (message: string) => /\bAADSTS(50076|50079)\b/.test(message)
+
 export const principalFor = (ctx: AzContext, tenantId?: string) =>
   Effect.gen(function* () {
     const args = ["account", "get-access-token", "--query", "accessToken", "-o", "tsv"]
@@ -152,6 +179,27 @@ export const principalFor = (ctx: AzContext, tenantId?: string) =>
     }
     return principal
   })
+
+/**
+ * Whether the config dir's sign-in gives a token for `tenantId` without a new
+ * sign-in, and if not, what would fix it. It asks Entra for a token, so a
+ * tenant the profile lists but that wants MFA, or no longer lets the account
+ * in, is not ready. Only a missing az fails.
+ */
+export const checkTenantToken = (ctx: AzContext, tenantId: string) =>
+  runAz(
+    ctx,
+    ["account", "get-access-token", "--tenant", tenantId, "--query", "expiresOn", "-o", "tsv"],
+    {
+      display: "az account get-access-token",
+    },
+  ).pipe(
+    Effect.map((): { status: "ready"; error?: undefined } => ({ status: "ready" })),
+    Effect.catchIf(
+      (err) => !err.cliMissing,
+      (err) => Effect.succeed({ status: classifyTokenError(err.message), error: err.message }),
+    ),
+  )
 
 /**
  * The account in the CLI profile to make the default for a tenant-level choice,

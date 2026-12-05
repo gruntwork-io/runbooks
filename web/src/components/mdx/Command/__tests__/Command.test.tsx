@@ -35,6 +35,8 @@ const defaultScriptExecution = {
   hasGoogleAuthDependency: true,
   unmetAzureAuthDependency: null as { blockId: string } | null,
   hasAzureAuthDependency: true,
+  unmetAzureTenants: [],
+  checkingAzureTenants: false,
   isRendering: false,
   renderError: null as { message: string; details?: string } | null,
   status: "pending" as string,

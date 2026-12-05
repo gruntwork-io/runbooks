@@ -4,6 +4,7 @@ import type {
   AzureAuthStatus,
   AzureCredentialSource,
   AzurePrincipal,
+  AzureTenant,
 } from "./types"
 import { makeStatusStyles } from "../_shared/lib/statusStyles"
 
@@ -81,4 +82,10 @@ export function authTypeLabel(authType: string): string {
     default:
       return authType
   }
+}
+
+/** A tenant as the tenant lists show it: its name and domain, then its ID. */
+export function tenantLabel(tenant: AzureTenant): string {
+  const name = [tenant.displayName, tenant.defaultDomain].filter(Boolean).join(" · ")
+  return name ? `${name} (${tenant.tenantId})` : tenant.tenantId
 }

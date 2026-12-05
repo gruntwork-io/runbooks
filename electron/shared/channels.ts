@@ -83,6 +83,8 @@ export type AzureSignInResultIpc =
       status: "select_context"
       authType: AzureAuthType
       principal: AzurePrincipal
+      /** The tenant to show selected: the one the sign-in was for, else az's current one. */
+      defaultTenantId?: string
       tenants: AzureTenant[]
       subscriptions: AzureSubscription[]
     }
@@ -712,6 +714,10 @@ export interface IpcChannelMap {
       subscriptionId?: string
       subscriptionName?: string
       envVarPrefix?: string
+      /** The tenants the CLI's profile lists, with their names. */
+      tenants?: AzureTenant[]
+      /** The CLI sign-in was found, but its tenant wants multi-factor authentication. */
+      mfaRequired?: boolean
       error?: string
       cliMissing?: boolean
     }
@@ -778,6 +784,47 @@ export interface IpcChannelMap {
       extensionDir?: string
     }
     result: AzureSignInResultIpc
+  }
+  /**
+   * Ask for a token for each tenant in a block's sign-in dir, and say what
+   * each needs (src/domain/azure/tenantRoles.ts). `ended`: the dir is gone.
+   */
+  "azure:check-tenants": {
+    params: { blockId: string; configDir: string; tenantIds: string[] }
+    result: {
+      ended?: boolean
+      cliMissing?: boolean
+      tenants: Array<{
+        tenantId: string
+        status: "ready" | "needs_sign_in" | "needs_mfa" | "no_access" | "error"
+        error?: string
+        displayName?: string
+        defaultDomain?: string
+      }>
+    }
+  }
+  /**
+   * Sign in to one tenant role's tenant in the block's sign-in dir, keeping
+   * the block's own tenant and subscription. Polled with
+   * azure:tenant-role-login-poll.
+   */
+  "azure:tenant-role-login-start": {
+    params: {
+      blockId: string
+      configDir: string
+      tenantId: string
+      deviceCode: boolean
+      restoreTenantId: string
+      restoreSubscriptionId?: string
+    }
+    result: { flowId?: string; error?: string; cliMissing?: boolean }
+  }
+  "azure:tenant-role-login-poll": {
+    params: { flowId: string }
+    result:
+      | { status: "pending"; verificationUri?: string; userCode?: string }
+      | { status: "done" }
+      | { status: "failed"; error: string }
   }
   "azure:validate-session": {
     params: { blockId: string; configDir: string; tenantId: string }

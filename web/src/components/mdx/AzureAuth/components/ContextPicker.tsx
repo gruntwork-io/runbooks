@@ -1,7 +1,7 @@
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { AzurePrincipal, AzureSubscription, AzureTenant } from "../types"
-import { principalTypeLabel } from "../utils"
+import { principalTypeLabel, tenantLabel } from "../utils"
 import { DeviceCodePrompt } from "./DeviceCodePrompt"
 import { INPUT_CLASSES } from "./TenantField"
 
@@ -23,11 +23,6 @@ interface ContextPickerProps {
     onCancel: () => void
   } | null
 }
-
-const tenantLabel = (tenant: AzureTenant) =>
-  tenant.displayName
-    ? `${tenant.displayName}${tenant.defaultDomain ? ` (${tenant.defaultDomain})` : ""}`
-    : tenant.tenantId
 
 export function ContextPicker({
   principal,
