@@ -709,6 +709,51 @@ describe("Template's contract", () => {
     ])
   })
 
+  // The template's own form wins a variable both it and a form `inputsId` names
+  // have, as the render takes it (`valueSourcesOf`), so the wait looks at that one.
+  describe("a variable both its own form and a form its inputsId names have", () => {
+    const variable = (def: string) =>
+      `  - name: Owner\n    type: string\n${def === "" ? "" : `    default: ${def}\n`}`
+    const team = (def: string) =>
+      `<Form id="team">\n\`\`\`yaml\n- name: Owner\n  type: string\n${def === "" ? "" : `  default: ${def}\n`}\`\`\`\n</Form>`
+    /** The template's status as it opens, then once `entered` is its own, and what it renders. */
+    const withTemplate = (own: string, other: string, entered?: string) =>
+      withSession(
+        [team(other), '<Template id="vpc" path="templates/vpc" inputsId="team" />'].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            const opened = statusOf(yield* s.view("vpc"))
+            if (entered !== undefined) yield* s.set("vpc", { Owner: entered })
+            const then = statusOf(yield* s.view("vpc"))
+            yield* s.run("vpc")
+            return [opened, then, s.renders[0]?.variables.inputs] as const
+          }),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml": `variables:\n${variable(own)}`,
+            "templates/vpc/main.tf": "owner = {{ .inputs.Owner }}\n",
+          },
+        },
+      )
+
+    it("waits on its own form's empty field, though the other form has a value", async () => {
+      const [opened, then, inputs] = await withTemplate("", "from-team", "ana")
+      expect(opened).toEqual({
+        _tag: "Blocked",
+        by: [{ _tag: "EmptyInput", block: blockId("vpc"), input: "Owner" }],
+      })
+      expect(then).toEqual({ _tag: "Idle" })
+      // The render takes the own form's, once it has one.
+      expect(inputs).toEqual({ Owner: "ana" })
+    })
+
+    it("does not wait on the other form's empty field, when its own form has a value", async () => {
+      const [opened, , inputs] = await withTemplate("from-own", "")
+      expect(opened).toEqual({ _tag: "Idle" })
+      expect(inputs).toEqual({ Owner: "from-own" })
+    })
+  })
+
   it("shows instruction mode the boilerplate command that renders the same files, naming each value it reads and showing none", async () => {
     const runbook = [
       '<Echo id="config" />',
