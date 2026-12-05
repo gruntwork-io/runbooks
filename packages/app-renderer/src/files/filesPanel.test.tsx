@@ -2179,6 +2179,31 @@ describe("colouring a card off the window's thread", () => {
     expect(shownText("main.tf").querySelector(".token")?.textContent).toBe('"root"')
   })
 
+  it("asks for the cards of one read of the generated files as one page, which shares a page's time, and for a card of the next read as another", async () => {
+    const asked: Array<{ readonly page: object; readonly text: string }> = []
+    // A colourer that leaves every card plain, and notes what each asked.
+    const colourer: Colourer = {
+      colour: (page, body, _language, answer) => {
+        asked.push({ page, text: body })
+        queueMicrotask(() => answer(undefined))
+        return () => {}
+      },
+    }
+    const generated = {
+      folder: FOLDER,
+      files: [text("first.tf", MAIN_TF), text("second.hcl", TERRAGRUNT)],
+    }
+    const { live } = await shown({ generated, colourer })
+    await waitFor(() => expect(asked.map((ask) => ask.text)).toEqual([MAIN_TF, TERRAGRUNT]))
+    expect(asked[0]?.page).toBe(asked[1]?.page)
+    // The second file is written again: only its card asks, over the next read.
+    generated.files = [text("first.tf", MAIN_TF), text("second.hcl", MAIN_TF)]
+    wrote(live, ["second.hcl"])
+    await waitFor(() => expect(asked).toHaveLength(3))
+    expect(asked[2]?.text).toBe(MAIN_TF)
+    expect(asked[2]?.page).not.toBe(asked[0]?.page)
+  })
+
   it("colours files as runbooks generate them, each within a card's time", async () => {
     const asked = performance.now()
     await shown({
