@@ -99,6 +99,27 @@ describe("AwsAuth's request", () => {
     })
   })
 
+  it("picks each tab's Default Region from today's list of AWS regions, by code beside name, with no row that empties it", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    const pickers = Object.values(looks).map((look) => look.fields?.["defaultRegion"])
+    expect(pickers).toHaveLength(3)
+    for (const region of pickers) {
+      expect(region?.placeholder).toBe("Select region...")
+      expect(region?.picker).toMatchObject({
+        search: "Search regions...",
+        noMatch: "No region found.",
+      })
+      expect(region?.picker).not.toHaveProperty("none")
+    }
+    const choices = pickers[0]?.picker?.choices ?? []
+    expect(choices).toContainEqual({ value: "us-east-1", label: "US East (N. Virginia)" })
+    expect(choices).toContainEqual({ value: "us-west-2", label: "US West (Oregon)" })
+    expect(choices).toContainEqual({ value: "us-gov-west-1", label: "AWS GovCloud (US-West)" })
+    expect(choices).toContainEqual({ value: "sa-east-1", label: "South America (São Paulo)" })
+    expect(new Set(choices.map((choice) => choice.value)).size).toBe(choices.length)
+    expect(choices.every((choice) => /^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(choice.value))).toBe(true)
+  })
+
   it("maps each prop: sources in order, pins, the region setting, the tab and the SSO fields", () => {
     const asked = request(
       props({
