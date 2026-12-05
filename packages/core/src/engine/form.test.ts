@@ -11,8 +11,8 @@ import {
   type Form,
   type FormSources,
   heldValuesOf,
-  inputIn,
   inputReader,
+  inputsIn,
   isReadable,
   makeForm,
   restoreValues,
@@ -161,7 +161,7 @@ describe("an untouched tuple", () => {
 })
 
 describe("a field's look", () => {
-  it("reaches the view the window gets: a string's placeholder, a description shown as a tip, an enum's tabs and their icons; a field without them has none", () => {
+  it("reaches the view the window gets: a string's placeholder and Browse…, a description shown as a tip, an enum's tabs and their icons; a field without them has none", () => {
     const plain = {
       description: "",
       required: false,
@@ -181,6 +181,12 @@ describe("a field's look", () => {
         },
         {
           ...plain,
+          name: "checkout",
+          type: "string",
+          browse: { kind: "folder", relativeTo: "working" },
+        },
+        {
+          ...plain,
           name: "source",
           type: "enum",
           options: listed("clone", "local"),
@@ -196,11 +202,13 @@ describe("a field's look", () => {
         view.descriptionAsTip,
         view.type === "string" ? view.placeholder : undefined,
         view.type === "enum" ? view.tabs : undefined,
+        view.type === "string" ? view.browse : undefined,
       ]),
     ).toEqual([
-      ["url", true, "https://github.com/org/repo.git", undefined],
-      ["source", undefined, undefined, { icons: { clone: "cloud" } }],
-      ["ref", undefined, undefined, undefined],
+      ["url", true, "https://github.com/org/repo.git", undefined, undefined],
+      ["checkout", undefined, undefined, undefined, { kind: "folder", relativeTo: "working" }],
+      ["source", undefined, undefined, { icons: { clone: "cloud" } }, undefined],
+      ["ref", undefined, undefined, undefined, undefined],
     ])
   })
 })
@@ -886,8 +894,8 @@ describe("a linked default", () => {
     expect(waiting?.error).toBeUndefined()
     expect(isReadable(form, NONE)).toBe(false)
     // A field that waits holds its readers already, so it is not an empty input too.
-    expect(inputIn(form, "alias", NONE)).toBe("ready")
-    expect(inputIn(form, "tags.owner", NONE)).toBe("ready")
+    expect(inputsIn(form, NONE)("alias")).toBe("ready")
+    expect(inputsIn(form, NONE)("tags.owner")).toBe("ready")
     expect(viewOf(form, "label")?.unresolved).toEqual(waiting?.unresolved)
     expect(given(form)).toEqual({ alias: "", tags: {}, label: "" })
     const ran = sourcesOf({}, { create_account: { account_id: "1234", owner: "ops" } })
@@ -2176,7 +2184,7 @@ describe("what a run started now reads of a field (`inputReader`)", () => {
     expect(read(["copy"])).toEqual({ _tag: "Value", value: "k1", sensitive: true })
     expect(read(["tags", "env"])).toEqual({ _tag: "Value", value: "prod", sensitive: false })
     expect(read(["tags"])).toEqual({ _tag: "Value", value: { env: "prod" }, sensitive: false })
-    // A default lets a field be empty, as `inputIn` has it.
+    // A default lets a field be empty, as `inputsIn` has it.
     expect(read(["pin"])).toEqual({ _tag: "Value", value: "", sensitive: true })
     expect(read(["note"])).toEqual({ _tag: "Value", value: "", sensitive: false })
     expect(read(["nothing"])).toBeUndefined()
@@ -2198,11 +2206,14 @@ describe("what a run started now reads of a field (`inputReader`)", () => {
     expect(read(["alias"])).toEqual({ _tag: "Waiting", sensitive: false })
     expect(read(["note"])).toEqual({ _tag: "Waiting", sensitive: false })
     expect(read(["key"])).toEqual({ _tag: "Waiting", sensitive: true })
-    // A key the map does not hold, while it is asked for, waits as `inputIn` has it.
+    // A key the map does not hold, while it is asked for, waits as `inputsIn` has it.
     expect(read(["tags", "team"])).toEqual({ _tag: "Waiting", sensitive: false })
-    expect(
-      ["region", "alias", "note", "tags.team"].map((input) => inputIn(form, input, NONE)),
-    ).toEqual(["ready", "ready", "empty", "empty"])
+    expect(["region", "alias", "note", "tags.team"].map(inputsIn(form, NONE))).toEqual([
+      "ready",
+      "ready",
+      "empty",
+      "empty",
+    ])
   })
 
   it("reads a field its showWhen hides as its default, and misses a key that holds none", () => {

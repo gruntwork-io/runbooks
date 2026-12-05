@@ -322,6 +322,27 @@ export const Tabs = Schema.optionalKey(
   }),
 )
 
+/** What a person picks in the OS's dialog: a folder, or a file, on this machine. */
+export const PathKind = Schema.Literals(["folder", "file"])
+export type PathKind = typeof PathKind.Type
+
+/**
+ * A text field that takes a path on this machine, which the window offers
+ * to pick in the OS's dialog, as today's GitClone's Browse… does: a
+ * `folder` or a `file` (`kind`). With `relativeTo: "working"`, the path is
+ * relative to the session's working folder: the dialog starts there, and a
+ * path picked inside it is entered relative to it. Otherwise, and for a
+ * path picked anywhere else, the path is entered whole. Either way the
+ * window enters it as if the person had typed it, so the field's rules and
+ * the block's run check it as they check a typed one. Absent: no Browse….
+ */
+export const Browse = Schema.optionalKey(
+  Schema.Struct({
+    kind: PathKind,
+    relativeTo: Schema.optionalKey(Schema.Literal("working")),
+  }),
+)
+
 /** What every field has, whatever its type. */
 const fieldFields = {
   name: Schema.NonEmptyString,
@@ -392,6 +413,7 @@ export const Field = Schema.Union([
      * field stays empty. Absent: none.
      */
     placeholder: Schema.optionalKey(Schema.String),
+    browse: Browse,
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldFields }),
   Schema.Struct({ type: Schema.Literal("enum"), ...fieldFields, options: Options, tabs: Tabs }),

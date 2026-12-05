@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from "bun:test"
+import { afterAll, describe, expect, expectTypeOf, it } from "bun:test"
 import { existsSync, readdirSync } from "node:fs"
 import path from "node:path"
 import { Effect, Schema, Stream } from "effect"
@@ -13,16 +13,17 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
 import type { ViewDataView } from "@runbooks/core/protocol"
+import { installDom } from "@runbooks/ui/test-dom"
 import * as registry from "./index.ts"
-import * as ownViews from "./views.ts"
-import {
-  type View,
-  type ViewRequest,
-  variantViewKey,
-  views,
-  type ViewsFor,
-  viewsFromJson,
-} from "./viewMap.ts"
+import type { View, ViewRequest, ViewsFor } from "./viewMap.ts"
+
+// The views draw with Radix and cmdk, which decide as they load whether there
+// is a page, and then never open a popover without one: so a page is
+// installed (test-dom.ts) before any view loads in this process.
+const uninstall = installDom()
+afterAll(uninstall)
+const ownViews = await import("./views.ts")
+const { variantViewKey, views, viewsFromJson } = await import("./viewMap.ts")
 
 const NoteProps = Schema.Struct({ title: Schema.String })
 const ShellProps = Schema.Struct({ shell: Schema.String })
@@ -131,6 +132,8 @@ describe("a view map drawing from the props the engine sends", () => {
           markdown: {},
           status: undefined,
           act: () => {},
+          lookup: () => () => {},
+          slot: () => null,
           hidden: { has: () => false, hide: () => {} },
           assetUrl: (url) => `asset:${url}`,
           oneLine: (text) => text,
@@ -223,6 +226,8 @@ describe("a view map drawing from the props the engine sends", () => {
           markdown: {},
           status: undefined,
           act: () => {},
+          lookup: () => () => {},
+          slot: () => null,
           hidden: { has: () => false, hide: () => {} },
           assetUrl: (url) => url,
           oneLine: (text) => text,
@@ -247,6 +252,8 @@ describe("a view map drawing from the props the engine sends", () => {
           markdown: {},
           status: undefined,
           act: () => {},
+          lookup: () => () => {},
+          slot: () => null,
           hidden: { has: () => false, hide: () => {} },
           assetUrl: (url) => url,
           oneLine: (text) => text,
@@ -302,6 +309,8 @@ describe("a view map drawing from the props the engine sends", () => {
           markdown: {},
           status: undefined,
           act: () => {},
+          lookup: () => () => {},
+          slot: () => null,
           hidden: { has: () => false, hide: () => {} },
           assetUrl: (url) => url,
           oneLine: (text) => text,

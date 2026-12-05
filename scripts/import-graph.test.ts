@@ -221,6 +221,14 @@ const VIEWS_MAY_LOAD: Readonly<Record<string, string>> = {
   react: "draws the view in the page",
   "react/jsx-dev-runtime": "the JSX runtime the transpiler names in a .tsx file",
   "lucide-react": "icons, drawn in the page",
+  "@radix-ui/react-popover":
+    "the kit's popover, which opens a list over the page: positions and focuses in the page",
+  "@radix-ui/react-slot":
+    "the kit's button as another element: merges props onto its child in the page",
+  "@radix-ui/react-dialog":
+    "the kit's dialog, which the kit's command list is also drawn in: focus and portals in the page",
+  cmdk: "the kit's searchable list: filters and selects items it is given, in the page",
+  "class-variance-authority": "joins the kit's class names by variant",
   clsx: "joins class names",
   "tailwind-merge": "joins Tailwind class names",
   "canvas-confetti": "Finish's confetti, drawn on a canvas in the page",
@@ -296,13 +304,15 @@ describe("each file of the core and the blocks", () => {
  */
 const DECIDES_AS_IT_LOADS = /^(react-dom\/client|@testing-library\/react|@radix-ui\/|cmdk$)/
 
-describe("each window or kit test file", () => {
-  const tests = [
-    ...new Bun.Glob("packages/{app-renderer,ui}/src/**/*.test.{ts,tsx}").scanSync({ cwd: REPO }),
-  ].sort()
+describe("each window, kit or block test file", () => {
+  // A block's view loads the kit's popover and list, so its tests, and the ones that load every view, are the window's.
+  const tests = ["packages/{app-renderer,ui}/src/**/*.test.{ts,tsx}", "blocks/**/*.test.{ts,tsx}"]
+    .flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: REPO })])
+    .sort()
 
   it("is found", () => {
     expect(tests).toContain("packages/app-renderer/src/formView.test.tsx")
+    expect(tests).toContain("blocks/views.test.ts")
   })
 
   it.each(tests)(

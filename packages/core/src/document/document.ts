@@ -275,6 +275,18 @@ export type BoundBlock<C extends BlockClass = BlockClass> = C extends BlockClass
   ? { readonly class: C; readonly block: Extract<AnyBlock, { readonly class: C }> }
   : never
 
+/** An input a block's run is given (`NodeFields.inputs`), at the first place it is written. */
+export interface WrittenInput {
+  /** A field's name, or a map field's name and key: `tags.env`. */
+  readonly path: string
+  /** The prop it is written in, or that names the file it is in. */
+  readonly prop?: string
+  /** In the runbook, or in `inFile` when there is one. */
+  readonly span: Span
+  /** The file the block names that it is written in, relative to the runbook's folder. */
+  readonly inFile?: string
+}
+
 /** What a block's node holds, configured or not. */
 export interface NodeFields {
   /** Index in `RunbookDocument.blocks`; the tree's `block` nodes point here. */
@@ -288,13 +300,15 @@ export interface NodeFields {
   readonly shared: SharedProps
   /**
    * The inputs its run is given that its templates read
-   * (`{{ .inputs.<path> }}`), each once, in the order written: a field's
-   * name, or a map field's name and key (`tags.env`). They come from its own
-   * props and `env`, not from a script (`ScriptSource`), and not from a
-   * `title`, a `description` or a prop its block only shows (`ShownProps`),
-   * which are shown, not given to the run.
+   * (`{{ .inputs.<path> }}`), each once, at the first place that gives it:
+   * its own props, then its shared ones such as `env`, each in the order
+   * written, then the files it names, such as a Template's, in the order
+   * it names them, a folder's by file name, each file top to bottom. Not
+   * from a script (`ScriptSource`), and not from a `title`, a
+   * `description` or a prop its block only shows (`ShownProps`), which are
+   * shown, not given to the run.
    */
-  readonly inputs: ReadonlyArray<string>
+  readonly inputs: ReadonlyArray<WrittenInput>
   /**
    * For a form that is a task's own (a form block in the task's markdown
    * children): the task's index. Its values are the task's, so it is no
