@@ -1369,12 +1369,22 @@ describe("the tenant rows of a signed-in block", () => {
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
       "Sign in to Fake Fabrikam",
       "Sign in to Fake Broken",
+      "Check again",
       "Sign out",
     ])
     await click("Sign in to Fake Fabrikam")
     expect(sent).toEqual([
       { _tag: "ActOnCredential", action: { _tag: "SignInTo", role: "billing" } },
     ])
+  })
+
+  it("offers one Check again for the rows, and none without them", async () => {
+    const sent = drawn(READY)
+    await click("Check again")
+    expect(actions(sent)).toEqual(["CheckAgain"])
+    cleanup()
+    drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
   })
 
   it("shows no list for a block that lists no roles", () => {
