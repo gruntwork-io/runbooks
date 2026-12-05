@@ -4086,8 +4086,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   > =>
     Effect.gen(function* () {
       if (version === undefined && (origin !== "agent" || !updatesRender(slot))) return undefined
-      if (version !== undefined && keptVersion(slot) !== version)
-        return { _tag: "Changed" } as const
       const kept = yield* keptAgain(slot)
       return kept === undefined || (version !== undefined && kept.version !== version)
         ? ({ _tag: "Changed" } as const)

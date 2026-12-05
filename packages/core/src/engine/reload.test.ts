@@ -5,7 +5,18 @@
  * rewritten in the test file system, as an editor saving it would.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, Stream } from "effect"
+import {
+  Clock,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Redacted,
+  Schema,
+  Stream,
+} from "effect"
 import {
   BlockId,
   defineTask,
@@ -82,6 +93,9 @@ const gated =
     )
 
 /** The toy registry, with `<Run>` running the script its `command` names (nothing, for none). */
+/** When each render of a `Written`'s files started, in milliseconds. */
+const renderedAt: number[] = []
+
 const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   ...TOY_REGISTRY,
   Run: defineTask({
@@ -121,6 +135,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     renderOutput: (_p, _reads, into) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem
+        renderedAt.push(yield* Clock.currentTimeMillis)
         yield* Effect.orDie(fs.writeFile(`${into}/out.txt`, "rendered\n"))
       }),
     run: (_p, input) =>
@@ -258,6 +273,7 @@ const opened = Effect.gen(function* () {
       ),
     start: (block: string) => engine.runBlock(target(block)),
     cancel: (block: string) => engine.cancelBlock(target(block)),
+    reset: (block: string) => engine.resetBlock(target(block)),
     wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5000 }),
     block: (block: string) => engine.getBlock(target(block)),
     /** The block's status now. */
@@ -489,6 +505,61 @@ describe("reloading a runbook with two blocks of one id", () => {
           ),
         )
         expect(yield* rb.status("form")).toEqual(done)
+      }),
+    ))
+})
+
+describe("a task's next files, across a reload", () => {
+  const WRITTEN = runbookOf('<Written id="written" />')
+  /** The folders of the renders the session keeps, in its state folder. */
+  const kept = (session: string) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      return yield* Effect.orElseSucceed(
+        fs.readdir(`/state/${session}/renders`),
+        () => [] as string[],
+      )
+    })
+  /** The next files `written` shows, once they are rendered. */
+  const rendered = (rb: Effect.Success<typeof opened>) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 2000; tries++) {
+        const found = (yield* rb.session).shown.find((one) => one.nextFiles?._tag === "Rendered")
+        if (found?.nextFiles?._tag === "Rendered") return found.nextFiles
+        yield* Effect.sleep("5 millis")
+      }
+      return yield* Effect.die("The next files never rendered.")
+    })
+
+  it("closes the render a block keeps, so its folder is gone, and clears what it showed: the reloaded document renders again, on the clock the block's renders keep", () =>
+    withEngine(
+      WRITTEN,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const fs = yield* FileSystem
+        renderedAt.length = 0
+        yield* rb.trust
+        yield* rb.run("written")
+        const before = yield* rendered(rb)
+        const [folder] = yield* kept(rb.view.session)
+        expect(folder).toBeDefined()
+        expect(yield* fs.exists(`/state/${rb.view.session}/renders/${folder}/out.txt`)).toBe(true)
+        // The block stays, so what it asks of the next files is what it was: a reload renders them again.
+        expect(yield* rb.save(`${WRITTEN}\n\nA note.`)).toEqual({ _tag: "Reloaded" })
+        expect(yield* fs.exists(`/state/${rb.view.session}/renders/${folder}`)).toBe(false)
+        const shown = (yield* rb.session).shown.find((one) => one.nextFiles !== undefined)
+        // What it showed is cleared: Rendering, or a version that is not the one shown before.
+        expect(
+          shown?.nextFiles?._tag === "Rendering" ||
+            (shown?.nextFiles?._tag === "Rendered" && shown.nextFiles.version !== before.version),
+        ).toBe(true)
+        const again = yield* rendered(rb)
+        expect(again.version).not.toBe(before.version)
+        // The renders of one block start at least `viewDataEveryMillis` apart, across the reload too.
+        const [run, first, second] = renderedAt
+        expect(renderedAt).toHaveLength(3)
+        expect((second ?? 0) - (first ?? 0)).toBeGreaterThanOrEqual(LIMITS.viewDataEveryMillis - 5)
+        expect(run).toBeDefined()
       }),
     ))
 })
@@ -2311,7 +2382,11 @@ describe("a reload that starts every block over", () => {
           yield* rb.run(`reader${suffix}`)
           // Once it has run, it renders the next files an Update would write: each render of a
           // block waits for the one before it, so the run is not repeated at every reload.
-          if (version % 10 === 1) yield* rb.run(`written${suffix}`)
+          // Reset, it keeps what it wrote (`wrote`), which a reload that starts it over clears.
+          if (version % 10 === 1) {
+            yield* rb.run(`written${suffix}`)
+            yield* rb.reset(`written${suffix}`)
+          }
           yield* rb.wait(`cloud${suffix}`)
           // An agent's run waits for the person's approval as the runbook reloads.
           const asked = yield* Effect.provideService(rb.start(`agent${suffix}`), Caller, {
@@ -2358,10 +2433,9 @@ describe("a reload that starts every block over", () => {
       },
     ).then(() => {
       expect(over).toEqual({})
-      // Each store held something for a reload to clear, but five. Only a
+      // Each store held something for a reload to clear, but four. Only a
       // resumed session's check, or a run whose PATH wasn't read again,
-      // fills `notices`; only a reset of a task that renders its output
-      // fills `wrote` (the nextFilesView tests reset one); the next test fills
+      // fills `notices`; the next test fills
       // `resuming`; a block is `startingOver` only while its start-over
       // runs, apart from any step; and each save empties `removedSaved`
       // while the database deletes, in the reload's own step.
@@ -2369,7 +2443,7 @@ describe("a reload that starts every block over", () => {
         Object.keys(most)
           .filter((store) => most[store] === 0)
           .sort(),
-      ).toEqual(["records.notices", "records.wrote", "removedSaved", "resuming", "startingOver"])
+      ).toEqual(["records.notices", "removedSaved", "resuming", "startingOver"])
     })
   })
 

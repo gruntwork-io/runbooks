@@ -55,7 +55,7 @@ let renderGate: Deferred.Deferred<void> | undefined
  * Template renders its template; `fail` fails each render with its text,
  * `many` renders that many files more, `bytes` renders `big.bin` of that many
  * bytes, `blank` renders `blank.txt` of that many empty lines and then the value
- * of `main`, and `stamp` renders `stamp.txt`
+ * of `main`, `hang` makes its run wait, once it wrote, until it is stopped, and `stamp` renders `stamp.txt`
  * holding how many renders there have been, so no two renders are the same. Its run writes what the engine
  * rendered (`TaskInput.rendered`), and removes what it says to.
  */
@@ -69,6 +69,7 @@ const writer = defineTask({
     stamp: Schema.optionalKey(Schema.Boolean),
     bytes: Schema.optionalKey(Schema.Number),
     blank: Schema.optionalKey(Schema.Number),
+    hang: Schema.optionalKey(Schema.Boolean),
   }),
   children: { kind: "none" },
   references: {},
@@ -102,7 +103,7 @@ const writer = defineTask({
       if (p.bytes !== undefined)
         yield* Effect.orDie(fs.writeFile(`${into}/big.bin`, "x".repeat(p.bytes)))
     }),
-  run: (_p, input) =>
+  run: (p, input) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const fs = yield* FileSystem
@@ -121,7 +122,10 @@ const writer = defineTask({
           yield* Effect.orDie(fs.rm(at))
           events.push({ _tag: "File", path: at, change: "deleted" })
         }
-        return Stream.fromIterable(events)
+        // A run that never ends after it wrote: a test stops it.
+        return p.hang === true
+          ? Stream.concat(Stream.fromIterable(events), Stream.never)
+          : Stream.fromIterable(events)
       }),
     ),
   instruction: () => [],
@@ -920,6 +924,33 @@ describe("a task's next files", () => {
           yield* rb.wait
           expect((yield* asAgent(rb.start()))._tag).toBe("Started")
           expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
+        }),
+        AGENTS,
+      )
+    })
+
+    it("is refused OutputChanged after a run that was stopped, whose files the block can't tell from a person's: it knows only that it wrote some", async () => {
+      await withEngine(
+        [CONFIG, '<Writer id="gen" inputsId={["cfg"]} hang />'].join("\n\n"),
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened()
+          yield* asAgent(rb.confirm)
+          expect((yield* asAgent(rb.start()))._tag).toBe("Started")
+          // It has written main.txt and waits; the person stops it.
+          yield* eventually(rb.exists("main.txt"), (there) => there)
+          yield* engine.cancelBlock({ session: rb.session, block: blockId("gen") })
+          yield* rb.wait
+          yield* asAgent(rb.set({ main: "two" }))
+          yield* rb.wait
+          expect(yield* asAgent(rb.start())).toEqual({
+            _tag: "Refused",
+            reason: { _tag: "OutputChanged" },
+          })
+          expect(yield* rb.read("main.txt")).toBe("one\n")
+          // The person's Update names what they see, and writes it.
+          const shown = yield* rb.getNextFiles
+          expect((yield* rb.start(shown.version))._tag).toBe("Started")
         }),
         AGENTS,
       )
