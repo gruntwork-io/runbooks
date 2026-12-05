@@ -36,6 +36,7 @@ const RULES = [
   "no-test-import-in-core-or-blocks",
   "die-outside-bug-in-runbooks",
   "no-focused-tests",
+  "clipboard-outside-owner",
 ]
 
 interface Finding {
@@ -1180,6 +1181,14 @@ describe(".oxlintrc.json", () => {
       "export const c = (text: string) => navigator?.clipboard?.writeText(text)",
       "export const d = () => { const { clipboard } = navigator; return clipboard }",
       "export const e = (text: string) => window.navigator.clipboard.writeText(text)",
+      // A member read as a call takes no `.clipboard`, which no-restricted-properties reads.
+      'export const f = (text: string) => Reflect.get(navigator, "clipboard").writeText(text)',
+      "export const g = () => Reflect.get(window.navigator, `clipboard`)",
+      'export const h = () => Reflect.getOwnPropertyDescriptor(navigator, "clipboard")',
+      'export const i = () => Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard")',
+      // Not the clipboard, and not a name held in a variable, which a rule can't read.
+      'export const j = () => Reflect.get(navigator, "userAgent")',
+      "export const k = (name: string) => Reflect.get(navigator, name)",
     ].join("\n")
     const files = {
       "packages/app-renderer/src/copy.tsx": code,
@@ -1188,17 +1197,27 @@ describe(".oxlintrc.json", () => {
       "packages/ui/src/menu.tsx": code,
       "packages/ui/src/clipboard.ts": code,
     }
-    const found = reported("eslint(no-restricted-properties)", files)
-    expect(brief(found)).toEqual(
-      [
-        "blocks/command/View.tsx",
-        "packages/app-renderer/src/copy.tsx",
-        "packages/ui/src/menu.tsx",
-      ].flatMap((file) =>
+    const sources = [
+      "blocks/command/View.tsx",
+      "packages/app-renderer/src/copy.tsx",
+      "packages/ui/src/menu.tsx",
+    ]
+    // The members, by the repo's config.
+    const members = reported("eslint(no-restricted-properties)", files)
+    expect(brief(members)).toEqual(
+      sources.flatMap((file) =>
         [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-properties) ${file}:${line}`),
       ),
     )
-    expect(found.find(({ line }) => line === 1)?.message).toContain("'clipboard' is restricted")
+    expect(members.find(({ line }) => line === 1)?.message).toContain("'clipboard' is restricted")
+    // The members read by a call, by the plugin, whose rules lint holds to a root of their own.
+    const calls = lint(files).filter((f) => f.rule === "clipboard-outside-owner")
+    expect(brief(calls)).toEqual(
+      sources.flatMap((file) =>
+        [6, 7, 8, 9].map((line) => `clipboard-outside-owner ${file}:${line}`),
+      ),
+    )
+    expect(calls[0]?.message).toContain("useCopyToClipboard")
   })
 
   it("keeps the core and the blocks from importing process, module or bun, and not their tests", () => {
