@@ -90,7 +90,7 @@ Once the block has generated, its button reads **Update**, and above it the bloc
 
 While it checks, the block says so and **Update** waits. **Update** writes exactly what the block shows. If a file there changed since the block showed it, such as one you edited, Update writes nothing: the block says so and shows the changes again, your edit among what Update would overwrite. Click **Update** again to write them. Coming back to a session that generated before shows what Update would change, your edits since among them.
 
-The block lists at most 500 files, and says how many more Update would change. A file over 512 KB, or a binary one (one holding a NUL, or bytes that aren't UTF-8), is listed with no lines, and once the lines listed come to 4 MB, the files after them are listed with none.
+The block lists at most 500 files, and says how many more Update would change. A file over 512 KB, or a binary one (one holding a NUL, or bytes that aren't UTF-8), is listed with no lines. A file lists its first 5,000 lines and says how many more there are, and its counts of added and removed lines are of every line. Once the lines listed come to 20,000, or to 1 MB of text, the files after them are listed with none. Update writes every file and line, shown or not.
 
 The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. It renders what Update would write into a folder of the session's own, never the output folder, and removes it once the block no longer shows it.
 

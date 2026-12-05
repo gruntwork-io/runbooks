@@ -10,7 +10,8 @@
  *   the output folder, against what is there now, with its lines, drawn
  *   as the Files panel draws a repository's diff (`files/diffCard.tsx`):
  *   at most `LIMITS.maxNextFiles` files, and a line that says how many
- *   more there are. Update then names that render, and writes exactly it
+ *   more there are; a file lists at most `LIMITS.maxNextFileLines` lines,
+ *   and a line says how many more. Update then names that render, and writes exactly it
  *   (`RunBlock.nextFilesVersion`): a file edited since shows in the next
  *   diff instead, and nothing is written.
  * - With nothing to change, it says so and Update is not offered: a click
@@ -167,7 +168,14 @@ function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
       return diff.lines.length === 0 ? (
         <p className="files-note">The file has no lines.</p>
       ) : (
-        <DiffTable lines={diff.lines} />
+        <>
+          <DiffTable lines={diff.lines} />
+          {diff.more === undefined || diff.more === 0 ? null : (
+            <p className="files-note">
+              {`${diff.more.toLocaleString("en-US")} more ${diff.more === 1 ? "line" : "lines"} of this file ${diff.more === 1 ? "isn't" : "aren't"} shown: the view lists at most ${LIMITS.maxNextFileLines.toLocaleString("en-US")} lines of a file.`}
+            </p>
+          )}
+        </>
       )
     case "Binary":
       return <p className="files-note">Binary file: its diff isn't shown.</p>
@@ -180,7 +188,7 @@ function NextFileBody({ diff }: { readonly diff: NextFileDiff }) {
     case "Skipped":
       return (
         <p className="files-note">
-          {`The view shows at most ${sizeText(LIMITS.maxNextFilesChars)} of diffs at once, so this file's isn't shown.`}
+          {`The view shows at most ${LIMITS.maxNextFilesLines.toLocaleString("en-US")} lines and ${sizeText(LIMITS.maxNextFilesChars)} of diffs at once, so this file's isn't shown.`}
         </p>
       )
     case "Unreadable":
