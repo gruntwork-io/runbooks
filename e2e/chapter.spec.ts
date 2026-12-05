@@ -193,8 +193,18 @@ test.describe("Chapter in the window", () => {
       },
     })
     await expectCleanRunbook(page)
-    await trust(page)
     const bar = barOf(page)
+
+    // Untrusted, nothing has signed in: in the Deploy chapter the commands
+    // wait for their logins, and the one inside the ShowWhen is hidden, as
+    // `google`'s project is unknown.
+    await bar.getByRole("button", { name: "Next chapter: Deploy" }).click()
+    await expect(bar).toContainText("Chapter 2 of 2 · Deploy")
+    await expect(frameOf(page, "on_aws")).toBeVisible()
+    await expect(frameOf(page, "in_project")).toBeHidden()
+    await bar.getByRole("button", { name: "Previous chapter: Sign in" }).click()
+
+    await trust(page)
     await expect(bar).toContainText("Chapter 1 of 2 · Sign in")
 
     // Each signs in with the login it finds, used as a person would use it.
