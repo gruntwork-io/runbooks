@@ -2541,7 +2541,9 @@ export type ReloadFilesResult = typeof ReloadFilesResult.Type
  * The bounds of `Settings.hiddenInRunbooks`: the most runbooks it keeps, the
  * most keys for one runbook, a key's longest, and the longest runbook path.
  * At its bounds, with every other setting at its longest, the settings stay
- * within the settings file's size for paths in ASCII.
+ * within the settings file's size for paths in ASCII. Paths and keys of
+ * other characters take more bytes, so a hide (`HideInRunbook`) forgets the
+ * runbooks hidden in longest ago until the file fits.
  */
 export const HIDDEN_LIMITS = { runbooks: 16, keys: 16, keyLength: 64, runbookPath: 1024 } as const
 
@@ -2609,7 +2611,8 @@ export const Settings = Schema.Struct({
    * What the person asked a runbook's display blocks not to show again, as
    * "Don't show me this again" asks: by runbook file, the runbook hidden in
    * last first, each with the keys hidden in it. A key hides only in its
-   * own runbook.
+   * own runbook. An agent's settings list none: the paths name the
+   * runbooks a person opened, and where they keep them.
    */
   hiddenInRunbooks: HiddenInRunbooks,
 })
