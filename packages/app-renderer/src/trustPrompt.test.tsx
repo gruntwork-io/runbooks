@@ -277,7 +277,7 @@ describe("the trust prompt", () => {
     })
     expect(shown).toContain("You chose to trust this runbook until it changed, and it has:")
     const list =
-      /<ul aria-label="What changed since you trusted it">(.*?)<\/ul>/.exec(shown)?.[1] ?? ""
+      /<ul aria-label="What changed since you trusted it"[^>]*>(.*?)<\/ul>/.exec(shown)?.[1] ?? ""
     expect(
       [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
         (item ?? "").replaceAll(/<[^>]+>/g, ""),

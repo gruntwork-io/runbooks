@@ -249,6 +249,16 @@
   .markdown-body .trust ul {
     @apply list-disc pl-5;
   }
+  /*
+   * What changed since: up to 20 paths of up to 1,024 characters, each
+   * wrapped, in a box that scrolls, so the prompt's button stays in view.
+   */
+  .markdown-body .trust .trust-since ul {
+    @apply max-h-48 overflow-y-auto;
+  }
+  .trust-since code {
+    overflow-wrap: anywhere;
+  }
   .trust code {
     @apply rounded bg-warning/15 px-1 text-xs;
   }

@@ -123,7 +123,8 @@ function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
   return (
     <div className="trust-since" role="status">
       <p>You chose to trust this runbook until it changed, and it has:</p>
-      <ul aria-label="What changed since you trusted it">
+      {/* It scrolls in a box of its own: focusable, so a keyboard scrolls it too. */}
+      <ul aria-label="What changed since you trusted it" tabIndex={0}>
         {changes.files.map(({ path, change }, place) => (
           <li key={place}>
             <code>{path}</code> {change}
