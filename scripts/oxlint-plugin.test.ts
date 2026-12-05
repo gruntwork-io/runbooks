@@ -903,6 +903,10 @@ describe("die-outside-bug-in-runbooks", () => {
       "export const o = Effect.tryPromise(() => Promise.resolve(1))",
       "export const p = Promise.withResolvers<number>().promise",
       "export const q = (job: { promise: Promise<number> }) => job.promise",
+      // A `promise` that is not Effect's: a key of another object, an import from another module.
+      "export const { promise: settled } = Promise.withResolvers<number>()",
+      'import { promise as made } from "x"',
+      "export const r = [settled, made]",
     ].join("\n")
     const found = lint({
       "packages/core/src/engine/a.ts": code,

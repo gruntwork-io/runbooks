@@ -399,10 +399,19 @@ describe("the fakes gate's test cases", () => {
       expect(flagged(`${focused}\n${CASE}`), focused).toBe(true)
     }
     expect(caseFaultOf(`${CASE}\n${CASE.replace("holds", "other")}`, "holds")).toBeUndefined()
-    // A word that only ends in `only`, or a call on something else, is none.
-    expect(
-      caseFaultOf(`${CASE}\nconst a = [].only("x")\nconst b = reportonly("x")`, "holds"),
-    ).toBeUndefined()
+    // A word that only ends in `only`, or a call on something else, is none: a receiver that ends
+    // in `it`, another object, an array, and a call in a comment, a block comment or a string.
+    for (const other of [
+      'const a = [].only("x")',
+      'const a = [1].only("x")',
+      'const a = options.only("x")',
+      'const a = submit.only("x")',
+      'const b = reportonly("x")',
+      '// test.only("x", () => {})',
+      '/* it.only("x") */',
+      'const s = "test.only(\\"x\\")"',
+    ])
+      expect(caseFaultOf(`${CASE}\n${other}`, "holds"), other).toBeUndefined()
   })
 
   it("says a test focused with only leaves a case unrun, and not that the case is skipped or marked to fail", () => {
