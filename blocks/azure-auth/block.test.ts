@@ -11,7 +11,7 @@ import {
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ReachRow } from "@runbooks/core/credential/lifecycle"
 import { type FakeScript, fakeCredentialPlugin } from "@runbooks/core/credential/fake"
-import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
+import { MAX_REACH_IDS, pluginCredentialProviders } from "@runbooks/core/credential/plugin"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -725,6 +725,52 @@ describe("AzureAuth's tenant rows, against the fake", () => {
   /** The block's credential state, as its view has it. */
   const stateOf = (s: Opened) =>
     Effect.map(s.view("azure"), (view) => asCredential(view).credential)
+
+  it("asks about a tenant by the id as the runbook wrote it, trimmed, and shows the answer for that id", async () => {
+    const written = FABRIKAM.toUpperCase()
+    const seen = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[{ role: "billing", id: " ${written} " }]} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          const rows = yield* rowsWhen(s, (all) => all[0]?.status === "needsMfa")
+          return { rows, asked: reaches(s).map((call) => call.params) }
+        }),
+    )
+    expect(seen.asked).toEqual([{ level: "tenant", ids: [written] }])
+    expect(seen.rows).toEqual([
+      {
+        role: "billing",
+        id: written,
+        name: "Fake Fabrikam",
+        status: "needsMfa",
+        message: expect.any(String),
+      },
+    ])
+  })
+
+  it("asks about the most tenants a block lists in one call, which the plugin takes", async () => {
+    const guid = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, "f")}`
+    const roles = Array.from(
+      { length: MAX_REACH_ROLES },
+      (_, n) => `{ role: "r${n}", id: "${guid(n)}" }`,
+    )
+    const seen = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[${roles.join(", ")}]} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows.length === MAX_REACH_ROLES)
+          return reaches(s).map((call) => call.params)
+        }),
+    )
+    expect(MAX_REACH_ROLES).toBeLessThanOrEqual(MAX_REACH_IDS)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toEqual({
+      level: "tenant",
+      ids: Array.from({ length: MAX_REACH_ROLES }, (_, n) => guid(n)),
+    })
+  })
 
   it("signs in to a tenant that wants the person, the block not Ready meanwhile, then checks every tenant again", async () => {
     const seen = await trusted(ROWS, (s) =>
