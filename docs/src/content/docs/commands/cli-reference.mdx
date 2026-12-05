@@ -58,7 +58,7 @@ The paths are the same as for `runbooks test`.
 
 A runbook with warnings and no errors is valid. The first path that names nothing, or a runbook that can't be read, stops the command, and the report holds the runbooks checked before it.
 
-A runbook's own words reach a terminal, so `text` writes each character a reader doesn't see in them, such as one that reverses the text after it (U+202E), as its code point, `[U+202E]`. That holds for a message, the path of a runbook, a test's name and a failed step's log, whose colors stay. A name a message quotes, such as an `env` variable's, is put in quotes with each such character written as `<U+202E>`, and cut at 60 characters. `json` and `junit` are data for programs: a message there marks only what Runbooks quotes of the runbook, and a test's name, a log and the other words stay as written.
+A runbook's own words reach a terminal, so `text` writes each character a reader doesn't see in them, such as one that reverses the text after it (U+202E), as its code point, `[U+202E]`. That holds for a message, the path of a runbook, a test's name, a failed step's log, whose colors stay, and each line of the log that `runbooks test` streams to stderr when it prints every step's log, colors kept. A name a message quotes, such as an `env` variable's, is put in quotes with each such character written as `<U+202E>`, and cut at 60 characters. `json` and `junit` are data for programs: a message there marks only what Runbooks quotes of the runbook, and a test's name, a log and the other words stay as written.
 
 ## `runbooks mcp`
 
