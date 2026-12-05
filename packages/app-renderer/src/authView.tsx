@@ -511,16 +511,17 @@ function MethodForm({
     (method.oneOf ?? []).every((group) => group.some((name) => holds(fieldNamed(name))))
   /**
    * Whether the person emptied the field with a choice of its own: a
-   * picker's row that empties it. It signs in present and empty, which says
-   * "none", where a field left out says nothing and a blank text box is
-   * left out.
+   * picker's row that empties it, or a provider's choice whose value is
+   * "". It signs in present and empty, which says "none", where a field
+   * left out says nothing and a blank text box is left out.
    */
   const emptied = (field: Method["fields"][number]): boolean =>
     !field.secret &&
     typed?.get(field.name) === "" &&
-    method.look !== undefined &&
-    Object.hasOwn(method.look.fields, field.name) &&
-    method.look.fields[field.name]?.picker !== undefined
+    (field.choices?.some((choice) => choice.value === "") === true ||
+      (method.look !== undefined &&
+        Object.hasOwn(method.look.fields, field.name) &&
+        method.look.fields[field.name]?.picker !== undefined))
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     // Entries, not assignment: a provider may name a field `__proto__`.
@@ -679,7 +680,9 @@ function Field({
           aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         >
-          {field.required ? null : <option value="">None</option>}
+          {field.required || field.choices.some((choice) => choice.value === "") ? null : (
+            <option value="">None</option>
+          )}
           {field.choices.map((choice) => (
             <option key={choice.value} value={choice.value}>
               {choice.label}
