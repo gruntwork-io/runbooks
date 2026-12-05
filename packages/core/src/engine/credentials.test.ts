@@ -3664,6 +3664,63 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     )
   })
 
+  it("still lists the form's targets when detection fails, as when it finds nothing, so the person can pick a host to sign in at", async () => {
+    const refusal = credentialError(
+      "notSignedIn",
+      "It checks at most 5 hosts for a provider in a source, counting the default host, so it didn't check 4.",
+    )
+    await withCloud(
+      FORM_BLOCK,
+      { git: formGit(undefined, { detect: () => Effect.fail(refusal) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          const signedOut = yield* rb.until("git", "SignedOut")
+          expect(signedOut).toMatchObject({
+            lastError: { kind: "notSignedIn" },
+            choices: [
+              { level: FORM_HOST, look: { typed: { label: "Instance URL" } }, options: HOSTS },
+            ],
+          })
+          expect(signedOut._tag === "SignedOut" ? signedOut.lastError?.message : "moved").toBe(
+            refusal.message,
+          )
+          expect(signedOut._tag === "SignedOut" ? signedOut.nothingFound : "moved").toBeUndefined()
+          expect(yield* rb.act("git", signInAt("gitlab.com"))).toEqual({ _tag: "Accepted" })
+          yield* rb.until("git", "Ready")
+        }),
+    )
+    expect(argsOf("git", "targets")).toEqual([["host", Option.none(), Option.none()]])
+  })
+
+  it("lists the form's targets again when a Check again's detection fails", async () => {
+    const lists = [HOSTS.slice(0, 1), HOSTS]
+    let listings = 0
+    let detections = 0
+    await withCloud(
+      FORM_BLOCK,
+      {
+        git: formGit(() => lists[Math.min(listings++, 1)]!, {
+          detect: () =>
+            detections++ === 0
+              ? Effect.succeed(Option.none())
+              : Effect.fail(credentialError("notSignedIn", "A host refused its token.")),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+            choices: [{ options: HOSTS.slice(0, 1) }],
+          })
+          yield* rb.act("git", { _tag: "CheckAgain" })
+          yield* rb.until("git", "Detecting")
+          expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+            lastError: { kind: "notSignedIn" },
+            choices: [{ options: HOSTS }],
+          })
+        }),
+    )
+  })
+
   it("signs in at the host the form chose, asking for no target after", async () => {
     await withCloud(FORM_BLOCK, { git: formGit() }, (rb) =>
       Effect.gen(function* () {
