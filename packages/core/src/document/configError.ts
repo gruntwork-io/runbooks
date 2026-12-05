@@ -21,7 +21,7 @@ export const Location = Schema.Struct({
   /** The runbook file, or the script or YAML file the problem is in. */
   file: Schema.String,
   span: Span,
-  /** The block's tag and id as the author wrote them. */
+  /** The block's tag and id, each cut at 60 characters with `…` after (`saidBlock`), as a message quotes a name. */
   block: Schema.optionalKey(
     Schema.Struct({ tag: Schema.String, id: Schema.optionalKey(Schema.String) }),
   ),
