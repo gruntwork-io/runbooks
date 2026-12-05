@@ -380,6 +380,64 @@ describe("why a value or a part is not entered", () => {
   })
 })
 
+// Each reason that quotes a name quotes it through `said`: the tests above
+// use a name with a mark at some of the sites, and these at the rest, so a
+// site that quoted its name as written fails its own test.
+describe("a name in each reason a form gives", () => {
+  const RLO = "\u202E"
+  const MANY = Array.from({ length: LIMITS.maxValues + 1 }, (_, n) => `{{ .Region }}-${n}`)
+
+  it("names a field set by the block's view or the person, marked, in why an agent can't enter it", () => {
+    const form = formOf(
+      toyFormSpec([
+        field(`vi${RLO}ew`, { setBy: "view" }),
+        field(`per${RLO}son`, { setBy: "person" }),
+      ]),
+    )
+    const { rejected } = enter(form, { [`vi${RLO}ew`]: "x", [`per${RLO}son`]: "y" }, "agent", NONE)
+    expect(rejected).toEqual({
+      [`vi${RLO}ew`]: '"vi<U+202E>ew" is set by the block\'s view in the window, not by an agent.',
+      [`per${RLO}son`]: '"per<U+202E>son" is set by the person, in the window, not by an agent.',
+    })
+  })
+
+  it("names a field whose description nests too deep, marked", () => {
+    const spec = toyFormSpec([
+      field(`re${RLO}gion`, { description: `${"> ".repeat(MAX_NESTING - 1)}x` }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The description of the field "re<U+202E>gion" is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
+    ])
+  })
+
+  it("names a list with more parts than a value may hold, marked", () => {
+    const form = formOf(
+      toyFormSpec([field("Region", { default: "us" }), field(`Ta${RLO}gs`, { type: "list" })]),
+    )
+    expect(enter(form, { [`Ta${RLO}gs`]: MANY }, "agent", NONE).rejected).toEqual({
+      [`Ta${RLO}gs`]: `"Ta<U+202E>gs" holds ${LIMITS.maxValues + 1} parts in {{ }}, more than the ${LIMITS.maxValues} a value may hold.`,
+    })
+  })
+
+  // A template that isn't a field's alone is one part, keyed by its text.
+  it("names a field that holds no template, and each part a template does have and the one asked for, marked", () => {
+    const form = formOf(
+      toyFormSpec([
+        field(`pl${RLO}ain`),
+        field(`te${RLO}mplate`, { default: `{{ .Pro${RLO}ject }}-{{ .Zo${RLO}ne }}` }),
+      ]),
+    )
+    const sent = [{ key: `inputs.No${RLO}pe`, value: "x" }]
+    expect(
+      enter(form, {}, "person", NONE, { [`pl${RLO}ain`]: sent, [`te${RLO}mplate`]: sent }).rejected,
+    ).toEqual({
+      [`pl${RLO}ain`]: '"pl<U+202E>ain" holds no template to enter a part of.',
+      [`te${RLO}mplate`]:
+        'The template "te<U+202E>mplate" holds has no part "inputs.No<U+202E>pe": it has "={{ .Pro<U+202E>ject }}-{{ .Zo<U+202E>ne }}".',
+    })
+  })
+})
+
 describe("a hidden field", () => {
   it("is shown, locked, while it has an error, and is not otherwise", () => {
     const form = formOf(
