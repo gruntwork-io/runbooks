@@ -18,6 +18,7 @@ import {
   ValidationView,
 } from "@runbooks/core/protocol"
 import {
+  blockOfStateDir,
   type ScriptedProvider,
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
@@ -220,6 +221,39 @@ const gitProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
+/** A runbook whose one block is signed in, at an account it pins and a role it may change. */
+const CHANGING = "/rb/changing.mdx"
+
+const ROLES = [
+  { id: "Admin", name: "Admin" },
+  { id: "ReadOnly", name: "ReadOnly" },
+]
+
+const roleIdentity = (role: string) => ({
+  principal: "arn:cloud::111:role/dev",
+  kind: "role" as const,
+  method: "sso",
+  targets: { account: { id: "111", name: "acct-111" }, role: { id: role, name: role } },
+})
+
+/** `<CloudLogin account="111">`'s provider: finds a login as Admin, lists two roles and selects the one it is given. */
+const changingProvider = (): ScriptedProvider => ({
+  info: {
+    methods: [{ name: "sso", label: "SSO", fields: [] }],
+    levels: [
+      { name: "account", label: "Account", chosen: "afterSignIn" },
+      { name: "role", label: "Role", chosen: "afterSignIn" },
+    ],
+    sources: [],
+    requirements: [],
+    names: [],
+  },
+  detect: () => Effect.succeed(Option.some({ identity: roleIdentity("Admin"), source: "env" })),
+  targets: () => Effect.succeed(ROLES),
+  select: (targets) => Effect.succeed(roleIdentity(targets.role ?? "Admin")),
+  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+})
+
 /** A runbook whose one block's provider refuses each login it finds as lacking a scope, in a megabyte of words. */
 const REFUSING = "/rb/refusing.mdx"
 
@@ -259,7 +293,17 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
     Layer.provideMerge(testSettingsStore(settings)),
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
-    Layer.provide(testCredentialProviders({ git: gitProvider, cloud: refusingProvider }, [])),
+    Layer.provide(
+      testCredentialProviders(
+        {
+          git: gitProvider,
+          // The block `swap` is signed in; any other CloudLogin is refused.
+          cloud: (config) =>
+            blockOfStateDir(config.stateDir) === "swap" ? changingProvider() : refusingProvider(),
+        },
+        [],
+      ),
+    ),
     Layer.provide(testSessionStore({ database })),
     Layer.provide(
       makeTestFileSystem({
@@ -272,6 +316,7 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
         [AGAIN]: AGAIN_TEXT,
         [SIGNIN]: '<GitLogin id="git" />',
         [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
+        [CHANGING]: '<CloudLogin id="swap" account="111" />',
       }),
     ),
   )
@@ -1221,6 +1266,56 @@ describe("the MCP tools", () => {
         _tag: "Ready",
         identity: { targets: { host: { id: "github.com" } } },
       })
+    })
+  })
+
+  it("takes ChangeTarget from an agent once the person approves it, and the block waits for a choice that Cancel gives up", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, CHANGING))
+      const stateOf = async () =>
+        (await call(mcp, "get_block", { session, block: "swap" })).structured?.result.credential
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "Ready"; i++) await Bun.sleep(10)
+      const ready = await stateOf()
+      expect(ready).toMatchObject({
+        _tag: "Ready",
+        identity: { targets: { role: { id: "Admin" } } },
+      })
+      // The tool's input schema lists the action, which takes a level, and its description what it answers.
+      const act = (await mcp.listTools()).tools.find((tool) => tool.name === "act_on_block")
+      expect(JSON.stringify(act?.inputSchema)).toContain('"ChangeTarget"')
+      expect(act?.description).toContain("`InUse`")
+      const asked = await call(mcp, "act_on_block", {
+        session,
+        block: "swap",
+        action: { _tag: "ChangeTarget", level: "role" },
+      })
+      expect(asked.structured?.result._tag).toBe("AwaitingApproval")
+      // Until the person approves it, the block is as it was.
+      expect(await stateOf()).toEqual(ready)
+      await person((client) =>
+        client.ResolveApproval({
+          session,
+          approval: asked.structured?.result.approval,
+          approve: true,
+        }),
+      )
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "ChoosingTarget"; i++)
+        await Bun.sleep(10)
+      expect(await stateOf()).toMatchObject({
+        _tag: "ChoosingTarget",
+        level: { name: "role" },
+        options: ROLES,
+        current: "Admin",
+      })
+      // Cancel waits for no approval, and goes back to the Ready block.
+      const cancelled = await call(mcp, "act_on_block", {
+        session,
+        block: "swap",
+        action: { _tag: "Cancel" },
+      })
+      expect(cancelled.structured).toEqual({ result: { _tag: "Accepted" } })
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "Ready"; i++) await Bun.sleep(10)
+      expect(await stateOf()).toEqual(ready)
     })
   })
 

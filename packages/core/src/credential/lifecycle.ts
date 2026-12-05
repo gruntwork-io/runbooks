@@ -207,6 +207,12 @@ export const CredentialState = Schema.Union([
     /** Levels chosen so far, by level name: null where an optional level has none. */
     chosen: Schema.Record(Schema.String, Schema.NullOr(Target)),
     identity: Schema.optionalKey(Identity),
+    /**
+     * Set while the person changes a Ready block's target: the id of the
+     * target the block has at this level now, null when it has none there,
+     * which the view marks. Absent while choosing for the first time.
+     */
+    current: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   Schema.TaggedStruct("RequirementNotMet", {
     /**
@@ -225,7 +231,17 @@ export const CredentialState = Schema.Union([
      */
     message: Schema.optionalKey(Schema.String),
   }),
-  Schema.TaggedStruct("Ready", { identity: Identity, source: Schema.String }),
+  Schema.TaggedStruct("Ready", {
+    identity: Identity,
+    source: Schema.String,
+    /**
+     * The level the view offers a button to change: the first level after
+     * sign-in that the block does not pin. Present only for a block whose
+     * request asks for it (`CredentialRequest.offersChange`); the engine
+     * takes ChangeTarget at any such level either way.
+     */
+    change: Schema.optionalKey(Schema.Struct({ level: Schema.String, label: Schema.String })),
+  }),
   /** Within `EXPIRY_WARNING_MILLIS` of expiry, or past it. `identity.expiresAt` says which. */
   Schema.TaggedStruct("Expired", { identity: Identity }),
   /** The provider cannot serve the block: its tool is missing, its binary failed its hash. */
@@ -263,6 +279,12 @@ export const CredentialAction = Schema.Union([
   Schema.TaggedStruct("Cancel", {}),
   /** A null `id` chooses no target, at an optional level only. */
   Schema.TaggedStruct("ChooseTarget", { level: Schema.String, id: Schema.NullOr(Schema.String) }),
+  /**
+   * Choose another target at `level` for a Ready block: the block lists the
+   * level's targets and waits for the choice, which Cancel gives up, back to
+   * the Ready it was.
+   */
+  Schema.TaggedStruct("ChangeTarget", { level: Schema.String }),
   /** Look in the detection sources again. */
   Schema.TaggedStruct("CheckAgain", {}),
   Schema.TaggedStruct("SignOut", {}),

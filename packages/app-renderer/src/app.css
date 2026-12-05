@@ -1223,6 +1223,13 @@
   .auth-targets {
     @apply space-y-2;
   }
+  /* The target the block has, among those it can change to. */
+  .auth-targets button[aria-current="true"] {
+    @apply border-info bg-info-muted;
+  }
+  .auth-targets .auth-current {
+    @apply text-xs font-normal text-muted-foreground;
+  }
   /* Today's sign-in blocks title themselves in the text colour, not the muted one. */
   .block[data-class="credential"] > .block-header > .block-title {
     @apply text-foreground;

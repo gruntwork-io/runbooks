@@ -3722,6 +3722,17 @@ describe("the window asking the engine for a block", () => {
       { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "role", id: "Nope" } },
       "It doesn't offer Nope for its id. It offers: Admin, ReadOnly.",
     ],
+    // A change of a Ready block's target waits for each run that uses its login: the block says which.
+    [
+      { _tag: "InUse", by: ["deploy"] },
+      { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "tenant" } },
+      "It can't change what this login works on while deploy is running with it. Try again once it ends.",
+    ],
+    [
+      { _tag: "InUse", by: ["plan", "apply"] },
+      { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "tenant" } },
+      "It can't change what this login works on while plan, apply are running with it. Try again once they end.",
+    ],
     // Typed at a level that takes it: the provider's words, which the auth view shows at its field.
     [
       {
