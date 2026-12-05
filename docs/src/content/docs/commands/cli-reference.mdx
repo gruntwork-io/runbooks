@@ -40,7 +40,7 @@ The first Ctrl-C or SIGTERM stops the test run. The running block is cancelled, 
 
 Prints the configuration errors and warnings that parsing each runbook finds, each with its file, line and column. It reads each runbook and the files its blocks name, and runs nothing.
 
-It opens no session, so it misses the errors the engine finds when a runbook opens: a form's fields, read from the files its blocks name (a `boilerplate.yml` that names a field twice, for one), and an output that names a field its form doesn't have. A runbook with only those is `valid`. `runbooks test` and the app report them.
+It opens no session, so it misses the errors the engine finds when a runbook opens: a form's fields, read from the files its blocks name (a `boilerplate.yml` that names a field twice, for one), an output that names a field its form doesn't have, and a key of a field that isn't a map, such as `{{ .inputs.region.name }}` of a string field. A runbook with only those is `valid`. `runbooks test` and the app report them.
 
 ```bash
 runbooks validate [flags] <paths...>
