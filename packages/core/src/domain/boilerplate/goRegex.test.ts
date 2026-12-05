@@ -123,6 +123,12 @@ describe("goRegexRule, refusing", () => {
     expect(matches("^(a{10}){100}$", "a".repeat(1_000))).toBe(true)
   })
 
+  it("writes an escape or a bidirectional override in what RE2 quotes of the pattern as its code point, not as the character", () => {
+    // RE2 quotes the pattern's own text: `runbooks validate` prints it to a terminal.
+    const reason = problem("[\u001b[31m\u202e")
+    expect(reason).toBe("missing closing ]: `[<U+001B>[31m<U+202E>`")
+  })
+
   it("says only the start of what is wrong when the pattern it quotes is long", () => {
     const refused = problem(`${"x".repeat(1_000)}[`)
     expect(refused).toBeDefined()
