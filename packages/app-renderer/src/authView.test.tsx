@@ -1795,6 +1795,20 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
       expect(authenticate()).toHaveProperty("disabled", true)
     })
 
+    it("never goes to an Instance URL put in place of another by one change, such as a paste over the text selected", async () => {
+      const { sent } = lived(GITLAB)
+      const user = userEvent.setup()
+      await user.type(field(), "gitlab.one.example")
+      await user.type(token(), "glpat-FOR-ONE")
+      // The same length, and no empty box between: one change event, as a paste over a selection sends.
+      fireEvent.change(field(), { target: { value: "gitlab.two.example" } })
+      expect(token().value).toBe("")
+      expect(authenticate()).toHaveProperty("disabled", true)
+      await user.type(token(), "glpat-FOR-TWO")
+      await click("Authenticate")
+      expect(sentTo(sent)).toEqual([["glpat-FOR-TWO", undefined, { host: "gitlab.two.example" }]])
+    })
+
     it("stays while the URL changes only by the blanks around it", async () => {
       const { sent } = lived(GITLAB)
       const user = userEvent.setup()
