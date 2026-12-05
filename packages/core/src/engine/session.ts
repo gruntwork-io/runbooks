@@ -3213,16 +3213,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
-  const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => [
-    ...(trust._tag === "Trusted" ? [] : [{ _tag: "Untrusted" as const }]),
-    ...slot.waits
+  const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
+    const waiting = slot.waits
       .filter((wait) => !isSatisfied(wait, formReaderOf(slot.node.class)))
       .filter((wait) => !waitsOnlyForFields(slot, wait))
-      .map((wait) => wait.blocker),
-    ...emptyInputsOf(slot),
-    ...tenantBlockersOf(slot),
-    ...exclusiveOf(slot),
-  ]
+      .map((wait) => wait.blocker)
+    // A block a role's id reads may be one the block waits for already.
+    const tenants = tenantBlockersOf(slot).filter(
+      (blocker) =>
+        blocker._tag !== "WaitingFor" ||
+        !waiting.some(
+          (held) => held.block === blocker.block && held.capability === blocker.capability,
+        ),
+    )
+    return [
+      ...(trust._tag === "Trusted" ? [] : [{ _tag: "Untrusted" as const }]),
+      ...waiting,
+      ...emptyInputsOf(slot),
+      ...tenants,
+      ...exclusiveOf(slot),
+    ]
+  }
 
   /** Each role a credential block lists (`Reach`), and what it names now: its id filled from what it reads. */
   const rolesOfCredential = (credential: ConfiguredCredential): ReadonlyArray<RoleRead> => {
