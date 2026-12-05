@@ -23,6 +23,7 @@ import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 import {
   LIMITS,
+  markedOneLine,
   type NextFile,
   type NextFileDiff,
   type NextFilesState,
@@ -152,7 +153,8 @@ function NextFileCard({ file }: { readonly file: NextFile }) {
         >
           <ChevronRight aria-hidden data-open={folded ? undefined : ""} />
           <ChangeIcon change={file.change} />
-          <span className="files-card-path">{file.path}</span>
+          {/* A name the template made: an invisible character, a tab or a line break in it is marked, as in a tooltip. */}
+          <span className="files-card-path">{markedOneLine(file.path)}</span>
           {file.additions > 0 ? (
             <span className="files-additions">{` +${file.additions}`}</span>
           ) : null}
