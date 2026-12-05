@@ -650,7 +650,11 @@ const mintKey = defineTask({
   instruction: () => [],
 })
 
-/** The names a run of it gets that a Google tool reads, the project it gets, and whether its key is the fake's. */
+/**
+ * The names a run of it gets that a Google tool reads, the project and
+ * account it gets, and whether the two variables that name the credentials
+ * file hold one path.
+ */
 const probe = defineTask({
   name: "Probe",
   since: "0.1.0",
@@ -664,7 +668,8 @@ const probe = defineTask({
   outputs: () => ({
     NAMES: { sensitive: false },
     PROJECT: { sensitive: false },
-    THE_FAKE_KEY: { sensitive: false },
+    ACCOUNT: { sensitive: false },
+    ONE_FILE: { sensitive: false },
   }),
   run: (_, { env }) =>
     Stream.fromIterable([
@@ -683,8 +688,17 @@ const probe = defineTask({
       },
       {
         _tag: "Output",
-        key: "THE_FAKE_KEY",
-        value: String(Redacted.value(env["GOOGLE_CREDENTIALS"] ?? Redacted.make("")) === KEY),
+        key: "ACCOUNT",
+        value: Redacted.value(env["CLOUDSDK_CORE_ACCOUNT"] ?? Redacted.make("")),
+      },
+      {
+        _tag: "Output",
+        key: "ONE_FILE",
+        value: String(
+          Redacted.value(env["GOOGLE_APPLICATION_CREDENTIALS"] ?? Redacted.make("")) !== "" &&
+            Redacted.value(env["GOOGLE_APPLICATION_CREDENTIALS"] ?? Redacted.make("")) ===
+              Redacted.value(env["CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"] ?? Redacted.make("")),
+        ),
       },
     ] as const),
   instruction: () => [],
@@ -883,8 +897,17 @@ describe("GoogleAuth against the fake", () => {
       },
     })
     expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
-    // Identity only: the project, not the key or the file that holds it.
-    expect(ready.outputs).toEqual(shown({ GOOGLE_CLOUD_PROJECT: "fake-project-prod" }))
+    // Identity only, as the plugin gives it: the project under its three names, the account and the
+    // credential's type, not the key or the file that holds it.
+    expect(ready.outputs).toEqual(
+      shown({
+        GOOGLE_CLOUD_PROJECT: "fake-project-prod",
+        CLOUDSDK_CORE_PROJECT: "fake-project-prod",
+        GOOGLE_PROJECT: "fake-project-prod",
+        CLOUDSDK_CORE_ACCOUNT: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
+        GOOGLE_AUTH_TYPE: "service_account",
+      }),
+    )
     // Its own title heads it, as the shared one did.
     expect(document.blocks[0]).toMatchObject({
       _tag: "Configured",
@@ -983,6 +1006,33 @@ describe("GoogleAuth against the fake", () => {
       expect(said.after.outputs).toMatchObject({ [name]: { _tag: "Shown", value: "europe-west1" } })
   })
 
+  it("gives a run the zone the block sets under its two names, and a user's login the type authorized_user, as the plugin does", async () => {
+    const { user, key } = await trusted(
+      [
+        '<GoogleAuth id="user" title="Sign in as a user" detectCredentials={["adc"]} project="fake-project-dev" defaultZone="europe-west1-b" />',
+        '<GoogleAuth id="key" title="Sign in with a key" detectCredentials={false} defaultZone="europe-west1-b" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const asUser = yield* once(s, "user", "Ready")
+          yield* once(s, "key", "SignedOut")
+          yield* signInWithKey(s, "key")
+          return { user: asUser, key: yield* once(s, "key", "Ready") }
+        }),
+    )
+    for (const view of [user, key])
+      expect(view.outputs).toMatchObject({
+        CLOUDSDK_COMPUTE_ZONE: { _tag: "Shown", value: "europe-west1-b" },
+        GOOGLE_ZONE: { _tag: "Shown", value: "europe-west1-b" },
+      })
+    expect(user.outputs).toMatchObject({
+      GOOGLE_AUTH_TYPE: { _tag: "Shown", value: "authorized_user" },
+    })
+    expect(key.outputs).toMatchObject({
+      GOOGLE_AUTH_TYPE: { _tag: "Shown", value: "service_account" },
+    })
+  })
+
   it("is Unavailable, in the plugin's words, when the region or zone the block sets is not a name, naming each, and takes a name it reads", async () => {
     const stateOf = (attributes: string) =>
       trusted(
@@ -1072,17 +1122,31 @@ describe("GoogleAuth against the fake", () => {
         }),
       machine,
     )
+    // The plugin's names for the key's file, the project and the account, and never GOOGLE_CREDENTIALS.
     expect(given.outputs).toEqual(
       shown({
-        NAMES:
-          "GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_PROJECT GOOGLE_CREDENTIALS GOOGLE_OAUTH_CLIENT_CREDENTIALS",
+        NAMES: [
+          "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
+          "CLOUDSDK_CORE_ACCOUNT",
+          "CLOUDSDK_CORE_PROJECT",
+          "GOOGLE_APPLICATION_CREDENTIALS",
+          "GOOGLE_CLOUD_PROJECT",
+          "GOOGLE_OAUTH_CLIENT_CREDENTIALS",
+          "GOOGLE_PROJECT",
+        ].join(" "),
         PROJECT: "fake-project-prod",
-        THE_FAKE_KEY: "true",
+        ACCOUNT: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
+        ONE_FILE: "true",
       }),
     )
     // The OAuth client is the operator's, which the plugin reads: no block declares it.
     expect(without.outputs).toEqual(
-      shown({ NAMES: "GOOGLE_OAUTH_CLIENT_CREDENTIALS", PROJECT: "", THE_FAKE_KEY: "false" }),
+      shown({
+        NAMES: "GOOGLE_OAUTH_CLIENT_CREDENTIALS",
+        PROJECT: "",
+        ACCOUNT: "",
+        ONE_FILE: "false",
+      }),
     )
     // The provider starts with the machine's own Google names, which detection reads, and the OAuth client.
     expect(started).toHaveLength(1)
@@ -1376,7 +1440,15 @@ describe("GoogleAuth against the fake", () => {
         { id: "fake-project-prod", name: "Fake Production" },
       ],
     })
-    expect(chosen.ready.outputs).toEqual(shown({ GOOGLE_CLOUD_PROJECT: "fake-project-dev" }))
+    expect(chosen.ready.outputs).toEqual(
+      shown({
+        GOOGLE_CLOUD_PROJECT: "fake-project-dev",
+        CLOUDSDK_CORE_PROJECT: "fake-project-dev",
+        GOOGLE_PROJECT: "fake-project-dev",
+        CLOUDSDK_CORE_ACCOUNT: "fake-user@example.com",
+        GOOGLE_AUTH_TYPE: "authorized_user",
+      }),
+    )
     expect(chosen.signIn?.params).toMatchObject({
       method: "oauth",
       fields: { clientFile: "/home/someone/fake-client.json" },

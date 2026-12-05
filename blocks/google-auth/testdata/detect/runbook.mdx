@@ -40,12 +40,12 @@ With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these bl
   project="fake-project-prod"
 />
 
-`deploy` gets `prod`'s key, the file that holds it, and its project through `envFrom`, and only through it.
+`deploy` gets `prod`'s credentials file, its account and its project through `envFrom`, and only through it. It checks, as the plugin gives them, that the two variables for the file name one file, and that the key itself is not a variable of its run.
 
 <Command
   id="deploy"
   envFrom={["prod"]}
-  command={`test "$GOOGLE_CREDENTIALS" = fake-google-key-0001 && test -r "$GOOGLE_APPLICATION_CREDENTIALS" && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod || exit 7`}
+  command={`test -r "$GOOGLE_APPLICATION_CREDENTIALS" && test "$CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE" = "$GOOGLE_APPLICATION_CREDENTIALS" && test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod && test "$CLOUDSDK_CORE_PROJECT" = fake-project-prod && test -z "$GOOGLE_CREDENTIALS" || exit 7`}
 />
 
 `project` reads the project `prod` publishes, an output any block may read.

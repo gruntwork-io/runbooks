@@ -25,10 +25,10 @@ variables:
   defaultRegion="{{ .inputs.Region }}"
 />
 
-`deploy` gets `google`'s key and project through `envFrom`.
+`deploy` gets `google`'s account and project through `envFrom`.
 
 <Command
   id="deploy"
   envFrom={["google"]}
-  command={`test "$GOOGLE_CREDENTIALS" = fake-google-key-0001 && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod || exit 7`}
+  command={`test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod || exit 7`}
 />
