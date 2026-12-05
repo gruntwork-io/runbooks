@@ -25,6 +25,7 @@ import {
   type Registry,
   type Resolved,
   resolveTag,
+  rolesPropOf,
   shownPropsOf,
 } from "@runbooks/blocks-core/registry"
 import {
@@ -173,13 +174,19 @@ export const SHOWN_SHARED_PROPS: ReadonlySet<string> = new Set([
 ] satisfies ReadonlyArray<SharedKey>)
 
 /**
- * Whether `block` only shows `prop`, one of its own or a shared one: every
- * prop of a display block, a `title` or `description` (`SHOWN_SHARED_PROPS`)
- * of any block, and the props it shows (`ShownProps`). What such a prop
- * reads is checked, but nothing waits for it (`Edge`).
+ * Whether nothing waits for what `prop` of `block` reads, and a change to
+ * it starts the block over for no one: it only shows it, one of its own or
+ * a shared one (every prop of a display block, a `title` or `description`
+ * of any block, and the props it shows, `ShownProps`), or the engine reads
+ * it apart, as a credential block's roles (`rolesPropOf`), each waiting for
+ * what its own id reads. What such a prop reads is checked all the same
+ * (`Edge`).
  */
 export const onlyShows = (block: AnyBlock, prop: string): boolean =>
-  block.class === "display" || SHOWN_SHARED_PROPS.has(prop) || shownPropsOf(block).includes(prop)
+  block.class === "display" ||
+  SHOWN_SHARED_PROPS.has(prop) ||
+  shownPropsOf(block).includes(prop) ||
+  rolesPropOf(block) === prop
 
 /** The shared props that name other blocks, each with the capability its targets must provide. */
 const SHARED_REFERENCES = [
