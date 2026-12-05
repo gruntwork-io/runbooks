@@ -309,6 +309,21 @@ export const ContractScenarios = Schema.Struct({
   waitingSignIn: ContractSignIn,
   /** How long the waiting sign-in runs before it is given up: 1 s when absent. */
   giveUpAfterMillis: Schema.optionalKey(Schema.Int),
+  /**
+   * A level that checks targets beyond the chosen one and signs in to them
+   * (`reach: true`), and ids to ask it about. Without it, the cases for
+   * that level are not registered; every plugin's other levels are held to
+   * refusing `reach` and `signInTo`.
+   */
+  reach: Schema.optionalKey(
+    Schema.Struct({
+      level: Schema.NonEmptyString,
+      /** An id of the level the plugin accepts, that need not be a target the sign-in can use. */
+      id: Schema.NonEmptyString,
+      /** Text that is no id of the level: `reach` answers it `unknown`, and `signInTo` refuses it. */
+      notAnId: Schema.NonEmptyString,
+    }),
+  ),
   /** The cases that need a real account. */
   account: Schema.optionalKey(
     Schema.Struct({
@@ -846,6 +861,7 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
   }
   const { scenarios } = subject
   const giveUpAfter = scenarios.giveUpAfterMillis ?? 1_000
+  const checks = scenarios.reach
 
   /** Runs `use` on a fresh provider, its state folder made owner-only first. */
   const withProvider = <A>(
@@ -997,6 +1013,57 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
       expect(kinds).toEqual(scenarios.invalidSignIns.map(() => "invalidParams"))
     })
 
+    it("refuses reach and signInTo at a level that does not check targets with invalidParams", async () => {
+      const kinds = await withProvider("offline", (provider) =>
+        Effect.gen(function* () {
+          const info = yield* provider.describe
+          const levels = [
+            ...info.levels.filter((level) => level.reach !== true).map((level) => level.name),
+            "no-such-level",
+          ]
+          return yield* Effect.forEach(levels, (level) =>
+            Effect.all([
+              kindOf(provider.reach?.(level, ["x"]) ?? Effect.die("no reach")),
+              kindOf(Stream.runDrain(provider.signInTo?.(level, "x") ?? Stream.die("no signInTo"))),
+            ]),
+          )
+        }),
+      )
+      expect(kinds.flat().filter((kind) => kind !== "invalidParams")).toEqual([])
+    })
+
+    if (checks !== undefined)
+      it("describes the level it checks targets at, and answers reach and signInTo at it with notSignedIn before any sign-in, signInTo refusing text that is no id first", async () => {
+        const seen = await withProvider("offline", (provider) =>
+          Effect.gen(function* () {
+            const info = yield* provider.describe
+            return {
+              reaches: info.levels.find((level) => level.name === checks.level)?.reach,
+              reach: yield* kindOf(
+                provider.reach?.(checks.level, [checks.id, checks.notAnId]) ??
+                  Effect.die("no reach"),
+              ),
+              signInTo: yield* kindOf(
+                Stream.runDrain(
+                  provider.signInTo?.(checks.level, checks.id) ?? Stream.die("no signInTo"),
+                ),
+              ),
+              notAnId: yield* kindOf(
+                Stream.runDrain(
+                  provider.signInTo?.(checks.level, checks.notAnId) ?? Stream.die("no signInTo"),
+                ),
+              ),
+            }
+          }),
+        )
+        expect(seen).toEqual({
+          reaches: true,
+          reach: "notSignedIn",
+          signInTo: "notSignedIn",
+          notAnId: "invalidParams",
+        })
+      })
+
     it("gives up a sign-in when asked, and answers the next call afresh", async () => {
       const result = await withProvider("offline", (provider) =>
         Effect.gen(function* () {
@@ -1023,6 +1090,23 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
     for (const each of accountCases(subject))
       it(each.name, async () => {
         expect(await each.problems()).toEqual([])
+      })
+
+    if (checks !== undefined)
+      it("answers reach for each id as it was asked, in order, text that is no id as unknown, and changes nothing", async () => {
+        const seen = await withProvider("account", (provider) =>
+          Effect.gen(function* () {
+            yield* Stream.runDrain(signInWith(provider, account.signIn))
+            const before = yield* provider.env
+            const asked = [checks.notAnId, checks.id.toUpperCase(), checks.id]
+            const answers = yield* provider.reach?.(checks.level, asked) ?? Effect.die("no reach")
+            const after = yield* provider.env
+            return { asked, answers, same: before.values.length === after.values.length }
+          }),
+        )
+        expect(seen.answers.map(({ id }) => id)).toEqual(seen.asked)
+        expect(seen.answers[0]?.status).toBe("unknown")
+        expect(seen.same).toBe(true)
       })
 
     it("answers expired for an expired login, at sign-in or at env", async () => {

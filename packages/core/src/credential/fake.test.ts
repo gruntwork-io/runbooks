@@ -1084,11 +1084,11 @@ describe("the engine, against the fake", () => {
 })
 
 /** The fake in memory, with a filesystem of its own for each case, and a HOME in it. */
-const openFake = async () => {
+const openFake = async (_reach?: unknown, script: FakeScript = FAKE_SCRIPT) => {
   const fs = testFileSystem({}, ["/home/contract"])
   return {
     layer: Layer.merge(
-      fakeCredentialProviders({ fake: FAKE_SCRIPT }),
+      fakeCredentialProviders({ fake: script }),
       Layer.succeed(FileSystem, fs),
     ).pipe(Layer.provide(Layer.succeed(FileSystem, fs))),
     provider: "fake",
@@ -1098,6 +1098,19 @@ const openFake = async () => {
 }
 
 credentialProviderContract("the fake, in memory", { scenarios: FAKE_SCENARIOS, open: openFake })
+
+// A plugin that checks targets at a level and signs in to them, as Azure's does its tenants.
+const REACHING_SCRIPT: FakeScript = {
+  ...FAKE_SCRIPT,
+  reach: { level: "account", refused: { "222222222222": "needsMfa" }, idPattern: "^[0-9]{12}$" },
+}
+credentialProviderContract("the fake, in memory, with a level that checks targets", {
+  scenarios: {
+    ...FAKE_SCENARIOS,
+    reach: { level: "account", id: "111111111111", notAnId: "not an account id" },
+  },
+  open: (reach) => openFake(reach, REACHING_SCRIPT),
+})
 
 // A provider whose logins no requirement can fail, as AWS's (it evaluates no
 // requirement kind) and a Google service account's, gives no
