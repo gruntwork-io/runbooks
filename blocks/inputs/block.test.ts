@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
-import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
+import { type FieldValue, MAX_PATTERN_CHARS, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
   type ConfigError,
@@ -105,6 +105,8 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   /** Each field's name and value, as the form shows them. */
   readonly fields: (block: string) => Effect.Effect<ReadonlyArray<unknown>, unknown>
+  /** The error of each field that has one, by the field's name. */
+  readonly errors: (block: string) => Effect.Effect<Record<string, string>, unknown>
 }
 
 /** A trusted session of `runbook` and the files beside it, in `/rb`. */
@@ -163,6 +165,14 @@ const withSession = <A>(
           fields: (block) =>
             Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
               (fields ?? []).map((field) => [field.name, field.value ?? null]),
+            ),
+          errors: (block) =>
+            Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
+              Object.fromEntries(
+                (fields ?? []).flatMap((field) =>
+                  field.error === undefined ? [] : [[field.name, field.error]],
+                ),
+              ),
             ),
         })
       }).pipe(
@@ -820,5 +830,171 @@ describe("Inputs", () => {
         })
       }),
     )
+  })
+})
+
+describe("Inputs length and regex rules", () => {
+  const RULES = fenced('<Inputs id="config">', [
+    "variables:",
+    "  - name: Account",
+    "    validations:",
+    "      - length(3, 24)",
+    '      - regex("^[a-z0-9]+$")',
+    "  - name: Vault",
+    "    validations:",
+    "      - type: regex(`^[a-zA-Z][a-zA-Z0-9-]{1,22}[a-zA-Z0-9]$`)",
+    "        message: Key Vault names are 3 to 24 letters, digits and dashes",
+    "  - name: Code",
+    "    validations:",
+    "      - length(3, 3)",
+    "      - length( 0 ,256 )",
+    "  - name: Note",
+    "    validations:",
+    "      - length(0, 256)",
+    "  - name: Tags",
+    "    type: list",
+    "    validations:",
+    "      - length(1, 2)",
+    '      - regex("^[a-z]+$")',
+    "  - name: Owners",
+    "    type: map",
+    "    validations:",
+    "      - length(1, 2)",
+  ])
+
+  /** The error `value` gets from the field `name` of `RULES`. */
+  const errorOf = (name: string, value: FieldValue) =>
+    withSession(RULES, (s) =>
+      Effect.gen(function* () {
+        yield* s.set("config", { [name]: value })
+        return (yield* s.errors("config"))[name]
+      }),
+    )
+
+  it("shows the rule a value breaks on its field, in Boilerplate's words, and the rule's own message when it has one", async () => {
+    expect(await errorOf("Account", "ab")).toBe("Must be 3 to 24 characters long")
+    expect(await errorOf("Account", "a".repeat(25))).toBe("Must be 3 to 24 characters long")
+    expect(await errorOf("Account", "My-Account")).toBe("Must match ^[a-z0-9]+$")
+    expect(await errorOf("Account", "myaccount01")).toBeUndefined()
+    expect(await errorOf("Vault", "-vault")).toBe(
+      "Key Vault names are 3 to 24 letters, digits and dashes",
+    )
+    expect(await errorOf("Vault", "my-vault")).toBeUndefined()
+    expect(await errorOf("Code", "ab")).toBe("Must be exactly 3 characters long")
+    expect(await errorOf("Note", "a".repeat(257))).toBe("Must be at most 256 characters long")
+    expect(await errorOf("Note", "a".repeat(256))).toBeUndefined()
+  })
+
+  it("holds the form until each value passes, and gives readers only the values that do", async () => {
+    const runbook = [RULES, '<Echo id="deploy" inputsId="config" />'].join("\n\n")
+    await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        yield* s.set("config", { Account: "ab" })
+        expect((yield* s.status("config"))?._tag).toBe("NeedsInput")
+        expect(yield* s.submit("config")).toMatchObject({ _tag: "Refused" })
+        yield* s.set("config", { Account: "myaccount01" })
+        expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
+        yield* s.set("config", { Account: "My-Account" })
+        expect(yield* s.shown("deploy")).toContain("Account=")
+        expect(yield* s.shown("deploy")).not.toContain("My-Account")
+      }),
+    )
+  })
+
+  it("counts a length in UTF-8 bytes, as Boilerplate does, a list's items and a map's entries; and checks a regex only against text", async () => {
+    // "é" is two bytes, "😀" four.
+    expect(await errorOf("Code", "abé")).toBe("Must be exactly 3 characters long")
+    expect(await errorOf("Code", "abc")).toBeUndefined()
+    // Three bytes in two characters.
+    expect(await errorOf("Code", "éa")).toBeUndefined()
+    expect(await errorOf("Tags", ["a", "b", "c"])).toBe("Must have 1 to 2 items")
+    expect(await errorOf("Tags", ["A", "B"])).toBeUndefined()
+    expect(await errorOf("Owners", { a: "1", b: "2", c: "3" })).toBe("Must have 1 to 2 entries")
+    expect(await errorOf("Owners", { a: "1" })).toBeUndefined()
+  })
+
+  it("reads a pattern as Go does: its flags and classes, and a quote or backslash as Boilerplate unquotes it", async () => {
+    const yaml = (...rules: ReadonlyArray<string>) =>
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: X",
+        "    validations:",
+        ...rules.map((rule) => `      - ${rule}`),
+      ])
+    const check = (rule: string, value: string) =>
+      withSession(yaml(rule), (s) =>
+        Effect.gen(function* () {
+          yield* s.set("config", { X: value })
+          return (yield* s.errors("config"))["X"]
+        }),
+      )
+    expect(await check('regex("(?i)^abc$")', "ABC")).toBeUndefined()
+    expect(await check('regex("^[[:alpha:]_]+$")', "ab_C")).toBeUndefined()
+    expect(await check('regex("^[[:alpha:]_]+$")', "ab1")).toBeDefined()
+    expect(await check('regex("\\Aab\\z")', "ab")).toBeUndefined()
+    expect(
+      await check('regex("^\\d+ \\"q\\" \\\\\\\\ end$")', String.raw`12 "q" \ end`),
+    ).toBeUndefined()
+    expect(await check("'regex(`^\"raw\" \\d$`)'", '"raw" 7')).toBeUndefined()
+    expect(await check('regex("^\\pL+$")', "héllo")).toBeUndefined()
+  })
+
+  it("refuses a rule it can't read, or a pattern Go can't compile, at its own line, saying what is wrong", async () => {
+    const refused = (rule: string) =>
+      openErrors(
+        fenced('<Inputs id="config">', [
+          "variables:",
+          "  - name: Account",
+          "    validations:",
+          "      - required",
+          `      - ${rule}`,
+        ]),
+      )
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["'length(1)'", "expected length(min, max)"],
+      ["'length(1, 64'", "expected length(min, max)"],
+      ["'length(a, 64)'", `min "a" isn't an integer`],
+      ["'length(1, 2.5)'", `max "2.5" isn't an integer`],
+      ["'length(5, 1)'", "min is more than max"],
+      ["'regex(^[a-z]+$)'", "the pattern must be quoted"],
+      ['\'regex("a"b")\'', 'the pattern has an unescaped "'],
+      ["'regex(\"(?=a)\")'", "Go doesn't support lookahead or lookbehind"],
+      ["'regex(\"(\\\\w)\\\\1\")'", "Go doesn't support backreferences"],
+      ["'regex(\"[a-z\")'", "the pattern `[a-z`"],
+      ["{ type: regex, regex: '(?<!a)b' }", "Go doesn't support lookahead or lookbehind"],
+      ["{ type: regex, regex: 'x{1001}' }", "1000"],
+    ]
+    for (const [rule, why] of cases) {
+      expect(await refused(rule)).toEqual([
+        ["config", [["badChildren", 7, expect.stringContaining(why)]]],
+      ])
+    }
+  })
+
+  it(`refuses a pattern of more than ${MAX_PATTERN_CHARS} characters, naming the limit`, async () => {
+    const errors = await openErrors(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Account",
+        "    validations:",
+        `      - regex("${"a".repeat(MAX_PATTERN_CHARS + 1)}")`,
+      ]),
+    )
+    expect(errors).toEqual([
+      ["config", [["badChildren", 6, expect.stringContaining(`${MAX_PATTERN_CHARS}`)]]],
+    ])
+  })
+
+  it("reads each rule of a boilerplate.yml's `path` file the same, and places a bad one at its line there", async () => {
+    const file = [
+      "variables:",
+      "  - name: Account",
+      "    validations:",
+      "      - length(3, 24)",
+      "      - length(9, 1)",
+    ].join("\n")
+    expect(
+      await openErrors('<Inputs id="config" path="vars.yml" />', { "vars.yml": file }),
+    ).toEqual([["config", [["badProp", 5, expect.stringContaining("min is more than max")]]]])
   })
 })
