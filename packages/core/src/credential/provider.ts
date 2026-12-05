@@ -47,8 +47,8 @@ export const Identity = Schema.Struct({
 })
 export type Identity = typeof Identity.Type
 
-/** The most choices one field lists, as the wire's `field.choices` allows. */
-const MAX_CHOICES = 1_000
+/** The most choices one field lists, as the wire's `field.choices` allows, and a block's picker for one. */
+export const MAX_CHOICES = 1_000
 
 /** Values to pick a field's value from, each with the name shown beside it, at most MAX_CHOICES. */
 export const FieldChoices = Schema.Array(

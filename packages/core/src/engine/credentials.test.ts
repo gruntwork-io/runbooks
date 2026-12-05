@@ -3681,13 +3681,11 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
       fits._tag === "SignedOut" && fits.methods[0]?.look?.fields["region"]?.picker?.choices,
     ).toHaveLength(1000)
     const over = await open(1001)
-    expect(over).toMatchObject({
-      _tag: "Unavailable",
-      error: {
-        kind: "providerFailed",
-        message: expect.stringMatching(/CloudLogin cloud.*1001.*region.*keys.*1,?000/),
-      },
-    })
+    expect(over).toMatchObject({ _tag: "Unavailable", error: { kind: "providerFailed" } })
+    const message = over._tag === "Unavailable" ? over.error.message : ""
+    // What the author acts on: the block, its id, the method and the field, and the bound.
+    for (const part of ["CloudLogin", "cloud", "keys", "region", "1001", "1000"])
+      expect(message).toContain(part)
   })
 
   it("refuses a sign-in with a method it doesn't offer, the person's or an agent's, naming the ones it does, and asks its provider nothing", async () => {
