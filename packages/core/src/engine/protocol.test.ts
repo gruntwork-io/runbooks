@@ -2115,6 +2115,11 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(json)({ _tag: "Submitted" })).toEqual({ _tag: "Submitted" })
   })
 
+  it("has one answer for each way an action can end, no tag twice", () => {
+    const tags = ActResult.members.map((member) => member.fields._tag.ast.literal)
+    expect(tags.filter((tag, index) => tags.indexOf(tag) !== index)).toEqual([])
+  })
+
   it("answers an action naming a target the block does not offer with what it does offer", () => {
     const json = Schema.toCodecJson(ActResult)
     const notOffered: ActResult = {
