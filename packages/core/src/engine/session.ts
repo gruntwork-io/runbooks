@@ -2062,11 +2062,13 @@ function approvedAction(
 
 /**
  * Whether `action` taken in `state` moves what a Ready block's login
- * selects: a ChangeTarget, or a ChooseTarget of a Ready block's. A first
- * choice, before the block is Ready, does not.
+ * selects: a ChangeTarget, a ChooseTarget of a Ready block's, or a SignInTo,
+ * which moves the provider's default while it signs in. A first choice,
+ * before the block is Ready, does not.
  */
 const movesReadyTarget = (action: CredentialAction, state: CredentialState | undefined): boolean =>
-  state?._tag === "Ready" && (action._tag === "ChangeTarget" || action._tag === "ChooseTarget")
+  state?._tag === "Ready" &&
+  (action._tag === "ChangeTarget" || action._tag === "ChooseTarget" || action._tag === "SignInTo")
 
 export interface Session {
   readonly id: SessionId
@@ -6587,10 +6589,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const untaken = credentials.refusal(slot.index, action, origin)
           if (untaken !== undefined) return untaken
           // A Ready block's target is not changed under a run that uses its login.
-          if (
-            movesReadyTarget(action, credentials.stateOf(slot.index)) ||
-            action._tag === "SignInTo"
-          ) {
+          if (movesReadyTarget(action, credentials.stateOf(slot.index))) {
             const using = usersRunning(slot)
             if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using } as const
           }
