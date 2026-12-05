@@ -894,6 +894,15 @@ describe("GitClone's form", () => {
     ])
   })
 
+  it("folds its form once a clone is done, for its summary to take the form's place, and starts its outputs folded, as today's", async () => {
+    const document = await withSession(`<GitClone id="c" title="Clone" />`, (s) =>
+      s.client.GetDocument({ session: s.session }),
+    )
+    expect(document.blocks.map((block) => ("folds" in block ? block.folds : undefined))).toEqual([
+      ["form", "outputs"],
+    ])
+  })
+
   it("offers today's Browse… beside its checkouts: Local Checkout's in the working folder, relative to it, and Adopt Checkout's anywhere, whole", async () => {
     const browsing = (source: string) =>
       withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>

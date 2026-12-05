@@ -2868,6 +2868,72 @@ describe("a task's default view", () => {
     expect([errors(), count(), asked]).toEqual([[], undefined, ["ResetBlock", "ResetBlock"]])
   })
 
+  it("folds its form away once a run is done with a pass and findings, when its block folds the form, as today's GitClone gives way to its summary, and draws it otherwise", () => {
+    const FOUND = { path: "/work/s1/infra" }
+    const form = (
+      folds: ReadonlyArray<string> | undefined,
+      status: Record<string, unknown>,
+      more: Record<string, unknown> = {},
+    ) =>
+      page(
+        followingViews(
+          view("repo", status, { actions: ["run", "reset"], fields: [REGION], ...more }),
+        ),
+        placed({ id: "repo", ...(folds === undefined ? {} : { folds }) }),
+      ).includes('data-testid="field-region"')
+    const PASS = { _tag: "Done", outcome: "success" }
+    expect(form(["form"], PASS, { findings: FOUND })).toBe(false)
+    expect(form(["form", "outputs"], PASS, { findings: FOUND })).toBe(false)
+    // Nothing found to draw in its place, as a local checkout's run: the form stays.
+    expect(form(["form"], PASS)).toBe(true)
+    // Not a pass, not done, or a block that folds no form: the form stays.
+    expect(form(["form"], { _tag: "Done", outcome: "warning" }, { findings: FOUND })).toBe(true)
+    expect(form(["form"], { _tag: "Running" }, { findings: FOUND })).toBe(true)
+    expect(form(["form"], { _tag: "Idle" })).toBe(true)
+    expect(form(["outputs"], PASS, { findings: FOUND })).toBe(true)
+    expect(form(undefined, PASS, { findings: FOUND })).toBe(true)
+  })
+
+  it("starts its outputs folded when its block folds them, as today's GitClone's, and opens them from the bar", async () => {
+    const done = (folds?: ReadonlyArray<string>) => {
+      cleanup()
+      render(
+        <FollowingContext
+          value={followingViews(
+            view(
+              "repo",
+              { _tag: "Done", outcome: "success" },
+              { outputs: { repo_name: { _tag: "Shown", value: "infra" } } },
+            ),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "repo", ...(folds === undefined ? {} : { folds }) })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      return {
+        bar: screen.getByRole("button", { name: "View Outputs (1)" }),
+        outputs: document.querySelector<HTMLElement>('[aria-label="Outputs"]'),
+      }
+    }
+    const folded = done(["form", "outputs"])
+    expect(folded.bar.getAttribute("aria-expanded")).toBe("false")
+    expect(folded.outputs?.hidden).toBe(true)
+    await userEvent.setup().click(folded.bar)
+    expect(folded.bar.getAttribute("aria-expanded")).toBe("true")
+    expect(folded.outputs?.hidden).toBe(false)
+    for (const open of [done(["form"]), done()]) {
+      expect(open.bar.getAttribute("aria-expanded")).toBe("true")
+      expect(open.outputs?.hidden).toBe(false)
+    }
+  })
+
   it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
     const done = view(
       "setup",
