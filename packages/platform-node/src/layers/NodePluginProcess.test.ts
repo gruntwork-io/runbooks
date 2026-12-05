@@ -23,7 +23,6 @@ import path from "node:path"
 import {
   Cause,
   Clock,
-  Deferred,
   Duration,
   Effect,
   Exit,
@@ -56,7 +55,7 @@ const STUB = path.join(import.meta.dirname, "..", "fixtures", "pluginStub.ts")
  * `shasum -a 256 packages/platform-node/src/fixtures/pluginStub.ts`.
  */
 const STUB_SHA256 = Schema.decodeUnknownSync(Sha256)(
-  "d23c8f01c87133214efa86486a131c6d55a7bf1fb56359757bc725eef38ce708",
+  "9b4e9d6329e3ed1817529fec615f80a4dafbdfa459c85048ae543cb114b92ea3",
 )
 
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
@@ -147,21 +146,28 @@ const count: StreamMethod<{ readonly n: number }, { readonly i: number }, { read
     notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
   }
 
-/** `count` with each tick padded by `bytes` characters, and `millis` between ticks. */
-const padded: StreamMethod<
-  { readonly n: number; readonly bytes: number; readonly millis?: number },
+/**
+ * Ticks whose lines are exactly the sizes in `groups`, in bytes without the
+ * newline, each padded with `char`: the first group at once, and each next
+ * one when `release` asks (pluginStub.ts).
+ */
+const sized: StreamMethod<
+  { readonly groups: ReadonlyArray<ReadonlyArray<number>>; readonly char?: string },
   { readonly i: number },
   { readonly n: number }
 > = {
   ...method(
-    "padded",
-    Schema.Struct({ n: Schema.Int, bytes: Schema.Int, millis: Schema.optionalKey(Schema.Int) }),
+    "sized",
+    Schema.Struct({
+      groups: Schema.Array(Schema.Array(Schema.Int)),
+      char: Schema.optionalKey(Schema.String),
+    }),
     Schema.Struct({ n: Schema.Int }),
   ),
-  notification: { method: "padded.tick", params: Schema.Struct({ i: Schema.Int }) },
+  notification: { method: "sized.tick", params: Schema.Struct({ i: Schema.Int }) },
 }
-/** A tick's pad: half the longest line, so eight ticks pass `LIMITS.maxStreamBytes`. */
-const HALF_LINE = LIMITS.maxLineBytes / 2
+/** Has the `sized` stream that waits send its next group, and answers after it. */
+const release = method("release", Empty, Empty)
 
 /** Methods whose answer breaks the protocol, by name (`protocol violations`). */
 const VIOLATIONS = [
@@ -214,7 +220,8 @@ const stubProtocol = (
     remoteError,
     budget,
     count,
-    padded,
+    sized,
+    release,
     notifyWrong,
     ...VIOLATIONS.map(violating),
   ],
@@ -326,7 +333,7 @@ describe("starting a plugin", () => {
       budget: 1_500,
       echo: LIMITS.callTimeoutMillis,
       count: LIMITS.callTimeoutMillis,
-      padded: LIMITS.callTimeoutMillis,
+      sized: LIMITS.callTimeoutMillis,
     })
   })
 
@@ -1015,54 +1022,128 @@ describe("a stream", () => {
     { _tag: "Result", result: { n } },
   ]
 
-  it("holding more than maxStreamBytes its reader has not taken ends the session with PluginTooLarge", async () => {
-    const [ended, stillOpen] = await run(
-      Effect.gen(function* () {
-        const session = yield* open()
-        // Ten ticks of half a line, 5 MiB; the reader takes the first and no other.
-        const tookFirst = yield* Deferred.make<void>()
-        yield* Effect.forkScoped(
-          Stream.runForEach(session.stream(padded, { n: 10, bytes: HALF_LINE }), () =>
-            Effect.andThen(Deferred.succeed(tookFirst, undefined), Effect.never),
+  /** A tick line whose size does not matter: the first, which the reader takes before the others come. */
+  const SMALL = 1_000
+  /** Sizes of tick lines that add up to `total` bytes, none longer than a line may be, the last `SMALL`. */
+  const linesOf = (total: number): Array<number> => {
+    const sizes: Array<number> = []
+    for (let left = total - SMALL; left > 0; left -= LIMITS.maxLineBytes)
+      sizes.push(Math.min(left, LIMITS.maxLineBytes))
+    return [...sizes, SMALL]
+  }
+  /**
+   * Reads `stream` in a fiber of the scope, one item at a time: it takes an
+   * item, hands it over, and takes the next only once `next` allows it. So
+   * the test knows what the stream holds that its reader has not taken.
+   */
+  const paced = <A, E>(stream: Stream.Stream<A, E>) =>
+    Effect.gen(function* () {
+      const taken = yield* Queue.unbounded<A>()
+      const allowed = yield* Queue.unbounded<void>()
+      yield* Effect.forkScoped(
+        Stream.runForEach(stream, (item) =>
+          Effect.andThen(Queue.offer(taken, item), Queue.take(allowed)),
+        ),
+      )
+      return {
+        /** The first item, which the reader takes unasked. */
+        first: Queue.take(taken),
+        /** The `n` items the reader takes once allowed `n` more. */
+        next: (n: number) =>
+          Effect.andThen(
+            Queue.offerAll(
+              allowed,
+              Array.from({ length: n }, () => undefined),
+            ),
+            Effect.forEach(Array.from({ length: n }), () => Queue.take(taken)),
           ),
-        )
-        // The stream's request is out before echo's.
-        yield* Deferred.await(tookFirst)
-        const after = yield* Effect.flip(session.call(echo, { word: "after" }))
-        return [after, yield* session.isOpen] as const
+      }
+    })
+  /**
+   * A session whose `sized` stream sends a first tick, which its reader
+   * takes, then lines of the sizes in `held`, which it does not: the error
+   * that ended the session, if any, whether it is open, and the reader.
+   */
+  const holding = (held: ReadonlyArray<number>, char?: string) =>
+    Effect.gen(function* () {
+      const session = yield* open()
+      const reader = yield* paced(
+        session.stream(sized, { groups: [[SMALL], held], ...(char === undefined ? {} : { char }) }),
+      )
+      yield* reader.first
+      // `release` is answered after the lines it asked for, so all of them came.
+      const ended = yield* session
+        .call(release, {})
+        .pipe(Effect.match({ onFailure: Option.some, onSuccess: () => Option.none() }))
+      return { ended, stillOpen: yield* session.isOpen, reader }
+    })
+
+  it("holds exactly maxStreamBytes its reader has not taken, and gives it all in order", async () => {
+    const held = linesOf(LIMITS.maxStreamBytes)
+    const { ended, stillOpen, items } = await run(
+      Effect.gen(function* () {
+        const { reader, ...at } = yield* holding(held)
+        return { ...at, items: yield* reader.next(held.length + 1) }
       }),
     )
-    expect(ended).toMatchObject({
-      _tag: "PluginTooLarge",
-      limit: "streamBytes",
-      max: LIMITS.maxStreamBytes,
-    })
+    expect(ended).toEqual(Option.none())
+    expect(stillOpen).toBe(true)
+    expect(items).toEqual(ticks(held.length + 1).slice(1))
+  }, 20_000)
+
+  it("holding one byte past maxStreamBytes its reader has not taken ends the session with PluginTooLarge", async () => {
+    const { ended, stillOpen } = await run(holding(linesOf(LIMITS.maxStreamBytes + 1)))
+    expect(ended).toEqual(
+      Option.some(
+        expect.objectContaining({
+          _tag: "PluginTooLarge",
+          limit: "streamBytes",
+          max: LIMITS.maxStreamBytes,
+        }),
+      ),
+    )
     expect(stillOpen).toBe(false)
   }, 20_000)
 
-  it("holds up to maxStreamBytes its reader has not taken, and gives it all in order", async () => {
-    const items = await run(
+  // A JavaScript string counts a three-byte character as one and a
+  // four-byte one as two, so a count of characters would hold more.
+  for (const [width, char] of [
+    ["three", "\u20ac"],
+    ["four", "\u{1F600}"],
+  ] as const)
+    it(`counts a line of ${width}-byte characters by its bytes`, async () => {
+      const [atCap, past] = await run(
+        Effect.all([
+          holding(linesOf(LIMITS.maxStreamBytes), char),
+          holding(linesOf(LIMITS.maxStreamBytes + 1), char),
+        ]),
+      )
+      expect(atCap.ended).toEqual(Option.none())
+      expect(atCap.stillOpen).toBe(true)
+      expect(past.ended).toEqual(
+        Option.some(expect.objectContaining({ _tag: "PluginTooLarge", limit: "streamBytes" })),
+      )
+      expect(past.stillOpen).toBe(false)
+    }, 20_000)
+
+  it("counts only what its reader has not taken: once it took all it held, it holds maxStreamBytes again", async () => {
+    const held = linesOf(LIMITS.maxStreamBytes)
+    const { stillOpen, items } = await run(
       Effect.gen(function* () {
         const session = yield* open()
-        // Seven ticks of half a line, 3.5 MiB, all read while the reader waits on the first.
-        const stream = session.stream(padded, { n: 7, bytes: HALF_LINE })
-        let taken = 0
-        return yield* Stream.runCollect(
-          Stream.tap(stream, () => (taken++ === 0 ? Effect.sleep(1_000) : Effect.void)),
-        )
+        const reader = yield* paced(session.stream(sized, { groups: [[SMALL], held, held] }))
+        const first = yield* reader.first
+        yield* session.call(release, {})
+        const before = yield* reader.next(held.length)
+        // The reader took all it held, and waits again while as much comes.
+        yield* session.call(release, {})
+        const heldAgain = yield* session.isOpen
+        const after = yield* reader.next(held.length + 1)
+        return { stillOpen: heldAgain, items: [first, ...before, ...after] }
       }),
     )
-    expect(items).toEqual(ticks(7))
-  }, 20_000)
-
-  it("counts only what its reader has not taken: one that keeps up takes more than maxStreamBytes in all", async () => {
-    const items = await run(
-      Effect.flatMap(open(), (session) =>
-        // Twelve ticks of half a line, 6 MiB, 50 ms apart.
-        Stream.runCollect(session.stream(padded, { n: 12, bytes: HALF_LINE, millis: 50 })),
-      ),
-    )
-    expect(items).toEqual(ticks(12))
+    expect(stillOpen).toBe(true)
+    expect(items).toEqual(ticks(2 * held.length + 1))
   }, 20_000)
 
   it("closed before its result cancels the call: standard input closes and the plugin exits", async () => {
