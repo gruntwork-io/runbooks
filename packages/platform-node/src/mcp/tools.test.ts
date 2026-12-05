@@ -1598,14 +1598,14 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
       await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
         const session = await person((client) =>
           Effect.gen(function* () {
-            const session = yield* openTrusted(client, HOSTILE)
-            yield* client.RunBlock({ session, block: blockId("hostile") })
+            const opened = yield* openTrusted(client, HOSTILE)
+            yield* client.RunBlock({ session: opened, block: blockId("hostile") })
             yield* client.WaitForBlock({
-              session,
+              session: opened,
               block: blockId("hostile"),
               timeoutMillis: 10_000,
             })
-            return session
+            return opened
           }),
         )
         const given = readOf(await call(mcp, tool, args(session)))
@@ -1615,11 +1615,17 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
     },
   )
 
+  it("tells an agent in the server's instructions that a mark stands for a character it can't see", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      expect(mcp.getInstructions()).toContain("[U+202E]")
+    })
+  })
+
   it("marks a configuration error's words in the runbook an agent opens, and a syntax error's when the runbook doesn't open", async () => {
     await withTools({ agentAccess: true }, async ({ mcp }) => {
       const configured = await call(mcp, "open_session", { path: HOSTILE_CONFIG })
       expect(configured.structured?.result._tag).toBe("Opened")
-      const { session } = configured.structured?.result.session
+      const session = configured.structured?.result.session.session
       const document = readOf(await call(mcp, "get_document", { session }))
       expect(unseen(document)).toEqual([])
       expect(document).toContain(`A${MARKED_CHARACTERS}`)

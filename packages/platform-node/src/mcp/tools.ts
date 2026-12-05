@@ -13,7 +13,7 @@ import {
 import { Cause, Effect, Exit, Schema } from "effect"
 import { RpcSchema } from "effect/rpc"
 import { type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
-import { AGENT_RESULTS } from "./agentViews.ts"
+import { AGENT_RESULTS, markedJson } from "./agentViews.ts"
 import {
   type AgentCommand,
   MCP_LIMITS,
@@ -39,6 +39,7 @@ const instructionsFor = (served: ToolsServed) =>
     "Fill a form with set_inputs or confirm_inputs, then run_block submits it. run_block runs a task.",
     ANSWERS[served],
     "read_events follows a session from get_session's `sequence`. Sensitive values are Hidden, except in a task's log, which is its script's output as printed.",
+    "Each character a reader doesn't see in any string of a result, such as U+202E, is written as its code point, `[U+202E]`: a runbook's own words may hold text the person can't see and you can read. A name that holds one is shown by its marks, which don't name it.",
   ].join(" ")
 
 /** What a tool reads of its command: its schemas, none of which needs a service. */
@@ -153,12 +154,12 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
         Effect.flatMap((exit) => {
           if (Exit.isSuccess(exit))
             return Effect.map(encodeSuccess(project(exit.value)), (result) =>
-              answer({ result }, false),
+              answer({ result: markedJson(result) }, false),
             )
           const error = Cause.findErrorOption(exit.cause)
           if (error._tag === "Some" && isTypedError(error.value))
             return Effect.map(encodeError(error.value), (encoded) =>
-              answer({ error: encoded }, true),
+              answer({ error: markedJson(encoded) }, true),
             )
           return Effect.failCause(exit.cause)
         }),
