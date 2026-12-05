@@ -45,6 +45,7 @@ import {
   type StreamMethod,
 } from "../plugin/transport.ts"
 import { errorMessage } from "../errors/message.ts"
+import { ISSUES_URL } from "../engine/protocol.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { bugInRunbooks } from "../errors/bug.ts"
 import { quoteLines } from "../services/ProcessSpawner.ts"
@@ -193,6 +194,22 @@ const lastWritten = (stderr: string, cut: boolean): string => {
  */
 const QUOTED_VERSION = /^\d{1,4}$/u
 
+const KIB = 1024
+const MIB = 1024 * KIB
+
+/** `bytes` as a person reads a size: in MiB from one MiB, in KiB from one KiB, to a tenth. */
+const sizeText = (bytes: number): string => {
+  const [unit, size] = bytes >= MIB ? ["MiB", MIB] : bytes >= KIB ? ["KiB", KIB] : ["bytes", 1]
+  return `${Number((bytes / size).toFixed(1))} ${unit}`
+}
+
+/**
+ * What a person does after a plugin passed a limit: the session ended, so
+ * the next call starts the plugin again, and one that passes it again has
+ * a bug to report.
+ */
+const PAST_A_LIMIT = `so Runbooks stopped it. Try again, and if it happens again, report it at ${ISSUES_URL}.`
+
 /**
  * The message of a transport error: what happened, and for a plugin that
  * stopped, what it last wrote to standard error. No other line the plugin
@@ -221,11 +238,11 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
     case "PluginTooLarge":
       switch (error.limit) {
         case "line":
-          return `${name} sent more than ${error.max} bytes in one line.`
+          return `${name} sent a line of more than ${sizeText(error.max)}, ${PAST_A_LIMIT}`
         case "streamItems":
-          return `${name} sent more than ${error.max} sign-in prompts.`
+          return `${name} sent more than ${error.max.toLocaleString("en-US")} sign-in prompts, ${PAST_A_LIMIT}`
         case "streamBytes":
-          return `${name} sent more than ${error.max} bytes of sign-in prompts before Runbooks took them.`
+          return `${name} sent more than ${sizeText(error.max)} of sign-in prompts before Runbooks took them, ${PAST_A_LIMIT}`
       }
   }
 }
