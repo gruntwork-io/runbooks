@@ -143,6 +143,7 @@ import {
   fieldLabel,
   type IconName,
   type Instruction,
+  markedOneLine,
   type NextRun,
   type OutputView,
   type QuestionView,
@@ -591,7 +592,7 @@ export function BlockFrame({
         </>
       )}
       {condition === undefined ? null : (
-        <p className="block-condition">{`Only when ${describeShowCondition(condition)}:`}</p>
+        <p className="block-condition">{`Only when ${markedOneLine(describeShowCondition(condition))}:`}</p>
       )}
       {view === undefined || approval === undefined ? null : (
         <ApprovalRequest
