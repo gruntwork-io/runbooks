@@ -2158,6 +2158,44 @@ describe("parseRunbook", () => {
       expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
     })
 
+    // A form's `fields` is block code, and the parse runs for every client: a
+    // bug in one must not stop the parse, nor leave work running after it.
+    it("reads no fields of a form whose `fields` throws or waits, and leaves none of it running", () => {
+      let stopped = 0
+      const registry = {
+        ...TOY_REGISTRY,
+        Throws: defineForm({
+          ...TOY_REGISTRY.Form,
+          name: "Throws",
+          fields: () => {
+            throw new Error("a bug in the block")
+          },
+        }),
+        Waits: defineForm({
+          ...TOY_REGISTRY.Form,
+          name: "Waits",
+          fields: () => Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => stopped++))),
+        }),
+      }
+      const read = () =>
+        parseRunbook(
+          [
+            form("t", "region").replaceAll("Form", "Throws"),
+            form("w", "region").replaceAll("Form", "Waits"),
+            '<Run id="a" command="ls" inputsId="t" env={{ R: "{{ .inputs.regoin }}" }} />',
+            '<Run id="b" command="ls" inputsId="w" env={{ R: "{{ .inputs.regoin }}" }} />',
+          ].join("\n\n"),
+          registry,
+          { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        )
+      expect(read).not.toThrow()
+      const result = read()
+      expect(configErrors(result)).toEqual([])
+      expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
+      // Stopped by the time each parse returned.
+      expect(stopped).toBe(2)
+    })
+
     // A form such as Inputs with `path` reads its fields from the file it names.
     it("reads a form's fields from the files it names", () => {
       const registry = {
