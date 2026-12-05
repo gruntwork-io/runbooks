@@ -175,6 +175,16 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "waits for a read that started, then looks on the PATH it read, so it finds a tool installed since; and reads again for Check again",
   ),
   of(["Prerequisites"])(
+    ["signInFeedsTask", "waits"],
+    "blocks/prerequisites/block.test.ts",
+    "runs them with the login of a credential block it names in envFrom, waiting for its sign-in",
+  ),
+  of(["Prerequisites"])(
+    ["formFeedsTask", "waits"],
+    "blocks/prerequisites/block.test.ts",
+    "looks on a PATH its env takes from a form it names in inputsId, waiting for it to have one",
+  ),
+  of(["Prerequisites"])(
     ["trust"],
     "e2e/prerequisites.spec.ts",
     "shows what each check runs before it is trusted: the trust prompt names it, and its view lists its tools and their version commands",

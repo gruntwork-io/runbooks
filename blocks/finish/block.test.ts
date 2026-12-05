@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Deferred, Effect, Layer, Redacted, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -14,7 +14,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { type BashDoes, type BashSpawn, testBash } from "@runbooks/core/test-utils/TestBash"
 import {
-  type ScriptedProvider,
+  cloudFoundOnce,
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -118,52 +118,6 @@ const unblocked = (s: Session, block: string) =>
   Effect.gen(function* () {
     while ((yield* s.status(block))?._tag === "Blocked") yield* Effect.sleep(5)
   })
-
-/**
- * A cloud provider whose detection finds account 111 as Admin, which a
- * CloudLogin that pins both takes at once, once `found` is done, and gives
- * a run `CLOUD_TOKEN`.
- */
-const cloudFoundOnce = (found: Deferred.Deferred<void>) => (): ScriptedProvider => ({
-  info: {
-    methods: [{ name: "sso", label: "SSO", fields: [] }],
-    levels: [
-      { name: "account", label: "Account", chosen: "afterSignIn" },
-      { name: "role", label: "Role", chosen: "afterSignIn" },
-    ],
-    sources: [],
-    requirements: [],
-    names: ["CLOUD_TOKEN"],
-  },
-  detect: () =>
-    Effect.as(
-      Deferred.await(found),
-      Option.some({
-        identity: {
-          principal: "arn:cloud::111:role/Admin",
-          kind: "role",
-          method: "sso",
-          targets: {
-            account: { id: "111", name: "acct-111" },
-            role: { id: "Admin", name: "Admin" },
-          },
-        },
-        source: "env",
-      }),
-    ),
-  env: Effect.succeed({
-    values: [
-      {
-        name: "CLOUD_TOKEN",
-        value: Redacted.make("tok-SECRET"),
-        sensitive: true,
-        to: ["env"],
-        file: false,
-      },
-    ],
-    expiresAt: Option.none(),
-  }),
-})
 
 /** Waits until `count` scripts have started. */
 const spawned = (s: Session, count: number) =>
