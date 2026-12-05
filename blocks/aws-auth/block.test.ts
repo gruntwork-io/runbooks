@@ -458,7 +458,8 @@ describe("AwsAuth against the fake", () => {
       },
     })
     expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(ready.outputs).toEqual({})
+    // Its region, us-east-1 as none was picked, and no key.
+    expect(ready.outputs).toEqual({ AWS_REGION: { _tag: "Shown", value: "us-east-1" } })
     // The session's events reached the test, the sign-in's among them.
     expect(
       sent.filter((item) => JSON.stringify(item).includes('"CredentialChanged"')).length,
