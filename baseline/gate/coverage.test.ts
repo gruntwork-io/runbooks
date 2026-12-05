@@ -4,11 +4,13 @@ import path from "node:path"
 import * as registry from "@runbooks/blocks"
 import type { TestCase } from "@runbooks/cli/testFile"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import { AGENT_REFUSED, NOT_DRIVEN } from "../step3.ts"
 import {
   buildMatrix,
   coverageProblems,
   emptyRowMessage,
   emptyRows,
+  type Evidence,
   type Found,
   INTERACTIONS,
   type Interaction,
@@ -18,6 +20,7 @@ import {
   readFixtures,
   repoTestFiles,
   type TestFiles,
+  totals,
   uncoveredCells,
   uncoveredMessage,
 } from "./coverage.ts"
@@ -78,6 +81,69 @@ describe("the block coverage matrix", () => {
       `blocks/command/none.test.ts is not there, which the ledger names for "${title}"`,
       `${file}'s "${title}": Commands is no block in the registry`,
     ])
+  })
+})
+
+describe("the block coverage matrix's cells", () => {
+  const matrix = buildMatrix(registry, found)
+  const cell = (tag: string, interaction: Interaction) => matrix.get(tag)?.get(interaction)
+
+  it("counts 158 cells covered, 14 only as the block an alias names, 36 by a toy of the class only, none uncovered, and 34 not applicable", () => {
+    expect(totals(matrix)).toEqual({ covered: 158, alias: 14, class: 36, uncovered: 0, na: 34 })
+  })
+
+  it("covers an alias's cell as the block it names, whatever order the tags sort in, and by its own test where it has one", () => {
+    // GitHubPullRequest and GitLabMergeRequest sort before GitPullRequest.
+    expect(cell("GitHubPullRequest", "reads")).toEqual({ kind: "alias", of: "GitPullRequest" })
+    expect(cell("GitLabMergeRequest", "reads")).toEqual({ kind: "alias", of: "GitPullRequest" })
+    expect(cell("GitLabAuth", "waits")).toEqual({ kind: "alias", of: "GitAuth" })
+    expect(cell("GitLabMergeRequest", "waits")?.kind).toBe("covered")
+    expect(cell("GitHubPullRequest", "reloadEdit")?.kind).toBe("class")
+  })
+
+  it("takes a part in trust for a task, a credential block and a block that reads view data, and in none for a plain form or display block", () => {
+    for (const tag of ["Command", "AwsAuth", "DirPicker", "TemplateInline"])
+      expect(cell(tag, "trust")?.kind, tag).not.toBe("na")
+    for (const tag of ["Inputs", "Iframe", "Admonition", "ShowWhen", "Chapter"])
+      expect(cell(tag, "trust")?.kind, tag).toBe("na")
+  })
+
+  it("covers a credential's sign-in by a fixture where a task runs with its login, and a show condition's read by a fixture", () => {
+    const fixtureCovered = (tag: string, interaction: Interaction) => {
+      const covering = cell(tag, interaction)
+      return covering?.kind === "covered" && covering.by.some((by) => by.kind === "fixture")
+    }
+    expect(fixtureCovered("AwsAuth", "signInFeedsTask")).toBe(true)
+    expect(fixtureCovered("Command", "signInFeedsTask")).toBe(true)
+    expect(fixtureCovered("ShowWhen", "reads")).toBe(true)
+  })
+
+  it("credits the MCP with no test case an agent is refused, and the window with no fixture nothing opens there", () => {
+    const evidence = (interaction: Interaction) =>
+      [...found.values()].flatMap((row) => row.get(interaction) ?? [])
+    const ran = (by: ReadonlyArray<Evidence>, folder: string, testCase?: string) =>
+      by.some(
+        (e) =>
+          e.kind === "fixture" &&
+          e.folder === folder &&
+          (testCase === undefined || e.testCase === testCase),
+      )
+    const refused = Object.entries(AGENT_REFUSED).flatMap(([folder, cases]) =>
+      Object.keys(cases).map((testCase) => ({ folder, testCase })),
+    )
+    expect(refused.length).toBeGreaterThan(0)
+    for (const { folder, testCase } of refused) {
+      expect(ran(evidence("cli"), folder, testCase), `${folder} ${testCase} in the CLI`).toBe(true)
+      expect(ran(evidence("mcp"), folder, testCase), `${folder} ${testCase} in the MCP`).toBe(false)
+    }
+    const unopened = Object.entries(NOT_DRIVEN).flatMap(([block, { unopened: why = {} }]) =>
+      Object.keys(why).map((name) => `blocks/${block}/testdata/${name}`),
+    )
+    expect(unopened.length).toBeGreaterThan(0)
+    for (const folder of unopened) {
+      expect(ran(evidence("cli"), folder), `${folder} in the CLI`).toBe(true)
+      expect(ran(evidence("window"), folder), `${folder} in the window`).toBe(false)
+    }
   })
 })
 
@@ -284,9 +350,9 @@ describe("a fixture's cells", () => {
   if (parsed._tag !== "Parsed") throw new Error("The runbook doesn't open.")
 
   /** Each tag's cells that `testCase` covers, run by `runbooks test` alone. */
-  const cellsOf = (testCase: TestCase) => {
+  const cellsOf = (testCase: TestCase, document = parsed.document) => {
     const cells: Found = new Map()
-    noteFixture(cells, "rb", parsed.document, [testCase], {
+    noteFixture(cells, "rb", document, [testCase], {
       cli: true,
       mcp: () => false,
       window: false,
@@ -312,6 +378,30 @@ describe("a fixture's cells", () => {
     expect(cellsOf({ name: "alone", steps: [{ block: "deploy" }] })).toEqual({
       Chapter: ["chapters", "cli"],
       Command: ["chapters", "cli"],
+    })
+  })
+
+  it("counts a dependsOn as a wait and no read: it passes the block no value", () => {
+    const only = parseRunbook(
+      [
+        '<Command id="first" command="true" />',
+        "",
+        '<Command id="second" dependsOn="first" command="true" />',
+        "",
+      ].join("\n"),
+      registry,
+      { file: "/rb/runbook.mdx", appVersion: "0.34.0" },
+    )
+    if (only._tag !== "Parsed") throw new Error("The runbook doesn't open.")
+    const steps = (ending: "success" | "blocked") => [
+      { block: "first" },
+      { block: "second", expect: ending },
+    ]
+    expect(cellsOf({ name: "ran", steps: steps("success") }, only.document)).toEqual({
+      Command: ["cli"],
+    })
+    expect(cellsOf({ name: "waited", steps: steps("blocked") }, only.document)).toEqual({
+      Command: ["cli", "waits"],
     })
   })
 
