@@ -7,11 +7,12 @@
  * and a value searched unanchored, as Go's `MatchString` does. A pattern
  * Go refuses is refused here in Go's words.
  *
- * A match takes time in proportion to the value and to the pattern's size
- * (`MAX_PROGRAM_SIZE`), where a backtracking engine's time can double with
- * each character of the value: no pattern stalls the engine, whatever value
- * it meets. Compiling takes time in proportion to the size too, so the
- * patterns of one document share a budget (`MAX_DOCUMENT_PROGRAM`).
+ * A match takes time in proportion to the value, where a backtracking
+ * engine's can double with each character of it. It grows with the
+ * pattern's size too (`MAX_PROGRAM_SIZE`), so a value too long for its
+ * pattern isn't matched (`MAX_MATCH_WORK`). Compiling takes time in
+ * proportion to the size, so the patterns of one document share a budget
+ * (`MAX_DOCUMENT_PROGRAM`).
  */
 import { Option, Result } from "effect"
 import { RE2JS } from "re2js"
@@ -40,6 +41,17 @@ export const MAX_PROGRAM_SIZE = 2 * MAX_PATTERN_CHARS
  * being compiled.
  */
 export const MAX_DOCUMENT_PROGRAM = 8 * MAX_PROGRAM_SIZE
+
+/**
+ * The most a regex rule may be asked to match: the compiled pattern's size
+ * in instructions times the value's length in characters. A match takes
+ * time in proportion to the product, and for the slowest shapes measured,
+ * `[ab]{1,1000}` four times and then `[bc]` against a value of one letter,
+ * 4,000,000 took 68 to 122 ms in V8 over five runs, the slowest of the
+ * shapes measured, and 800 million took seconds on the way to a minute. A pattern of 100 instructions checks a
+ * value of 40,000 characters, one of the largest 8,192 only 488.
+ */
+export const MAX_MATCH_WORK = 4_000_000
 
 /**
  * The patterns one document compiles: each distinct pattern once, whichever

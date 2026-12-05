@@ -224,17 +224,19 @@ describe("Validation", () => {
   it("gives a Go regex rule the pattern its author wrote and a matcher for it, made by the core", () => {
     const written = { kind: "regex", syntax: "go", pattern: "(?i)^[[:alpha:]]+$" }
     // This package takes any matcher: it can't load RE2, which makes the real one.
-    expect(strict(Validation, { ...written, regexp: { test: () => true } })).toBe("decoded")
+    const matcher = { test: () => true, programSize: () => 3 }
+    expect(strict(Validation, { ...written, regexp: matcher })).toBe("decoded")
     expect(strict(Validation, written)).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: "^[a-z]+$" })).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: {} })).not.toBe("decoded")
-    expect(
-      strict(Validation, { ...written, syntax: "re2", regexp: { test: () => true } }),
-    ).not.toBe("decoded")
+    // A size is what the check of a long value reads, so a RegExp, which has none, is no matcher.
+    expect(strict(Validation, { ...written, regexp: { test: () => true } })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: /^[a-z]+$/ })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, syntax: "re2", regexp: matcher })).not.toBe("decoded")
   })
 
   it(`takes a pattern of at most ${MAX_PATTERN_CHARS} characters, in either syntax`, () => {
-    const regexp = /a/u
+    const regexp = { test: () => true, programSize: () => 3 }
     const long = (syntax: string, length: number) =>
       strict(Validation, { kind: "regex", syntax, pattern: "a".repeat(length), regexp })
     expect(long("go", MAX_PATTERN_CHARS)).toBe("decoded")

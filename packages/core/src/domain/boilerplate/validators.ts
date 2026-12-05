@@ -7,6 +7,7 @@
  */
 
 import type { RegexRule, Validation } from "@runbooks/blocks-core/form"
+import { MAX_MATCH_WORK } from "./goRegex.ts"
 
 /** The parts of a boilerplate variable that validateVariableValue reads. */
 export interface ValidatableVariable {
@@ -149,6 +150,10 @@ export const isCountryCode2 = (value: string): boolean => {
  */
 const lastMatched = new WeakMap<RegexRule, { readonly value: string; readonly matched: boolean }>()
 
+/** Whether `value` is too long for `rule`, which it is not asked to match: see `MAX_MATCH_WORK`. */
+const tooLongFor = (rule: RegexRule, value: string): boolean =>
+  rule.syntax === "go" && rule.regexp.programSize() * value.length > MAX_MATCH_WORK
+
 /** Whether `rule`'s pattern matches somewhere in `value`. */
 const matches = (rule: RegexRule, value: string): boolean => {
   const last = lastMatched.get(rule)
@@ -165,9 +170,14 @@ const matches = (rule: RegexRule, value: string): boolean => {
  * matched anywhere in the value unless it is anchored.
  * @param value - The string value to validate
  * @param rule - The validation rule to apply
+ * @param label - How a message names the variable
  * @returns Error message if validation fails, undefined if passes
  */
-export const applyValidationRule = (value: string, rule: Validation): string | undefined => {
+export const applyValidationRule = (
+  value: string,
+  rule: Validation,
+  label: string = "The value",
+): string | undefined => {
   // Skip validation for empty values (required check handles that separately)
   if (value === "") return undefined
   const failed = (fallback: string) => rule.message || fallback
@@ -192,6 +202,8 @@ export const applyValidationRule = (value: string, rule: Validation): string | u
         ? undefined
         : failed(lengthMessage(rule.min, rule.max, "character"))
     case "regex":
+      // Its own words, not the rule's message: the value isn't known to break the rule.
+      if (tooLongFor(rule, value)) return `${label} is too long to check against ${rule.pattern}`
       return matches(rule, value) ? undefined : failed(`Must match ${rule.pattern}`)
     // Required is checked before the rules; a custom rule is never checked.
     case "required":
@@ -246,7 +258,7 @@ export const validateVariableValue = (
     const error =
       isCollection && (rule.kind === "length" || rule.kind === "regex")
         ? applyCollectionRule(value, rule)
-        : applyValidationRule(stringValue, rule)
+        : applyValidationRule(stringValue, rule, label)
     if (error) {
       return error
     }

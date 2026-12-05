@@ -89,12 +89,14 @@ export const PatternText = Schema.String.check(
 
 /**
  * What a `go` rule matches a value with: whether its pattern matches
- * somewhere in a value. It remembers nothing between calls. The core makes
- * one with RE2, which this package can't load, so the schema checks only
- * that there is a `test`.
+ * somewhere in a value, and the size of the compiled pattern, which the
+ * time of a match grows with. It remembers nothing between calls. The core
+ * makes one with RE2, which this package can't load, so the schema checks
+ * only that it has both.
  */
 interface Matcher {
   readonly test: (value: string) => boolean
+  readonly programSize: () => number
 }
 
 const MatcherSchema: Schema.Codec<Matcher> = Schema.declare(
@@ -102,8 +104,10 @@ const MatcherSchema: Schema.Codec<Matcher> = Schema.declare(
     typeof value === "object" &&
     value !== null &&
     "test" in value &&
-    typeof value.test === "function",
-  { expected: "a matcher with a test function" },
+    typeof value.test === "function" &&
+    "programSize" in value &&
+    typeof value.programSize === "function",
+  { expected: "a matcher with a test and a programSize function" },
 )
 
 /** A regex rule's pattern as its author wrote it, shown in the field's error and to a client. */
