@@ -28,7 +28,7 @@ export const CodeFileHeader = ({
 
   return (
     <div
-      className={`text-xs text-muted-foreground border border-border px-2 -mb-2 font-sans h-8 bg-panel flex items-center justify-between ${className}`}
+      className={`text-xs text-panel-muted-foreground border border-border px-2 -mb-2 font-sans h-8 bg-panel flex items-center justify-between ${className}`}
     >
       <div className="flex items-center gap-2">
         <div>{filePath}</div>
