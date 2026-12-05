@@ -12,6 +12,7 @@ import {
   legendPhrases,
   isQuiet,
   REPLACE_HINT,
+  rovingMove,
   unitCrumb,
   unitResult,
   unplannedNote,
@@ -72,6 +73,8 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
   const [showQuiet, setShowQuiet] = useState(false)
   // Each unit's open tab, so a unit opened again shows the tab the reader left.
   const [tabs, setTabs] = useState<Record<string, TabKey>>({})
+  // Each bar's Tab stop: the segment the reader last moved to, else its first.
+  const [barStops, setBarStops] = useState<Record<string, PlanAction>>({})
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const detailIds = useId()
   if (!plan) return null
@@ -120,6 +123,8 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
     // only its outputs change) ends the label too.
     const noteSaysMore = !counted && result.kind !== "unchanged"
     const detailId = `${detailIds}-${units.indexOf(unit)}`
+    const lastStop = barStops[unit.name]
+    const stop = segments.some((s) => s.action === lastStop) ? lastStop : segments[0]?.action
     return (
       <div key={unit.name} className="relative border-border not-first:border-t">
         <button
@@ -158,20 +163,35 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
             {/* As long as the unit's share of the largest total, and its
               segments share that by count. One too small to see or hit keeps
               SEGMENT_MIN, which the larger ones give up, so the bar never
-              runs past its column. Each segment is as tall as the row. */}
+              runs past its column. Each segment is as tall as the row.
+              The bar is one Tab stop, a toolbar: the arrows, Home and End
+              move along its segments. */}
             <span
+              role="toolbar"
+              aria-label={`Changes in ${unit.name}`}
               className="col-start-3 flex h-9 gap-px"
               style={{
                 width: `max(${segments.length * (SEGMENT_MIN + 1) - 1}px, ${(barTotal(unit.counts) / scale) * 100}%)`,
               }}
             >
-              {segments.map(({ action, count, text }) => {
+              {segments.map(({ action, count, text }, index) => {
                 const says = `${text} in ${unit.name}`
                 return (
                   <BarTip key={action} text={says} side="top">
                     <button
                       type="button"
                       aria-label={says}
+                      tabIndex={action === stop ? 0 : -1}
+                      onFocus={() => {
+                        if (action !== stop) setBarStops({ ...barStops, [unit.name]: action })
+                      }}
+                      onKeyDown={(event) => {
+                        const to = rovingMove(event.key, index, segments.length)
+                        if (to === null) return
+                        event.preventDefault()
+                        const next = event.currentTarget.parentElement?.children[to]
+                        if (next instanceof HTMLElement) next.focus()
+                      }}
                       onClick={() => openOn(unit.name, action)}
                       className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0"
                       style={{ flex: `${count} 1 0`, minWidth: `${SEGMENT_MIN}px` }}

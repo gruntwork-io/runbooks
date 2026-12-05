@@ -321,6 +321,20 @@ export function resourceGroups(resources: readonly PlanResourceChange[]): Resour
   return groups
 }
 
+/**
+ * Where a key moves to along a row of `count`, as in a tablist or a
+ * toolbar: the arrows go to the next or previous one, wrapping round, and
+ * Home and End go to the ends. Null for any other key.
+ */
+export function rovingMove(key: string, index: number, count: number): number | null {
+  const last = count - 1
+  if (key === "ArrowRight") return index === last ? 0 : index + 1
+  if (key === "ArrowLeft") return index === 0 ? last : index - 1
+  if (key === "Home") return 0
+  if (key === "End") return last
+  return null
+}
+
 /** A tab of a unit's detail: an action it changes resources by, or its outputs. */
 export type TabKey = PlanAction | "outputs"
 

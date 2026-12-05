@@ -20,6 +20,7 @@ import {
   firstResource,
   groupAddresses,
   resourceGroups,
+  rovingMove,
   splitAddress,
   type ResourceGroup,
   type ResourceItem,
@@ -155,21 +156,7 @@ export function UnitDetail({
 
   /** Arrows, Home and End move along the tabs, and open the one they reach. */
   const moveFrom = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    const last = tabs.length - 1
-    const to =
-      event.key === "ArrowRight"
-        ? index === last
-          ? 0
-          : index + 1
-        : event.key === "ArrowLeft"
-          ? index === 0
-            ? last
-            : index - 1
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? last
-              : null
+    const to = rovingMove(event.key, index, tabs.length)
     const next = to === null ? undefined : tabs[to]
     if (!next) return
     event.preventDefault()
