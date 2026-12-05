@@ -543,6 +543,15 @@ export const proofHolds = (proof: Proof, textOf: (file: string) => string): bool
 const SKIPS =
   /(?<![\w$.])(?:test|it|describe|testInfo)(?:\s*\.\s*(?:describe|serial|parallel))*\s*\.\s*(?:skip|fixme|fail)\s*\(/gu
 
+/**
+ * A call that focuses a test: `test.only(`, `it.only(`, `describe.only(`,
+ * `test.describe.serial.only(`. It runs alone, and every other test in the
+ * run is left unrun, so it counts against each case in the file, not only
+ * the one it is on.
+ */
+const FOCUSES =
+  /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*(?:describe|serial|parallel))*\s*\.\s*only\s*\(/gu
+
 /** A test or describe declared with its title: `test("…"`, `it.skip("…"`, `test.describe.serial("…"`. */
 const DECLARED = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*\w+)*\s*\(\s*["'`]/gu
 
@@ -560,8 +569,9 @@ function closing(code: string, open: number): number {
  * What skips the test case at `span` (`caseIn`) or marks it to fail, each
  * as its line, comments blanked: a call in the case; a call in a describe
  * around it or at its file's top level, outside each test and describe
- * declared there; and a describe around it declared so
- * (`test.describe.skip("…"`).
+ * declared there; a describe around it declared so
+ * (`test.describe.skip("…"`); and a focused test or describe anywhere in
+ * the file (`FOCUSES`), which leaves every other test unrun.
  */
 export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
   const declared = [...code.code.matchAll(DECLARED)].map(({ index }) => ({
@@ -584,6 +594,7 @@ export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
           if (chars[at - scope.start] !== "\n") chars[at - scope.start] = " "
     for (const { index } of chars.join("").matchAll(SKIPS)) found.add(scope.start + index)
   }
+  for (const { index } of code.code.matchAll(FOCUSES)) found.add(index)
   const lines = code.text.split("\n")
   return [...found]
     .sort((a, b) => a - b)
