@@ -91,11 +91,15 @@ interface LogFind {
   /** Where the current match is. Null starts the next search where the reader is. */
   anchor: LogPosition | null
   /**
-   * The reader's own query and options, while Show in logs has put its search
-   * in their place. Closing that search untouched brings them back. Editing
-   * its query or setting an option makes it the reader's, as it stands.
+   * The reader's own query and options, and the pattern they last parsed to,
+   * while Show in logs has put its search in their place. Closing that search
+   * untouched brings them back. Editing its query or setting an option makes
+   * it the reader's, as it stands.
    */
-  own: Pick<LogFind, "query" | "matchCase" | "regex" | "onlyMatching"> | null
+  own: Pick<
+    LogFind,
+    "query" | "matchCase" | "regex" | "onlyMatching" | "pattern" | "invalid"
+  > | null
 }
 
 const NO_SEARCH: LogFind = {
@@ -264,7 +268,14 @@ export function ViewLogs({
         regex: false,
         onlyMatching: true,
         anchor: null,
-        own: find.own ?? { query, matchCase, regex, onlyMatching },
+        own: find.own ?? {
+          query,
+          matchCase,
+          regex,
+          onlyMatching,
+          pattern: find.pattern,
+          invalid: find.invalid,
+        },
       })
       setFocusRequest((n) => n + 1)
     },
