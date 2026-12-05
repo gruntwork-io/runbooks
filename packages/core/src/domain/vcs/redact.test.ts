@@ -197,6 +197,22 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
   })
 })
 
+// A log line's colour is a sequence that starts with ESC, which redaction keeps in the text it reads (SPLITTING_RUN).
+describe("redactSecrets: ANSI colour around a value", () => {
+  it.each([
+    ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
+    ["\x1b[0;31mtoken=fakeopaque0042\x1b[0m", "\x1b[0;31mtoken=[REDACTED]\x1b[0m"],
+    ["GET /api?token=fakeopaque0042\x1b[0m done", "GET /api?token=[REDACTED]\x1b[0m done"],
+    [
+      "\x1b[33mAuthorization: Bearer fakeopaque0042\x1b[0m",
+      "\x1b[33mAuthorization: Bearer [REDACTED]\x1b[0m",
+    ],
+    ["\x1b[31m" + "ghp_" + "a".repeat(36) + "\x1b[0m", "\x1b[31m[REDACTED]\x1b[0m"],
+  ])("redacts the value in %j and keeps the sequences", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+})
+
 describe("redactSecrets — exact-match registry", () => {
   it("redacts GitLab's unprefixed 64-hex OAuth tokens once registered — the only safe way", () => {
     const oauthToken = "9".repeat(32) + "a".repeat(32) // 64 hex chars, no prefix
