@@ -9,8 +9,14 @@ import {
   roleEnvName,
 } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { fakeCredentialPlugin } from "@runbooks/core/credential/fake"
+import type { ReachRow } from "@runbooks/core/credential/lifecycle"
+import {
+  type FakeScript,
+  fakeCredentialPlugin,
+  withFakeReach,
+} from "@runbooks/core/credential/fake"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
+import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -644,6 +650,83 @@ describe("AzureAuth's tenants against the fake", () => {
   })
 })
 
+describe("AzureAuth's tenant rows, against the fake", () => {
+  const ROWS = [
+    '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[',
+    '  { role: "landing zone" },',
+    '  { role: "billing", id: "{{ .outputs.pick.BillingTenantId }}", optional: true, label: "Billing", when: "creating subscriptions" },',
+    "]} />",
+    `<Pick id="pick" value="${FABRIKAM}" />`,
+  ].join("\n")
+
+  /** Signs in with the browser, as a user who reaches both tenants, and keeps Fake Contoso with no subscription. */
+  const signInAtContoso = (s: Opened) =>
+    Effect.gen(function* () {
+      yield* once(s, "azure", "SignedOut")
+      yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+      yield* choose(s, "azure", "tenant", CONTOSO)
+      yield* choose(s, "azure", "subscription", null)
+      yield* once(s, "azure", "Ready")
+    })
+
+  /** The block's rows once none is unchecked and `until` holds of them. */
+  const rowsWhen = (s: Opened, until: (rows: ReadonlyArray<ReachRow>) => boolean) =>
+    Effect.map(
+      viewWhen(
+        s,
+        "azure",
+        asCredential,
+        (view) =>
+          view.credential?._tag === "Ready" &&
+          view.credential.reach !== undefined &&
+          view.credential.reach.every((row) => row.status !== "unchecked") &&
+          until(view.credential.reach),
+      ),
+      (view) => (view.credential?._tag === "Ready" ? view.credential.reach : undefined),
+    )
+
+  const reaches = (s: Opened) => s.calls().filter((call) => call.method === "reach")
+
+  it("shows a row for each role once it is Ready, checks the tenants it knows, and checks a role's tenant once its id is known", async () => {
+    const seen = await trusted(ROWS, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        const first = yield* rowsWhen(s, (rows) => rows[0]?.status !== "unchecked")
+        const firstChecks = reaches(s).map((call) => call.params)
+        yield* ran(s, "pick")
+        const second = yield* rowsWhen(s, (rows) => rows[1]?.id !== undefined)
+        return { first, firstChecks, second, checks: reaches(s).map((call) => call.params) }
+      }),
+    )
+    // Its own tenant is checked at once; billing waits for the step that gives its id, which it names.
+    expect(seen.first).toEqual([
+      { role: "landing zone", id: CONTOSO, name: "Fake Contoso", status: "reachable" },
+      {
+        role: "billing",
+        label: "Billing",
+        when: "creating subscriptions",
+        status: "pending",
+        pendingOn: [blockId("pick")],
+      },
+    ])
+    expect(seen.firstChecks).toEqual([{ level: "tenant", ids: [CONTOSO] }])
+    // Then that one tenant alone, which wants multi-factor authentication.
+    expect(seen.second?.[1]).toEqual({
+      role: "billing",
+      label: "Billing",
+      when: "creating subscriptions",
+      id: FABRIKAM,
+      name: "Fake Fabrikam",
+      status: "needsMfa",
+      message: expect.any(String),
+    })
+    expect(seen.checks).toEqual([
+      { level: "tenant", ids: [CONTOSO] },
+      { level: "tenant", ids: [FABRIKAM] },
+    ])
+  })
+})
+
 describe("AzureAuth's instruction", () => {
   const steps = (p: Omit<AzureAuthProps, "title">) => instruction({ ...TITLE, ...p })
 
@@ -731,6 +814,22 @@ const createSp = defineTask({
     p.exitCode === undefined
       ? Stream.make({ _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET } as const)
       : endWithExitCode(p.exitCode),
+  instruction: () => [],
+})
+
+/** A task that gives the tenant ID of the one tenant `value` names, for a role's id to read. */
+const pick = defineTask({
+  name: "Pick",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ value: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ BillingTenantId: { sensitive: false } }),
+  run: (p) => Stream.make({ _tag: "Output", key: "BillingTenantId", value: p.value } as const),
   instruction: () => [],
 })
 
@@ -841,15 +940,17 @@ const trusted = <A>(
   environment: Record<string, string> = {},
   /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
   systemTrust?: SystemTrustShape,
+  /** The fake Azure provider's script. */
+  script: FakeScript = AZURE_FAKE,
 ): Promise<A> => {
   const calls: Array<Call> = []
   const started: Array<{ readonly [name: string]: string }> = []
-  const providers = pluginCredentialProviders.pipe(
+  const plugins = pluginCredentialProviders.pipe(
     Layer.provide(
       memoryPluginProcess("runbooks/fake", {
         "credential/azure": (env) => {
           started.push(env)
-          return Effect.map(fakeCredentialPlugin(() => AZURE_FAKE)(env), (fake) => ({
+          return Effect.map(fakeCredentialPlugin(() => script)(env), (fake) => ({
             answer: (method, params, notify) => {
               calls.push({ method, params: params as Call["params"] })
               return fake.answer(method, params, notify)
@@ -859,6 +960,39 @@ const trusted = <A>(
       }),
     ),
   )
+  // The credential protocol has no reach or signInTo yet: the fake answers them beside the plugin, recorded as its calls are.
+  const providers = Layer.effect(
+    CredentialProviders,
+    Effect.gen(function* () {
+      const opening = yield* CredentialProviders
+      return CredentialProviders.of({
+        open: (provider, config) =>
+          Effect.map(opening.open(provider, config), (opened) => {
+            const checked = withFakeReach(script, opened)
+            const { reach, signInTo } = checked
+            return {
+              ...checked,
+              ...(reach === undefined
+                ? {}
+                : {
+                    reach: (level: string, ids: ReadonlyArray<string>) => {
+                      calls.push({ method: "reach", params: { level, ids } })
+                      return reach(level, ids)
+                    },
+                  }),
+              ...(signInTo === undefined
+                ? {}
+                : {
+                    signInTo: (level: string, id: string) => {
+                      calls.push({ method: "signInTo", params: { level, id } })
+                      return signInTo(level, id)
+                    },
+                  }),
+            }
+          }),
+      })
+    }),
+  ).pipe(Layer.provide(plugins))
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -886,7 +1020,7 @@ const trusted = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...REGISTRY, CreateSp: createSp, Probe: probe, Needy: needy },
+            registry: { ...REGISTRY, CreateSp: createSp, Probe: probe, Needy: needy, Pick: pick },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
