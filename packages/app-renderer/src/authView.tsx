@@ -42,7 +42,9 @@
  * placeholder and line of help, a field its block lists values for is
  * today's region picker (`Picker`), the method's questions follow its button
  * as disclosures (`SetupGuide`), and a field the method doesn't need
- * says "(optional)", as today's GoogleAuth and AwsAuth forms do.
+ * says "(optional)", as today's GoogleAuth and AwsAuth forms do, but not a
+ * picker the method fills with a default, which can't be emptied, as
+ * today's AwsAuth Default Region.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
@@ -545,6 +547,10 @@ function MethodForm({
         const fallback = Object.hasOwn(method.defaults, field.name)
           ? method.defaults[field.name]
           : undefined
+        const look =
+          method.look !== undefined && Object.hasOwn(method.look.fields, field.name)
+            ? method.look.fields[field.name]
+            : undefined
         return (
           <Field
             // A control takes its value once, so a new default draws a new one, as a send does a secret's.
@@ -552,15 +558,13 @@ function MethodForm({
             id={`${id}-${method.name}-${field.name}`}
             field={field}
             optional={
-              !field.required && !(method.oneOf ?? []).some((group) => group.includes(field.name))
+              !field.required &&
+              !(method.oneOf ?? []).some((group) => group.includes(field.name)) &&
+              (look?.picker === undefined || fallback === undefined)
             }
             value={shown(field)}
             emptiable={fallback === undefined}
-            look={
-              method.look !== undefined && Object.hasOwn(method.look.fields, field.name)
-                ? method.look.fields[field.name]
-                : undefined
-            }
+            look={look}
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
             }

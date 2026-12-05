@@ -274,7 +274,8 @@ describe("the common auth view", () => {
       },
     }
     const sent = drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
-    const picker = screen.getByRole("combobox", { name: "Default Region (optional)" })
+    // Its method fills it, so it can't be emptied: not optional, as today's AwsAuth.
+    const picker = screen.getByRole("combobox", { name: "Default Region" })
     expect([picker.textContent, picker.getAttribute("aria-expanded")]).toEqual([
       "eu-west-1Europe (Ireland)",
       "false",
@@ -311,7 +312,7 @@ describe("the common auth view", () => {
     // The pick stays while the block is drawn, as a typed field's text does.
     await user.click(screen.getByRole("tab", { name: "AWS SSO" }))
     await user.click(screen.getByRole("tab", { name: "Static Credentials" }))
-    expect(screen.getByRole("combobox", { name: "Default Region (optional)" }).textContent).toBe(
+    expect(screen.getByRole("combobox", { name: "Default Region" }).textContent).toBe(
       "us-west-2US West (Oregon)",
     )
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
