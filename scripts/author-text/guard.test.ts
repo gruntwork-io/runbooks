@@ -33,6 +33,7 @@ afterAll(uninstall)
 const { App } = await import("@runbooks/app-renderer/app")
 const { makeWindowCommands } = await import("@runbooks/app-renderer/windowCommands")
 const { act, cleanup, fireEvent, render } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
 const { createElement } = await import("react")
 
 const documents = await hostileDocuments(registry)
@@ -40,6 +41,8 @@ const documents = await hostileDocuments(registry)
 /** How long the page may take to settle, and how long it must hold still to have. */
 const SETTLE_MILLIS = 8_000
 const STILL_MILLIS = 400
+/** The most pages the guard moves through in one runbook. */
+const MAX_PAGES = 12
 
 /**
  * Whether the box `element` has a note near it that says `text`, which
@@ -54,19 +57,27 @@ function notedNear(element: Element, text: string): boolean {
   return false
 }
 
+/** Where `text` first holds a character a reader doesn't see, named by its kind, where it is and the label before it, in `found`. */
+function scanText(
+  found: Set<string>,
+  labels: ReadonlyArray<string>,
+  kind: string,
+  where: string,
+  text: string,
+  element?: Element,
+): void {
+  const match = new RegExp(INVISIBLE_CHARACTER.source, "u").exec(text)
+  if (match === null || (element !== undefined && notedNear(element, text))) return
+  const before = text.slice(0, match.index)
+  const label = labels.find((each) => before.endsWith(each))
+  found.add(`${kind} in ${where}: ${label ?? JSON.stringify(before.slice(-30))}`)
+}
+
 /** Each place in `box` that holds a character a reader doesn't see: its kind, where, and the label before it. */
 function rawIn(box: Element, labels: ReadonlyArray<string>): ReadonlyArray<string> {
   const found = new Set<string>()
-  const scan = (kind: string, where: string, text: string, element?: Element) => {
-    const characters = new RegExp(INVISIBLE_CHARACTER.source, "gu")
-    for (const match of text.matchAll(characters)) {
-      if (element !== undefined && notedNear(element, text)) break
-      const before = text.slice(0, match.index)
-      const label = labels.find((each) => before.endsWith(each))
-      found.add(`${kind} in ${where}: ${label ?? JSON.stringify(before.slice(-30))}`)
-      break
-    }
-  }
+  const scan = (kind: string, where: string, text: string, element?: Element) =>
+    scanText(found, labels, kind, where, text, element)
   const walker = globalThis.document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     const parent = node.parentElement
@@ -139,21 +150,58 @@ function drawn(
       })
       // The window's own commands, as the app has them: the palette lists the runbook's pages and sections.
       const commands = makeWindowCommands(client)
-      const view = render(createElement(App, { engine: client, commands, version: "0.0.0" }))
+      render(createElement(App, { engine: client, commands, version: "0.0.0" }))
+      const user = userEvent.setup()
+      const body = globalThis.document.body
       // Settled: the page has held the same text for a moment.
       const settle = Effect.gen(function* () {
         let seen = ""
         let still = 0
         for (let waited = 0; waited < SETTLE_MILLIS && still < STILL_MILLIS; waited += 50) {
           yield* Effect.sleep(50)
-          const now = globalThis.document.body.textContent ?? ""
+          const now = body.textContent ?? ""
           still = now === seen ? still + 50 : 0
           seen = now
         }
       })
+      const raw = new Set<string>()
+      const shown: string[] = []
+      /** What the window draws now, a page and its portals, and its title, under `phase`. */
+      const scan = (phase: string) => {
+        for (const place of rawIn(body, document.labels)) raw.add(`${phase}: ${place}`)
+        const found = new Set<string>()
+        scanText(found, document.labels, "text", "document.title", globalThis.document.title)
+        for (const place of found) raw.add(`${phase}: ${place}`)
+        shown.push(shownIn(body), globalThis.document.title)
+      }
+      /** Each enabled button of the page whose name (its label, or its text) matches `name`. */
+      const buttons = (name: RegExp) =>
+        [...body.querySelectorAll("button")].filter(
+          (button) =>
+            !button.disabled && name.test(button.getAttribute("aria-label") ?? button.textContent),
+        )
       yield* settle
-      const raw = new Set(rawIn(view.container, document.labels))
-      const shown = [shownIn(view.container)]
+      scan("the page")
+      // What a click draws that the page doesn't: an Iframe's page, which the person asks for.
+      for (const load of buttons(/^Load page$/u)) {
+        yield* Effect.promise(() => user.click(load))
+        yield* settle
+        scan("a page loaded")
+      }
+      // Contents, a menu in a portal, and each page after the first, with the links and bar buttons that name the one before.
+      for (const contents of buttons(/^Contents$/u)) {
+        yield* Effect.promise(() => user.click(contents))
+        yield* settle
+        scan("the Contents menu")
+        yield* Effect.promise(() => user.keyboard("{Escape}"))
+      }
+      for (let page = 2; page <= MAX_PAGES; page++) {
+        const [next] = buttons(/^Next /u)
+        if (next === undefined) break
+        yield* Effect.promise(() => user.click(next))
+        yield* settle
+        scan(`page ${page}`)
+      }
       // The command palette is a portal outside the page: each list of choices it has, searched for by its noun, shows them all.
       act(() => commands.setPalette(true))
       yield* settle
@@ -161,12 +209,10 @@ function drawn(
         .commands({ ...commands.now(), ...commands.published.get() })
         .flatMap((command) => (command._tag === "Choices" ? [command.noun] : []))
       for (const noun of nouns) {
-        const search = globalThis.document.body.querySelector("[cmdk-input]")
+        const search = body.querySelector("[cmdk-input]")
         if (search !== null) fireEvent.change(search, { target: { value: noun } })
         yield* settle
-        for (const place of rawIn(globalThis.document.body, document.labels))
-          raw.add(`the command palette: ${place}`)
-        shown.push(globalThis.document.body.textContent ?? "")
+        scan("the command palette")
       }
       const result = { raw: [...raw], shown: shown.join("\n") }
       cleanup()
