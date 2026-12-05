@@ -125,6 +125,30 @@ export const RowStatus = Schema.Literals([
 ])
 export type RowStatus = typeof RowStatus.Type
 
+/**
+ * Why a row's tenant cannot be reached, as a phrase for after a comma:
+ * "which needs MFA". None for a status that says it can be, or that says
+ * nothing about it (`pending`, `notNeeded`, `unchecked`). Every client that
+ * says why a run waits for a role uses it.
+ */
+export function whyUnreached(status: RowStatus): string | undefined {
+  switch (status) {
+    case "needsMfa":
+      return "which needs MFA"
+    case "needsSignIn":
+      return "which needs a sign-in"
+    case "noAccess":
+      return "which the sign-in has no access to"
+    case "unknown":
+      return "which couldn't be checked"
+    case "reachable":
+    case "pending":
+    case "notNeeded":
+    case "unchecked":
+      return undefined
+  }
+}
+
 /** The most of a target's name, in UTF-16 code units, that a row keeps: a page of text, cut as a provider's words are. */
 export const MAX_ROW_NAME = 200
 

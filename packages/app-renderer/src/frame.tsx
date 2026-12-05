@@ -148,6 +148,7 @@ import {
   type QuestionView,
   type ShownView,
   describeShowCondition,
+  whyUnreached,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { ApprovalRequest } from "./approvalRequest.tsx"
@@ -1174,22 +1175,6 @@ function ValuesWaited({
       {link}
     </>
   )
-}
-
-/** Why a sign-in's row says a tenant can't be reached, after a comma; none for a row that says it can. */
-function whyUnreached(status: string): string | undefined {
-  switch (status) {
-    case "needsMfa":
-      return "which needs MFA"
-    case "needsSignIn":
-      return "which needs a sign-in"
-    case "noAccess":
-      return "which the sign-in has no access to"
-    case "unknown":
-      return "which couldn't be checked"
-    default:
-      return undefined
-  }
 }
 
 /**

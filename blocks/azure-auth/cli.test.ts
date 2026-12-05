@@ -41,20 +41,13 @@ const runbooksTest = (name: string, files: Record<string, string>) => {
   return { code: ran.status, out: ran.stdout + ran.stderr }
 }
 
-const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
-const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
+/** The runbook of the tenants fixture, which the test files below run. */
+const RUNBOOK = nodeFs.readFileSync(
+  nodePath.join(import.meta.dirname, "testdata/tenants/runbook.mdx"),
+  "utf8",
+)
 
-/** The fake's az login, which reaches both tenants, pinned to Fake Contoso and its management subscription. */
-const RUNBOOK = [
-  `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["cli"]} tenantId="${CONTOSO}" subscriptionId="00000000-0000-0000-0000-00000000a001" tenants={[{ role: "landing zone" }, { role: "billing", id: "{{ .outputs.pick.BillingTenantId }}", optional: true }]} />`,
-  '<Command id="pick" outputs={["BillingTenantId"]} command={`echo "BillingTenantId=' +
-    FABRIKAM +
-    '" >> "$RUNBOOK_OUTPUT"`} />',
-  `<Command id="landing" envFrom={["azure"]} azureTenants={["landing zone"]} command={\`test "$AZURE_TENANT_LANDING_ZONE" = ${CONTOSO}\`} />`,
-  '<Command id="billing_step" envFrom={["azure"]} azureTenants={["billing"]} command="true" />',
-].join("\n\n")
-
-/** A test case that wrongly expects billing_step to succeed, so the report quotes why it did not. */
+/** A test case that expects the last step, billing's, to end as `expectBilling`. */
 const TEST_FILE = (expectBilling: string) => `version: 1
 settings:
   timeout: 1m
@@ -62,8 +55,6 @@ tests:
   - name: tenants
     steps:
       - block: azure
-        expect: success
-      - block: landing
         expect: success
       - block: billing_step
         expect: blocked
