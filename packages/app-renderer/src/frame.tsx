@@ -124,7 +124,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useContext,
-  useEffect,
   useState,
 } from "react"
 import {
@@ -151,6 +150,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { Announced } from "./announced.tsx"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
@@ -999,31 +999,6 @@ function BlockNotice({
         </div>
       </section>
     </>
-  )
-}
-
-/**
- * How long after a status region is drawn it gets its words: a screen
- * reader announces a change to a region it already has, and often not a
- * region drawn with its words in it.
- */
-const ANNOUNCE_AFTER_MILLIS = 100
-
-/**
- * A status (`role="status"`) a screen reader announces as it is drawn:
- * drawn empty, then given `children` `ANNOUNCE_AFTER_MILLIS` later. Only
- * a reader has it: what it says is drawn beside it.
- */
-function Announced({ children }: { readonly children: ReactNode }) {
-  const [given, setGiven] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setGiven(true), ANNOUNCE_AFTER_MILLIS)
-    return () => clearTimeout(timer)
-  }, [])
-  return (
-    <div role="status" className="sr-only">
-      {given ? children : null}
-    </div>
   )
 }
 
