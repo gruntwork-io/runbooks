@@ -69,10 +69,12 @@ export type RootRead =
  * name, `.`, `)` or `]`, is another tool's: GitHub's
  * `${{ github.event.inputs.env }}`, Helm's `{{ .Values.inputs.env }}`. So
  * is a `{{ inputs.x }}`, with no dot, as Jinja writes one.
+ *
+ * Each is read as it is asked for, so a caller that keeps the first few of
+ * a MiB of them holds only those.
  */
-export function rootReads(template: string): ReadonlyArray<RootRead> {
+export function* rootReads(template: string): Generator<RootRead> {
   const position = positionsIn(template)
-  const reads: RootRead[] = []
   for (const action of actionsIn(template)) {
     const code = blankConstants(action.text)
     if (code.trimStart().startsWith("/*")) continue
@@ -81,16 +83,13 @@ export function rootReads(template: string): ReadonlyArray<RootRead> {
       const [written = root[0], path, block, key] = REFERENCE_AT.exec(code) ?? []
       const start = action.at + root.index
       const span = { start: position(start), end: position(start + written.length) }
-      reads.push(
-        path !== undefined
-          ? { _tag: "Input", path, span }
-          : block !== undefined && key !== undefined
-            ? { _tag: "Output", blockAsWritten: block, key, span }
-            : { _tag: "Whole", root: root[1] === "inputs" ? "inputs" : "outputs", span },
-      )
+      yield path !== undefined
+        ? { _tag: "Input", path, span }
+        : block !== undefined && key !== undefined
+          ? { _tag: "Output", blockAsWritten: block, key, span }
+          : { _tag: "Whole", root: root[1] === "inputs" ? "inputs" : "outputs", span }
     }
   }
-  return reads
 }
 
 /** An output that a set of templates reads, once. */

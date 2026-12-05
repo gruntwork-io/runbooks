@@ -30,7 +30,9 @@ import {
   byPlace,
   ConfigError,
   ConfigWarning,
+  type ConfigWarningCode,
   firstWarnings,
+  MAX_BUILT_PER_SOURCE,
   refusesRunbook,
   type RunbookErrorCode,
   type Span,
@@ -350,6 +352,8 @@ class Parse {
   /** Each block's errors, by its index. */
   private readonly blockErrors = new Map<number, ConfigError[]>()
   private readonly warnings: ConfigWarning[] = []
+  /** The warnings a source did not build, by code (`warnEach`). */
+  private readonly unbuilt = new Map<ConfigWarningCode, number>()
   /**
    * How to find a warning's suggestion, for one whose search is costly: it
    * runs only if the document lists the warning (`listed`), so a warning
@@ -761,7 +765,7 @@ class Parse {
   /** A warning at each reference in a script file (`scriptReferences`), at its line in the file. */
   private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     for (const { path: relative, text } of texts)
-      for (const reference of scriptReferences(text))
+      this.warnEach("referenceInScript", scriptReferences(text), (reference) =>
         this.warn(
           "referenceInScript",
           referenceInScript(named.where, reference),
@@ -770,7 +774,32 @@ class Parse {
           named.prop,
           undefined,
           namedFileLocation(this.options.file, relative),
-        )
+        ),
+      )
+  }
+
+  /**
+   * Calls `warnAt` for each of `reads`, one source's warnings in file
+   * order, and counts the rest as `code` (`unbuilt`) when it is past
+   * `MAX_BUILT_PER_SOURCE`: the document lists no more of them than that
+   * (`firstWarnings`), whatever the source holds. `reads` is as lazy as it
+   * can be, so a MiB of references in one script costs a hundred warnings'
+   * memory and the time to read it.
+   */
+  private warnEach<Read>(
+    code: ConfigWarningCode,
+    reads: Iterable<Read>,
+    warnAt: (read: Read) => void,
+  ): void {
+    let built = 0
+    for (const read of reads) {
+      if (built < MAX_BUILT_PER_SOURCE) {
+        warnAt(read)
+        built += 1
+      } else {
+        this.unbuilt.set(code, (this.unbuilt.get(code) ?? 0) + 1)
+      }
+    }
   }
 
   /** Every error so far, in file order. `first` is one of them, so there is at least one. */
@@ -791,17 +820,19 @@ class Parse {
    * with its suggestion, searched for now (`searches`).
    */
   private listed(): ReadonlyArray<ConfigWarning> {
-    return firstWarnings([...this.warnings].sort(byPlace(this.options.file))).map((warning) => {
-      const suggestion = this.searches.get(warning)?.()
-      return suggestion === undefined
-        ? warning
-        : new ConfigWarning({
-            code: warning.code,
-            message: warning.message,
-            location: warning.location,
-            suggestion,
-          })
-    })
+    return firstWarnings([...this.warnings].sort(byPlace(this.options.file)), this.unbuilt).map(
+      (warning) => {
+        const suggestion = this.searches.get(warning)?.()
+        return suggestion === undefined
+          ? warning
+          : new ConfigWarning({
+              code: warning.code,
+              message: warning.message,
+              location: warning.location,
+              suggestion,
+            })
+      },
+    )
   }
 
   /** An error that refuses the runbook, or one in the block at `index`, which stops only it. */
@@ -1172,20 +1203,18 @@ class Parse {
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
       if (scriptProps.has(prop)) {
         // Each once: one place, the prop, holds them all.
-        const once = new Map(
-          (typeof value === "string" ? scriptReferences(value) : []).map((reference) => [
-            reference.written,
-            reference,
-          ]),
+        this.warnEach(
+          "referenceInScript",
+          typeof value === "string" ? distinctReferences(scriptReferences(value)) : [],
+          (reference) =>
+            this.warn(
+              "referenceInScript",
+              referenceInScript(where, reference),
+              at ?? span,
+              where,
+              prop,
+            ),
         )
-        for (const reference of once.values())
-          this.warn(
-            "referenceInScript",
-            referenceInScript(where, reference),
-            at ?? span,
-            where,
-            prop,
-          )
         continue
       }
       const shown = onlyShows(block, prop)
@@ -1827,29 +1856,42 @@ interface ScriptReference {
  * so it is left out: `.inputs` in GitHub's `${{ github.event.inputs.env }}`,
  * or in `{{ .Values.inputs.env }}` in a Helm chart a script writes.
  */
-function scriptReferences(script: string): ReadonlyArray<ScriptReference> {
-  return rootReads(script).map((read): ScriptReference => {
+function* scriptReferences(script: string): Generator<ScriptReference> {
+  for (const read of rootReads(script)) {
     const { span } = read
     switch (read._tag) {
       case "Input": {
         const written = `{{ .inputs.${read.path} }}`
         const shown = `{{ .inputs.${said(read.path)} }}`
         const variable = said(variableFor(read.path.split(".").at(-1) ?? read.path))
-        return { written, shown, whole: false, variable, value: shown, span }
+        yield { written, shown, whole: false, variable, value: shown, span }
+        break
       }
       case "Output": {
         const written = `{{ .outputs.${read.blockAsWritten}.${read.key} }}`
         const shown = `{{ .outputs.${said(read.blockAsWritten)}.${said(read.key)} }}`
         const variable = said(variableFor(read.key))
-        return { written, shown, whole: false, variable, value: shown, span }
+        yield { written, shown, whole: false, variable, value: shown, span }
+        break
       }
       case "Whole": {
         const written = `.${read.root}`
         const value = read.root === "inputs" ? "{{ .inputs.NAME }}" : "{{ .outputs.BLOCK.NAME }}"
-        return { written, shown: written, whole: true, variable: "NAME", value, span }
+        yield { written, shown: written, whole: true, variable: "NAME", value, span }
+        break
       }
     }
-  })
+  }
+}
+
+/** `references`, each as first written. */
+function* distinctReferences(references: Iterable<ScriptReference>): Generator<ScriptReference> {
+  const seen = new Set<string>()
+  for (const reference of references) {
+    if (seen.has(reference.written)) continue
+    seen.add(reference.written)
+    yield reference
+  }
 }
 
 /** A variable named for a value's last name, if a variable may take it. */
