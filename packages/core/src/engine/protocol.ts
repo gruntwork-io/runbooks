@@ -41,7 +41,7 @@ import {
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
-import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
 import { TreeNode } from "../document/tree.ts"
@@ -396,6 +396,12 @@ export const LIMITS = {
    * marked: the engine cuts a longer one to fit, with an ellipsis.
    */
   maxTrustChangePathChars: 1_024,
+  /**
+   * The characters of a path picked in the OS's dialog (`PickPath`), and of
+   * the folder it starts in: Linux's longest path, as a launch folder's.
+   * Main answers `PickPathError` for a longer one, naming this limit.
+   */
+  maxPickedPathLength: 4096,
 } as const
 
 /**
@@ -4318,6 +4324,44 @@ export class InstallCli extends Rpc.make("InstallCli", {
   error: Schema.Union([CliInstallError, Forbidden]),
 }) {}
 
+/** What a person picks in the OS's dialog (`PickPath`): a folder, or a file. */
+export const PathKind = Schema.Literals(["folder", "file"])
+export type PathKind = typeof PathKind.Type
+
+/** A path `PickPath` takes or gives: absolute, of at most `LIMITS.maxPickedPathLength` characters. */
+const PickedPathText = AbsolutePath.check(Schema.isMaxLength(LIMITS.maxPickedPathLength))
+
+/** What came of a person's pick (`PickPath`): the path picked, or that they cancelled. */
+export const PickedPath = Schema.Union([
+  Schema.TaggedStruct("Picked", { path: PickedPathText }),
+  Schema.TaggedStruct("Cancelled", {}),
+]).annotate({ identifier: "PickedPath" })
+export type PickedPath = typeof PickedPath.Type
+
+/**
+ * Person only. Shows the OS's dialog for the person to pick a folder or a
+ * file (`kind`) on this machine, over the app's window, starting in
+ * `startIn` when it is given, and answers the path they picked, or that
+ * they cancelled. Only a person's click in the window asks, as a form's
+ * Browse… does: the engine shows no dialog of its own, and MCP has no
+ * tool for it. What the window does with the path is its own: a form
+ * enters it as if it were typed, so the field checks it as it checks any
+ * typed path. Main serves it (`PathPicker`), one dialog at a time, and an
+ * engine with no app's main, as the CLI's, answers `PickPathError` every
+ * time.
+ *
+ * - `PickPathError` when no dialog could be shown, one is already showing,
+ *   or the dialog gave a path that isn't absolute or is longer than
+ *   `LIMITS.maxPickedPathLength`: `message` says which.
+ * - Interrupted, the dialog stays until the person closes it, and only
+ *   its answer is lost.
+ */
+export class PickPath extends Rpc.make("PickPath", {
+  payload: { kind: PathKind, startIn: Schema.optionalKey(PickedPathText) },
+  success: PickedPath,
+  error: Schema.Union([PickPathError, Forbidden]),
+}) {}
+
 /**
  * While agent access is off (`Settings.agentAccess`), every command an
  * agent sends is `Forbidden`, whatever the command: reads, streams and
@@ -4378,6 +4422,7 @@ export const EngineProtocol = RpcGroup.make(
   WatchAppCommands,
   OpenFromUrl,
   InstallCli,
+  PickPath,
   GetCustomCa,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
@@ -4399,7 +4444,8 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * folder, taking files a block names (which keeps its trust), answering an
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
- * `runbooks` command, reading the custom CA file's certificates, whether
+ * `runbooks` command, picking a path in the OS's dialog, reading the
+ * custom CA file's certificates, whether
  * main reads PATH again, and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
@@ -4431,6 +4477,7 @@ export const PERSON_ONLY = [
   "WatchAppCommands",
   "OpenFromUrl",
   "InstallCli",
+  "PickPath",
   "GetCustomCa",
   "WatchLoginPath",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>

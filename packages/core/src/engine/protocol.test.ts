@@ -15,7 +15,7 @@ import {
 } from "../credential/lifecycle.ts"
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/contentHash.ts"
-import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
@@ -72,6 +72,7 @@ import {
   NextRunVersion,
   NoRepository,
   OpenFromUrl,
+  PickPath,
   OpenSession,
   QuestionView,
   type Origin,
@@ -235,6 +236,7 @@ const Handlers = EngineProtocol.toLayer({
   WatchAppCommands: () => Stream.die("not used in this test"),
   OpenFromUrl: unused,
   InstallCli: unused,
+  PickPath: unused,
   GetCustomCa: unused,
 })
 
@@ -2773,6 +2775,36 @@ describe("engine protocol", () => {
     expect(decoded).toEqual(failure)
     expect(PERSON_ONLY).toContain("InstallCli")
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("InstallCli")
+  })
+
+  it("carries a pick of a folder or a file, where its dialog starts, the absolute path picked or a cancel, of at most maxPickedPathLength characters, and why none came, for a person only, through JSON", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(PickPath.payloadSchema))
+    const longest = `/${"a".repeat(LIMITS.maxPickedPathLength - 1)}`
+    expect(payload({ kind: "folder" })).toEqual({ kind: "folder" })
+    expect(payload({ kind: "file", startIn: longest })).toEqual({ kind: "file", startIn: longest })
+    expect(() => payload({ kind: "folder", startIn: `${longest}a` })).toThrow()
+    expect(() => payload({ kind: "folder", startIn: "work/session" })).toThrow()
+    expect(() => payload({ kind: "symlink" })).toThrow()
+    const answer = Schema.decodeUnknownSync(Schema.toCodecJson(PickPath.successSchema))
+    for (const path of [longest, "C:\\Users\\me\\infra", "\\\\host\\share\\infra"])
+      expect(answer(JSON.parse(JSON.stringify({ _tag: "Picked", path })))).toEqual({
+        _tag: "Picked",
+        path,
+      })
+    expect(answer({ _tag: "Cancelled" })).toEqual({ _tag: "Cancelled" })
+    expect(() => answer({ _tag: "Picked", path: `${longest}a` })).toThrow()
+    expect(() => answer({ _tag: "Picked", path: "infra" })).toThrow()
+    const errors = Schema.toCodecJson(PickPath.errorSchema)
+    const failure = new PickPathError({
+      message: "Only the Runbooks app shows a dialog to pick a path.",
+    })
+    const decoded = Schema.decodeUnknownSync(errors)(
+      JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure))),
+    )
+    expect(decoded).toBeInstanceOf(PickPathError)
+    expect(decoded).toEqual(failure)
+    expect(PERSON_ONLY).toContain("PickPath")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PickPath")
   })
 
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {

@@ -49,6 +49,7 @@ import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
 import { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
+import { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
 import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
@@ -145,6 +146,11 @@ export interface AppEngineOptions {
    * the app, `cliActions`' installer. Absent, the engine installs none.
    */
   readonly cliInstaller?: CliInstaller["Service"]
+  /**
+   * What shows the OS's dialog for the window to pick a path (`PickPath`):
+   * in the app, `dialogPathPicker`. Absent, the engine shows none.
+   */
+  readonly pathPicker?: PathPicker["Service"]
 }
 
 /** The variable that asks an app that is not packaged for the fake credential providers. */
@@ -252,5 +258,9 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
       options.cliInstaller === undefined
         ? engine
         : Layer.provide(engine, Layer.succeed(CliInstaller, options.cliInstaller)),
+    (engine) =>
+      options.pathPicker === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(PathPicker, options.pathPicker)),
     Layer.provide(Layer.succeed(SystemTrust, options.systemTrust)),
   )

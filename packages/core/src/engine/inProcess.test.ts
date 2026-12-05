@@ -40,8 +40,9 @@ import {
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
+import { PathPicker } from "../domain/system/pathPicker.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
-import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -1178,6 +1179,61 @@ describe("the in-process transport", () => {
     )
   })
 
+  it("picks a path for a person with main's PathPicker, passing the kind and where to start, answers why none came, and refuses an agent", async () => {
+    const asked: Array<unknown> = []
+    const answers = [
+      Effect.succeed({ _tag: "Picked" as const, path: "/work/s1/infra" }),
+      Effect.succeed({ _tag: "Cancelled" as const }),
+      Effect.fail(new PickPathError({ message: "The dialog couldn't open: no window." })),
+    ]
+    const main = PathPicker.of({
+      pick: (request) => {
+        asked.push(request)
+        return answers[asked.length - 1] ?? Effect.die("asked once too often")
+      },
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        expect(yield* person.PickPath({ kind: "folder", startIn: "/work/s1" })).toEqual({
+          _tag: "Picked",
+          path: "/work/s1/infra",
+        })
+        expect(yield* person.PickPath({ kind: "file" })).toEqual({ _tag: "Cancelled" })
+        expect(yield* Effect.flip(person.PickPath({ kind: "folder" }))).toEqual(
+          new PickPathError({ message: "The dialog couldn't open: no window." }),
+        )
+        expect(yield* Effect.flip(agent.PickPath({ kind: "folder" }))).toEqual(
+          new Forbidden({ command: "PickPath", origin: "agent", reason: "personOnly" }),
+        )
+        // The agent's pick showed no dialog.
+        expect(asked).toEqual([
+          { kind: "folder", startIn: "/work/s1" },
+          { kind: "file" },
+          { kind: "folder" },
+        ])
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(PathPicker, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("shows no dialog to pick a path with no app's main, saying so", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* Effect.flip(person.PickPath({ kind: "folder" }))).toEqual(
+          new PickPathError({ message: "Only the Runbooks app shows a dialog to pick a path." }),
+        )
+      }),
+    )
+  })
+
   it("lets a person answer an approval and refuses an agent", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
@@ -2171,6 +2227,7 @@ describe("agent access", () => {
       WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
       OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
       InstallCli: agent.InstallCli(),
+      PickPath: agent.PickPath({ kind: "folder" }),
       GetCustomCa: agent.GetCustomCa(),
     }
     return commands
@@ -2329,6 +2386,7 @@ const UNUSED = {
   WatchAppCommands: () => Stream.die("not used in this test"),
   OpenFromUrl: unused,
   InstallCli: unused,
+  PickPath: unused,
   GetCustomCa: unused,
 }
 
