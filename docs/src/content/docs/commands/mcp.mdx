@@ -113,7 +113,7 @@ The tools are the same in the app, through `runbooks mcp --app`, and without the
 | `confirm_inputs` | Accepts a form's values as shown, defaults included, as reviewed. |
 | `run_block` | Runs a block, or submits a form: the block's main button. It answers `Started`, `Submitted`, `AwaitingApproval`, `Refused` with the reason, or `Asked` (see [A block's question](#a-blocks-question)). |
 | `cancel_block` | Stops a block's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question. |
-| `reset_block` | Puts a block back to idle, withdrawing its outputs, a run that awaits approval, and its question. |
+| `reset_block` | Puts a block back to idle, withdrawing its outputs, a run that awaits approval, and its question. A block that renders files keeps what it wrote there: its next run is checked as an Update is, and `run_block` is refused `OutputChanged` over a file a person changed. |
 | `wait_for_block` | Waits up to 120 seconds, 30 unless told, for a block to be neither running, awaiting approval, waiting for your answer to its question, nor checking what its Update would change, then returns it as `get_block` does, with `timedOut`. |
 | `get_outputs` | Every block's outputs so far. |
 | `act_on_block` | Takes an action on a sign-in block, such as `SignIn` or `ChooseTarget`. At a level where the user can type a target, such as [GitAuth](/authoring/blocks/gitauth/)'s host, an agent's `ChooseTarget` takes only one the level lists. |

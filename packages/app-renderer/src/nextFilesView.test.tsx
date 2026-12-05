@@ -410,6 +410,8 @@ describe("what Update offers", () => {
       _tag: "Waiting",
     })
     expect(updateOffer({ _tag: "Rendered", version: V1 }, read([]))).toEqual({ _tag: "Nothing" })
+    // A block that is not done has a run to make, though nothing would change.
+    expect(updateOffer({ _tag: "Rendered", version: V1 }, read([]), false)).toEqual({ _tag: "Run" })
     expect(updateOffer({ _tag: "Rendered", version: V1 }, read([MAIN_TF]))).toEqual({
       _tag: "Update",
       version: V2,

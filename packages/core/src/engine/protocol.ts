@@ -1790,7 +1790,7 @@ export type NextFilesState = typeof NextFilesState.Type
  * written inside a block that has one (`hidden`), or, in a trusted
  * session, one whose view data the engine reads (`viewData`), or a task
  * that runs a script (`nextRun`), or, in a trusted session, a task that
- * renders its output once a run of it ended (`nextFiles`). Any other block shows them as `DocumentBlock` has
+ * renders its output once a run of it ended, a reset after it too (`nextFiles`). Any other block shows them as `DocumentBlock` has
  * them, which never changes while the document doesn't.
  */
 export const ShownView = Schema.Struct({
@@ -1851,7 +1851,9 @@ export const ShownView = Schema.Struct({
    * (`NextFilesState`), for a task that renders its output, in a trusted
    * session, once a run of it has ended, while none runs and nothing
    * keeps it from running: a field it reads empty or invalid, a block it
-   * waits for not done.
+   * waits for not done. A reset after such a run keeps them: the files the
+   * run wrote are still in the output folder, so the block's next run is
+   * an Update of them.
    */
   nextFiles: Schema.optionalKey(NextFilesState),
 }).check(

@@ -251,7 +251,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "reset_block",
       title: "Reset a block",
       description:
-        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run.",
+        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run. A block that renders files keeps what it wrote there, so its next run is an Update: checked against those files, and refused OutputChanged over one a person changed.",
       hints: ENTER,
     },
     WaitForBlock: {

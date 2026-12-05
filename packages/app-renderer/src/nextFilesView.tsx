@@ -35,8 +35,10 @@ import type { NextFilesShown } from "./nextFiles.ts"
 /**
  * What a task's run button does while it shows its next files: a run as
  * it is (none shown: Generate, or a run that renders again), none while
- * they are on their way, none at all when nothing would change, or Update
- * at the version shown.
+ * they are on their way, none at all when nothing would change and the
+ * block is done, or Update at the version shown. A block that is not done,
+ * as after a reset, is run even when nothing would change: its run is what
+ * makes it done.
  */
 export type UpdateOffer =
   | { readonly _tag: "Run" }
@@ -47,6 +49,7 @@ export type UpdateOffer =
 export function updateOffer(
   state: NextFilesState | undefined,
   shown: NextFilesShown | undefined,
+  ended = true,
 ): UpdateOffer {
   if (state === undefined || state._tag === "Failed") return { _tag: "Run" }
   if (state._tag === "Rendering" || shown === undefined) return { _tag: "Waiting" }
@@ -56,9 +59,11 @@ export function updateOffer(
     case "Failed":
       return { _tag: "Waiting" }
     case "Read":
-      return shown.next.files.length === 0
-        ? { _tag: "Nothing" }
-        : { _tag: "Update", version: shown.next.version }
+      return shown.next.files.length > 0
+        ? { _tag: "Update", version: shown.next.version }
+        : ended
+          ? { _tag: "Nothing" }
+          : { _tag: "Run" }
     default: {
       const unhandled: never = shown
       throw new Error(`The view has no offer for ${JSON.stringify(unhandled)}.`)

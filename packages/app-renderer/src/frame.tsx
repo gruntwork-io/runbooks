@@ -1388,7 +1388,7 @@ function Body({
             }
             act={act}
             tell={tell}
-            run={runLabel(task)}
+            run={runLabel(task, nextFiles)}
             nextFiles={nextFiles}
           />
           {held}
@@ -1510,14 +1510,20 @@ function runWords(view: ViewOf<"task"> | undefined): TaskLabels {
   return view?.labels ?? RUN_WORDS
 }
 
+/** Whether the task's run has ended, done or failed: not one that is idle, running or awaited. */
+const hasEnded = (view: ViewOf<"task"> | undefined): boolean =>
+  view?.status._tag === "Done" || view?.status._tag === "Failed"
+
 /**
  * What a task's run button says: its run word, or once a run has ended,
  * done or failed, its word for another (`TaskLabels.again`) if it has one.
+ * A task that renders its output also says it while it shows its next
+ * files (`ShownView.nextFiles`), as after a reset: what it wrote is there,
+ * so its run is an update of it.
  */
-function runLabel(view: ViewOf<"task"> | undefined): string {
+function runLabel(view: ViewOf<"task"> | undefined, nextFiles: ShownView["nextFiles"]): string {
   const words = runWords(view)
-  const ended = view?.status._tag === "Done" || view?.status._tag === "Failed"
-  return ended ? (words.again ?? words.run) : words.run
+  return hasEnded(view) || nextFiles !== undefined ? (words.again ?? words.run) : words.run
 }
 
 /** What a default view's run and reset buttons say. */
@@ -1700,7 +1706,7 @@ function TaskView({
   readonly nextFiles: ShownView["nextFiles"]
 }) {
   const read = useNextFiles(view?.block, nextFiles)
-  const offer = updateOffer(nextFiles, read)
+  const offer = updateOffer(nextFiles, read, hasEnded(view))
   return (
     <>
       <NextFilesView state={nextFiles} shown={read} />
