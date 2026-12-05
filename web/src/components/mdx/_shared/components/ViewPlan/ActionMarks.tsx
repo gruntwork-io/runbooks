@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import type { PlanAction } from "@/lib/planSummary"
 import type { ResultKind, TabKey } from "./planView"
 
 /** Each action's icon, and the outputs', as a unit's tabs show them. */
@@ -68,6 +69,25 @@ export function SegmentFill({ action }: { action: TabKey }) {
   return (
     <span aria-hidden className={cn("block h-2.5 w-full rounded-[1px]", ACTION_FILL[action])} />
   )
+}
+
+/**
+ * The header bar's line for a main action the plan has none of: across the
+ * bar's middle in the action's icon color, at 3:1 or more on the panel, and
+ * thin, so it can't pass for a small count. Replace's is broken, as its fill
+ * is hatched, so it isn't Destroy's.
+ */
+const NONE_LINE: Partial<Record<PlanAction, string>> = {
+  create: "bg-panel-success",
+  update: "bg-warning-foreground",
+  replace:
+    "bg-[repeating-linear-gradient(90deg,var(--panel-destructive)_0_2px,transparent_2px_4px)]",
+  delete: "bg-panel-destructive",
+}
+
+/** An action with none, as the header's bar shows it. */
+export function NoneMark({ action }: { action: PlanAction }) {
+  return <span aria-hidden className={cn("block h-0.5 w-full rounded-full", NONE_LINE[action])} />
 }
 
 /**

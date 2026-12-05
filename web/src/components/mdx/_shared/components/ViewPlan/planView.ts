@@ -57,23 +57,31 @@ export interface CountPhrase {
   text: string
 }
 
+/** The counts `keep` keeps, most destructive first, in words. */
+const phrasesOf = (
+  counts: PlanCounts,
+  keep: (count: number, action: PlanAction) => boolean,
+): CountPhrase[] =>
+  COUNT_PHRASES.filter(({ key, action }) => keep(counts[key], action)).map(
+    ({ key, action, phrase }) => ({ action, count: counts[key], text: `${counts[key]} ${phrase}` }),
+  )
+
 /** The counts that aren't zero, most destructive first, in words: "2 to destroy", "1 to replace", .... */
-export function countPhrases(counts: PlanCounts): CountPhrase[] {
-  return COUNT_PHRASES.filter(({ key }) => counts[key] > 0).map(({ key, action, phrase }) => ({
-    action,
-    count: counts[key],
-    text: `${counts[key]} ${phrase}`,
-  }))
-}
+export const countPhrases = (counts: PlanCounts): CountPhrase[] =>
+  phrasesOf(counts, (count) => count > 0)
 
-/** The actions a bar has a segment for. */
-const BAR_ACTIONS: ReadonlySet<PlanAction> = new Set(["create", "update", "replace", "delete"])
+/** The actions the header's bar always shows. The rest show where the plan has them. */
+const MAIN_ACTIONS: ReadonlySet<PlanAction> = new Set(["create", "update", "replace", "delete"])
 
-/** A bar's segments: the counts it shows, least destructive first, so a destroy ends it. */
-export const barPhrases = (counts: PlanCounts): CountPhrase[] =>
-  countPhrases(counts)
-    .filter((p) => BAR_ACTIONS.has(p.action))
-    .reverse()
+/**
+ * The stack's counts as the header's bar shows them: its main four actions
+ * even at zero, and the rest where the plan has any.
+ */
+export const legendPhrases = (counts: PlanCounts): CountPhrase[] =>
+  phrasesOf(counts, (count, action) => count > 0 || MAIN_ACTIONS.has(action))
+
+/** A unit bar's segments: the counts that aren't zero, least destructive first, so a destroy ends it. */
+export const barPhrases = (counts: PlanCounts): CountPhrase[] => countPhrases(counts).reverse()
 
 export type ResultKind = "planned" | "unchanged" | "failed" | "early" | "excluded"
 

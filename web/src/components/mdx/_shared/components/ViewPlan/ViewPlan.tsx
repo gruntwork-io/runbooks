@@ -5,10 +5,11 @@ import type { LogEntry } from "@/hooks/useApiExec"
 import { shownText } from "@/lib/logs"
 import type { PlanAction, PlanCounts, PlanSummary, PlanUnit } from "@/lib/planSummary"
 import { cn } from "@/lib/utils"
-import { ResultIcon, SegmentFill } from "./ActionMarks"
+import { NoneMark, ResultIcon, SegmentFill } from "./ActionMarks"
 import {
   barPhrases,
   countPhrases,
+  legendPhrases,
   isQuiet,
   REPLACE_HINT,
   unitCrumb,
@@ -46,6 +47,14 @@ const barTotal = (counts: PlanCounts): number =>
 
 /** A segment is never narrower than this, in pixels, so the smallest can still be seen and hit. */
 const SEGMENT_MIN = 6
+
+/**
+ * SEGMENT_MIN as classes, for the header's bar: as its least width, and as a
+ * none line's width. A none line keeps clear of its neighbours, so two in a
+ * row don't run together.
+ */
+const SEGMENT_MIN_WIDTH = "min-w-1.5"
+const NONE_WIDTH = "mx-0.5 w-1.5"
 
 /**
  * The block's plan as a stack overview: the stack's totals as one bar, and a
@@ -96,23 +105,20 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
     const result = unitResult(unit)
     const isOpen = openUnit === unit.name
     const phrases = countPhrases(unit.counts)
-    // Imports, moves and forgets have no segment, so a unit with only those says them.
     const segments = barPhrases(unit.counts)
     const counted = segments.length > 0
+    // In place of a bar: a planned unit with no counts can still change its outputs.
     const note =
       result.kind === "planned"
-        ? phrases.length > 0
-          ? phrases.map((p) => p.text).join(", ")
-          : "Only outputs change"
+        ? "Only outputs change"
         : result.kind === "unchanged"
           ? "Nothing changes"
           : unplannedNote(unit)
     const crumb = unitCrumb(unit.name)
     const label = [`${unit.name}: ${result.text}`, ...phrases.map((p) => p.text)].join(", ")
-    // A note in place of the bar that says more than the label (why a unit
-    // didn't plan, or that only its outputs change) ends the label too.
-    const noteSaysMore =
-      !counted && (result.kind === "planned" ? phrases.length === 0 : result.kind !== "unchanged")
+    // A note that says more than the label (why a unit didn't plan, or that
+    // only its outputs change) ends the label too.
+    const noteSaysMore = !counted && result.kind !== "unchanged"
     const detailId = `${detailIds}-${units.indexOf(unit)}`
     return (
       <div key={unit.name} className="relative border-border not-first:border-t">
@@ -200,8 +206,15 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
     )
   }
 
+  const legend = legendPhrases(plan.totals)
+  // The bar's name: what the plan does, without the main actions it has none
+  // of, and why its replace count isn't OpenTofu's, as its tooltip can't take
+  // the focus.
   const totals = countPhrases(plan.totals)
-  const totalSegments = barPhrases(plan.totals)
+  const totalsName =
+    totals.length === 0
+      ? "No changes"
+      : `${totals.map((p) => p.text).join(", ")}${plan.totals.replace > 0 ? `. ${REPLACE_HINT}` : ""}`
   const unitsWith = (action: PlanAction) =>
     units.filter((u) => countPhrases(u.counts).some((p) => p.action === action)).length
 
@@ -221,35 +234,35 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
           <FileDiff aria-hidden className="size-4 text-muted-foreground" />
           <span className="text-sm text-foreground">View Plan</span>
         </span>
-        {/* The stack's totals as one bar, in the units' fills. Its name says
-          every count, and each segment says its own on hover. A plan with only
-          imports, moves or forgets has no bar, so it says them. */}
-        {totalSegments.length > 0 ? (
-          <span
-            role="img"
-            aria-label={totals.map((p) => p.text).join(", ")}
-            className="flex h-2.5 w-44 gap-px"
-          >
-            {totalSegments.map(({ action, count, text }) => {
-              const n = unitsWith(action)
-              const tip = `${text} in ${n} ${n === 1 ? "unit" : "units"}${action === "replace" ? `. ${REPLACE_HINT}` : ""}`
-              return (
-                <Tooltip key={action}>
-                  <TooltipTrigger asChild>
-                    <span className="flex min-w-1" style={{ flex: `${count} 1 0` }}>
+        {/* The stack's totals as one bar, in the units' fills, and so its
+          legend: create, update, replace and destroy always, a line where
+          there are none, and the rarer actions where the plan has them. Each
+          segment says its count on hover. */}
+        <span role="img" aria-label={totalsName} className="flex h-2.5 w-44 gap-px">
+          {[...legend].reverse().map(({ action, count, text }) => {
+            const n = unitsWith(action)
+            const tip =
+              count === 0
+                ? text
+                : `${text} in ${n} ${n === 1 ? "unit" : "units"}${action === "replace" ? `. ${REPLACE_HINT}` : ""}`
+            return (
+              <Tooltip key={action}>
+                <TooltipTrigger asChild>
+                  {count === 0 ? (
+                    <span className={`flex shrink-0 items-center ${NONE_WIDTH}`}>
+                      <NoneMark action={action} />
+                    </span>
+                  ) : (
+                    <span className={`flex ${SEGMENT_MIN_WIDTH}`} style={{ flex: `${count} 1 0` }}>
                       <SegmentFill action={action} />
                     </span>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">{tip}</TooltipContent>
-                </Tooltip>
-              )
-            })}
-          </span>
-        ) : (
-          totals.length > 0 && (
-            <span className="text-xs text-foreground">{totals.map((p) => p.text).join(", ")}</span>
-          )
-        )}
+                  )}
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{tip}</TooltipContent>
+              </Tooltip>
+            )
+          })}
+        </span>
         <span className="text-xs text-panel-muted-foreground">
           {units.length} {units.length === 1 ? "unit" : "units"}
         </span>
