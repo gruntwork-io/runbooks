@@ -163,7 +163,7 @@ import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
 import { approvalOf, instructionOf, runNeedsInputOf, statusOf, viewDataDoesOf } from "./byClass.ts"
-import { EarlierRunBadge } from "./earlierRun.tsx"
+import { EarlierRunBadge } from "./earlierRunBadge.tsx"
 import {
   FollowingContext,
   useBlockView,

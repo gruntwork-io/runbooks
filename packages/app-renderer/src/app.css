@@ -776,7 +776,7 @@
     cursor: pointer;
   }
 
-  /* The badge of outputs from an earlier run (earlierRun.tsx), as today's EarlierRunBadge.tsx: on a block under its status, and on its outputs' bar. */
+  /* The badge of outputs from an earlier run (earlierRunBadge.tsx), as today's EarlierRunBadge.tsx: on a block under its status, and on its outputs' bar. */
   .earlier-run-badge {
     @apply inline-flex items-center gap-1 rounded-sm border border-warning/30 bg-warning-muted px-1.5 py-0.5 text-xs text-warning-foreground;
   }
