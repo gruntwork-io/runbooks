@@ -5694,6 +5694,30 @@ describe("changing a ready block's target", () => {
           }),
       )
     })
+
+    it("shows the target the provider holds when Cancel comes while the picker's choice is selected, so a run gets what the block shows", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: switching(called, give) }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", changeRole)
+          yield* rb.until("cloud", "ChoosingTarget")
+          expect(yield* rb.act("cloud", READ_ONLY)).toEqual({ _tag: "Accepted" })
+          yield* Deferred.await(called)
+          const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+          yield* Effect.sleep("100 millis")
+          yield* Deferred.succeed(give, undefined)
+          yield* Fiber.join(cancelling)
+          const shown = asCredential(yield* rb.view("cloud")).credential
+          if (shown?._tag !== "Ready") throw new Error(`Not Ready: ${shown?._tag}`)
+          expect(yield* rb.run("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({
+            CLOUD_TOKEN: `tok-${shown.identity.targets.role?.id}`,
+          })
+        }),
+      )
+    })
   })
 })
 
