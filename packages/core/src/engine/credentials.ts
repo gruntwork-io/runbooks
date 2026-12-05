@@ -2052,7 +2052,9 @@ export function makeCredentials(
     state: Ready,
     role: string,
   ): { readonly row: Fixable } | { readonly offered: ReadonlyArray<string> } => {
-    const fixable = (state.reach ?? []).filter(isFixable)
+    // A service principal has no user to sign in again.
+    const fixable =
+      state.identity.kind === "servicePrincipal" ? [] : (state.reach ?? []).filter(isFixable)
     const row = fixable.find((candidate) => roleKey(candidate.role) === roleKey(role))
     return row === undefined ? { offered: fixable.map((candidate) => candidate.role) } : { row }
   }

@@ -288,16 +288,25 @@ export function AuthView({
         </>
       )
     case "Ready": {
+      // A service principal has no user to sign in again.
+      const person = state.identity.kind !== "servicePrincipal"
       const signInTo = (state.reach ?? []).flatMap((row) =>
-        row.id !== undefined && SIGN_IN_FIXES.has(row.status)
+        person && row.id !== undefined && SIGN_IN_FIXES.has(row.status)
           ? [[`Sign in to ${tenantName(row)}`, { _tag: "SignInTo", role: row.role }] as const]
           : [],
       )
+      const cannotSignIn = !person && (state.reach ?? []).some((row) => NOT_REACHED.has(row.status))
       return (
         <>
           <p className="block-status">Signed in.</p>
           <IdentityCard identity={state.identity} />
           {state.reach === undefined ? null : <TenantRows rows={state.reach} onPage={onPage} />}
+          {cannotSignIn ? (
+            <p className="block-status">
+              A service principal can&apos;t sign in to another tenant here. Give it access to the
+              tenants it needs, then Check again.
+            </p>
+          ) : null}
           <Buttons
             buttons={[
               ...signInTo,
@@ -1111,6 +1120,14 @@ function Prompt({
 
 /** The statuses a sign-in to the tenant may fix: it wants the person, or the check could not tell. */
 const SIGN_IN_FIXES: ReadonlySet<Row["status"]> = new Set(["needsMfa", "needsSignIn", "unknown"])
+
+/** The statuses of a row whose tenant the sign-in does not reach. */
+const NOT_REACHED: ReadonlySet<Row["status"]> = new Set([
+  "needsMfa",
+  "needsSignIn",
+  "noAccess",
+  "unknown",
+])
 
 /** How each status of a row reads, with the icon and colour it has. */
 const ROW_STATUS = {
