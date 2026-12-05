@@ -123,6 +123,51 @@ function scalarOf(value: string): string | undefined {
   return text
 }
 
+/** The offset of the `}` that closes the `{` at `open`, past quoted text and nested braces, or undefined. */
+function closeBrace(source: string, open: number): number | undefined {
+  let depth = 0
+  let quote: string | undefined
+  for (let at = open; at < source.length; at++) {
+    const char = source[at]!
+    if (quote !== undefined) {
+      if (char === "\\") at++
+      else if (char === quote) quote = undefined
+    } else if (char === '"' || char === "'" || char === "`") quote = char
+    else if (char === "{") depth++
+    else if (char === "}" && --depth === 0) return at
+  }
+  return undefined
+}
+
+/**
+ * Where each text a `{ }` expression holds is, as the offset of the quote
+ * that ends it: a quoted string, not a key (`{ block: "x" }` has `x`, and
+ * `{ "A": "x" }` has `x`).
+ */
+function stringEnds(expression: string): ReadonlyArray<number> {
+  return [...expression.matchAll(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/gu)]
+    .filter((found) => !/^\s*:/u.test(expression.slice(found.index + found[0].length)))
+    .map((found) => found.index + found[0].length - 1)
+}
+
+/** Each item of the flow sequence `[a, "b"]` that is a scalar this rewrites, by its offset in the line and its text. */
+function flowItems(
+  value: string,
+  at: number,
+): ReadonlyArray<{ readonly from: number; readonly to: number; readonly scalar: string }> {
+  if (!value.startsWith("[") || !value.endsWith("]")) return []
+  const items: { from: number; to: number; scalar: string }[] = []
+  let cursor = 1
+  for (const item of value.slice(1, -1).split(",")) {
+    const lead = item.length - item.trimStart().length
+    const scalar = scalarOf(item)
+    if (scalar !== undefined)
+      items.push({ from: at + cursor + lead, to: at + cursor + item.trimEnd().length, scalar })
+    cursor += item.length + 1
+  }
+  return items
+}
+
 /** Each edit that makes the block's element at `start` to `end` hostile: its attributes, its absent props, its YAML. */
 function editsFor(
   source: string,
@@ -144,12 +189,26 @@ function editsFor(
     const at = start + found.index + text.length - 1
     edits.push({ from: at, to: at, text: `${label}${INVISIBLE}`, label })
   }
+  // Each text in a prop written as an expression: a list, an object.
+  for (const found of tagText.matchAll(/\s([A-Za-z][\w-]*)=\{/gu)) {
+    const name = found[1]!
+    const open = start + found.index + found[0].length - 1
+    const close = closeBrace(source, open)
+    if (close === undefined || name === "id") continue
+    stringEnds(source.slice(open, close + 1)).forEach((end, order) => {
+      const label = `${block.name}.${name}[${order}]`
+      const at = open + end
+      edits.push({ from: at, to: at, text: `${label}${INVISIBLE}`, label })
+    })
+  }
   const props = "fields" in block.props ? Object.keys(block.props.fields as object) : []
   for (const name of new Set([...props, "title", "description"])) {
     if (written.has(name)) continue
     const label = `${block.name}.${name}`
     const at = start + 1 + tag.length
     edits.push({ from: at, to: at, text: ` ${name}="${label}${INVISIBLE}"`, label })
+    // A prop that takes a list of texts, as `dirLabels` does.
+    edits.push({ from: at, to: at, text: ` ${name}={["${label}${INVISIBLE}"]}`, label })
   }
   if (block.class !== "display" && !written.has("env")) {
     const label = `${block.name}.env`
@@ -163,16 +222,31 @@ function editsFor(
     else if (fenced) {
       const found = /^(\s*(?:-\s+)?)([A-Za-z][\w-]*):\s+(\S.*)$/u.exec(line)
       const scalar = found === null ? undefined : scalarOf(found[3]!)
-      if (found !== null && scalar !== undefined) {
-        const label = `${block.name}.yaml.${found[2]}`
-        const from = lineStart + line.length - found[3]!.length
-        edits.push({
-          from,
-          to: lineStart + line.length,
-          text: `"${scalar}${label}${INVISIBLE}"`,
-          label,
-        })
-      }
+      const item = found === null ? /^(\s*-\s+)(\S.*)$/u.exec(line) : null
+      const rewrite = (label: string, from: number, to: number, text: string) =>
+        edits.push({ from, to, text: `"${text}${label}${INVISIBLE}"`, label })
+      if (found !== null && scalar !== undefined)
+        rewrite(
+          `${block.name}.yaml.${found[2]}`,
+          lineStart + line.length - found[3]!.length,
+          lineStart + line.length,
+          scalar,
+        )
+      else if (found !== null)
+        // A flow list, as `options: [a, b]`.
+        for (const each of flowItems(
+          found[3]!.trimEnd(),
+          lineStart + line.length - found[3]!.length,
+        ))
+          rewrite(`${block.name}.yaml.${found[2]}[]`, each.from, each.to, each.scalar)
+      else if (item !== null && scalarOf(item[2]!) !== undefined)
+        // An item of a block list, as `- a`.
+        rewrite(
+          `${block.name}.yaml.item`,
+          lineStart + item[1]!.length,
+          lineStart + line.length,
+          scalarOf(item[2]!)!,
+        )
     }
     lineStart += line.length + 1
   }
