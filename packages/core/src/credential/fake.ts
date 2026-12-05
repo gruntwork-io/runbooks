@@ -558,11 +558,18 @@ export const fakeCredentialPlugin =
                   ? { token: undefined, source: "env", method: "env" }
                   : { ...(yield* fromEnv(`${source.prefix ?? ""}${tokenName}`)), source: "env" }
                 : source.kind === "values"
-                  ? {
-                      token: tokenName === undefined ? undefined : source.values[tokenName],
-                      source: source.from,
-                      method: source.from,
-                    }
+                  ? (() => {
+                      const token = tokenName === undefined ? undefined : source.values[tokenName]
+                      // A login the person signed in to a browser as is found as that method's again, as the plugin keeps the method in its values.
+                      const signedInWith = script.methods.find(
+                        (method) => method.signsInAs !== undefined && method.signsInAs === token,
+                      )
+                      return {
+                        token,
+                        source: source.from,
+                        method: signedInWith?.name ?? source.from,
+                      }
+                    })()
                   : { token: named[source.name], source: source.name, method: source.name }
             if (found.token === undefined) continue
             const login = loginOf(script, found.token)

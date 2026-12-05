@@ -2299,7 +2299,9 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       }),
     )
     expect(seen.taken).toEqual({ _tag: "Accepted" })
-    expect(seen.states.find((state) => state._tag === "SigningInTo")).toMatchObject({
+    expect(
+      seen.states.filter((state) => state._tag === "SigningInTo" && state.waiting).at(0),
+    ).toMatchObject({
       purpose: { _tag: "Choice", level: "tenant", target: { id: FABRIKAM, name: "Fake Fabrikam" } },
       waiting: true,
     })
@@ -2426,6 +2428,51 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     )
     expect(change.after.credential).toEqual(change.before.credential)
     expect(change.after.outputs).toEqual(change.before.outputs)
+  })
+
+  it("finds the login and its choice again when a sign-in to a tenant ends with no default, and says the sign-in did not finish", async () => {
+    const dropping: FakeScript = {
+      ...AZURE_FAKE,
+      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: true },
+    }
+    const seen = await trusted(
+      ROWS_NEEDING_BILLING,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SignedOut")
+          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+          yield* choose(s, "azure", "tenant", CONTOSO)
+          yield* choose(s, "azure", "subscription", null)
+          const before = yield* once(s, "azure", "Ready")
+          yield* ran(s, "pick")
+          yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "Ready" &&
+              view.credential.reach?.[1]?.status === "needsMfa",
+          )
+          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+          const after = yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "Ready" &&
+              view.credential.reach?.[1]?.message?.includes("did not finish") === true,
+          )
+          return { before, after }
+        }),
+      {},
+      undefined,
+      dropping,
+    )
+    expect(seen.after.outputs).toEqual(seen.before.outputs)
+    expect(seen.after.credential).toMatchObject({
+      _tag: "Ready",
+      identity: { targets: { tenant: { id: CONTOSO } } },
+    })
   })
 
   it("asks for the choice again when a sign-in to a tenant ends with no default and the login can't be found again", async () => {
