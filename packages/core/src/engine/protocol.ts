@@ -30,10 +30,12 @@ import {
   TaskMessages,
 } from "@runbooks/blocks-core/contract"
 import {
+  Browse,
   ElementTypes,
   FieldValue,
   IconName,
   LengthRule,
+  PathKind,
   PlainRule,
   Section,
   Tabs,
@@ -70,6 +72,7 @@ export { MarkdownPart } from "../document/tree.ts"
  */
 export { BlockId } from "@runbooks/blocks-core/contract"
 export { BlockStatus } from "@runbooks/blocks-core/status"
+export { PathKind } from "@runbooks/blocks-core/form"
 
 /**
  * The window makes the URL of a file in a runbook's assets/ folder with the
@@ -694,6 +697,11 @@ export const FieldView = Schema.Union([
     multiline: Schema.optionalKey(Schema.Literal(true)),
     /** An example of what to type, shown in the empty box (`Field.placeholder`). */
     placeholder: Schema.optionalKey(Schema.String),
+    /**
+     * The path it takes, which the window offers to pick in the OS's
+     * dialog with Browse… (`Field.browse`, `PickPath`). Absent: none.
+     */
+    browse: Browse,
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldViewFields }),
   Schema.Struct({
@@ -4323,10 +4331,6 @@ export class OpenFromUrl extends Rpc.make("OpenFromUrl", {
 export class InstallCli extends Rpc.make("InstallCli", {
   error: Schema.Union([CliInstallError, Forbidden]),
 }) {}
-
-/** What a person picks in the OS's dialog (`PickPath`): a folder, or a file. */
-export const PathKind = Schema.Literals(["folder", "file"])
-export type PathKind = typeof PathKind.Type
 
 /** A path `PickPath` takes or gives: absolute, of at most `LIMITS.maxPickedPathLength` characters. */
 const PickedPathText = AbsolutePath.check(Schema.isMaxLength(LIMITS.maxPickedPathLength))

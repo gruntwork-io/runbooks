@@ -1862,6 +1862,14 @@ describe("engine protocol", () => {
     const tabs = (icon: string) => ({ ...oneLine, type: "enum", tabs: { icons: { a: icon } } })
     expect(strict(tabs("cloud"))).toBe(true)
     expect(strict(tabs("rocket"))).toBe(false)
+    // Browse… is a text box's: a folder or a file, whole or in the working folder.
+    for (const browse of [{ kind: "folder", relativeTo: "working" }, { kind: "file" }])
+      expect(strict({ ...oneLine, browse })).toBe(true)
+    expect(strict({ ...oneLine, browse: { kind: "symlink" } })).toBe(false)
+    expect(strict({ ...oneLine, browse: { kind: "folder", relativeTo: "runbook" } })).toBe(false)
+    expect(strict({ ...oneLine, type: "enum", options: ["a"], browse: { kind: "folder" } })).toBe(
+      false,
+    )
   })
 
   it("tells an empty field from one holding an empty string", () => {
