@@ -9,9 +9,8 @@
  * type from one, so a block is added or removed as one folder.
  *
  * A window or kit test file installs its page (test-dom.ts) before it
- * loads what decides, as it loads, whether there is one: bun runs every
- * test file in one global, so what loaded without a page in one file has
- * none in the files after it.
+ * loads what decides, as it loads, whether there is one: what loaded
+ * without a page has none for the rest of the file.
  *
  * The core and the blocks reach the OS only through the services the
  * platform gives them, so each of their files loads only modules from
