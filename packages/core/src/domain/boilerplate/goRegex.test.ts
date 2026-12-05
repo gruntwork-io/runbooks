@@ -128,4 +128,19 @@ describe("goRegexRule, refusing", () => {
       `it is ${MAX_PATTERN_CHARS + 1} characters long, more than the ${MAX_PATTERN_CHARS} a pattern may have`,
     )
   })
+
+  it("refuses a pattern that compiles to more than 8,192 instructions, naming the limit and its size", () => {
+    // Each x{1000} is a little over 1,000 instructions.
+    expect(Result.isSuccess(goRegexRule("x{1000}".repeat(8)))).toBe(true)
+    expect(problem("x{1000}".repeat(9))).toBe(
+      "it is too large: it compiles to 9002 instructions, more than the 8192 a pattern may (a repeat such as x{1000} is 1,000)",
+    )
+    // Under 100 characters, so the length limit isn't what refuses it.
+    expect(problem("\\pL{1000}".repeat(9))).toContain("it is too large")
+  })
+
+  it("takes a pattern of the greatest length with no large repeat in it", () => {
+    expect(Result.isSuccess(goRegexRule("a".repeat(MAX_PATTERN_CHARS)))).toBe(true)
+    expect(Result.isSuccess(goRegexRule("(?:a|b)".repeat((MAX_PATTERN_CHARS / 7) | 0)))).toBe(true)
+  })
 })

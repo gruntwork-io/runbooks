@@ -963,6 +963,7 @@ describe("Inputs length and regex rules", () => {
       ["'regex(\"[a-z\")'", "the pattern `[a-z`"],
       ["{ type: regex, regex: '(?<!a)b' }", "invalid named capture"],
       ["{ type: regex, regex: 'x{1001}' }", "invalid repeat count"],
+      [`{ type: regex, regex: '${"x{1000}".repeat(9)}' }`, "it is too large"],
     ]
     for (const [rule, why] of cases) {
       expect(await refused(rule)).toEqual([
