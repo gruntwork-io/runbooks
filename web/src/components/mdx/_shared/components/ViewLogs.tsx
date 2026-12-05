@@ -90,6 +90,12 @@ interface LogFind {
   invalid: boolean
   /** Where the current match is. Null starts the next search where the reader is. */
   anchor: LogPosition | null
+  /**
+   * The reader's own query and options, while Show in logs has put its search
+   * in their place. Editing the query brings their options back, and closing
+   * the search brings back both.
+   */
+  own: Pick<LogFind, "query" | "matchCase" | "regex" | "onlyMatching"> | null
 }
 
 const NO_SEARCH: LogFind = {
@@ -101,6 +107,7 @@ const NO_SEARCH: LogFind = {
   pattern: null,
   invalid: false,
   anchor: null,
+  own: null,
 }
 
 /** What a log view's search shows. */
@@ -248,6 +255,7 @@ export function ViewLogs({
   useImperativeHandle(ref, () => ({
     showLinesWith: (text: string) => {
       setShowLogs(true)
+      const { query, matchCase, regex, onlyMatching } = find
       runSearch({
         ...find,
         open: true,
@@ -256,15 +264,19 @@ export function ViewLogs({
         regex: false,
         onlyMatching: true,
         anchor: null,
+        own: find.own ?? { query, matchCase, regex, onlyMatching },
       })
       setFocusRequest((n) => n + 1)
     },
   }))
 
-  /** Close the search, keeping its query and options for next time. */
+  /**
+   * Close the search, keeping its query and options for next time: the
+   * reader's own, where Show in logs had put its search in their place.
+   */
   const closeSearch = (returnFocus: boolean) => {
     if (!find.open) return
-    setFind({ ...find, open: false, anchor: null })
+    setFind({ ...find, ...find.own, open: false, anchor: null, own: null })
     if (returnFocus) activeView()?.focus()
   }
 
@@ -284,10 +296,11 @@ export function ViewLogs({
 
   const toggleOption = (option: LogSearchOption) => {
     if (option === "onlyMatching") {
-      setFind({ ...find, onlyMatching: !find.onlyMatching })
+      // An option the reader sets makes the search theirs.
+      setFind({ ...find, onlyMatching: !find.onlyMatching, own: null })
       setRevealRequest((n) => n + 1)
     } else {
-      runSearch({ ...find, [option]: !find[option] })
+      runSearch({ ...find, [option]: !find[option], own: null })
     }
   }
 
@@ -409,7 +422,11 @@ export function ViewLogs({
     invalid: find.invalid,
     count: matches.length,
     current,
-    onQueryChange: (query: string) => runSearch({ ...find, query }),
+    // A query the reader types is a search of their own, with their own options.
+    onQueryChange: (query: string) => {
+      const { matchCase, regex, onlyMatching } = find.own ?? find
+      runSearch({ ...find, query, matchCase, regex, onlyMatching, own: null })
+    },
     onToggle: toggleOption,
     onStep: step,
     onClose: () => closeSearch(true),
