@@ -669,6 +669,27 @@ describe("Template's contract", () => {
     expect(variables).toMatchObject({ inputs: { Team: "infra", Owner: "ana" } })
   })
 
+  it("refuses a file that reads a key of a field that isn't a map, which no value could give, at its line there", async () => {
+    const errors = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": VPC_CONFIG,
+          "templates/vpc/main.tf":
+            'name = "{{ .VpcName }}"\nenv = "{{ .inputs.Environment.name }}"\n',
+        },
+      },
+    )
+    expect(
+      errors.map((e) => [e.code, e.location.file, e.location.prop, e.location.span.start]),
+    ).toEqual([["badProp", "/rb/templates/vpc/main.tf", "path", { line: 2, column: 11 }]])
+    // The file, the reference as written, the field and its form, why, and the fix.
+    expect(errors[0]?.message).toMatch(
+      /templates\/vpc\/main\.tf.*\{\{ \.inputs\.Environment\.name \}\}.*Environment is an enum field of <Template id="vpc">.*only a map field has keys.*\{\{ \.inputs\.Environment \}\}/,
+    )
+  })
+
   it("shows instruction mode the boilerplate command that renders the same files, naming each value it reads and showing none", async () => {
     const runbook = [
       '<Echo id="config" />',

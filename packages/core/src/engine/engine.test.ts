@@ -3729,6 +3729,49 @@ describe("Engine values", () => {
     )
   })
 
+  it("refuses at open a block that reads a key of a field that isn't a map, which no value could give, at the prop that reads it", async () => {
+    const runbook = [
+      withFields('<Form id="config">', [
+        "- name: region",
+        "  type: string",
+        "  default: us-east-1",
+        "- name: zones",
+        "  type: list",
+        "  default: [a]",
+        "- name: tags",
+        "  type: map",
+        "  default: { env: prod }",
+      ]),
+      '<Run id="deploy" command="record" inputsId={["config"]} env={{ REGION: "{{ .inputs.region.name }}", ZONE: "{{ .inputs.zones.first }}", ENV: "{{ .inputs.tags.env }}" }} />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: envRecorder().script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Misconfigured" })
+        const deploy = (yield* rb.document).blocks[1]
+        const errors = deploy?._tag === "Misconfigured" ? deploy.errors : []
+        expect(
+          errors.map((e) => [e.code, e.location.block?.id, e.location.prop, e.location.span.start]),
+        ).toEqual([
+          ["badProp", "deploy", "env", { line: 15, column: 57 }],
+          ["badProp", "deploy", "env", { line: 15, column: 57 }],
+        ])
+        // The reference as written, the field and its form, why, and the fix.
+        expect(errors.map((e) => e.message)).toEqual([
+          expect.stringMatching(
+            /\{\{ \.inputs\.region\.name \}\}.*region is a string field of <Form id="config">.*only a map field has keys.*\{\{ \.inputs\.region \}\}/,
+          ),
+          expect.stringMatching(
+            /\{\{ \.inputs\.zones\.first \}\}.*zones is a list field of <Form id="config">.*only a map field has keys.*\{\{ \.inputs\.zones \}\}/,
+          ),
+        ])
+      }),
+    )
+  })
+
   it("waits for each input its env reads in its own form, naming itself", async () => {
     const { script, envs } = envRecorder()
     const ask = withFields(
