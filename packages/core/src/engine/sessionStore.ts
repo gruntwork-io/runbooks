@@ -59,9 +59,12 @@ import {
 
 /**
  * The schema version of what this Runbooks saves. A later version adds to
- * the schemas and raises it; it reads what an older one saved as its own,
- * but a run or a submit (`resumeOf`). 2: each line of a run's log has the
- * time it was logged (`LogLine.at`).
+ * the schemas and raises it when an older one's reading would be wrong: it
+ * reads what an older one saved as its own, but a run or a submit
+ * (`resumeOf`). 2: each line of a run's log has the time it was logged
+ * (`LogLine.at`). An addition an old save reads the same without doesn't
+ * raise it: a form's `unedited` names, absent from one saved before, leave
+ * every value as saved, as a resumed session had them.
  */
 export const SAVED_SESSION_VERSION = 2
 /** The longest payload saved or read, in characters of JSON, as today's app allows. */

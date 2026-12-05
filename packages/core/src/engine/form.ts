@@ -791,10 +791,16 @@ function partRefusal(
  * Whether nobody has edited the field: it holds the value it started with
  * (`startOf`), compared by content, and none of its template's parts has a
  * value entered. A person who sets a field back to its default has left it
- * unedited, as today's app counts it.
+ * unedited, as today's app counts it, and so one with no default that they
+ * typed in and emptied, a text box's `""` as a number box's nothing.
  */
-const isUnedited = (entry: Entry): boolean =>
-  entry.entered.size === 0 && sameValue(revealed(entry), startOf(entry.field))
+const isUnedited = (entry: Entry): boolean => {
+  const start = startOf(entry.field)
+  const held = revealed(entry)
+  return (
+    entry.entered.size === 0 && (sameValue(held, start) || (start === undefined && held === ""))
+  )
+}
 
 /**
  * The values a person or agent may change, by field name, as a saved
