@@ -346,12 +346,18 @@ const providerTarget = (provider: GitProvider): Target => ({
 /**
  * A host as a target, with where it was found (`Target.foundIn`): `env`,
  * or the provider's CLI by its binary's name, as today's host picker
- * badges it. None for a host found nowhere, such as the default.
+ * badges it. None for a host found nowhere, such as the public one. Its
+ * `default` says a form starts on it.
  */
-const hostTarget = (host: string, foundIn: ReadonlyArray<string> = []): Target => ({
+const hostTarget = (
+  host: string,
+  foundIn: ReadonlyArray<string> = [],
+  isDefault = false,
+): Target => ({
   id: host,
   name: shownHost(host),
   ...(foundIn.length === 0 ? {} : { foundIn }),
+  ...(isDefault ? { default: true as const } : {}),
 })
 
 /** A provider's CLI, by the name its binary has, as `Target.foundIn` names it. */
@@ -954,23 +960,45 @@ export const makeGitProvider =
             provider === "github"
               ? [bindings.standard, bindings.enterprise]
               : [gitlabHost === undefined ? undefined : hostToBaseUrl(gitlabHost)]
-          const { hosts: cliListed } = yield* services.cliHosts(provider, environment)
+          const { hosts: cliListed, defaultHost: cliDefault } = yield* services.cliHosts(
+            provider,
+            environment,
+          )
           const known = [
             DEFAULT_HOSTS[provider],
             ...fromEnvironment.flatMap((each) => each ?? []),
             ...cliListed,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
-          // Where each was found, as today's picker badges it: `env` for the host the
-          // environment names (GH_HOST, GITLAB_HOST), not a default it binds a token to.
-          const named =
-            provider === "github" ? configuredGhHost(environment) : configuredEnvHost(environment)
-          const envHost = named === undefined ? undefined : normalizeHost(provider, named)
+          const hostIds = [...new Set(known)]
+          // The host the environment names (GH_HOST, GITLAB_HOST), as today's picker lists it:
+          // a GitLab one is signed in at over https whatever scheme the variable gives.
+          const envHost = (() => {
+            const named =
+              provider === "github" ? configuredGhHost(environment) : configuredEnvHost(environment)
+            if (named === undefined) return undefined
+            if (provider === "github") return normalizeHost(provider, named)
+            const bare = tryNormalizeGitLabHost(named)
+            return bare === undefined ? undefined : hostToBaseUrl(bare)
+          })()
           const cliNamed = new Set(cliListed.flatMap((each) => normalizeHost(provider, each) ?? []))
-          return [...new Set(known)].map((host) =>
-            hostTarget(host, [
-              ...(host === envHost ? ["env"] : []),
-              ...(cliNamed.has(host) ? [CLI_BINARIES[provider]] : []),
-            ]),
+          // Where a form starts, as today's picker does: the environment's host, else the host the
+          // CLI uses by default, else the public host.
+          const starts = [
+            envHost,
+            Option.flatMap(cliDefault, (host) =>
+              Option.fromUndefinedOr(normalizeHost(provider, host)),
+            ).pipe(Option.getOrUndefined),
+            normalizeHost(provider, DEFAULT_HOSTS[provider]),
+          ].find((host) => host !== undefined && hostIds.includes(host))
+          return hostIds.map((host) =>
+            hostTarget(
+              host,
+              [
+                ...(host === envHost ? ["env"] : []),
+                ...(cliNamed.has(host) ? [CLI_BINARIES[provider]] : []),
+              ],
+              host === starts,
+            ),
           )
         })
 
