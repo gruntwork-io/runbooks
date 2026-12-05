@@ -1247,6 +1247,74 @@ describe("parseRunbook", () => {
       expect(configErrors(result)).toEqual([])
       expect(warningsOf(result)).toEqual([])
     })
+
+    // In each, `.inputs` or `.outputs` goes on from what is before it: another tool's value.
+    it("gives no warning for a `.inputs` or `.outputs` after `)`, `]` or `.`", () => {
+      const result = withScripts(
+        `<Sh id="b" command={\`echo {{ (index .x "a").inputs.y }} \\\${{ needs['b'].outputs.c.d }} {{ ..inputs.e }}\`} />`,
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(warningsOf(result)).toEqual([])
+    })
+
+    it("warns at a reference a function or an `if` takes", () => {
+      const result = withScripts(
+        "<Sh id=\"b\" command='{{ if .inputs.x }}on{{ end }} {{ upper .inputs.y }}' />",
+      )
+      expect(
+        warningsOf(result).map(({ message }) => message.match(/`\{\{ [^`]* \}\}`/)?.[0]),
+      ).toEqual(["`{{ .inputs.x }}`", "`{{ .inputs.y }}`"])
+    })
+
+    // Each is a value of its own to move into `env`, though both end in the same name.
+    it("warns once per reference an inline script holds, not once per variable it suggests, each as written", () => {
+      const result = withScripts(
+        "<Sh id=\"b\" command='echo {{ .inputs.name }} {{ .outputs.a-b.name }} {{ .inputs.name }}' />",
+      )
+      expect(
+        warningsOf(result).map(({ message }) => message.match(/`\{\{ [^`]* \}\}`/)?.[0]),
+      ).toEqual(["`{{ .inputs.name }}`", "`{{ .outputs.a-b.name }}`"])
+    })
+
+    it("names the `env` variable for a reference by its last name, or VALUE when a variable can't take it", () => {
+      const result = withScripts(
+        "<Sh id=\"b\" command='echo {{ .inputs.tags.env }} {{ .inputs.my-field }} {{ .inputs.RUNBOOK_X }}' />",
+      )
+      const messages = warningsOf(result).map(({ message }) => message)
+      expect(messages).toHaveLength(3)
+      expect(messages[0]).toContain('env={{ env: "{{ .inputs.tags.env }}" }}')
+      expect(messages[1]).toContain('env={{ VALUE: "{{ .inputs.my-field }}" }}')
+      expect(messages[2]).toContain('env={{ VALUE: "{{ .inputs.RUNBOOK_X }}" }}')
+    })
+
+    // There the author finds each one to move.
+    it("warns at every reference in a script file, each at its own line", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        'echo "{{ .inputs.a }}"\necho "{{ .inputs.b }}"\necho "{{ .inputs.a }}"\n',
+      )
+      expect(
+        warningsOf(result).map(({ location: { file, span } }) => [file, span.start.line]),
+      ).toEqual([
+        ["demo/scripts/use.sh", 1],
+        ["demo/scripts/use.sh", 2],
+        ["demo/scripts/use.sh", 3],
+      ])
+    })
+
+    it("counts the references in scripts past the warnings it lists", () => {
+      const references = Array.from(
+        { length: MAX_WARNINGS + 2 },
+        (_, index) => `{{ .inputs.a${index} }}`,
+      )
+      const warnings = warningsOf(
+        withScripts(`<Sh id="b" command='echo ${references.join(" ")}' />`),
+      )
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        "And 2 more references in scripts from here on, not listed one by one.",
+      )
+    })
   })
 
   describe("which errors refuse the runbook", () => {
