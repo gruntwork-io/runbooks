@@ -2752,6 +2752,46 @@ describe("signing in", () => {
     expect(callsOf("cloud")).toContain("signIn")
   })
 
+  // An emoji is one character and two UTF-16 code units: counted in units, the limit would take
+  // half as many of them as of letters.
+  it("counts a sign-in's field in characters: 32,768 emoji are taken", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make("😀".repeat(32_768)),
+          }
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(callsOf("cloud")).toContain("signIn")
+  })
+
+  it("counts a sign-in's field in characters: 32,769 emoji are refused, naming the field and the limit", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make("😀".repeat(32_769)),
+          }
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          const state = yield* rb.until("cloud", "SignedOut")
+          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          expect(message).toContain("Secret key is longer than 32,768 characters")
+        }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
   it("refuses an action the block's state does not take, and changes nothing", async () => {
     await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {
