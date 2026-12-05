@@ -155,10 +155,12 @@ export const ConfigWarningCode = Schema.Literals([
    */
   "ignoredSetting",
   /**
-   * A `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a task's script, which
-   * runs as written (`ScriptSource`): earlier versions filled it in, and
-   * now the script gets the text. Another tool's `{{ }}`, such as docker's
-   * `{{.Names}}` or GitHub's `${{ github.event.inputs.env }}`, is not one.
+   * A `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a task's script, or a
+   * `.inputs` or `.outputs` it reads whole, as `{{ index .inputs "x" }}`
+   * does. The script runs as written (`ScriptSource`): earlier versions
+   * filled these in, and now the script gets the text. Another tool's
+   * `{{ }}`, such as docker's `{{.Names}}` or GitHub's
+   * `${{ github.event.inputs.env }}`, is not one.
    */
   "referenceInScript",
   /**

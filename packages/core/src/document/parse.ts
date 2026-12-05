@@ -74,7 +74,7 @@ import {
 } from "./mdx.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
-import { templateReferences } from "./templateReferences.ts"
+import { rootReads, templateReferences } from "./templateReferences.ts"
 
 export interface ParseOptions {
   /** The runbook file, as every location names it. */
@@ -1795,39 +1795,57 @@ function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath>
 
 /** A reference an earlier version filled in a script, as `scriptReferences` finds it. */
 interface ScriptReference {
-  /** As a template writes it, such as `{{ .inputs.bucket }}`. */
+  /**
+   * As a template writes it, such as `{{ .inputs.bucket }}`, or the root a
+   * template reads whole, `.inputs`.
+   */
   readonly written: string
-  /** A name for the `env` entry that passes its value: its last name, if a variable may take it. */
+  /** Whether it reads the values whole, so the `env` entry can only show the form of one. */
+  readonly whole: boolean
+  /** The `env` entry that passes its value: a variable, and the template it is set from. */
   readonly variable: string
+  readonly value: string
   /** Where it is in the script. */
   readonly span: Span
 }
 
 /**
- * Each `{{ .inputs.X }}` and `{{ .outputs.B.K }}` in `script`, which
- * earlier versions filled in before the script ran. One that does not
- * start its chain belongs to another tool's template, so it is left out:
- * `.inputs` in GitHub's `${{ github.event.inputs.env }}`, or in
- * `{{ .Values.inputs.env }}` in a Helm chart a script writes.
+ * Each `.inputs` and `.outputs` in `script` that starts a chain
+ * (`rootReads`), which earlier versions filled in before the script ran.
+ * One that goes on from another name belongs to another tool's template,
+ * so it is left out: `.inputs` in GitHub's `${{ github.event.inputs.env }}`,
+ * or in `{{ .Values.inputs.env }}` in a Helm chart a script writes.
  */
 function scriptReferences(script: string): ReadonlyArray<ScriptReference> {
-  const lines = script.split("\n")
-  return templateReferences(script).flatMap((reference) => {
-    const { line, column } = reference.span.start
-    const before = lines[line - 1]?.[column - 2]
-    if (before !== undefined && /[\w.)\]]/.test(before)) return []
-    const [written, last] =
-      reference._tag === "Input"
-        ? [`{{ .inputs.${reference.path} }}`, reference.path.split(".").at(-1) ?? reference.path]
-        : [`{{ .outputs.${reference.blockAsWritten}.${reference.key} }}`, reference.key]
-    const variable = envNameProblem(last) === undefined ? last : "VALUE"
-    return [{ written, variable, span: reference.span }]
+  return rootReads(script).map((read): ScriptReference => {
+    const { span } = read
+    switch (read._tag) {
+      case "Input": {
+        const written = `{{ .inputs.${read.path} }}`
+        const last = read.path.split(".").at(-1) ?? read.path
+        return { written, whole: false, variable: variableFor(last), value: written, span }
+      }
+      case "Output": {
+        const written = `{{ .outputs.${read.blockAsWritten}.${read.key} }}`
+        return { written, whole: false, variable: variableFor(read.key), value: written, span }
+      }
+      case "Whole": {
+        const value = read.root === "inputs" ? "{{ .inputs.NAME }}" : "{{ .outputs.BLOCK.NAME }}"
+        return { written: `.${read.root}`, whole: true, variable: "NAME", value, span }
+      }
+    }
   })
 }
 
+/** A variable named for a value's last name, if a variable may take it. */
+const variableFor = (name: string): string => (envNameProblem(name) === undefined ? name : "VALUE")
+
 /** What a `referenceInScript` warning says: the reference, and the `env` entry to pass its value in. */
-const referenceInScript = (where: Where, { written, variable }: ScriptReference): string =>
-  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script holds \`${written}\`, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass the value in \`env\`, as env={{ ${variable}: "${written}" }}, and read the variable ${variable} in the script.`
+const referenceInScript = (
+  where: Where,
+  { written, whole, variable, value }: ScriptReference,
+): string =>
+  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script ${whole ? `reads \`${written}\` in a \`{{ }}\`` : `holds \`${written}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`, as env={{ ${variable}: "${value}" }}, and read the variable ${variable} in the script.`
 
 /**
  * The last fenced code block among `node`'s children, at any depth but not

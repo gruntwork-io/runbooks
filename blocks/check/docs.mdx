@@ -181,7 +181,7 @@ Check scripts get the same `log_info`, `log_warn`, `log_error` and `log_debug` f
 
 ### With variables
 
-A Check takes values the same way a Command does: from `inputsId`, from several `inputsId` values, or from a nested `<Inputs>`. A script runs as written, so Runbooks doesn't fill in a `{{ }}` in it, and `runbooks validate` and the app warn at each `{{ .inputs.<name> }}` and `{{ .outputs.<block-id>.<name> }}` in one, as for a [Command](/authoring/blocks/command/#values-in-the-script). They warn too at an `env` value that reads a field no form the check reads has, which fails its run, as a [Command's](/authoring/blocks/command/#setting-variables-with-env) does. Pass each value to the script with the `env` prop, and reference it as `{{ .inputs.VariableName }}` in the [message props](#messages), which wait for no value:
+A Check takes values the same way a Command does: from `inputsId`, from several `inputsId` values, or from a nested `<Inputs>`. A script runs as written, so Runbooks doesn't fill in a `{{ }}` in it, and `runbooks validate` and the app warn at each `.inputs` and `.outputs` in a `{{ }}` in one, as for a [Command](/authoring/blocks/command/#values-in-the-script). They warn too at an `env` value that reads a field no form the check reads has, which fails its run, as a [Command's](/authoring/blocks/command/#setting-variables-with-env) does. Pass each value to the script with the `env` prop, and reference it as `{{ .inputs.VariableName }}` in the [message props](#messages), which wait for no value:
 
 ````mdx
 <Inputs id="region-config">
