@@ -129,6 +129,12 @@ export { providerWords } from "../credential/lifecycle.ts"
 export { MAX_UNMET_NAME, unmetName } from "../credential/lifecycle.ts"
 
 /**
+ * The most targets a sign-in form lists at one level, and the most
+ * buttons the window draws for the targets of a level it asks after.
+ */
+export { MAX_FORM_TARGETS } from "../credential/lifecycle.ts"
+
+/**
  * The characters a window marks in a script it draws, by their code points,
  * and never draws: the rule a next run lists them with
  * (`NextRunScript.invisible`), so the window marks each one past the

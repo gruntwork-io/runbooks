@@ -1223,6 +1223,9 @@
   .auth-targets {
     @apply space-y-2;
   }
+  .block .auth-search {
+    @apply w-full rounded border border-border bg-background px-2 py-1 text-sm text-foreground;
+  }
   /* Today's sign-in blocks title themselves in the text colour, not the muted one. */
   .block[data-class="credential"] > .block-header > .block-title {
     @apply text-foreground;

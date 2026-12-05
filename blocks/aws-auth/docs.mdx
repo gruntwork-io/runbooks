@@ -133,7 +133,7 @@ Reference them with `{{ .outputs.aws.AWS_REGION }}`. The block shows who signed 
 />
 ```
 
-With both `ssoAccountId` and `ssoRoleName`, the block uses only credentials for that account and role. After an SSO sign-in it selects them without asking, and it refuses credentials that can't reach them. Keys that have no role, an IAM user's, can't be a role: the block refuses them, and says they have no role. Without the two props, the user chooses an account, then a role, after an SSO sign-in.
+With both `ssoAccountId` and `ssoRoleName`, the block uses only credentials for that account and role. After an SSO sign-in it selects them without asking, and it refuses credentials that can't reach them. Keys that have no role, an IAM user's, can't be a role: the block refuses them, and says they have no role. Without the two props, the user chooses an account, then a role, after an SSO sign-in. With more than eight of either, a search above them narrows them by name or ID, and the list shows at most 100: type more to find the rest.
 
 ## Credential detection
 
