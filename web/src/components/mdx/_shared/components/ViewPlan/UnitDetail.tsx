@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react"
 import { CopyIconButton } from "@/components/layout/CopyIconButton"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { PlanAction, PlanResourceChange, PlanUnit } from "@/lib/planSummary"
 import { cn } from "@/lib/utils"
 import { ACTION_FILL, ActionLabel } from "./ActionMarks"
@@ -294,24 +294,23 @@ export function UnitDetail({
 /** Show in logs, as an icon button the size of the copy button beside it. */
 function ShowInLogsButton({ onClick }: { onClick: () => void }) {
   return (
-    <TooltipProvider delayDuration={400}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label="Show in logs"
-            onClick={onClick}
-            className={cn(
-              "shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground",
-              HOVER_ON_PANEL,
-            )}
-          >
-            <SquareTerminal aria-hidden className="size-3.5" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">Show in logs</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    // The delay on the tooltip itself: each Tooltip has a provider of its own.
+    <Tooltip delayDuration={400}>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label="Show in logs"
+          onClick={onClick}
+          className={cn(
+            "shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground",
+            HOVER_ON_PANEL,
+          )}
+        >
+          <SquareTerminal aria-hidden className="size-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">Show in logs</TooltipContent>
+    </Tooltip>
   )
 }
 

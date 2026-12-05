@@ -1,5 +1,5 @@
 import { ChevronRight, FileDiff } from "lucide-react"
-import { useId, useRef, useState } from "react"
+import { useId, useRef, useState, type ReactElement } from "react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { LogEntry } from "@/hooks/useApiExec"
 import { shownText } from "@/lib/logs"
@@ -168,20 +168,17 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
               {segments.map(({ action, count, text }) => {
                 const says = `${text} in ${unit.name}`
                 return (
-                  <Tooltip key={action}>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label={says}
-                        onClick={() => openOn(unit.name, action)}
-                        className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0"
-                        style={{ flex: `${count} 1 0`, minWidth: `${SEGMENT_MIN}px` }}
-                      >
-                        <SegmentFill action={action} />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">{says}</TooltipContent>
-                  </Tooltip>
+                  <BarTip key={action} text={says} side="top">
+                    <button
+                      type="button"
+                      aria-label={says}
+                      onClick={() => openOn(unit.name, action)}
+                      className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0"
+                      style={{ flex: `${count} 1 0`, minWidth: `${SEGMENT_MIN}px` }}
+                    >
+                      <SegmentFill action={action} />
+                    </button>
+                  </BarTip>
                 )
               })}
             </span>
@@ -246,20 +243,17 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
                 ? text
                 : `${text} in ${n} ${n === 1 ? "unit" : "units"}${action === "replace" ? `. ${REPLACE_HINT}` : ""}`
             return (
-              <Tooltip key={action}>
-                <TooltipTrigger asChild>
-                  {count === 0 ? (
-                    <span className={`flex shrink-0 items-center ${NONE_WIDTH}`}>
-                      <NoneMark action={action} />
-                    </span>
-                  ) : (
-                    <span className={`flex ${SEGMENT_MIN_WIDTH}`} style={{ flex: `${count} 1 0` }}>
-                      <SegmentFill action={action} />
-                    </span>
-                  )}
-                </TooltipTrigger>
-                <TooltipContent side="bottom">{tip}</TooltipContent>
-              </Tooltip>
+              <BarTip key={action} text={tip} side="bottom">
+                {count === 0 ? (
+                  <span className={`flex shrink-0 items-center ${NONE_WIDTH}`}>
+                    <NoneMark action={action} />
+                  </span>
+                ) : (
+                  <span className={`flex ${SEGMENT_MIN_WIDTH}`} style={{ flex: `${count} 1 0` }}>
+                    <SegmentFill action={action} />
+                  </span>
+                )}
+              </BarTip>
             )
           })}
         </span>
@@ -340,5 +334,30 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * A bar segment's count, as a tooltip: after a moment on hover, so a sweep
+ * across the rows doesn't flash one on each, and at once on focus. It takes
+ * no pointer and closes as the pointer leaves its segment, so it never
+ * covers the bar of the row it sits over.
+ */
+function BarTip({
+  text,
+  side,
+  children,
+}: {
+  text: string
+  side: "top" | "bottom"
+  children: ReactElement
+}) {
+  return (
+    <Tooltip delayDuration={300} disableHoverableContent>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side={side} className="pointer-events-none px-2 py-1 text-xs">
+        {text}
+      </TooltipContent>
+    </Tooltip>
   )
 }
