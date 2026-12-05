@@ -63,6 +63,12 @@ export function clearRegisteredSecrets(): void {
   knownSecrets.clear()
 }
 
+/**
+ * ESC, which starts an ANSI colour sequence in log text. A value stops at
+ * one, so the sequence that follows it stays, and a name may follow one.
+ */
+const ESC = "\u001B"
+
 /** A git URL's credentials, with or without a scheme before them; the `@` stays. */
 const URL_CREDENTIAL_PATTERN = /(?:x-access-token|oauth2):[^@\s]+@/g
 /** Any URL's user and password, after its scheme; the `@` stays. */
@@ -71,12 +77,23 @@ const URL_PASSWORD_PATTERN = /(?<=\b[A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/?#@:]*:[^\
  * An Authorization or Proxy-Authorization header's credentials, in a
  * header line or a JSON echo of one, as a string (`"authorization":"Bearer
  * …"`) or as a list of them, as Go writes an http.Header: the name and the
- * scheme, when there is one, stay.
+ * scheme, when there is one, stay. The value stops at ESC.
  */
-const AUTHORIZATION_PATTERN =
-  /((?:proxy-)?authorization["']?\s*[:=]\s*(?:\[\s*)?["']?(?:[A-Za-z][\w-]*[ \t]+)?)[^\s"',;\]]+/gi
-/** A token parameter's value, as a query string or a log line writes one: `token=`, `private_token=`. */
-const TOKEN_PARAMETER_PATTERN = /((?<![A-Za-z0-9])(?:[A-Za-z]+_)?token=)[^\s&#"',;]+/gi
+const AUTHORIZATION_PATTERN = new RegExp(
+  String.raw`((?:proxy-)?authorization["']?\s*[:=]\s*(?:\[\s*)?["']?(?:[A-Za-z][\w-]*[ \t]+)?)[^\s"',;\]${ESC}]+`,
+  "gi",
+)
+/**
+ * A token parameter's value, as a query string or a log line writes one: a
+ * name whose last word is `token`, as `token=`, `private_token=` and
+ * `impersonated_token=` are, and `mytoken=` and `token_count=` are not.
+ * The name starts after a character that is no letter or digit, or after
+ * an ANSI colour sequence, which ends in one. The value stops at ESC.
+ */
+const TOKEN_PARAMETER_PATTERN = new RegExp(
+  String.raw`((?:(?<![A-Za-z0-9])|(?<=${ESC}\[[0-9;]*m))token=)[^\s&#"',;${ESC}]+`,
+  "gi",
+)
 const SHAPE_PATTERNS = [/gh[pousr]_[A-Za-z0-9_]{20,}/g, /github_pat_\w{20,}/g, /glpat-[\w-]{15,}/g]
 
 /**
@@ -91,7 +108,7 @@ const SHAPE_PATTERNS = [/gh[pousr]_[A-Za-z0-9_]{20,}/g, /github_pat_\w{20,}/g, /
  * pattern's value stops at it, and the sequence's reset is not taken out
  * with the value.
  */
-export const SPLITTING_RUN = new RegExp(String.raw`(?![\t\n\r\u001B])[${INVISIBLE_CLASS}]+`, "gu")
+export const SPLITTING_RUN = new RegExp(String.raw`(?![\t\n\r${ESC}])[${INVISIBLE_CLASS}]+`, "gu")
 
 /** Where a secret is in a text: from `start` up to `end`. */
 type Span = readonly [start: number, end: number]
