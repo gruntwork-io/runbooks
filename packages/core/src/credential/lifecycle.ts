@@ -79,6 +79,15 @@ export function unmetName(name: string): string {
 }
 
 /**
+ * A target's text, an id, a name, a level or a role, as an approval carries
+ * it: `text` whole when it fits MAX_ROW_NAME, else its start and "…" in
+ * MAX_ROW_NAME in all, never ending in half a character (`cutText`).
+ */
+export function targetText(text: string): string {
+  return text.length <= MAX_ROW_NAME ? text : `${cutText(text, MAX_ROW_NAME - 1)}…`
+}
+
+/**
  * The block's look of a sign-in method (`MethodLook`), its markdown parsed
  * as the window walks it (`markdownTree`).
  */

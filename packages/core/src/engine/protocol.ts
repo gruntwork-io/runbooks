@@ -888,12 +888,14 @@ const TargetText = Schema.String.check(Schema.isMaxLength(MAX_ROW_NAME))
  * text is cut to `MAX_ROW_NAME`; a window draws it as text it did not
  * write, each invisible character marked.
  */
-const ApprovalTarget = Schema.Struct({
+export const ApprovalTarget = Schema.Struct({
   level: Schema.optionalKey(TargetText),
   role: Schema.optionalKey(TargetText),
   id: Schema.optionalKey(Schema.NullOr(TargetText)),
   name: Schema.optionalKey(TargetText),
 })
+
+export type ApprovalTarget = typeof ApprovalTarget.Type
 
 /** A credential block's action that waits for the person (`Approval`). */
 export const CredentialApproval = Schema.Struct({

@@ -24,9 +24,10 @@
  */
 import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
-import type { Approval, BlockView } from "@runbooks/core/protocol"
+import type { Approval, ApprovalTarget, BlockView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { FollowingContext, useInstructionMode } from "./following.ts"
+import { ScriptText } from "./scriptText.tsx"
 
 /** Where the person's answer is: not given, sent and not yet answered, or taken. */
 type Answering = "open" | "asking" | "taken"
@@ -70,6 +71,9 @@ export function ApprovalRequest({
       <p>
         <strong>{asked(approval.action)}</strong>
       </p>
+      {approval.action === "run" || approval.target === undefined ? null : (
+        <Target target={approval.target} />
+      )}
       <p>{consequence(approval.action)}</p>
       {/* The answer the agent's run names to its block's question, in the block's words. */}
       {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
@@ -109,6 +113,50 @@ export function ApprovalRequest({
       </div>
       {said === undefined ? null : <p className="block-approval-said">{said}</p>}
     </section>
+  )
+}
+
+/**
+ * What a credential action acts on: the role, the level, and the target by
+ * its name and ID, or None. The agent chose some of the text and the
+ * provider the rest, so each is drawn as text of a line, each invisible
+ * character marked where it is (`ScriptText`).
+ */
+function Target({ target }: { readonly target: ApprovalTarget }) {
+  const line = (text: string) => <ScriptText text={text} oneLine />
+  const both = target.name !== undefined && target.id != null
+  return (
+    <dl className="block-approval-target">
+      {target.role === undefined ? null : (
+        <>
+          <dt>Role</dt>
+          <dd>{line(target.role)}</dd>
+        </>
+      )}
+      {target.level === undefined ? null : (
+        <>
+          <dt>Level</dt>
+          <dd>{line(target.level)}</dd>
+        </>
+      )}
+      {target.id === undefined && target.name === undefined ? null : (
+        <>
+          <dt>Target</dt>
+          <dd>
+            {target.id === null ? (
+              "None"
+            ) : (
+              <>
+                {target.name === undefined ? null : line(target.name)}
+                {both ? " (" : null}
+                {target.id === undefined ? null : line(target.id)}
+                {both ? ")" : null}
+              </>
+            )}
+          </dd>
+        </>
+      )}
+    </dl>
   )
 }
 

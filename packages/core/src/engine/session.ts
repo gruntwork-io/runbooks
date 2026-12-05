@@ -116,7 +116,11 @@ import {
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
-import { CredentialAction, statusOf as credentialStatus } from "../credential/lifecycle.ts"
+import {
+  CredentialAction,
+  statusOf as credentialStatus,
+  targetText,
+} from "../credential/lifecycle.ts"
 import type { CredentialState, ReachRow } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning, type Span } from "../document/configError.ts"
@@ -165,6 +169,7 @@ import { conditionHolds, enclosingConditions } from "../document/showCondition.t
 import {
   type ActResult,
   type Approval,
+  type ApprovalTarget,
   ApprovalId,
   type BlockAction,
   type BlockSummary,
@@ -2176,6 +2181,60 @@ const neverWaits = (
   tag: CredentialAction["_tag"],
 ): tag is (typeof NEVER_WAITING_CREDENTIAL_ACTIONS)[number] =>
   (NEVER_WAITING_CREDENTIAL_ACTIONS as ReadonlyArray<string>).includes(tag)
+
+/**
+ * What an agent's `action` acts on in `state`, for its approval's card
+ * (`ApprovalTarget`): the role and the tenant its row has for a SignInTo,
+ * the level and id for a ChooseTarget, with the name the picker lists it
+ * by, and the level for a ChangeTarget. Each text is the agent's or the
+ * provider's, cut to a line.
+ */
+function targetOf(
+  action: CredentialAction,
+  state: CredentialState | undefined,
+): { readonly target: ApprovalTarget } | Record<string, never> {
+  switch (action._tag) {
+    case "SignInTo": {
+      const row =
+        state?._tag === "Ready"
+          ? (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(action.role))
+          : undefined
+      return {
+        target: {
+          role: targetText(row?.role ?? action.role),
+          ...(row?.id === undefined ? {} : { id: targetText(row.id) }),
+          ...(row?.name === undefined ? {} : { name: targetText(row.name) }),
+        },
+      }
+    }
+    case "ChooseTarget": {
+      const named =
+        state?._tag === "ChoosingTarget" && action.id !== null
+          ? state.options.find((option) => option.id === action.id)?.name
+          : undefined
+      return {
+        target: {
+          level: targetText(action.level),
+          id: action.id === null ? null : targetText(action.id),
+          ...(named === undefined ? {} : { name: targetText(named) }),
+        },
+      }
+    }
+    case "ChangeTarget":
+      return { target: { level: targetText(action.level) } }
+    case "Confirm":
+    case "Decline":
+    case "SignIn":
+    case "Cancel":
+    case "CheckAgain":
+    case "SignOut":
+      return {}
+    default: {
+      const unhandled: never = action
+      return unhandled
+    }
+  }
+}
 
 /**
  * The approval an agent's `action` waits for in `state`, if any: every
@@ -5252,6 +5311,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...(choice?.does === undefined
             ? {}
             : { answer: { choice: choice.key, does: choice.does } }),
+          ...(asked._tag === "act" ? targetOf(asked.action, asked.state) : {}),
         }
         blockRecord.request = {
           _tag: "Approval",
