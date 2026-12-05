@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Redacted, Schema } from "effect"
+import { Deferred, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId, RunbookPath } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -13,7 +13,10 @@ import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { type BashDoes, type BashSpawn, testBash } from "@runbooks/core/test-utils/TestBash"
-import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import {
+  type ScriptedProvider,
+  testCredentialProviders,
+} from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -43,11 +46,18 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
 }
 
-/** A trusted session of `runbook`, its scripts doing what `does` says. */
+/** The credential providers a session opens, by name: a toy CloudLogin opens `cloud`. */
+type Providers = Parameters<typeof testCredentialProviders>[0]
+
+/**
+ * A trusted session of `runbook`, its scripts doing what `does` says, its
+ * credential blocks signing in through `providers`.
+ */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
   does: (spawn: BashSpawn) => BashDoes = () => ({}),
+  providers: Providers = {},
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
   const bash = testBash(fs, does)
@@ -87,7 +97,7 @@ const withSession = <A>(
             processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
           }),
         ),
-        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testCredentialProviders(providers, [])),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
@@ -102,6 +112,58 @@ const withSession = <A>(
 
 /** The script a spawn ran, without the log helpers it starts with. */
 const written = (spawn: BashSpawn | undefined) => spawn?.script.split("; ").at(-1)
+
+/** Waits until `block` waits for nothing. */
+const unblocked = (s: Session, block: string) =>
+  Effect.gen(function* () {
+    while ((yield* s.status(block))?._tag === "Blocked") yield* Effect.sleep(5)
+  })
+
+/**
+ * A cloud provider whose detection finds account 111 as Admin, which a
+ * CloudLogin that pins both takes at once, once `found` is done, and gives
+ * a run `CLOUD_TOKEN`.
+ */
+const cloudFoundOnce = (found: Deferred.Deferred<void>) => (): ScriptedProvider => ({
+  info: {
+    methods: [{ name: "sso", label: "SSO", fields: [] }],
+    levels: [
+      { name: "account", label: "Account", chosen: "afterSignIn" },
+      { name: "role", label: "Role", chosen: "afterSignIn" },
+    ],
+    sources: [],
+    requirements: [],
+    names: ["CLOUD_TOKEN"],
+  },
+  detect: () =>
+    Effect.as(
+      Deferred.await(found),
+      Option.some({
+        identity: {
+          principal: "arn:cloud::111:role/Admin",
+          kind: "role",
+          method: "sso",
+          targets: {
+            account: { id: "111", name: "acct-111" },
+            role: { id: "Admin", name: "Admin" },
+          },
+        },
+        source: "env",
+      }),
+    ),
+  env: Effect.succeed({
+    values: [
+      {
+        name: "CLOUD_TOKEN",
+        value: Redacted.make("tok-SECRET"),
+        sensitive: true,
+        to: ["env"],
+        file: false,
+      },
+    ],
+    expiresAt: Option.none(),
+  }),
+})
 
 /** Waits until `count` scripts have started. */
 const spawned = (s: Session, count: number) =>
@@ -189,6 +251,64 @@ describe("a finish", () => {
     )
     expect(env).toMatchObject({ FROM_FIRST: "ready" })
     expect(outputs["second"]).toEqual({ state: { _tag: "Shown", value: "ready" } })
+  })
+
+  it("gives its final check the login of a credential block it names in envFrom, waiting for its sign-in", async () => {
+    const found = Effect.runSync(Deferred.make<void>())
+    const [waiting, ended, env] = await withSession(
+      [
+        '<CloudLogin id="cloud" account="111" role="Admin" />',
+        '<Finish title="Finish" id="done" command="verify" envFrom={["cloud"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const before = yield* s.status("done")
+          yield* Deferred.succeed(found, undefined)
+          yield* unblocked(s, "done")
+          return [before, yield* s.run("done"), s.spawns[0]?.env] as const
+        }),
+      () => ({}),
+      { cloud: cloudFoundOnce(found) },
+    )
+    expect(waiting).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("cloud"), capability: "env" }],
+    })
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(env).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
+  })
+
+  it("gives its final check a value from a form it names in inputsId, through its env, waiting for it to have one", async () => {
+    const [waiting, ended, env] = await withSession(
+      [
+        [
+          '<Form id="config">',
+          "```yaml",
+          "- name: region",
+          "  type: string",
+          "```",
+          "</Form>",
+        ].join("\n"),
+        '<Finish title="Finish" id="done" inputsId="config" env={{ REGION: "{{ .inputs.region }}" }} command="verify" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const before = yield* s.status("done")
+          yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("config"),
+            values: { region: "eu-west-1" },
+          })
+          yield* s.start("config")
+          return [before, yield* s.run("done"), s.spawns[0]?.env] as const
+        }),
+    )
+    expect(waiting).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "EmptyInput", block: blockId("config"), input: "region" }],
+    })
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(env).toMatchObject({ REGION: "eu-west-1" })
   })
 
   it("runs its final check as written: a {{ }} in it is text, which makes no error and no wait", async () => {

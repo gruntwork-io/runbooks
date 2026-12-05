@@ -148,6 +148,21 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "without a final check, offers no Finish once done and refuses one, until a reset; with one, it runs again after a pass",
   ),
   of(["Finish"])(
+    ["waits", "reads"],
+    "blocks/finish/block.test.ts",
+    "gives its final check the variables of a block it names in envFrom, and keeps the outputs it declares",
+  ),
+  of(["Finish"])(
+    ["signInFeedsTask", "waits"],
+    "blocks/finish/block.test.ts",
+    "gives its final check the login of a credential block it names in envFrom, waiting for its sign-in",
+  ),
+  of(["Finish"])(
+    ["formFeedsTask", "waits"],
+    "blocks/finish/block.test.ts",
+    "gives its final check a value from a form it names in inputsId, through its env, waiting for it to have one",
+  ),
+  of(["Finish"])(
     ["reloadEdit"],
     "e2e/finish.spec.ts",
     "a warning leaves the session to resume when the runbook opens again; a clean pass finishes it, so the next open is a new session",
