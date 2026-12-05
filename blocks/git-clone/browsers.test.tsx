@@ -644,10 +644,10 @@ describe("the browsers, for names a forge gives", () => {
   // read around them. The list and the box that shows a name mark each,
   // as a form's `<select>` of a folder's names does; the form is filled with
   // the name as the forge gave it.
-  const ORGANIZATION = "ac‮me"
-  const REPOSITORY = `${ORGANIZATION}/in​fra`
-  const REVERSED_BRANCH = "rel‮e-gnp"
-  const SPLIT_TAG = "v1​.0"
+  const ORGANIZATION = "ac\u202Eme"
+  const REPOSITORY = `${ORGANIZATION}/in\u200Bfra`
+  const REVERSED_BRANCH = "rel\u202Ee-gnp"
+  const SPLIT_TAG = "v1\u200B.0"
   const LINED_TAG = "v2\nrelease"
   const FORGE: Account = {
     source: SOURCE_GITHUB,
