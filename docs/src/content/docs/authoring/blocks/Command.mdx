@@ -642,7 +642,7 @@ When a script plans infrastructure changes with Terragrunt or OpenTofu, it can h
 - For a unit that failed, Terragrunt's error. For a unit that stopped early, a link to the unit that failed first.
 - **Show in logs** shows only the unit's lines in **View Logs**. It's there when the logs tag the unit's lines with `[unit]`, as `run --all` does.
 
-![A Command block's View Plan panel: the stack overview with subscriptions/staging open on its Replace tab, and the replaced managed_identity in plan notation](../../../../assets/screenshots/blocks/command-view-plan.webp)
+![A Command block's View Plan panel: the plan for three units, with a destroy and a replacement first, and the attributes each update changes](../../../../assets/screenshots/blocks/command-view-plan.webp)
 
 For `terragrunt run --all`, pass `--json-out-dir`. Terragrunt then writes a `tfplan.json` for each unit, in a directory named after the unit's path. Add `--report-file` to also show each unit's result, so a unit that failed before it planned shows too:
 
