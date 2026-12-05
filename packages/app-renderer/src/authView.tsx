@@ -148,7 +148,7 @@ export function AuthView({
       const form = formTargets(choices, picks)
       // A typed target goes by `ask`, so what the engine says of it shows at its field.
       const signIn = (action: Action) => {
-        if (!form.typed) return send(action)
+        if (form.typed === undefined) return send(action)
         Effect.runFork(
           Effect.flatMap(ask({ _tag: "ActOnCredential", action }), (said) =>
             Effect.sync(() => setRefused(said)),
@@ -206,7 +206,9 @@ export function AuthView({
                 />
               ),
               targets: form.targets,
+              typed: form.typed,
               ready: form.ready,
+              key: form.key,
             }}
           />
         </>
@@ -477,11 +479,17 @@ function Targets({
   )
 }
 
-/** The levels a method's form asks (`authChoices.tsx`): their fields, the targets a SignIn sends, and whether it can. */
+/**
+ * The levels a method's form asks (`authChoices.tsx`): their fields, the
+ * targets a SignIn sends and the text it typed, whether it can, and what
+ * the levels show, which the token typed is bound to.
+ */
 interface FormLevels {
   readonly fields: ReactNode
   readonly targets: Readonly<Record<string, string>> | undefined
+  readonly typed: Readonly<Record<string, string>> | undefined
   readonly ready: boolean
+  readonly key: string
 }
 
 /** One tab per sign-in method, and the chosen one's form. */
@@ -569,6 +577,14 @@ function MethodForm({
   const [secrets, setSecrets] = useState<ReadonlySet<string>>(() => new Set())
   // How many sign-ins the form sent: each draws its secret fields anew, empty and hidden.
   const [sent, setSent] = useState(0)
+  // What the levels showed when the secret fields were last drawn. A token typed while
+  // one target was shown is not sent to another: a change of what shows draws them anew.
+  const [shownFor, setShownFor] = useState(levels.key)
+  if (shownFor !== levels.key) {
+    setShownFor(levels.key)
+    setSecrets(new Set())
+    setSent((before) => before + 1)
+  }
   const shown = (field: Method["fields"][number]): string | undefined =>
     field.secret
       ? undefined
@@ -598,6 +614,7 @@ function MethodForm({
       method: method.name,
       fields: Object.fromEntries(fields),
       ...(levels.targets === undefined ? {} : { targets: levels.targets }),
+      ...(levels.typed === undefined ? {} : { typed: levels.typed }),
     })
   }
   const holdsSecret = (name: string, holding: boolean) =>

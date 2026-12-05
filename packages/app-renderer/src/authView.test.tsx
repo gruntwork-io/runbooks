@@ -1343,7 +1343,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     const { sent } = lived(GITLAB, (request) =>
       request._tag === "ActOnCredential" &&
       request.action._tag === "SignIn" &&
-      request.action.targets?.["host"]?.startsWith("http://") === true
+      request.action.typed?.["host"]?.startsWith("http://") === true
         ? refusal
         : undefined,
     )

@@ -11,9 +11,13 @@
  * labelled as the picker is when the block gives none.
  *
  * A level shows when it offers a choice: two targets or more, or one
- * typed. What the person picked is kept by id; once a listing no longer
- * holds it, as after Reload, the first target listed is the one shown and
- * the one sent, never the id the listing dropped.
+ * typed. It starts on the target the engine marks as the default (today's
+ * order: the environment's, else the CLI's own, else the public one),
+ * else on the only one listed, else on none, and Authenticate stays off
+ * until one is picked. What the person picked is kept by id; once a
+ * listing no longer holds it, as after Reload, none is shown until they
+ * pick again, and the token typed while it was shown goes (`key`): a
+ * token reaches only the target that was shown when it was typed.
  */
 import { RefreshCw } from "lucide-react"
 import { type BlockView, MAX_TYPED_TARGET, providerWords } from "@runbooks/core/protocol"
@@ -37,13 +41,25 @@ export type Picks = ReadonlyMap<string, Picked>
 /** The select's value for the level's own choice, which no target's is: each target's is its index. */
 const OTHER = "other"
 
+/** The select's value while no target is shown. */
+const NONE = ""
+
 /** Whether the level offers a choice, so the form shows it. */
 const shows = (choice: Choice): boolean =>
   choice.options.length > 1 || choice.level.typed !== undefined
 
-/** The target picked at the level, or the first listed once the listing lacks it. */
-const pickedOf = (choice: Choice, picked: Picked | undefined): Target | undefined =>
-  choice.options.find((target) => target.id === picked?.id) ?? choice.options[0]
+/**
+ * The target shown at the level: the one picked, none once the listing
+ * lacks it; with none picked, the one the engine marks, else the only one
+ * listed.
+ */
+const pickedOf = (choice: Choice, picked: Picked | undefined): Target | undefined => {
+  if (picked?.id !== undefined) return choice.options.find((target) => target.id === picked.id)
+  return (
+    choice.options.find((target) => target.default === true) ??
+    (choice.options.length === 1 ? choice.options[0] : undefined)
+  )
+}
 
 /** The field the form shows at the level for a typed target, if any: the block's, or one the person opened. */
 const typedFieldOf = (choice: Choice, picked: Picked | undefined) => {
@@ -61,38 +77,42 @@ const optionName = (choice: Choice, target: Target): string =>
     : target.name
 
 /**
- * What a SignIn sends from the form's levels: each shown level's target,
- * the typed text in its place when there is some (`typed` then says the
- * engine checks one); `ready` is false while a field the person opened is
- * empty.
+ * What a SignIn sends from the form's levels: each shown level's target
+ * as `targets`, or the text typed in its place as `typed`; `ready` is
+ * false while a field the person opened is empty, or a level has several
+ * targets and none is shown. `key` says what each level shows, which the
+ * form's token is bound to.
  */
 export function formTargets(
   choices: ReadonlyArray<Choice>,
   picks: Picks,
 ): {
   readonly targets: Readonly<Record<string, string>> | undefined
-  readonly typed: boolean
+  readonly typed: Readonly<Record<string, string>> | undefined
   readonly ready: boolean
+  readonly key: string
 } {
-  const entries: Array<readonly [string, string]> = []
-  let typed = false
+  const listed: Array<readonly [string, string]> = []
+  const typed: Array<readonly [string, string]> = []
+  const shown: Array<readonly [string, string]> = []
   let ready = true
   for (const choice of choices.filter(shows)) {
     const picked = picks.get(choice.level.name)
     const text = picked?.text?.trim() ?? ""
-    if (typedFieldOf(choice, picked) !== undefined && text !== "") {
-      entries.push([choice.level.name, text])
-      typed = true
-    } else if (picked?.typing === true && choice.look.typed === undefined) ready = false
-    else {
-      const target = pickedOf(choice, picked)
-      if (target !== undefined) entries.push([choice.level.name, target.id])
-    }
+    const target = pickedOf(choice, picked)
+    const typing = picked?.typing === true
+    shown.push([choice.level.name, typing ? OTHER : (target?.id ?? NONE)])
+    if (typedFieldOf(choice, picked) !== undefined && text !== "")
+      typed.push([choice.level.name, text])
+    else if (typing && choice.look.typed === undefined) ready = false
+    else if (target !== undefined) listed.push([choice.level.name, target.id])
+    else if (choice.options.length > 0) ready = false
   }
   return {
-    targets: entries.length === 0 ? undefined : Object.fromEntries(entries),
-    typed,
+    targets: listed.length === 0 ? undefined : Object.fromEntries(listed),
+    typed: typed.length === 0 ? undefined : Object.fromEntries(typed),
     ready,
+    key: JSON.stringify(shown),
   }
 }
 
@@ -139,9 +159,20 @@ export function ChoiceRows({
         <label htmlFor={selectId}>{`${look.label}:`}</label>
         <select
           id={selectId}
-          value={typing || target === undefined ? OTHER : String(options.indexOf(target))}
+          value={
+            typing || (target === undefined && options.length === 0)
+              ? OTHER
+              : target === undefined
+                ? NONE
+                : String(options.indexOf(target))
+          }
           onChange={(event) => choose(event.currentTarget.value)}
         >
+          {typing || target !== undefined || options.length === 0 ? null : (
+            <option value={NONE} disabled>
+              {`Choose a ${look.label}`}
+            </option>
+          )}
           {options.map((option, at) => (
             <option key={option.id} value={String(at)}>
               {optionName(choice, option)}
