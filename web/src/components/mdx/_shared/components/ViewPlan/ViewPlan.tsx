@@ -238,7 +238,7 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
                           if (next instanceof HTMLElement) next.focus()
                         }}
                         onClick={() => openOn(unit.name, action)}
-                        className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0"
+                        className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-foreground"
                         style={{ flex: `${count} 1 0`, minWidth: `${SEGMENT_MIN}px` }}
                       >
                         <SegmentFill action={action} />
@@ -276,7 +276,10 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
   const totals = countPhrases(plan.totals)
   const totalsName =
     totals.length === 0
-      ? "No changes"
+      ? // A unit can change only its outputs, which the row says.
+        units.some((u) => u.outputs.length > 0)
+        ? "No resource changes"
+        : "No changes"
       : `${totals.map((p) => p.text).join(", ")}${plan.totals.replace > 0 ? `. ${REPLACE_HINT}` : ""}`
   const unitsWith = (action: PlanAction) =>
     units.filter((u) => countPhrases(u.counts).some((p) => p.action === action)).length

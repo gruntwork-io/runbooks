@@ -25,6 +25,7 @@ import {
   type ResourceGroup,
   type ResourceItem,
   type TabKey,
+  groupResource,
   unitTabs,
 } from "./planView"
 
@@ -98,7 +99,8 @@ export function UnitDetail({
 }: UnitDetailProps) {
   const tabs = unitTabs(unit)
   // The first tab is the most destructive.
-  const tab = tabs.find((t) => t.key === lastTab)?.key ?? tabs[0]?.key ?? null
+  const current = tabs.find((t) => t.key === lastTab) ?? tabs[0] ?? null
+  const tab = current?.key ?? null
   const firstOf = (key: TabKey | null) =>
     key && key !== "outputs" ? firstResource(unit.resources, key) : null
   const [address, setAddress] = useState(() => firstOf(tab))
@@ -107,7 +109,8 @@ export function UnitDetail({
   // under its own action's tab too.
   const listed = group ? groupAddresses(group) : []
   const shown = address && listed.includes(address) ? address : (listed[0] ?? null)
-  const resource = unit.resources.find((r) => r.address === shown) ?? null
+  // From the tab's own list: the unit can have two changes at one address.
+  const resource = group && shown ? groupResource(group, shown) : null
   const listRef = useRef<HTMLElement>(null)
   const paneRef = useRef<HTMLDivElement>(null)
   const tablistRef = useRef<HTMLDivElement>(null)
@@ -208,7 +211,7 @@ export function UnitDetail({
                   onKeyDown={(event) => moveFrom(event, index)}
                   className={cn(
                     // The focus ring inside the tab, where the tablist's scrolling doesn't cut it off.
-                    "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
+                    "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground",
                     !selected && "hover:shadow-[inset_0_-2px_0_var(--border)]",
                   )}
                 >
@@ -278,6 +281,11 @@ export function UnitDetail({
               />
               {resource && <ResourcePane ref={paneRef} resource={resource} />}
             </div>
+          ) : current?.unlisted ? (
+            <p className="px-3 py-2.5 text-xs text-foreground">
+              {current.text} {current.count === 1 ? "isn't" : "aren't"} listed. The log has the full
+              plan.
+            </p>
           ) : (
             <OutputList unit={unit} />
           )}
@@ -477,7 +485,8 @@ function ResourceList({
       })}
       {!!unit.omittedResources && (
         <p className="px-3 pt-2 text-xs text-panel-muted-foreground">
-          …and {unit.omittedResources} more. The log has the full plan.
+          {unit.omittedResources} more {unit.omittedResources === 1 ? "change" : "changes"} in this
+          unit {unit.omittedResources === 1 ? "isn't" : "aren't"} listed. The log has the full plan.
         </p>
       )}
     </nav>

@@ -342,26 +342,45 @@ export interface UnitTab {
   key: TabKey
   /** What it changes, as the unit's header says it: "24 to create", "1 output" */
   text: string
+  /** How many it counts: the 24 of "24 to create" */
+  count: number
+  /** Whether the plan does this but the unit lists none of it: past the resource cap */
+  unlisted?: boolean
 }
 
 /**
  * A unit's tabs: one for each action it changes resources by, most
  * destructive first, then one for its outputs. A tab counts what the plan
- * does, which can be more than the resources it lists.
+ * does, which can be more than the resources it lists. A unit past the
+ * resource cap can list none of an action's, and that action still has its
+ * tab, saying so.
  */
 export function unitTabs(unit: PlanUnit): UnitTab[] {
-  const tabs: UnitTab[] = resourceGroups(unit.resources).map(({ action, count }) => {
+  const groups = resourceGroups(unit.resources)
+  const tabs: UnitTab[] = []
+  for (const action of ACTION_ORDER) {
+    const group = groups.find((g) => g.action === action)
     const phrase = COUNT_PHRASES.find((p) => p.action === action)
-    return {
+    const planned = phrase ? unit.counts[phrase.key] : 0
+    if (!group && planned === 0) continue
+    const count = planned || group?.count || 0
+    tabs.push({
       key: action,
+      count,
       text: phrase
-        ? `${unit.counts[phrase.key] || count} ${phrase.phrase}`
+        ? `${count} ${phrase.phrase}`
         : `${count} to ${ACTION_WORD[action].toLowerCase()}`,
-    }
-  })
+      ...(group ? {} : { unlisted: true }),
+    })
+  }
   const outputs = unit.outputs.length
-  if (outputs > 0)
-    tabs.push({ key: "outputs", text: `${outputs} output${outputs === 1 ? "" : "s"}` })
+  if (outputs > 0) {
+    tabs.push({
+      key: "outputs",
+      count: outputs,
+      text: `${outputs} output${outputs === 1 ? "" : "s"}`,
+    })
+  }
   return tabs
 }
 
@@ -372,6 +391,23 @@ export const groupAddresses = (group: ResourceGroup): string[] =>
       ? [item.resource.address]
       : item.members.map((m) => m.resource.address),
   )
+
+/**
+ * The resource a group lists at an address, a run's members included. Not
+ * the unit's: one address can be in two groups as two different changes, as a
+ * deposed delete and an update are.
+ */
+export function groupResource(group: ResourceGroup, address: string): PlanResourceChange | null {
+  for (const item of group.items) {
+    if (item.kind === "resource") {
+      if (item.resource.address === address) return item.resource
+    } else {
+      const member = item.members.find((m) => m.resource.address === address)
+      if (member) return member.resource
+    }
+  }
+  return null
+}
 
 /** The resource a tab opens on: the first in its list. With no action, the first tab's. */
 export function firstResource(
