@@ -1044,6 +1044,41 @@ describe(".oxlintrc.json", () => {
     )
   })
 
+  it("keeps the window and the blocks to one kind of dialog, AppModal, their tests too, and not ui, which draws it", () => {
+    const code = [
+      'import { Dialog } from "@runbooks/ui/dialog"',
+      'import { DialogContent } from "@runbooks/ui/dialog"',
+      'import { DialogPortal as Portal } from "@runbooks/ui/dialog"',
+      'import { DialogOverlay } from "@runbooks/ui/dialog"',
+      'import { DialogTrigger } from "@runbooks/ui/dialog"',
+      'import * as D from "@runbooks/ui/dialog"',
+      'import { Root } from "@radix-ui/react-dialog"',
+      'import { DialogClose, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"',
+      'import { AppModal } from "@runbooks/ui/app-modal"',
+      "export const x = [Dialog, DialogContent, Portal, DialogOverlay, DialogTrigger, D, Root]",
+      "export const y = [DialogClose, DialogHeader, DialogTitle, AppModal]",
+    ].join("\n")
+    const files = {
+      "packages/app-renderer/src/dialog.tsx": code,
+      "packages/app-renderer/src/dialog.test.tsx": code,
+      "blocks/command/View.tsx": code,
+      "blocks/command/View.test.tsx": code,
+      "packages/ui/src/modal.tsx": code,
+    }
+    const found = reported("eslint(no-restricted-imports)", files)
+    expect(brief(found)).toEqual(
+      Object.keys(files)
+        .filter((file) => !file.startsWith("packages/ui/"))
+        .sort()
+        .flatMap((file) =>
+          [1, 2, 3, 4, 5, 6, 7].map((line) => `eslint(no-restricted-imports) ${file}:${line}`),
+        ),
+    )
+    expect(found.find(({ line }) => line === 1)?.message).toContain(
+      "'Dialog' import from '@runbooks/ui/dialog' is restricted",
+    )
+  })
+
   it("keeps the core and the blocks from importing process, module or bun, and not their tests", () => {
     const imports = [
       'import { env } from "node:process"',

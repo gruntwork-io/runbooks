@@ -38,6 +38,7 @@ const noticeOf = async (live: Partial<Live> = {}) => {
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
+    forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,

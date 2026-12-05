@@ -36,15 +36,9 @@ import type {
   SessionId,
   SessionSummary,
 } from "@runbooks/core/protocol"
+import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogPortal,
-  DialogTitle,
-} from "@runbooks/ui/dialog"
+import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { ago } from "./ago.ts"
 import type { SessionRequests } from "./requests.ts"
@@ -292,16 +286,21 @@ function SessionsList({
   const busy = switching !== undefined || removing !== undefined
   const groups = groupByRunbook(listed?.sessions ?? [], query, current?.path)
   return (
-    <Modal
+    <AppModal
       // The dialog's own width, as today's: it asked for max-w-2xl, which
       // the dialog's sm:max-w-lg overrode from a small window up.
       className="sessions-dialog"
       backdrop="sessions-backdrop"
-      title="Sessions"
-      description="Open a saved session to pick up where it left off, or delete one you no longer need."
-      closeButton
       onClose={onClose}
+      {...FIND_IGNORE}
     >
+      <DialogHeader>
+        <DialogTitle>Sessions</DialogTitle>
+        <DialogDescription>
+          Open a saved session to pick up where it left off, or delete one you no longer need.
+        </DialogDescription>
+      </DialogHeader>
+      {/* The first control, so it takes the focus as the dialog opens. */}
       <input
         type="search"
         className="sessions-filter"
@@ -309,7 +308,6 @@ function SessionsList({
         onChange={(event) => setQuery(event.target.value)}
         placeholder="Filter by session name or runbook"
         aria-label="Filter sessions"
-        data-autofocus
       />
       {said === undefined ? null : (
         <p role="alert" className="sessions-said">
@@ -360,7 +358,7 @@ function SessionsList({
         ) : null}
       </div>
       {children}
-    </Modal>
+    </AppModal>
   )
 }
 
@@ -461,7 +459,13 @@ function SessionRow({
   )
 }
 
-/** Asks before a switch or a reset stops the script running in the session the window shows. */
+/**
+ * Asks before a switch or a reset stops the script running in the session
+ * the window shows. Drawn in the Sessions dialog for a switch, so Radix
+ * counts a press in it as in that dialog, and Escape closes this one alone.
+ * Keep running, first, takes the focus as it opens, and a switch's ask
+ * gives it back to the session's row.
+ */
 function StopConfirm({
   stopping,
   onKeep,
@@ -471,104 +475,33 @@ function StopConfirm({
   readonly onKeep: () => void
   readonly onStop: () => void
 }) {
+  const from = stopping._tag === "Switch" ? stopping.from : null
   return (
-    <Modal
+    <AppModal
       className="sessions-confirm"
       backdrop="sessions-confirm-backdrop"
       role="alertdialog"
-      {...(stopping._tag === "Switch" ? { returnFocusTo: stopping.from } : {})}
-      title="Stop the running script?"
-      description={
-        stopping._tag === "Switch"
-          ? `A script is still running. Switching to ${stopping.target.name} stops it.`
-          : "A script is still running. Starting the runbook over stops it."
-      }
+      showCloseButton={false}
+      {...(from instanceof HTMLElement ? { onFocusBack: () => from.focus() } : {})}
       onClose={onKeep}
+      {...FIND_IGNORE}
     >
+      <DialogHeader>
+        <DialogTitle>Stop the running script?</DialogTitle>
+        <DialogDescription>
+          {stopping._tag === "Switch"
+            ? `A script is still running. Switching to ${stopping.target.name} stops it.`
+            : "A script is still running. Starting the runbook over stops it."}
+        </DialogDescription>
+      </DialogHeader>
       <div className="sessions-confirm-actions">
-        <Button variant="outline" data-autofocus onClick={onKeep}>
+        <Button variant="outline" onClick={onKeep}>
           Keep running
         </Button>
         <Button onClick={onStop}>
           {stopping._tag === "Switch" ? "Stop and switch" : "Stop and start over"}
         </Button>
       </div>
-    </Modal>
-  )
-}
-
-/**
- * A dialog of the sessions package's, on the kit's (`@runbooks/ui/dialog`)
- * as the AI Agent Access dialog draws one (agentAccess.tsx): not modal to
- * Radix, whose modal locks the page's scroll with a `<style>` element the
- * CSP refuses, so it says it is modal (`aria-modal`) and dims the page with
- * a backdrop of its own. It takes the focus (the element marked
- * `data-autofocus`), and Escape, its Close, a click beside it or focus
- * leaving it closes it (`onClose`). A dialog drawn in its children is in
- * it to Radix, which goes by the React tree: a press or the focus there
- * keeps it open, and Escape closes that one alone. Closed, it gives the
- * focus back to what had it as it opened (or `returnFocusTo`), unless the
- * person moved it elsewhere.
- */
-function Modal({
-  className,
-  backdrop,
-  role,
-  title,
-  description,
-  closeButton = false,
-  returnFocusTo,
-  onClose,
-  children,
-}: {
-  /** Its content's classes, after the kit's, which they override where they clash. */
-  readonly className: string
-  /** Its backdrop's test id. */
-  readonly backdrop: string
-  readonly role?: "alertdialog"
-  readonly title: string
-  readonly description: string
-  /** Draws the kit's Close, the X at its top right. */
-  readonly closeButton?: boolean
-  /** What to give the focus back to, closed: by default, what had it as it opened. */
-  readonly returnFocusTo?: Element | null
-  readonly onClose: () => void
-  readonly children: ReactNode
-}) {
-  // Read as it mounts: what had the focus as it opened.
-  const [opener] = useState(() => returnFocusTo ?? document.activeElement)
-  const content = useRef<HTMLDivElement>(null)
-  return (
-    <Dialog modal={false} open onOpenChange={(next) => (next ? undefined : onClose())}>
-      <DialogPortal>
-        <div aria-hidden data-testid={backdrop} className="sessions-backdrop" />
-      </DialogPortal>
-      <DialogContent
-        ref={content}
-        // Radix's own, "dialog", unless it is an alert dialog.
-        {...(role === undefined ? {} : { role })}
-        aria-modal="true"
-        className={className}
-        showCloseButton={closeButton}
-        {...FIND_IGNORE}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          content.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus()
-        }}
-        onCloseAutoFocus={(event) => {
-          // Radix gives it to a trigger, which a menu's command has none of.
-          event.preventDefault()
-          const now = document.activeElement
-          const moved = now !== null && now !== document.body && now.isConnected
-          if (!moved && opener instanceof HTMLElement) opener.focus()
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        {children}
-      </DialogContent>
-    </Dialog>
+    </AppModal>
   )
 }

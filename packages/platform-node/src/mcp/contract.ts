@@ -124,7 +124,7 @@ const WORDS: {
 } = {
   window: {
     trust:
-      ", in the window: one you open is untrusted, unless they trusted this runbook, unchanged since, in a session saved before.",
+      ", in the window: one you open is untrusted, unless they chose to trust this runbook until it changes and it hasn't (its `trust` says `remembered`), or trusted it, unchanged since, in a session saved before. When it changed since they chose, its `trust` names what `changed`.",
     credentialWaits: ", so an agent's may await the person's approval.",
     awaitingApproval:
       "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",
