@@ -91,6 +91,26 @@ mkdir -p "$GENERATED_FILES/logs"
 echo captured > "$GENERATED_FILES/logs/run.log"
 `
 
+/** `size` characters of `line` on each line. */
+const linesOf = (line: string, size: number) =>
+  `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
+
+/**
+ * Files within a card's limits (8,192 characters, no line over 1,000) that
+ * Prism takes seconds to colour: its time on them grows with about the cube
+ * of their length.
+ */
+const SLOW_FILES: Record<string, string> = {
+  "slow.md": linesOf("~*~", 8192),
+  "slow.sh": linesOf("'`", 8192),
+}
+
+/** Copies the files in `slowDir` into the generated folder, as `slow`. */
+const slowScript = (slowDir: string) => `#!/bin/bash
+set -euo pipefail
+cp "${slowDir}"/* "$GENERATED_FILES/"
+`
+
 /** Checks out the bare repository at `bareDir` into the working folder, as `checkout`. */
 const checkoutScript = (bareDir: string) => `#!/bin/bash
 set -euo pipefail
@@ -127,6 +147,8 @@ variables:
 </TemplateInline>
 
 <Command id="capture" title="Capture a file" path="capture.sh" successMessage="Captured" />
+
+<Command id="slow" title="Write files slow to color" path="slow.sh" successMessage="Wrote them" />
 
 <Command id="checkout" title="Check out the repository" path="checkout.sh" successMessage="Checked out" />
 
@@ -200,9 +222,11 @@ test.beforeEach(() => {
     "runbook.mdx": runbookMdx(),
     "checkout.sh": checkoutScript(bareDir),
     "capture.sh": CAPTURE_SCRIPT,
+    "slow.sh": slowScript(path.join(tmpDir, "slow")),
     "edit-repo.sh": EDIT_REPO_SCRIPT,
   })
   writeFiles(path.join(runbookDir, "templates", "app"), TEMPLATE_FILES)
+  writeFiles(path.join(tmpDir, "slow"), SLOW_FILES)
 })
 
 test.afterEach(() => {
@@ -390,6 +414,53 @@ test("generated files appear in the tree as blocks write them, and match the fol
       await expect(shown).toContainText(line)
     }
   }
+})
+
+test("a file Prism takes seconds to color leaves the window answering, and shows plain past a card's time", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  const yaml = generatedFile(page, "config/app.yaml").locator(".files-text")
+  await expect(yaml.locator(".token.number")).toHaveText(["8080"])
+  // From here, the window's thread's longest task, and how long each click
+  // waits to be handled: a long task blocks both.
+  await page.evaluate(() => {
+    const probe = { longest: 0, clicks: [] as number[] }
+    Object.assign(globalThis, { probe })
+    new PerformanceObserver((list) => {
+      for (const task of list.getEntries()) probe.longest = Math.max(probe.longest, task.duration)
+    }).observe({ type: "longtask" })
+    document.addEventListener(
+      "click",
+      (event) => probe.clicks.push(performance.now() - event.timeStamp),
+      true,
+    )
+  })
+  const probed = () =>
+    page.evaluate(
+      () => (globalThis as unknown as { probe: { longest: number; clicks: number[] } }).probe,
+    )
+
+  await run(page, "slow", "Wrote them")
+  const md = generatedFile(page, "slow.md").locator(".files-text")
+  await expect(md).toBeVisible()
+  expect((await probed()).longest).toBeLessThan(100)
+  // Shown plain at once; while a worker colours it, the window answers.
+  await expect(md).toHaveAttribute("data-colour", "colouring")
+  await treeItem(page, "README.md").click()
+  await expect(treeItem(page, "README.md")).toHaveAttribute("aria-selected", "true")
+  for (const file of Object.keys(SLOW_FILES)) {
+    const shown = generatedFile(page, file).locator(".files-text")
+    await expect(shown).toHaveAttribute("data-colour", "plain", { timeout: 10_000 })
+    await expect(shown.locator(".token")).toHaveCount(0)
+  }
+  const { longest, clicks } = await probed()
+  expect(longest).toBeLessThan(100)
+  expect(clicks).toHaveLength(2)
+  expect(Math.max(...clicks)).toBeLessThan(100)
+  // A file colours as before.
+  await expect(yaml.locator(".token.number")).toHaveText(["8080"])
 })
 
 test("a changed repository file opens to its diff against the committed version", async ({

@@ -1755,6 +1755,272 @@ describe("a card's syntax colours", () => {
   })
 })
 
+describe("colouring a card off the window's thread", () => {
+  /** The most characters a card colours, as the docs say. */
+  const MAX_CHARS = 8192
+  /** The most time a card's colours take before it shows plain, as the docs say. */
+  const CARD_TIME = 1000
+  /** How soon the window answers a click, at most. */
+  const ANSWERS_IN = 100
+  /** `size` characters of `line` on each line. */
+  const linesOf = (line: string, size: number) =>
+    `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
+  /**
+   * Texts within a card's limits that Prism takes seconds on: its time on
+   * them grows with about the cube of their length.
+   */
+  const SLOW: Record<string, string> = {
+    "slow.md": linesOf("~*~", MAX_CHARS),
+    "slow.sh": linesOf("'`", MAX_CHARS),
+  }
+  /** A Terragrunt unit's file. */
+  const TERRAGRUNT = [
+    'include "root" {',
+    "  path = find_in_parent_folders()",
+    "}",
+    "",
+    "terraform {",
+    '  source = "git::git@github.com:acme/modules.git//vpc?ref=v1.2.0"',
+    "}",
+    "",
+    "inputs = {",
+    '  name    = "main"',
+    '  cidr    = "10.0.0.0/16"',
+    "  num_azs = 3",
+    "}",
+    "",
+  ].join("\n")
+  /** A module's main.tf. */
+  const MAIN_TF = [
+    'variable "name" {',
+    "  type = string",
+    "}",
+    "",
+    'resource "aws_vpc" "main" {',
+    "  cidr_block           = var.cidr",
+    "  enable_dns_hostnames = true",
+    "  tags = {",
+    "    Name = var.name",
+    "  }",
+    "}",
+    "",
+    'output "vpc_id" {',
+    "  value = aws_vpc.main.id",
+    "}",
+    "",
+  ].join("\n")
+  /** Files as runbooks generate them, one in each language a card colours. */
+  const REAL: Record<string, string> = {
+    "live/terragrunt.hcl": TERRAGRUNT,
+    "modules/vpc/main.tf": MAIN_TF,
+    "k8s/deploy.yaml": [
+      "apiVersion: apps/v1",
+      "kind: Deployment",
+      "metadata:",
+      "  name: web",
+      "  labels: { app: web }",
+      "spec:",
+      "  replicas: 2",
+      "  template:",
+      "    spec:",
+      "      containers:",
+      "        - name: web",
+      '          image: "nginx:1.27"',
+      "          ports:",
+      "            - containerPort: 8080 # the app's",
+      "",
+    ].join("\n"),
+    "package.json": `${JSON.stringify(
+      {
+        name: "web",
+        version: "1.0.0",
+        private: true,
+        scripts: { build: "tsc -b", test: "bun test" },
+        dependencies: { react: "^19.0.0" },
+      },
+      null,
+      2,
+    )}\n`,
+    "scripts/deploy.sh": [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "",
+      '# Deploys the stack named by $1, or "dev".',
+      'stack="${1:-dev}"',
+      'if [[ ! -d "stacks/$stack" ]]; then',
+      '  echo "No stack $stack" >&2',
+      "  exit 1",
+      "fi",
+      'cd "stacks/$stack" && terragrunt apply --non-interactive',
+      "",
+    ].join("\n"),
+    "README.md": [
+      "# Web",
+      "",
+      "The **web** service, as the [runbook](./runbook.mdx) set it up.",
+      "",
+      "- Build it: `bun run build`",
+      "- Deploy it: `./scripts/deploy.sh prod`",
+      "",
+      "```bash",
+      "bun install",
+      "```",
+      "",
+    ].join("\n"),
+    "src/index.ts": [
+      'import { serve } from "bun"',
+      "",
+      "/** The port the service listens on. */",
+      "const PORT = Number(process.env.PORT ?? 8080)",
+      "",
+      "export function handler(request: Request): Response {",
+      "  const url = new URL(request.url)",
+      "  return new Response(`Hello from ${url.pathname}`, { status: 200 })",
+      "}",
+      "",
+      "serve({ port: PORT, fetch: handler })",
+      "",
+    ].join("\n"),
+    "cmd/main.go": [
+      "package main",
+      "",
+      "import (",
+      '\t"fmt"',
+      '\t"os"',
+      ")",
+      "",
+      "// main greets whoever the first argument names.",
+      "func main() {",
+      '\tname := "world"',
+      "\tif len(os.Args) > 1 {",
+      "\t\tname = os.Args[1]",
+      "\t}",
+      '\tfmt.Printf("Hello, %s!\\n", name)',
+      "}",
+      "",
+    ].join("\n"),
+    "tools/report.py": [
+      "import json",
+      "import sys",
+      "",
+      "",
+      "def main(path: str) -> int:",
+      '    """Prints the stack outputs in a file."""',
+      "    with open(path) as f:",
+      "        outputs = json.load(f)",
+      "    for name, value in sorted(outputs.items()):",
+      '        print(f"{name}: {value}")',
+      "    return 0",
+      "",
+      "",
+      'if __name__ == "__main__":',
+      "    sys.exit(main(sys.argv[1]))",
+      "",
+    ].join("\n"),
+  }
+
+  /** A file's card's text. */
+  const shownText = (path: string) => {
+    const found = screen.getByTestId(`code-file-${path}`).querySelector<HTMLElement>(".files-text")
+    if (found === null) throw new Error(`no text in ${path}'s card`)
+    return found
+  }
+  const tokenCount = (path: string) => shownText(path).querySelectorAll(".token").length
+
+  /**
+   * From now, the longest the window's thread goes without running a timer:
+   * the most a click would wait for the window to answer.
+   */
+  const heartbeat = () => {
+    let last = performance.now()
+    let longest = 0
+    const beat = setInterval(() => {
+      const now = performance.now()
+      longest = Math.max(longest, now - last)
+      last = now
+    }, 5)
+    return {
+      longest: () => Math.max(longest, performance.now() - last),
+      stop: () => clearInterval(beat),
+    }
+  }
+
+  /** A block writes `paths` into the generated folder, so the panel reads it again. */
+  const wrote = (live: Awaited<ReturnType<typeof shown>>["live"], paths: ReadonlyArray<string>) =>
+    act(() =>
+      live.set({
+        blocks: new Map([
+          [
+            "app",
+            Schema.decodeUnknownSync(BlockView)({
+              block: "app",
+              tag: "Example",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["run"],
+              outputs: {},
+              files: paths.map((path) => ({ path: `${FOLDER}/${path}`, change: "created" })),
+            }),
+          ],
+        ]),
+      }),
+    )
+
+  for (const [path, body] of Object.entries(SLOW))
+    it(`keeps the window answering while it colours ${path}, which Prism takes seconds on, and shows it plain past a card's time`, async () => {
+      const generated = { folder: FOLDER, files: [text("first.tf", MAIN_TF)] }
+      const { live } = await shown({ generated })
+      await waitFor(() => expect(tokenCount("first.tf")).toBeGreaterThan(0))
+      const beat = heartbeat()
+      generated.files = [...generated.files, text(path, body), text("next.tf", TERRAGRUNT)]
+      wrote(live, [path, "next.tf"])
+      await screen.findByTestId(`code-file-${path}`)
+      const shownAt = performance.now()
+      try {
+        // The card shows its text at once, plain, while its colours are found.
+        expect(beat.longest()).toBeLessThan(ANSWERS_IN)
+        expect(shownText(path).textContent).toBe(body)
+        expect(shownText(path).dataset.colour).toBe("colouring")
+        // A click on the tree is handled at once.
+        const clicked = performance.now()
+        await userEvent.click(screen.getByRole("treeitem", { name: "first.tf" }))
+        expect(
+          screen.getByRole("treeitem", { name: "first.tf" }).getAttribute("aria-selected"),
+        ).toBe("true")
+        expect(performance.now() - clicked).toBeLessThan(ANSWERS_IN)
+        expect(shownText(path).dataset.colour).toBe("colouring")
+        // Past a card's time, it stays plain, and the card after it colours.
+        await waitFor(() => expect(shownText(path).dataset.colour).toBe("plain"), {
+          timeout: 2 * CARD_TIME,
+        })
+        expect(performance.now() - shownAt).toBeGreaterThan(CARD_TIME - ANSWERS_IN)
+        expect([tokenCount(path), shownText(path).textContent]).toEqual([0, body])
+        await waitFor(() => expect(shownText("next.tf").dataset.colour).toBe("coloured"), {
+          timeout: CARD_TIME,
+        })
+        expect(beat.longest()).toBeLessThan(ANSWERS_IN)
+      } finally {
+        beat.stop()
+      }
+    }, 10_000)
+
+  it("colours files as runbooks generate them, each within a card's time", async () => {
+    const asked = performance.now()
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: Object.entries(REAL).map(([path, body]) => text(path, body)),
+      },
+    })
+    for (const [path, body] of Object.entries(REAL)) {
+      await waitFor(() => expect(tokenCount(path)).toBeGreaterThan(0), { timeout: CARD_TIME })
+      expect(shownText(path).textContent).toBe(body)
+    }
+    // One after another, in a worker that starts for the first.
+    expect(performance.now() - asked).toBeLessThan(CARD_TIME)
+  })
+})
+
 describe("what a card says of a file", () => {
   it("counts lines as a text editor shows them", () => {
     expect([
