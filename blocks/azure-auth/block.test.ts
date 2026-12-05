@@ -15,6 +15,7 @@ import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
+import { azureTenantsNeeds, azureTenantsProp } from "@runbooks/core/domain/exec/scriptTask"
 import { memoryPluginProcess } from "@runbooks/core/plugin/memory"
 import type {
   BlockView,
@@ -54,6 +55,7 @@ import {
 
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, AzureAuth: azureAuth }
+
 const blockId = Schema.decodeSync(BlockId)
 const TITLE = { title: "Sign in to Azure" }
 /** Its props, decoded, with the title every AzureAuth must have. */
@@ -529,6 +531,79 @@ describe("AzureAuth's tenants", () => {
   })
 })
 
+describe("a task's azureTenants, checked against the AzureAuth in its envFrom", () => {
+  const errorsIn = (...blocks: ReadonlyArray<string>) =>
+    configErrors(
+      parseRunbook(
+        blocks.join("\n\n"),
+        { ...REGISTRY, Needy: needy },
+        {
+          file: RUNBOOK,
+          appVersion: "0.31.0",
+        },
+      ),
+    ).map((error) => ({
+      code: error.code,
+      line: error.location.span.start.line,
+      prop: error.location.prop,
+      message: error.message,
+      suggestion: error.suggestion,
+    }))
+  const AZURE =
+    '<AzureAuth id="azure" title="t" tenants={[{ role: "landing zone" }, { role: "billing", id: "{{ .outputs.pick.Id }}" }]} />'
+  const PICK = '<Run id="pick" outputs={["Id"]} />'
+
+  it("takes the roles the one AzureAuth in envFrom lists, however they are spelled, and one it names with azureAuthId", () => {
+    expect(
+      errorsIn(
+        AZURE,
+        PICK,
+        '<Needy id="a" envFrom={["azure"]} azureTenants={["Landing-Zone", "billing"]} />',
+        '<Needy id="b" azureAuthId="azure" azureTenants="billing" />',
+        '<Needy id="c" envFrom={["azure"]} azureTenants={[]} />',
+        '<Needy id="d" azureTenants={[]} />',
+      ),
+    ).toEqual([])
+  })
+
+  it("is an error when envFrom names no AzureAuth, or two, at azureTenants", () => {
+    const errors = errorsIn(
+      AZURE,
+      '<AzureAuth id="second" title="t" tenants={[{ role: "billing" }]} />',
+      PICK,
+      '<Needy id="none" azureTenants={["billing"]} />',
+      '<Needy id="task_only" envFrom={["pick"]} azureTenants={["billing"]} />',
+      '<Needy id="both" envFrom={["azure", "second"]} azureTenants={["billing"]} />',
+    )
+    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["noRoleSource", 7, "azureTenants"],
+      ["noRoleSource", 9, "azureTenants"],
+      ["noRoleSource", 11, "azureTenants"],
+    ])
+    expect(errors[0]?.message).toContain("envFrom")
+    expect(errors[2]?.message).toContain("azure")
+    expect(errors[2]?.message).toContain("second")
+  })
+
+  it("is an error for a role the AzureAuth does not list, naming the ones it does and the nearest", () => {
+    const errors = errorsIn(
+      AZURE,
+      PICK,
+      '<AzureAuth id="bare" title="t" />',
+      '<Needy id="typo" envFrom={["azure"]} azureTenants={["landing zone", "billng"]} />',
+      '<Needy id="bare_user" envFrom={["bare"]} azureTenants={["billing"]} />',
+    )
+    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["unknownRole", 7, "azureTenants"],
+      ["unknownRole", 9, "azureTenants"],
+    ])
+    expect(errors[0]?.message).toContain("billng")
+    expect(errors[0]?.message).toContain("landing zone, billing")
+    expect(errors[0]?.suggestion).toBe("billing")
+    expect(errors[1]?.message).toContain("lists no tenants")
+  })
+})
+
 describe("AzureAuth's instruction", () => {
   const steps = (p: Omit<AzureAuthProps, "title">) => instruction({ ...TITLE, ...p })
 
@@ -617,6 +692,32 @@ const createSp = defineTask({
       ? Stream.make({ _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET } as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
+})
+
+/** A task that names the roles of the tenants it acts in, as Command and Check do, and reports the variables it got for them. */
+const needy = defineTask({
+  name: "Needy",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ ...azureTenantsProp }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ TENANTS: { sensitive: false } }),
+  run: (_, { env }) =>
+    Stream.make({
+      _tag: "Output",
+      key: "TENANTS",
+      value: Object.keys(env)
+        .filter((name) => name.startsWith("AZURE_TENANT_"))
+        .sort()
+        .map((name) => `${name}=${Redacted.value(env[name] ?? Redacted.make(""))}`)
+        .join(" "),
+    } as const),
+  instruction: () => [],
+  reaches: azureTenantsNeeds,
 })
 
 /** The Azure names a run of it gets, the tenant and subscription it gets, and whether its secret is the fake's. */
@@ -745,7 +846,7 @@ const trusted = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...REGISTRY, CreateSp: createSp, Probe: probe },
+            registry: { ...REGISTRY, CreateSp: createSp, Probe: probe, Needy: needy },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
