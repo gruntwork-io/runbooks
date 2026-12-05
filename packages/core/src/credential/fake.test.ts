@@ -577,6 +577,46 @@ describe("the fake credential plugin", () => {
     expect(left.values.map(([name]) => name)).not.toContain("FAKE_DEFAULT_REGION")
   })
 
+  it("never gives a run a secret sign-in field, though a script names it in fieldNames, and still gives the field beside it", async () => {
+    const NOTE = "note-secret-4411"
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "token",
+          label: "Token",
+          fields: [
+            { name: "token", label: "Token", required: true, secret: true },
+            { name: "note", label: "Note", required: false, secret: true },
+            { name: "region", label: "Region", required: false, secret: false },
+          ],
+        },
+      ],
+      fieldNames: {
+        token: "FAKE_TOKEN_AGAIN",
+        note: "FAKE_NOTE",
+        region: "FAKE_DEFAULT_REGION",
+      },
+    }
+    const values = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN, note: NOTE, region: "us-west-2" })
+          return yield* revealedEnv(provider)
+        }),
+      { script },
+    )
+    // The field beside them is given, as fieldNames says.
+    expect(values).toContainEqual(expect.objectContaining({ name: "FAKE_DEFAULT_REGION" }))
+    // Neither secret is under the names fieldNames gave them, and the token is under its own, kept out of the output.
+    expect(values.map(({ name }) => name)).not.toContain("FAKE_TOKEN_AGAIN")
+    expect(values.map(({ name }) => name)).not.toContain("FAKE_NOTE")
+    const holding = values.filter(({ value }) => value === TOKEN || value === NOTE)
+    expect(holding.map(({ name, sensitive, to }) => [name, sensitive, to])).toEqual([
+      ["FAKE_TOKEN", true, ["env"]],
+    ])
+  })
+
   it("reads the token from the field of its oneOf group that is filled, when tokenField names the group", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,
