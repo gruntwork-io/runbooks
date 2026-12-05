@@ -80,6 +80,7 @@ import type {
   ResumedRun,
   TaskError,
   TaskEvent,
+  TaskFold,
   TaskInput,
   TaskLabels,
   TaskReads,
@@ -1363,6 +1364,14 @@ interface HeldScriptFile {
   readonly text: string
 }
 
+/** A task's `folds`, as the document carries them: each once, and none for a block that folds none. */
+function foldsOf(folds: ReadonlyArray<TaskFold> | undefined): {
+  readonly folds?: readonly [TaskFold, ...Array<TaskFold>]
+} {
+  const [first, ...rest] = [...new Set(folds)]
+  return first === undefined ? {} : { folds: [first, ...rest] }
+}
+
 /**
  * Each file `node`'s task runs as a script (a `File` its `scripts`
  * gives), in its order, with its text as the session read it (`files`).
@@ -1598,6 +1607,7 @@ function documentViewOf(
             step: true,
             effects: node.block.effects,
             ...(node.block.finishesSession === true ? { finishesSession: true } : {}),
+            ...foldsOf(node.block.folds),
             ...(node.block.messages === undefined ? {} : { messages: node.block.messages }),
             ...reads,
             ...content,

@@ -5,6 +5,7 @@ import { type Following, FollowingContext } from "../following.ts"
 import { type Live, makeLiveStore, type Opened } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { makeTrustingStore } from "../trust.ts"
 import type { SessionRequests } from "./requests.ts"
@@ -34,6 +35,7 @@ const noticeOf = async (live: Partial<Live> = {}) => {
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
@@ -42,6 +44,7 @@ const noticeOf = async (live: Partial<Live> = {}) => {
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
   }
   const requests = makeSessionRequests()
   render(

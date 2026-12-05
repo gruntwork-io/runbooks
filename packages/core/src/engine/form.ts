@@ -1098,6 +1098,7 @@ function typedView<Common extends Omit<FieldView, "type">>(
         type: field.type,
         ...(field.multiline && { multiline: field.multiline }),
         ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+        ...(field.browse === undefined ? {} : { browse: field.browse }),
       }
     case "int":
     case "float":

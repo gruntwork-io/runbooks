@@ -31,7 +31,11 @@
  *   today's Command and Check say theirs (`messageOf`);
  * - folding: a task or credential block that asks to (`autoCollapse`)
  *   folds to its header each time it is done, and opens when the person
- *   opens it. A form never folds, nor a display block, which is never done;
+ *   opens it. A form never folds, nor a display block, which is never done.
+ *   A task whose block folds parts of its frame (`DocumentBlock.folds`)
+ *   draws no form while a run is done with a pass and findings, which its
+ *   view draws in the form's place, as today's GitClone's summary, and
+ *   starts its outputs folded;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/viewMap`), or its class's default. A display block's
  *   view gets its props filled when they read a value, but those its block
@@ -147,6 +151,7 @@ import {
   type QuestionView,
   type ShownView,
   describeShowCondition,
+  findingsOfPass,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { useCopyToClipboard } from "@runbooks/ui/clipboard"
@@ -161,6 +166,7 @@ import {
   useBlockView,
   useHidden,
   useInstructionMode,
+  useSessionFolder,
   useShown,
 } from "./following.ts"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
@@ -172,6 +178,7 @@ import { filesOf, NextRunView } from "./nextRun.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptCode, ScriptText } from "./scriptText.tsx"
+import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -491,8 +498,14 @@ export function BlockFrame({
       ),
     )
   }
+  // Its block's view draws what the run found in the form's place, as today's GitClone's summary.
+  const formFolded =
+    block._tag === "Configured" &&
+    block.class === "task" &&
+    block.folds?.includes("form") === true &&
+    findingsOfPass(task?.status, task?.findings) !== undefined
   const fields =
-    withForm?.fields === undefined ? null : (
+    withForm?.fields === undefined || formFolded ? null : (
       <FormView
         shownErrors={revealed._tag === "Held" ? PRESSED : revealed}
         onLeave={(name) =>
@@ -506,6 +519,7 @@ export function BlockFrame({
         sections={withForm.sections ?? []}
         sequence={withForm.sequence}
         enter={enter}
+        pick={following.pickPath}
         runbook={runbook}
         session={session}
         onPage={onPage}
@@ -1228,7 +1242,12 @@ function Foot({
           runbook={runbook}
         />
       ) : null}
-      {task === undefined ? null : <Outputs outputs={task.outputs} />}
+      {task === undefined ? null : (
+        <Outputs
+          outputs={task.outputs}
+          startsFolded={block.class === "task" && block.folds?.includes("outputs") === true}
+        />
+      )}
       {id === undefined
         ? null
         : scriptFiles.map((path) => (
@@ -1808,18 +1827,25 @@ function copiedValue(output: OutputView): string {
  * The outputs the block gives the blocks that read it, by name, as today's
  * View Outputs (ViewOutputs.tsx) draws them: a bar with their count that
  * folds them, open from the start, as today's Command's are once a run
- * gave some, and Copy JSON beside it. Each value is text, cut to three
- * lines with a long one's whole on hover, with its own copy button, or
+ * gave some, or folded, as today's GitClone's (`startsFolded`), and Copy
+ * JSON beside it. Today's Name and Value head the list, for the eye: a
+ * screen reader reads each name and value as the list says them. Each
+ * value is text, a path in the session's folder shown from `session`
+ * (`sessionFolder.ts`), cut to three lines, its whole on hover when it
+ * shows otherwise, with its own copy button, which copies the whole, or
  * a mask for a hidden one, whose value the window never gets. A task's
  * latest done run's, also once a rerun after it was cancelled
  * (`BlockView.keptOutputs`).
  */
 function Outputs({
   outputs,
+  startsFolded = false,
 }: {
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
+  /** Folded until the person opens them (`DocumentBlock.folds`). */
+  readonly startsFolded?: boolean
 }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(!startsFolded)
   const { result, copy: copyText } = useCopyToClipboard()
   // Whose button was clicked last: an output's name, or Copy JSON's. It shows the check mark while the copy is Copied.
   const [last, setLast] = useState<string | typeof ALL>()
@@ -1866,19 +1892,25 @@ function Outputs({
           {`The clipboard took nothing: ${result.reason}`}
         </p>
       ) : null}
-      <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
-        {named.map(([name, output]) => (
-          <Fragment key={name}>
-            <dt>{name}</dt>
-            <OutputValue
-              name={name}
-              output={output}
-              copied={copied?.what === name}
-              onCopy={(value) => copy(name, value)}
-            />
-          </Fragment>
-        ))}
-      </dl>
+      <div className="block-outputs-list">
+        <div className="block-outputs-head" aria-hidden="true" hidden={!open}>
+          <span>Name</span>
+          <span>Value</span>
+        </div>
+        <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
+          {named.map(([name, output]) => (
+            <Fragment key={name}>
+              <dt>{name}</dt>
+              <OutputValue
+                name={name}
+                output={output}
+                copied={copied?.what === name}
+                onCopy={(value) => copy(name, value)}
+              />
+            </Fragment>
+          ))}
+        </dl>
+      </div>
     </div>
   )
 }
@@ -1897,17 +1929,19 @@ function OutputValue({
   readonly copied: boolean
   readonly onCopy: (value: string) => void
 }) {
+  const folder = useSessionFolder()
   switch (output._tag) {
     case "Shown": {
       const { value } = output
+      const shown = shortenedIn(folder, value)
       const Icon = copied ? Check : Copy
       return (
         <dd>
           <span
             className="block-output-value"
-            title={value.length > SHOWN_CHARS ? value : undefined}
+            title={shown !== value || value.length > SHOWN_CHARS ? value : undefined}
           >
-            {value}
+            {shown}
           </span>
           <button
             type="button"

@@ -4,10 +4,12 @@
  * (`live.ts`), the settings now (`settings.ts`), what came of asking to
  * trust the session (`trust.ts`) or to reload a block's files
  * (`reload.ts`), the script files of each block whose source view is open
- * (`scriptFiles.ts`), and a way to ask the engine to act on a block, enter a
+ * (`scriptFiles.ts`), the session's folder, which a value in it is shown
+ * from (`sessionFolder.ts`), and a way to ask the engine to act on a block, enter a
  * form's values, answer what an agent asked of a block, trust the session,
- * reload a block's files, keep a key hidden in a runbook (`hidden.ts`), or
- * keep the runbook's width.
+ * reload a block's files, keep a key hidden in a runbook (`hidden.ts`),
+ * keep the runbook's width, or show the OS's dialog for a form's Browse…
+ * (`pickPath.ts`).
  * The app provides it (`app.tsx`).
  * With none, as a page rendered on its own, no block has a view, no trust
  * or setting is read, and nothing is asked.
@@ -37,6 +39,7 @@ import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
+import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
   makeScriptFilesStore,
@@ -44,6 +47,12 @@ import {
   type ScriptFilesShown,
   type ScriptFilesStore,
 } from "./scriptFiles.ts"
+import {
+  makeSessionFolderStore,
+  NO_SESSION_FOLDER,
+  readSessionFolder,
+  type SessionFolderStore,
+} from "./sessionFolder.ts"
 import {
   askToChange,
   followSettings,
@@ -81,6 +90,8 @@ export interface Following {
   readonly reloading: ReloadingStore
   /** The script files of each block whose source view is open, which a view opens. */
   readonly scriptFiles: ScriptFilesStore
+  /** The session's folder, once the window has read it, which a value in it is shown from. */
+  readonly sessionFolder: SessionFolderStore
   /**
    * Asks the engine for `request` on `block`. It gives what to tell the
    * person about the answer, if anything. Requests go one at a time, in the
@@ -144,6 +155,12 @@ export interface Following {
    * answers with in `settings`, and is done once the engine answered.
    */
   readonly keepWidth: (width: Settings["runbookWidth"]) => Effect.Effect<void>
+  /**
+   * Shows the person the OS's dialog to pick the path a field takes as
+   * `browse` says, and gives the text the field gets of it, that they
+   * cancelled, or why no path came (`pickPath.ts`).
+   */
+  readonly pickPath: (browse: PathBrowse) => Effect.Effect<Picked>
 }
 
 export const FollowingContext = createContext<Following>({
@@ -152,6 +169,7 @@ export const FollowingContext = createContext<Following>({
   trusting: makeTrustingStore(),
   reloading: makeReloadingStore(),
   scriptFiles: NO_SCRIPT_FILES,
+  sessionFolder: NO_SESSION_FOLDER,
   act: () => Effect.succeed(undefined),
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
   resolve: () => Effect.succeed(undefined),
@@ -160,6 +178,7 @@ export const FollowingContext = createContext<Following>({
   reload: () => Effect.void,
   hide: () => Effect.void,
   keepWidth: () => Effect.void,
+  pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
 })
 
 /** The view of `block` the engine sent last, if it sent one. */
@@ -277,6 +296,12 @@ export function useHidden(runbook: string): Hidden {
   }
 }
 
+/** The session's folder, once the window has read it (`sessionFolder.ts`). */
+export function useSessionFolder(): string | undefined {
+  const { sessionFolder } = useContext(FollowingContext)
+  return useSyncExternalStore(sessionFolder.subscribe, sessionFolder.get, sessionFolder.get)
+}
+
 /** What `block`'s open source views show, or nothing while none is open. */
 export function useScriptFiles(block: BlockView["block"]): ScriptFilesShown | undefined {
   const { scriptFiles } = useContext(FollowingContext)
@@ -300,6 +325,7 @@ export function followingOf(
   const trusting = makeTrustingStore()
   const reloading = makeReloadingStore()
   const scriptFiles = makeScriptFilesStore(engine, session, live)
+  const sessionFolder = makeSessionFolderStore()
   // A semaphore lets its waiters in in the order they came.
   const inTurn = Semaphore.makeUnsafe(1)
   const hidesInTurn = Semaphore.makeUnsafe(1)
@@ -310,6 +336,7 @@ export function followingOf(
     trusting,
     reloading,
     scriptFiles,
+    sessionFolder,
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
     enter: (block, values, parts) =>
       inTurn.withPermit(enterValues(engine, session, block, values, parts)),
@@ -346,6 +373,7 @@ export function followingOf(
     hide: (runbook, key) => hidesInTurn.withPermit(askToHide(engine, settingsNow, runbook, key)),
     keepWidth: (width) =>
       widthsInTurn.withPermit(askToChange(engine, settingsNow, { runbookWidth: width })),
+    pickPath: (browse) => pickPath(engine, session, browse),
     start: () => {
       const stopReading = scriptFiles.start()
       const fiber = Effect.runFork(
@@ -353,6 +381,7 @@ export function followingOf(
           [
             follow(engine, session, opened.document, settingsNow, live.set),
             followSettings(engine, settingsNow.set),
+            readSessionFolder(engine, session, sessionFolder.set),
           ],
           {
             concurrency: "unbounded",

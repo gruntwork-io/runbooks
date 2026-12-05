@@ -33,6 +33,11 @@
  * A field's error, a rule's as well as "is required", shows once the person
  * leaves the field, or presses the block's run (`ShownErrors`), as today's.
  *
+ * A text field that takes a path (`FieldView.browse`) has today's Browse…
+ * beside its box, which asks for the OS's dialog (`pick`, `pickPath.ts`)
+ * and enters what the person picks as if they had typed it, then shows the
+ * field's error, as leaving it does. Why no path came shows under it.
+ *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
  *
@@ -49,7 +54,15 @@ import {
 } from "@radix-ui/react-tooltip"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { Effect, Equal, Exit, Function } from "effect"
-import { ChevronDown, ChevronRight, ChevronsUpDown, Info, RotateCcw, X } from "lucide-react"
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
+  FolderOpen,
+  Info,
+  RotateCcw,
+  X,
+} from "lucide-react"
 import { type FocusEvent, type ReactNode, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import {
@@ -64,6 +77,7 @@ import { Button } from "@runbooks/ui/button"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
+import type { PathBrowse, Picked } from "./pickPath.ts"
 import { ScriptText } from "./scriptText.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
@@ -331,6 +345,7 @@ export function FormView({
   sections,
   sequence,
   enter,
+  pick,
   runbook,
   session,
   onPage,
@@ -352,6 +367,8 @@ export function FormView({
     values: Readonly<Record<string, FieldValue>>,
     parts?: PartValues,
   ) => Effect.Effect<SetValuesResult["sequence"]>
+  /** Shows the OS's dialog for a field's Browse…, and gives what came of it (`pickPath.ts`). */
+  readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
   /** The runbook file and the session that has it open, which a description is walked with. */
   readonly runbook: string
   readonly session: string
@@ -443,6 +460,7 @@ export function FormView({
         onPage={onPage}
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
         onLeave={() => onLeave(field.name)}
+        pick={pick}
         runbook={runbook}
         session={session}
       />
@@ -573,6 +591,7 @@ function FormField({
   onPage,
   onReset,
   onLeave,
+  pick,
   runbook,
   session,
 }: Omit<ControlProps, "id" | "labelId"> & {
@@ -580,6 +599,7 @@ function FormField({
   readonly onReset: (() => void) | undefined
   /** The focus left the field, from a control or a button in it. */
   readonly onLeave: () => void
+  readonly pick: (browse: PathBrowse) => Effect.Effect<Picked>
   readonly runbook: string
   readonly session: string
 }) {
@@ -587,6 +607,9 @@ function FormField({
   const labelId = `${id}-label`
   // As a name or a tooltip says the label: no mark can be drawn there.
   const named = markedOneLine(fieldLabel(field.name))
+  // While the dialog shows, and why the last Browse… brought no path.
+  const [picking, setPicking] = useState(false)
+  const [notPicked, setNotPicked] = useState<string | undefined>(undefined)
   // Focus moving within the field, as from its box to its Reset, doesn't leave it.
   const leave = (event: FocusEvent<HTMLDivElement>) => {
     if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
@@ -604,7 +627,7 @@ function FormField({
       )}
     </label>
   )
-  const control = (
+  const box = (
     <Control
       id={id}
       labelId={labelId}
@@ -615,6 +638,54 @@ function FormField({
       onPage={onPage}
     />
   )
+  const browse = field.type === "string" && !field.sensitive ? field.browse : undefined
+  const browseFor = (asked: PathBrowse) => {
+    setNotPicked(undefined)
+    setPicking(true)
+    Effect.runFork(
+      pick(asked).pipe(
+        Effect.flatMap((picked) =>
+          Effect.sync(() => {
+            switch (picked._tag) {
+              case "Picked":
+                onChange(picked.text)
+                // A pick is a finished entry: its error shows now, as when the person leaves the field.
+                onLeave()
+                return
+              case "Cancelled":
+                return
+              case "Failed":
+                setNotPicked(picked.said)
+                return
+              default:
+                Function.absurd<void>(picked)
+            }
+          }),
+        ),
+        Effect.ensuring(Effect.sync(() => setPicking(false))),
+      ),
+    )
+  }
+  // Today's Browse… (GitClone's LocalRepoForm.tsx): an outline button beside the box.
+  const control =
+    browse === undefined ? (
+      box
+    ) : (
+      <div className="form-browse">
+        {box}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-label={`Browse for ${named}`}
+          disabled={isReadOnly(field) || picking}
+          onClick={() => browseFor(browse)}
+        >
+          <FolderOpen aria-hidden="true" className="mr-1 size-4" />
+          Browse…
+        </Button>
+      </div>
+    )
   const reset =
     onReset === undefined ? null : (
       <button
@@ -647,10 +718,10 @@ function FormField({
         {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
       </div>
     )
-  const box = field.type === "bool" && !field.sensitive
+  const checkBox = field.type === "bool" && !field.sensitive
   return (
     <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
-      {box ? (
+      {checkBox ? (
         <div className="form-check">
           {control}
           {label}
@@ -669,6 +740,11 @@ function FormField({
       )}
       {description === null || tip !== null ? null : (
         <div className="form-description">{description}</div>
+      )}
+      {notPicked === undefined ? null : (
+        <p role="alert" className="form-error">
+          {notPicked}
+        </p>
       )}
       {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
     </div>

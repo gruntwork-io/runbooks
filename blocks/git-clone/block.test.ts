@@ -894,6 +894,30 @@ describe("GitClone's form", () => {
     ])
   })
 
+  it("folds its form once a clone is done, for its summary to take the form's place, and starts its outputs folded, as today's", async () => {
+    const document = await withSession(`<GitClone id="c" title="Clone" />`, (s) =>
+      s.client.GetDocument({ session: s.session }),
+    )
+    expect(document.blocks.map((block) => ("folds" in block ? block.folds : undefined))).toEqual([
+      ["form", "outputs"],
+    ])
+  })
+
+  it("offers today's Browse… beside its checkouts: Local Checkout's in the working folder, relative to it, and Adopt Checkout's anywhere, whole", async () => {
+    const browsing = (source: string) =>
+      withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
+        s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      ).then((view) =>
+        asTask(view).fields?.flatMap((f) =>
+          f.type === "string" && f.browse !== undefined ? [[f.name, f.browse]] : [],
+        ),
+      )
+    expect(await browsing("clone")).toEqual([["adoptCheckout", { kind: "folder" }]])
+    expect(await browsing("local")).toEqual([
+      ["localCheckout", { kind: "folder", relativeTo: "working" }],
+    ])
+  })
+
   it("shows each field's help behind an (i) beside its label, as today's settings do", async () => {
     const tips = (source: string) =>
       withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
@@ -2418,6 +2442,42 @@ describe("a local checkout", () => {
         repo_id: "",
       }),
     )
+  })
+
+  it("finds, for its done view, how many files the checkout tracks, its folder, and its remote without a token, and that it is a local checkout, with no remote when it has none", async () => {
+    const [found, working] = await withSession(
+      [LOCAL, '<GitClone id="bare" title="Use it" prefilledRepoDir="scratch" />'].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          yield* made(s, "scratch")
+          yield* s.run("c")
+          yield* s.run("bare")
+          return [
+            [(yield* s.view("c")).findings, (yield* s.view("bare")).findings],
+            s.working,
+          ] as const
+        }),
+      {
+        checkouts: {
+          "infra-live": {
+            files: ["a.tf", "b.tf"],
+            remotes: { origin: `https://oauth2:${TOKEN}@gitlab.example.com/acme/live.git` },
+          },
+          scratch: { files: ["a.tf"] },
+        },
+      },
+    )
+    expect(found).toEqual([
+      {
+        files: 2,
+        path: `${working}/infra-live`,
+        inWorkingFolder: "infra-live",
+        local: { remote: "https://gitlab.example.com/acme/live.git" },
+      },
+      { files: 1, path: `${working}/scratch`, inWorkingFolder: "scratch", local: {} },
+    ])
+    expect(JSON.stringify(found)).not.toContain(TOKEN)
   })
 
   it("reads the owner and name from its first remote when it has no origin, and gives them empty with none", async () => {

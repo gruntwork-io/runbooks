@@ -15,7 +15,7 @@ import {
 } from "../credential/lifecycle.ts"
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/contentHash.ts"
-import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
@@ -73,6 +73,7 @@ import {
   NextRunVersion,
   NoRepository,
   OpenFromUrl,
+  PickPath,
   OpenSession,
   QuestionView,
   type Origin,
@@ -237,6 +238,7 @@ const Handlers = EngineProtocol.toLayer({
   WatchAppCommands: () => Stream.die("not used in this test"),
   OpenFromUrl: unused,
   InstallCli: unused,
+  PickPath: unused,
   GetCustomCa: unused,
   TakeLaunchNotice: unused,
 })
@@ -1521,7 +1523,14 @@ describe("engine protocol", () => {
     >()
     expectTypeOf<Keys<Configured<"form">>>().toEqualTypeOf<Head | "viewDataDoes" | "nestedIn">()
     expectTypeOf<Keys<Configured<"task">>>().toEqualTypeOf<
-      Head | "finishesSession" | "messages" | "viewDataDoes" | "scriptFiles" | "showWhen" | "icon"
+      | Head
+      | "finishesSession"
+      | "folds"
+      | "messages"
+      | "viewDataDoes"
+      | "scriptFiles"
+      | "showWhen"
+      | "icon"
     >()
     expectTypeOf<Keys<Configured<"credential">>>().toEqualTypeOf<Head>()
     // A display or form block declares no effect, and only a task's own form is no step.
@@ -1622,6 +1631,33 @@ describe("engine protocol", () => {
     expect(() => Schema.decodeUnknownSync(json)({ ...wrap, finishesSession: false })).toThrow(
       /at \["finishesSession"\]/,
     )
+  })
+
+  it("carries the parts of its frame a task's block folds through JSON, at least one, on a configured task only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const clone = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Clone",
+      block: "Clone",
+      class: "task",
+      id: "repo",
+      span,
+      step: true,
+      effects: ["process"],
+      folds: ["form", "outputs"],
+    }
+    const wire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(clone))),
+    )
+    expect(wire).toEqual(clone)
+    for (const other of OTHER_THAN_TASK)
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...clone, ...other })).toThrow(
+        /Expected no excess property\n  at \["folds"\]/,
+      )
+    for (const folds of [[], ["log"]])
+      expect(() => Schema.decodeUnknownSync(json)({ ...clone, folds })).toThrow(/at \["folds"\]/)
   })
 
   it("carries the picture a task's block names through JSON, configured or not, on a task only", () => {
@@ -1863,6 +1899,14 @@ describe("engine protocol", () => {
     const tabs = (icon: string) => ({ ...oneLine, type: "enum", tabs: { icons: { a: icon } } })
     expect(strict(tabs("cloud"))).toBe(true)
     expect(strict(tabs("rocket"))).toBe(false)
+    // Browse… is a text box's: a folder or a file, whole or in the working folder.
+    for (const browse of [{ kind: "folder", relativeTo: "working" }, { kind: "file" }])
+      expect(strict({ ...oneLine, browse })).toBe(true)
+    expect(strict({ ...oneLine, browse: { kind: "symlink" } })).toBe(false)
+    expect(strict({ ...oneLine, browse: { kind: "folder", relativeTo: "runbook" } })).toBe(false)
+    expect(strict({ ...oneLine, type: "enum", options: ["a"], browse: { kind: "folder" } })).toBe(
+      false,
+    )
   })
 
   it("tells an empty field from one holding an empty string", () => {
@@ -2776,6 +2820,36 @@ describe("engine protocol", () => {
     expect(decoded).toEqual(failure)
     expect(PERSON_ONLY).toContain("InstallCli")
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("InstallCli")
+  })
+
+  it("carries a pick of a folder or a file, where its dialog starts, the absolute path picked or a cancel, of at most maxPickedPathLength characters, and why none came, for a person only, through JSON", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(PickPath.payloadSchema))
+    const longest = `/${"a".repeat(LIMITS.maxPickedPathLength - 1)}`
+    expect(payload({ kind: "folder" })).toEqual({ kind: "folder" })
+    expect(payload({ kind: "file", startIn: longest })).toEqual({ kind: "file", startIn: longest })
+    expect(() => payload({ kind: "folder", startIn: `${longest}a` })).toThrow()
+    expect(() => payload({ kind: "folder", startIn: "work/session" })).toThrow()
+    expect(() => payload({ kind: "symlink" })).toThrow()
+    const answer = Schema.decodeUnknownSync(Schema.toCodecJson(PickPath.successSchema))
+    for (const path of [longest, "C:\\Users\\me\\infra", "\\\\host\\share\\infra"])
+      expect(answer(JSON.parse(JSON.stringify({ _tag: "Picked", path })))).toEqual({
+        _tag: "Picked",
+        path,
+      })
+    expect(answer({ _tag: "Cancelled" })).toEqual({ _tag: "Cancelled" })
+    expect(() => answer({ _tag: "Picked", path: `${longest}a` })).toThrow()
+    expect(() => answer({ _tag: "Picked", path: "infra" })).toThrow()
+    const errors = Schema.toCodecJson(PickPath.errorSchema)
+    const failure = new PickPathError({
+      message: "Only the Runbooks app shows a dialog to pick a path.",
+    })
+    const decoded = Schema.decodeUnknownSync(errors)(
+      JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure))),
+    )
+    expect(decoded).toBeInstanceOf(PickPathError)
+    expect(decoded).toEqual(failure)
+    expect(PERSON_ONLY).toContain("PickPath")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PickPath")
   })
 
   it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {

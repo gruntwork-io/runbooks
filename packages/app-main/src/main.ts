@@ -137,6 +137,7 @@ import { INSECURE_SESSION_KEY, insecureSessionKeyOn, safeStorageCipher } from ".
 import { serveAppCommands } from "./system/appCommands.ts"
 import { serveApplicationMenu } from "./system/applicationMenu.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
+import { dialogPathPicker } from "./system/pathPicker.ts"
 import { chooseCustomCa } from "./system/customCaChoice.ts"
 import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
@@ -545,6 +546,8 @@ if (firstInstance)
                   ),
                   // The welcome screen's Install command line tool: the menu's install, answering why it couldn't.
                   cliInstaller: cli.installer,
+                  // A form's Browse…: the OS's dialog over the window, for the person to pick a path.
+                  pathPicker: dialogPathPicker({ window: appWindow, dialog }),
                   // Why the app's own launch did not open, which the window takes once.
                   firstLaunch: firstLaunch.service,
                   // File > Open from URL…'s clone, opened in place of the shown runbook.

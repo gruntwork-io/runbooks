@@ -160,7 +160,7 @@ describe("an untouched tuple", () => {
 })
 
 describe("a field's look", () => {
-  it("reaches the view the window gets: a string's placeholder, a description shown as a tip, an enum's tabs and their icons; a field without them has none", () => {
+  it("reaches the view the window gets: a string's placeholder and Browse…, a description shown as a tip, an enum's tabs and their icons; a field without them has none", () => {
     const plain = {
       description: "",
       required: false,
@@ -180,6 +180,12 @@ describe("a field's look", () => {
         },
         {
           ...plain,
+          name: "checkout",
+          type: "string",
+          browse: { kind: "folder", relativeTo: "working" },
+        },
+        {
+          ...plain,
           name: "source",
           type: "enum",
           options: listed("clone", "local"),
@@ -195,11 +201,13 @@ describe("a field's look", () => {
         view.descriptionAsTip,
         view.type === "string" ? view.placeholder : undefined,
         view.type === "enum" ? view.tabs : undefined,
+        view.type === "string" ? view.browse : undefined,
       ]),
     ).toEqual([
-      ["url", true, "https://github.com/org/repo.git", undefined],
-      ["source", undefined, undefined, { icons: { clone: "cloud" } }],
-      ["ref", undefined, undefined, undefined],
+      ["url", true, "https://github.com/org/repo.git", undefined, undefined],
+      ["checkout", undefined, undefined, undefined, { kind: "folder", relativeTo: "working" }],
+      ["source", undefined, undefined, { icons: { clone: "cloud" } }, undefined],
+      ["ref", undefined, undefined, undefined, undefined],
     ])
   })
 })

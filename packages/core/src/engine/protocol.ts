@@ -27,13 +27,16 @@ import {
   RunbookPath,
   ShowCondition,
   TaskLabels,
+  TaskFold,
   TaskMessages,
 } from "@runbooks/blocks-core/contract"
 import {
+  Browse,
   ElementTypes,
   FieldValue,
   IconName,
   LengthRule,
+  PathKind,
   PlainRule,
   Section,
   Tabs,
@@ -41,7 +44,7 @@ import {
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
-import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
 import { TreeNode } from "../document/tree.ts"
@@ -69,7 +72,8 @@ export { MarkdownPart } from "../document/tree.ts"
  * it reaches the block contract through this module only.
  */
 export { BlockId } from "@runbooks/blocks-core/contract"
-export { BlockStatus } from "@runbooks/blocks-core/status"
+export { BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
+export { PathKind } from "@runbooks/blocks-core/form"
 
 /**
  * The window makes the URL of a file in a runbook's assets/ folder with the
@@ -89,6 +93,14 @@ export { describeShowCondition } from "../document/showCondition.ts"
  * messages about a field name it the same way.
  */
 export { fieldLabel } from "./label.ts"
+
+/**
+ * A path's place in a folder, as the window shows it in the session's
+ * working folder (`session/<label>`) and a form's Browse… enters a path
+ * picked there: the core's rule, which a GitClone's summary labels its
+ * clone with too.
+ */
+export { labelInside } from "../relative-path.ts"
 
 /** The icons a task's picture, a sign-in method's tab and a field's tabs name, which the window maps to lucide's. */
 export type { IconName } from "@runbooks/blocks-core/form"
@@ -396,6 +408,12 @@ export const LIMITS = {
    * marked: the engine cuts a longer one to fit, with an ellipsis.
    */
   maxTrustChangePathChars: 1_024,
+  /**
+   * The characters of a path picked in the OS's dialog (`PickPath`), and of
+   * the folder it starts in: Linux's longest path, as a launch folder's.
+   * Main answers `PickPathError` for a longer one, naming this limit.
+   */
+  maxPickedPathLength: 4096,
 } as const
 
 /**
@@ -688,6 +706,11 @@ export const FieldView = Schema.Union([
     multiline: Schema.optionalKey(Schema.Literal(true)),
     /** An example of what to type, shown in the empty box (`Field.placeholder`). */
     placeholder: Schema.optionalKey(Schema.String),
+    /**
+     * The path it takes, which the window offers to pick in the OS's
+     * dialog with Browse… (`Field.browse`, `PickPath`). Absent: none.
+     */
+    browse: Browse,
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldViewFields }),
   Schema.Struct({
@@ -2100,6 +2123,12 @@ const configuredKeys = {
    */
   finishesSession: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * For a task whose block folds parts of its frame, for an alias its
+   * block's (`TaskBlock.folds`): its form, once a run is done with a pass
+   * and findings, and its outputs, from the start. Absent: none.
+   */
+  folds: Schema.optionalKey(Schema.NonEmptyArray(TaskFold)),
+  /**
    * For a task that names its messages, for an alias its block's
    * (`TaskBlock.messages`): which of its props says how its run stands,
    * by status. Their text is in `props`, or filled in `ShownView.props`,
@@ -2224,6 +2253,7 @@ export const DocumentBlock = everyClass(
       ...effectsKey,
       ...Struct.pick(configuredKeys, [
         "finishesSession",
+        "folds",
         "messages",
         "viewDataDoes",
         "props",
@@ -4318,6 +4348,41 @@ export class InstallCli extends Rpc.make("InstallCli", {
   error: Schema.Union([CliInstallError, Forbidden]),
 }) {}
 
+/** A path `PickPath` takes or gives: absolute, of at most `LIMITS.maxPickedPathLength` characters. */
+const PickedPathText = AbsolutePath.check(Schema.isMaxLength(LIMITS.maxPickedPathLength))
+
+/** What came of a person's pick (`PickPath`): the path picked, or that they cancelled. */
+export const PickedPath = Schema.Union([
+  Schema.TaggedStruct("Picked", { path: PickedPathText }),
+  Schema.TaggedStruct("Cancelled", {}),
+]).annotate({ identifier: "PickedPath" })
+export type PickedPath = typeof PickedPath.Type
+
+/**
+ * Person only. Shows the OS's dialog for the person to pick a folder or a
+ * file (`kind`) on this machine, over the app's window, starting in
+ * `startIn` when it is given, and answers the path they picked, or that
+ * they cancelled. Only a person's click in the window asks, as a form's
+ * Browse… does: the engine shows no dialog of its own, and MCP has no
+ * tool for it. What the window does with the path is its own: a form
+ * enters it as if it were typed, so the field checks it as it checks any
+ * typed path. Main serves it (`PathPicker`), one dialog at a time, and an
+ * engine with no app's main, as the CLI's, answers `PickPathError` every
+ * time.
+ *
+ * - `PickPathError` when no dialog could be shown, one is already showing,
+ *   or the dialog gave a path that isn't absolute, is longer than
+ *   `LIMITS.maxPickedPathLength` or holds a control character, which a
+ *   field's box would strip or draw as nothing: `message` says which.
+ * - Interrupted, the dialog stays until the person closes it, and only
+ *   its answer is lost.
+ */
+export class PickPath extends Rpc.make("PickPath", {
+  payload: { kind: PathKind, startIn: Schema.optionalKey(PickedPathText) },
+  success: PickedPath,
+  error: Schema.Union([PickPathError, Forbidden]),
+}) {}
+
 /**
  * What main tells the window of a launch: why the runbook it named did
  * not open, or that a drop opened the first of several files. `type` is
@@ -4407,6 +4472,7 @@ export const EngineProtocol = RpcGroup.make(
   WatchAppCommands,
   OpenFromUrl,
   InstallCli,
+  PickPath,
   GetCustomCa,
   TakeLaunchNotice,
 )
@@ -4429,9 +4495,9 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * folder, taking files a block names (which keeps its trust), answering an
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
- * `runbooks` command, reading the custom CA file's certificates, whether
- * main reads PATH again, taking why the app's own launch did not open,
- * and the Files panel's: the generated files and a
+ * `runbooks` command, picking a path in the OS's dialog, reading the
+ * custom CA file's certificates, whether main reads PATH again, taking why
+ * the app's own launch did not open, and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
  * files the person reviewed.
@@ -4462,6 +4528,7 @@ export const PERSON_ONLY = [
   "WatchAppCommands",
   "OpenFromUrl",
   "InstallCli",
+  "PickPath",
   "GetCustomCa",
   "WatchLoginPath",
   "TakeLaunchNotice",

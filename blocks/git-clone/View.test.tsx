@@ -18,6 +18,10 @@ afterEach(cleanup)
 const status = Schema.decodeUnknownSync(BlockStatus)
 const DONE = status({ _tag: "Done", outcome: "success" })
 const FOUND = { files: 13, path: "/work/s1/target-repo", inWorkingFolder: "target-repo" }
+const REMOTE = "https://git.example.com/acme/infra.git"
+/** What a local checkout's run finds: the same, and that it cloned nothing, with its remote. */
+const LOCAL_FOUND = { ...FOUND, local: { remote: REMOTE } }
+const LOCAL_WITHOUT_REMOTE = { ...FOUND, local: {} }
 const MARKDOWN = "<p>Clone the repository.</p>"
 
 /** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, a tab and a line break each as ‹U+XXXX›. */
@@ -46,7 +50,7 @@ describe("GitClone's view", () => {
     const markup = drawn(DONE, FOUND)
     expect(markup.startsWith(MARKDOWN)).toBe(true)
     expect(markup).toContain(
-      '<div role="status" class="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4">',
+      '<div role="status" class="mb-3 flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4">',
     )
     expect(lines(markup)).toEqual([
       "Clone the repository.",
@@ -58,6 +62,58 @@ describe("GitClone's view", () => {
     expect(markup).toContain('aria-label="Copy full path"')
     // A check, a folder and the copy button's icon.
     expect(markup.match(/<svg/g)).toHaveLength(3)
+  })
+
+  it("draws today's panel for a local checkout, in the same green: a check, Using local checkout, how many files it tracks, its remote, and its path in the working folder, the whole of it on hover and copied by its button", () => {
+    const markup = drawn(DONE, LOCAL_FOUND)
+    expect(markup.startsWith(MARKDOWN)).toBe(true)
+    expect(markup).toContain(
+      '<div role="status" class="mb-3 flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4">',
+    )
+    expect(lines(markup)).toEqual([
+      "Clone the repository.",
+      "Using local checkout",
+      "13 tracked files",
+      `Remote: ${REMOTE}`,
+      "Repository path:session/target-repo",
+    ])
+    expect(markup).toContain('title="/work/s1/target-repo"')
+    expect(markup).toContain('aria-label="Copy full path"')
+    // A check, a folder and the copy button's icon.
+    expect(markup.match(/<svg/g)).toHaveLength(3)
+    // It cloned nothing: none of a clone's words.
+    expect(markup).not.toContain("Clone complete")
+    expect(markup).not.toContain("Downloaded")
+    expect(markup).not.toContain("Local path:")
+  })
+
+  it("says a local checkout's one file as one, leaves out a count git didn't give, and its remote when it has none", () => {
+    expect(lines(drawn(DONE, { ...LOCAL_FOUND, files: 1 }))).toContain("1 tracked file")
+    const { files: _, ...uncounted } = LOCAL_FOUND
+    expect(drawn(DONE, uncounted)).not.toContain("tracked")
+    expect(lines(drawn(DONE, LOCAL_WITHOUT_REMOTE))).toEqual([
+      "Clone the repository.",
+      "Using local checkout",
+      "13 tracked files",
+      "Repository path:session/target-repo",
+    ])
+  })
+
+  it("draws no Remote row when the remote is empty, as when it has none: a checkout whose origin has an empty URL gives an empty remote", () => {
+    const shown = lines(drawn(DONE, { ...FOUND, local: { remote: "" } }))
+    expect(shown).toEqual(lines(drawn(DONE, LOCAL_WITHOUT_REMOTE)))
+    expect(shown.some((line) => line.startsWith("Remote:"))).toBe(false)
+  })
+
+  it("draws a local checkout's remote as the frame draws one line, and marks it in its tooltip, as its path is", () => {
+    const remote = "https://git.example.com/ac\u202Eme/in\tfra.git"
+    const markedRemote = { ...FOUND, local: { remote } }
+    const markup = drawn(DONE, markedRemote)
+    expect(markup).not.toMatch(/[\u202E\t\n]/u)
+    expect(lines(markup)).toContain(
+      "Remote: https://git.example.com/ac‹U+202E›me/in‹U+0009›fra.git",
+    )
+    expect(markup).toContain('title="https://git.example.com/ac[U+202E]me/in[U+0009]fra.git"')
   })
 
   it("shows the clone's whole path when it has no label in the working folder", () => {
