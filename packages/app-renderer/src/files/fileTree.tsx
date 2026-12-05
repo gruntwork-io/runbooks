@@ -5,6 +5,8 @@
  */
 import { ChevronRight, File as FileIcon, Folder, FolderOpen } from "lucide-react"
 import type { ReactNode } from "react"
+import { markedOneLine } from "@runbooks/core/protocol"
+import { ScriptText } from "../scriptText.tsx"
 import { rowsOf, type TreeNode } from "./tree.ts"
 
 export function FileTree({
@@ -42,7 +44,7 @@ export function FileTree({
         <li
           key={node.path}
           role="treeitem"
-          aria-label={node.name}
+          aria-label={markedOneLine(node.name)}
           aria-description={descriptions?.get(node.path)}
           aria-level={level}
           aria-setsize={setSize}
@@ -72,7 +74,9 @@ export function FileTree({
           ) : (
             (icons?.get(node.path) ?? <FileIcon aria-hidden />)
           )}
-          <span>{node.name}</span>
+          <span>
+            <ScriptText text={node.name} oneLine />
+          </span>
           {badges?.get(node.path)}
         </li>
       ))}

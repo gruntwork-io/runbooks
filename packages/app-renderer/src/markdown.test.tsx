@@ -766,6 +766,72 @@ describe("the walk", () => {
   })
 })
 
+describe("the walk's marks", () => {
+  /** `word`, then a U+202E, a U+200B, a tab and a line break. */
+  const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
+  /** As prose and code draw it: the U+202E and the U+200B marks, its tab and line break kept. */
+  const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
+  /** As one line draws it: each of those a mark, its code point's name. */
+  const line = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
+  /** As a tooltip says it: the U+202E and the U+200B written as marks, its tab and line break kept. */
+  const tip = (word: string) => `${word}[U+202E]a[U+200B]b\tc\nd`
+  /** `tree`, drawn into an element. */
+  const drawn = (tree: TreeNode) => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = html(tree)
+    return box
+  }
+
+  it("marks each invisible character in the runbook's text and code, keeping their line breaks", () => {
+    const box = drawn(
+      root(
+        p(text(odd("one")), { type: "inlineCode", value: odd("x") }),
+        { type: "code", value: odd("echo") },
+        p({ type: "html", value: odd("<b>") }),
+      ),
+    )
+    const paragraphs = box.querySelectorAll("p")
+    expect([
+      paragraphs[0]?.textContent,
+      box.querySelector("p code")?.textContent,
+      box.querySelector("pre code")?.textContent,
+      paragraphs[1]?.textContent,
+      box.querySelectorAll("mark.next-run-invisible").length,
+    ]).toEqual([`${prose("one")}${prose("x")}`, prose("x"), prose("echo"), prose("<b>"), 8])
+  })
+
+  it("marks each one in a link's title and the URL it shows, an element's title, and media's alt text and URL", () => {
+    const box = drawn(
+      root(
+        p({ type: "link", url: "https://example.com", title: odd("t"), children: [text("go")] }),
+        p({ type: "link", url: `ftp://example.com/${odd("x")}`, children: [text("no")] }),
+        p({ type: "image", url: `https://example.com/${odd("i")}`, alt: odd("alt") }),
+        el("abbr", { title: odd("T") }, text("abbr")),
+      ),
+    )
+    expect([
+      box.querySelector("a")?.getAttribute("title"),
+      box.querySelector(".unlinked-url")?.textContent,
+      box.querySelector(".media")?.textContent,
+      box.querySelector("abbr")?.getAttribute("title"),
+    ]).toEqual([
+      tip("t"),
+      ` (ftp://example.com/${line("x")})`,
+      `Image: ${line("alt")} (https://example.com/${line("i")})`,
+      tip("T"),
+    ])
+    expect(box.innerHTML).not.toMatch(/[\u202E\u200B]/u)
+  })
+
+  it("draws at most 1,000 marks of a text, then says the rest isn't drawn", () => {
+    const box = drawn(root(p(text("a\u200B".repeat(50_000)))))
+    expect([
+      box.querySelectorAll("mark.next-run-invisible").length,
+      box.querySelector(".next-run-cut") !== null,
+    ]).toEqual([1_000, true])
+  })
+})
+
 describe("a block's own words (CodeMarkdown)", () => {
   it("draws them as a runbook's, its paragraphs unwrapped when inline, and an image in them as its alt text and URL", () => {
     const words = root(

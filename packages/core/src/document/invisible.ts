@@ -1,12 +1,22 @@
 import { cutText } from "../cut-text.ts"
 
 /**
+ * The inside of a character class that holds every character a reader
+ * doesn't see: the one set that marking (`INVISIBLE_CHARACTER`), redaction
+ * (`SPLITTING_RUN`) and a shell word's check (`unsafeShellWord`) start from.
+ * Each takes out its own exceptions: marking, U+FE0F and what lays a text
+ * out; redaction, ESC.
+ */
+export const INVISIBLE_CLASS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800`
+
+/**
  * The characters a reader doesn't see, or that change how the text around
  * them reads, so the text a person reads is not the text that runs
  * (Trojan Source, CVE-2021-42574). One rule for the repo's own scan
  * (scripts/source/invisible-characters.test.ts), a next run's scripts
  * (`InvisibleCharacter` in the protocol, which a window marks with this
- * rule too) and a sign-in error's words (gitAuth/live.ts):
+ * rule too), a sign-in error's words (gitAuth/live.ts) and what redaction
+ * looks past (`SPLITTING_RUN`, which has two exceptions of its own):
  *
  * - Each format character (`\p{Cf}`): zero-width characters, the
  *   zero-width non-joiner Persian and Indic text use, direction marks, bidi
@@ -20,19 +30,21 @@ import { cutText } from "../cut-text.ts"
  * - Each control character (`\p{Cc}`, C0, DEL and C1):
  *   Chromium draws NUL, backspace and DEL as nothing, and the rest
  *   as a blank, which no reader tells from a space.
+ * - The line separator U+2028, the paragraph separator U+2029 and the
+ *   blank Braille pattern U+2800: Chromium draws each as a blank no reader
+ *   tells from a space.
  * - But U+FE0F, which asks for an emoji's colour form, as after ⚠ in a
  *   warning; the tab and the line feed, which lay a text out; and the
  *   carriage return, which ends each line of a file written on Windows and
  *   reads as the line end it is. None is listed anywhere.
  *
- * A blank that draws as one passes: U+2028 and U+2029, which Chromium
- * draws as a space, and U+2800, the blank Braille pattern.
- *
  * One character, without the `g` flag, so `test` keeps no state between
  * calls: a scan makes its own global copy from `source`.
  */
-export const INVISIBLE_CHARACTER =
-  /(?!\uFE0F)(?![\t\n\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
+export const INVISIBLE_CHARACTER = new RegExp(
+  String.raw`(?!\uFE0F)(?![\t\n\r])[${INVISIBLE_CLASS}]`,
+  "u",
+)
 
 /** A code point as Unicode names it: U+202E, U+00AD. A window's mark and a text's say it alike. */
 export const codePointName = (codePoint: number): string =>

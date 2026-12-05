@@ -14,9 +14,11 @@ import {
   type GeneratedFile,
   type GeneratedReview,
   LIMITS,
+  markedOneLine,
   type RepositoryFile,
   type ReviewLines,
 } from "@runbooks/core/protocol"
+import { ScriptText } from "../scriptText.tsx"
 import { CopyButton } from "./copy.tsx"
 import { summaryText } from "./review.ts"
 import { type Colour, SyntaxText } from "./syntax.tsx"
@@ -66,7 +68,9 @@ export function FileCard({
           {fold === undefined ? (
             <span className="files-card-title">
               <FileCode aria-hidden />
-              <span className="files-card-path">{file.path}</span>
+              <span className="files-card-path">
+                <ScriptText text={file.path} oneLine />
+              </span>
             </span>
           ) : (
             <button
@@ -77,7 +81,9 @@ export function FileCard({
             >
               <ChevronRight aria-hidden data-open={fold.folded ? undefined : ""} />
               <FileCode aria-hidden />
-              <span className="files-card-path">{file.path}</span>
+              <span className="files-card-path">
+                <ScriptText text={file.path} oneLine />
+              </span>
             </button>
           )}
           <CopyButton text={file.path} label="Copy file path" />
@@ -89,7 +95,7 @@ export function FileCard({
               <button
                 type="button"
                 // Each card's by its file, so a list of buttons tells them apart.
-                aria-label={`Dismiss ${file.path}`}
+                aria-label={`Dismiss ${markedOneLine(file.path)}`}
                 title="Mark as reviewed: stop highlighting this file's changes"
                 onClick={onDismiss}
               >

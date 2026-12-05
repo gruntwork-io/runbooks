@@ -217,3 +217,14 @@ export class RemoteSourceError extends Schema.TaggedError<RemoteSourceError>()(
 export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
   message: Schema.String,
 }) {}
+
+// Picking a path
+/**
+ * Why no path came of a person's pick in the OS's dialog: no dialog could
+ * be shown, or what it gave is no path Runbooks takes. `message` says why,
+ * in words a person reads as they are. A schema, as `PickPath` answers it
+ * to the window.
+ */
+export class PickPathError extends Schema.TaggedError<PickPathError>()("PickPathError", {
+  message: Schema.String,
+}) {}

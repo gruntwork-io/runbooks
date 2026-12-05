@@ -1,0 +1,674 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { BlockId, defineCredential, LookupFailed } from "@runbooks/blocks-core/contract"
+import type { ProviderConfig, ProviderInfo } from "@runbooks/core/credential/provider"
+import { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import { type EngineClient, Forbidden, LIMITS, type SessionId } from "@runbooks/core/protocol"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { GitHubClientShape, GitHubRepo } from "@runbooks/core/services/GitHubClient"
+import type { GitLabClientShape, GitLabProject } from "@runbooks/core/services/GitLabClient"
+import {
+  blockOfStateDir,
+  testCredentialProviders,
+} from "@runbooks/core/test-utils/TestCredentialProviders"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import {
+  gitClientOver,
+  makeTestBoilerplate,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
+import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask } from "@runbooks/core/test-utils/views"
+import { gitClone } from "./block.ts"
+
+// GitClone's lookup, the repositories its browsers list, through the real
+// engine as the window's client asks it: over a fake GitHub and a fake
+// GitLab client that note the token and the host each call was sent. A
+// token is found by the provider the git credential names, whatever host it
+// is for, and never reaches the reply. The browsers in the window are
+// browsers.test.tsx's.
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+
+/** Each account a test signs in as: the provider, the host and the token its sign-in gives. */
+const ACCOUNTS = {
+  gh: { provider: "github", host: "github.com", token: "ghp-fake-token-for-github-1" },
+  ghe: { provider: "github", host: "git.acme.dev", token: "ghp-fake-token-for-ghes-22" },
+  gl: { provider: "gitlab", host: "gitlab.com", token: "glpat-fake-token-for-gitlab-3" },
+  // A GitLab instance whose host is named like a GitHub one: the provider decides, never the host.
+  tricky: { provider: "gitlab", host: "github.example.com", token: "glpat-fake-token-tricky-44" },
+  other: { provider: "bitbucket", host: "bitbucket.org", token: "bb-fake-token-for-other-5" },
+} as const
+type Account = keyof typeof ACCOUNTS
+
+const FORGE_INFO: ProviderInfo = {
+  methods: [
+    {
+      name: "token",
+      label: "Token",
+      fields: [{ name: "token", label: "Token", required: true, secret: true }],
+    },
+  ],
+  levels: [],
+  sources: [],
+  requirements: [],
+  names: ["FORGE_PROVIDER", "FORGE_HOST", "FORGE_TOKEN"],
+}
+
+/** A credential block that gives a git credential for the account its id names. */
+const forgeLogin = defineCredential({
+  name: "ForgeLogin",
+  since: "0.1.0",
+  class: "credential",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["env"],
+  effects: ["network"],
+  scope: "git",
+  provider: "forge",
+  envNames: ["FORGE_PROVIDER", "FORGE_HOST", "FORGE_TOKEN"],
+  outputs: () => ({}),
+  request: () => ({
+    detect: [],
+    pins: {},
+    requirements: [],
+    settings: {},
+    methods: Option.none(),
+    defaultMethod: Option.none(),
+    methodDefaults: {},
+  }),
+  instruction: () => [],
+  gitCredential: (values) => {
+    const provider = values.get("FORGE_PROVIDER")
+    const host = values.get("FORGE_HOST")
+    const token = values.get("FORGE_TOKEN")
+    return provider === undefined || host === undefined || token === undefined
+      ? Option.none()
+      : Option.some({ provider: Redacted.value(provider), host: Redacted.value(host), token })
+  },
+})
+
+const forge = (config: ProviderConfig) => {
+  const account = ACCOUNTS[blockOfStateDir(config.stateDir) as Account]
+  const given = (name: string, value: string, sensitive: boolean) => ({
+    name,
+    value: Redacted.make(value),
+    sensitive,
+    to: ["env" as const],
+    file: false,
+  })
+  return {
+    info: FORGE_INFO,
+    signIn: () =>
+      Stream.make({
+        _tag: "SignedIn" as const,
+        identity: { principal: "ada", kind: "user" as const, method: "token", targets: {} },
+      }),
+    env: Effect.succeed({
+      values: [
+        given("FORGE_PROVIDER", account.provider, false),
+        given("FORGE_HOST", account.host, false),
+        given("FORGE_TOKEN", account.token, true),
+      ],
+      expiresAt: Option.none(),
+    }),
+  }
+}
+
+/** What a fake client was asked: the call, its arguments, and the token and host it was sent. */
+interface Call {
+  readonly call: string
+  readonly token: string
+  readonly host: string | undefined
+  readonly args: ReadonlyArray<unknown>
+}
+
+interface Forges {
+  readonly github?: Partial<GitHubClientShape>
+  readonly gitlab?: Partial<GitLabClientShape>
+}
+
+interface Lookups {
+  readonly person: EngineClient
+  readonly agent: EngineClient
+  readonly session: SessionId
+  readonly calls: Array<Call>
+  /** Signs the account in, as the credential block `id`, and waits for the task that names it. */
+  readonly signIn: (id: Account) => Effect.Effect<void, unknown>
+  readonly ask: (block: string, request: unknown) => Effect.Effect<unknown, unknown>
+  /** The reply, as the one JSON string every client is sent. */
+  readonly wire: (reply: unknown) => string
+}
+
+/** A session of `GitClone` blocks that name each account's login, over the fake forges. */
+const withLookups = <A>(
+  forges: Forges,
+  use: (lookups: Lookups) => Effect.Effect<A, unknown>,
+): Promise<A> => {
+  const calls: Array<Call> = []
+  const noted = <K extends string>(
+    call: K,
+    token: string,
+    host: string | undefined,
+    args: ReadonlyArray<unknown>,
+  ) => calls.push({ call, token, host, args })
+  const accounts = Object.keys(ACCOUNTS) as Array<Account>
+  const runbook = [
+    ...accounts.map((id) => `<ForgeLogin id="${id}" />`),
+    ...accounts.map(
+      (id) =>
+        `<GitClone id="clone-${id}" title="Clone" prefilledUrl="https://github.com/acme/infra" gitAuthId="${id}" />`,
+    ),
+    '<GitClone id="clone-bare" title="Clone" prefilledUrl="https://github.com/acme/infra" />',
+  ].join("\n\n")
+  /** `client`'s calls, each noting the token and host it was sent as it answers. */
+  const noting = (client: Readonly<Record<string, unknown>> | undefined) =>
+    Object.fromEntries(
+      Object.entries(client ?? {}).map(([name, call]) => [
+        name,
+        (...args: ReadonlyArray<unknown>) => {
+          const [token, ...rest] = args as [string, ...Array<unknown>]
+          noted(name, token, rest.at(-1) as string | undefined, rest)
+          return (call as (...a: ReadonlyArray<unknown>) => unknown)(...args)
+        },
+      ]),
+    )
+  const github = makeTestGitHubClient(noting(forges.github) as Partial<GitHubClientShape>)
+  const gitlab = makeTestGitLabClient(noting(forges.gitlab) as Partial<GitLabClientShape>)
+  const files = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
+  const spawner = makeTestSpawner([])
+  const layer = serveEngine({
+    registry: { ...TOY_REGISTRY, ForgeLogin: forgeLogin, GitClone: gitClone },
+    appVersion: "0.31.0",
+    workingFolders: "/work",
+    stateFolders: "/state",
+    processEnvironment: {},
+  }).pipe(
+    Layer.provideMerge(testSettingsStore({ agentAccess: true })),
+    Layer.provideMerge(makeTestBoilerplate()),
+    Layer.provideMerge(
+      Layer.merge(
+        gitClientOver(spawner, { files: Layer.succeed(FileSystem, files) }),
+        Layer.merge(Layer.succeed(FileSystem, files), spawner),
+      ),
+    ),
+    Layer.provideMerge(Layer.merge(github, gitlab)),
+    Layer.provide(testCredentialProviders({ forge }, [])),
+    Layer.provide(testSessionStore()),
+  )
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        const opened = yield* person.OpenSession({ path: RUNBOOK })
+        if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+        const { session, trust } = opened.session
+        yield* person.TrustSession({ session, hash: trust.hash })
+        const signIn = (id: Account) =>
+          Effect.gen(function* () {
+            yield* person.ActOnCredential({
+              session,
+              block: blockId(id),
+              action: { _tag: "SignIn", method: "token", fields: { token: Redacted.make("x") } },
+            })
+            for (let attempt = 0; attempt < 200; attempt++) {
+              const view = yield* person.GetBlock({ session, block: blockId(`clone-${id}`) })
+              if (asTask(view).status._tag !== "Blocked") return
+              yield* Effect.sleep("10 millis")
+            }
+            throw new Error(`clone-${id} stayed blocked on ${id}`)
+          })
+        return yield* use({
+          person,
+          agent,
+          session,
+          calls,
+          signIn,
+          ask: (block, request) =>
+            person.Lookup({ session, block: blockId(block), request: request as never }),
+          wire: (reply) => JSON.stringify(reply),
+        })
+      }),
+    ).pipe(Effect.provide(layer)),
+  )
+}
+
+const repo = (owner: string, name: string, id: number): GitHubRepo => ({
+  id,
+  ownerId: 1,
+  name,
+  fullName: `${owner}/${name}`,
+  private: id % 2 === 0,
+  defaultBranch: "main",
+})
+
+describe("GitClone's lookup, for the GitHub browser", () => {
+  const github: Partial<GitHubClientShape> = {
+    listOrgs: () =>
+      Effect.succeed([
+        { id: 20, login: "zeta" },
+        { id: 10, login: "acme" },
+      ]),
+    listRepos: (_token, owner, query) =>
+      Effect.succeed(
+        [repo(owner, "infra", 1), repo(owner, "modules", 2), repo(owner, "docs", 3)].filter(
+          (r) => query === undefined || r.name.includes(query),
+        ),
+      ),
+    listRefs: () =>
+      Effect.succeed([
+        { ref: "main", type: "branch" as const },
+        { ref: "v1.0.0", type: "tag" as const },
+      ]),
+  }
+
+  it("says the forge and host its credential is for, by the provider the credential names", async () => {
+    await withLookups({ github }, ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        yield* signIn("ghe")
+        expect(yield* ask("clone-gh", { _tag: "Source" })).toEqual({
+          _tag: "Forge",
+          forge: "github",
+          host: "github.com",
+        })
+        expect(yield* ask("clone-ghe", { _tag: "Source" })).toEqual({
+          _tag: "Forge",
+          forge: "github",
+          host: "git.acme.dev",
+        })
+      }),
+    )
+  })
+
+  it("lists the organizations by name, and the repositories of one with the HTTPS URL to clone each from", async () => {
+    await withLookups({ github }, ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("ghe")
+        expect(yield* ask("clone-ghe", { _tag: "Owners" })).toEqual({
+          _tag: "Owners",
+          owners: [
+            { id: 10, kind: "organization", path: "acme" },
+            { id: 20, kind: "organization", path: "zeta" },
+          ],
+          truncated: false,
+        })
+        expect(
+          yield* ask("clone-ghe", {
+            _tag: "Repositories",
+            owner: { id: 10, kind: "organization", path: "acme" },
+          }),
+        ).toEqual({
+          _tag: "Repositories",
+          repositories: [
+            {
+              id: 3,
+              path: "acme/docs",
+              url: "https://git.acme.dev/acme/docs",
+              private: false,
+              defaultBranch: "main",
+            },
+            {
+              id: 1,
+              path: "acme/infra",
+              url: "https://git.acme.dev/acme/infra",
+              private: false,
+              defaultBranch: "main",
+            },
+            {
+              id: 2,
+              path: "acme/modules",
+              url: "https://git.acme.dev/acme/modules",
+              private: true,
+              defaultBranch: "main",
+            },
+          ],
+          truncated: false,
+        })
+      }),
+    )
+  })
+
+  it("lists a repository's branches, then its tags", async () => {
+    await withLookups({ github }, ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        expect(yield* ask("clone-gh", { _tag: "Refs", path: "acme/infra" })).toEqual({
+          _tag: "Refs",
+          refs: [
+            { name: "main", type: "branch" },
+            { name: "v1.0.0", type: "tag" },
+          ],
+          truncated: false,
+        })
+      }),
+    )
+  })
+
+  it("sends the token, and only the token of the account the block names, to the host that account is for, never in the reply", async () => {
+    await withLookups({ github }, ({ ask, calls, signIn, wire }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        yield* signIn("ghe")
+        const replies = [
+          yield* ask("clone-gh", { _tag: "Owners" }),
+          yield* ask("clone-ghe", { _tag: "Owners" }),
+          yield* ask("clone-ghe", {
+            _tag: "Repositories",
+            owner: { id: 10, kind: "organization", path: "acme" },
+          }),
+          yield* ask("clone-ghe", { _tag: "Refs", path: "acme/infra" }),
+        ]
+        expect(calls.map(({ call, token, host }) => [call, token, host])).toEqual([
+          ["listOrgs", ACCOUNTS.gh.token, "github.com"],
+          ["listOrgs", ACCOUNTS.ghe.token, "git.acme.dev"],
+          ["listRepos", ACCOUNTS.ghe.token, "git.acme.dev"],
+          ["listRefs", ACCOUNTS.ghe.token, "git.acme.dev"],
+        ])
+        for (const token of Object.values(ACCOUNTS).map((a) => a.token))
+          expect(replies.map(wire).join()).not.toContain(token)
+      }),
+    )
+  })
+
+  it("narrows a list by the search it is given, and says when a list was cut to the most it lists", async () => {
+    const many: Partial<GitHubClientShape> = {
+      ...github,
+      listRepos: (_token, owner, query) =>
+        Effect.succeed(
+          Array.from({ length: 600 }, (_, at) =>
+            repo(owner, `repo-${String(at).padStart(3, "0")}`, at + 1),
+          ).filter((r) => query === undefined || r.name.includes(query)),
+        ),
+    }
+    await withLookups({ github: many }, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        const owner = { id: 10, kind: "organization", path: "acme" }
+        const all = yield* ask("clone-gh", { _tag: "Repositories", owner })
+        expect(all).toMatchObject({ _tag: "Repositories", truncated: true })
+        expect((all as { repositories: Array<unknown> }).repositories).toHaveLength(500)
+        const found = yield* ask("clone-gh", { _tag: "Repositories", owner, search: "repo-59" })
+        expect(found).toMatchObject({ _tag: "Repositories", truncated: false })
+        expect((found as { repositories: Array<unknown> }).repositories).toHaveLength(10)
+        // The second call asked the forge to narrow the list.
+        expect(calls.map(({ args }) => args[1])).toEqual([undefined, "repo-59"])
+      }),
+    )
+  })
+
+  it("lists at most that many branches and that many tags, and says so", async () => {
+    const refs: Partial<GitHubClientShape> = {
+      ...github,
+      listRefs: () =>
+        Effect.succeed([
+          ...Array.from({ length: 700 }, (_, at) => ({ ref: `b${at}`, type: "branch" as const })),
+          ...Array.from({ length: 3 }, (_, at) => ({ ref: `v${at}`, type: "tag" as const })),
+        ]),
+    }
+    await withLookups({ github: refs }, ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        const reply = (yield* ask("clone-gh", { _tag: "Refs", path: "acme/infra" })) as {
+          refs: Array<{ type: string }>
+          truncated: boolean
+        }
+        expect(reply.truncated).toBe(true)
+        expect(reply.refs.filter(({ type }) => type === "branch")).toHaveLength(500)
+        expect(reply.refs.filter(({ type }) => type === "tag")).toHaveLength(3)
+      }),
+    )
+  })
+
+  it("fits a list of the most it lists in the reply the engine sends", async () => {
+    const many: Partial<GitHubClientShape> = {
+      ...github,
+      listRepos: (_token, owner) =>
+        Effect.succeed(
+          Array.from({ length: 500 }, (_, at) =>
+            repo(
+              owner,
+              `a-repository-with-quite-a-long-name-${String(at).padStart(4, "0")}`,
+              at + 1,
+            ),
+          ),
+        ),
+    }
+    await withLookups({ github: many }, ({ ask, signIn, wire }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        const reply = yield* ask("clone-gh", {
+          _tag: "Repositories",
+          owner: { id: 10, kind: "organization", path: "acme" },
+        })
+        expect(wire(reply).length).toBeLessThan(LIMITS.maxLookupReplyChars)
+      }),
+    )
+  })
+})
+
+describe("GitClone's lookup, for the GitLab browser", () => {
+  const project = (path: string, id: number): GitLabProject => ({
+    id,
+    name: path.split("/").at(-1) ?? path,
+    pathWithNamespace: path,
+    httpUrlToRepo: `https://gitlab.example/${path}.git`,
+    defaultBranch: id === 3 ? undefined : "main",
+    visibility: id % 2 === 0 ? "private" : "public",
+  })
+  const gitlab: Partial<GitLabClientShape> = {
+    listNamespaces: () =>
+      Effect.succeed([
+        { id: 1, kind: "user" as const, fullPath: "ada" },
+        { id: 2, kind: "group" as const, fullPath: "acme" },
+        { id: 3, kind: "group" as const, fullPath: "acme/platform" },
+      ]),
+    listProjects: (_token, _namespace, search) =>
+      Effect.succeed({
+        projects: [
+          project("acme/platform/vpc", 1),
+          project("acme/platform/dns", 2),
+          project("acme/app", 3),
+        ].filter((p) => search === undefined || p.name.includes(search)),
+        truncated: search === undefined,
+      }),
+    listRefs: () =>
+      Effect.succeed([
+        { ref: "main", type: "branch" as const },
+        { ref: "v2", type: "tag" as const },
+      ]),
+  }
+
+  it("says GitLab and the instance's host, and lists the personal namespace and each group, then a group's projects with the URL the instance gave", async () => {
+    await withLookups({ gitlab }, ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gl")
+        expect(yield* ask("clone-gl", { _tag: "Source" })).toEqual({
+          _tag: "Forge",
+          forge: "gitlab",
+          host: "gitlab.com",
+        })
+        expect(yield* ask("clone-gl", { _tag: "Owners" })).toEqual({
+          _tag: "Owners",
+          owners: [
+            { id: 1, kind: "user", path: "ada" },
+            { id: 2, kind: "group", path: "acme" },
+            { id: 3, kind: "group", path: "acme/platform" },
+          ],
+          truncated: false,
+        })
+        expect(
+          yield* ask("clone-gl", {
+            _tag: "Repositories",
+            owner: { id: 2, kind: "group", path: "acme" },
+          }),
+        ).toEqual({
+          _tag: "Repositories",
+          repositories: [
+            {
+              id: 1,
+              path: "acme/platform/vpc",
+              url: "https://gitlab.example/acme/platform/vpc.git",
+              private: false,
+              defaultBranch: "main",
+            },
+            {
+              id: 2,
+              path: "acme/platform/dns",
+              url: "https://gitlab.example/acme/platform/dns.git",
+              private: true,
+              defaultBranch: "main",
+            },
+            {
+              id: 3,
+              path: "acme/app",
+              url: "https://gitlab.example/acme/app.git",
+              private: false,
+            },
+          ],
+          truncated: true,
+        })
+      }),
+    )
+  })
+
+  it("asks the instance for a project's refs by the full path, group and subgroups first, and for a search by the namespace's id and kind", async () => {
+    await withLookups({ gitlab }, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gl")
+        yield* ask("clone-gl", { _tag: "Refs", path: "acme/platform/vpc" })
+        yield* ask("clone-gl", {
+          _tag: "Repositories",
+          owner: { id: 3, kind: "group", path: "acme/platform" },
+          search: "vp",
+        })
+        expect(calls.map(({ call, args }) => [call, ...args.slice(0, 2)])).toEqual([
+          ["listRefs", "acme/platform", "vpc"],
+          ["listProjects", { id: 3, kind: "group" }, "vp"],
+        ])
+      }),
+    )
+  })
+
+  it("picks the forge by the provider, never the host: a GitLab instance on a GitHub-like host goes to GitLab with its own token", async () => {
+    await withLookups(
+      {
+        gitlab,
+        github: { listOrgs: () => Effect.die("GitHub was asked for a GitLab credential") },
+      },
+      ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("tricky")
+          expect(yield* ask("clone-tricky", { _tag: "Source" })).toEqual({
+            _tag: "Forge",
+            forge: "gitlab",
+            host: "github.example.com",
+          })
+          yield* ask("clone-tricky", { _tag: "Owners" })
+          expect(calls.map(({ call, token, host }) => [call, token, host])).toEqual([
+            ["listNamespaces", ACCOUNTS.tricky.token, "github.example.com"],
+          ])
+        }),
+    )
+  })
+})
+
+describe("GitClone's lookup, when there is nothing to browse", () => {
+  it("says there is no forge for a block that names no credential, and for one whose credential is for another provider, and lists nothing for either", async () => {
+    await withLookups(
+      { github: { listOrgs: () => Effect.die("never asked") } },
+      ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("other")
+          for (const block of ["clone-bare", "clone-other"]) {
+            expect(yield* ask(block, { _tag: "Source" })).toEqual({ _tag: "NoForge" })
+            const refused = yield* Effect.flip(ask(block, { _tag: "Owners" }))
+            expect(refused).toBeInstanceOf(LookupFailed)
+          }
+          expect(calls).toEqual([])
+        }),
+    )
+  })
+
+  it("is refused to an agent, which sends no request to a forge", async () => {
+    await withLookups({ github: { listOrgs: () => Effect.die("never asked") } }, (lookups) =>
+      Effect.gen(function* () {
+        yield* lookups.signIn("gh")
+        const refused = yield* Effect.flip(
+          lookups.agent.Lookup({
+            session: lookups.session,
+            block: blockId("clone-gh"),
+            request: { _tag: "Owners" },
+          }),
+        )
+        expect(refused).toEqual(
+          new Forbidden({ command: "Lookup", origin: "agent", reason: "personOnly" }),
+        )
+        expect(lookups.calls).toEqual([])
+      }),
+    )
+  })
+})
+
+describe("GitClone's lookup, when the forge says no", () => {
+  const TOKEN = ACCOUNTS.gh.token
+
+  it("gives the forge's words as the failure, with no token in them, even when the forge echoed it", async () => {
+    const echoes: Partial<GitHubClientShape> = {
+      listOrgs: () =>
+        Effect.fail(new GitHubApiError({ status: 401, message: `Bad credentials for ${TOKEN}` })),
+      listRepos: () =>
+        Effect.fail(new GitHubApiError({ status: 403, message: "Resource not accessible" })),
+    }
+    await withLookups({ github: echoes }, ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        const hidden = yield* Effect.flip(ask("clone-gh", { _tag: "Owners" }))
+        expect(hidden).toBeInstanceOf(LookupFailed)
+        expect(JSON.stringify(hidden)).not.toContain(TOKEN)
+        const said = yield* Effect.flip(
+          ask("clone-gh", {
+            _tag: "Repositories",
+            owner: { id: 10, kind: "organization", path: "acme" },
+          }),
+        )
+        expect(said).toBeInstanceOf(LookupFailed)
+        expect(said instanceof LookupFailed && said.message).toContain("Resource not accessible")
+        expect(said instanceof LookupFailed && said.message).toContain("403")
+      }),
+    )
+  })
+
+  it("says to wait, not to sign in again, for a rate limit, and how long when the forge did", async () => {
+    const limited: Partial<GitLabClientShape> = {
+      listNamespaces: () =>
+        Effect.fail(
+          new GitLabApiError({
+            status: 429,
+            message: "Retry later",
+            rateLimited: true,
+            retryAfterMillis: 120_000,
+          }),
+        ),
+    }
+    await withLookups({ gitlab: limited }, ({ ask, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gl")
+        const failed = yield* Effect.flip(ask("clone-gl", { _tag: "Owners" }))
+        expect(failed instanceof LookupFailed && failed.message).toMatch(/no more requests/)
+        expect(failed instanceof LookupFailed && failed.message).toMatch(/2 minutes/)
+        expect(failed instanceof LookupFailed && failed.message).not.toMatch(/sign in again/i)
+      }),
+    )
+  })
+})

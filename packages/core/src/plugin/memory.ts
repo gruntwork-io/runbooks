@@ -12,9 +12,11 @@
  * session; a stream's notifications are bounded; a remote error ends only
  * its call; giving up a call, or closing the scope, ends the session, and
  * every later call fails with `PluginExited`. What it leaves out: the
- * binary, its hash, its pipes and their line limit.
+ * binary, its hash, its pipes, their line limit and the bytes a stream
+ * holds.
  */
 import { Deferred, Effect, Exit, Layer, Queue, Redacted, Schema, Scope, Stream } from "effect"
+import { bugInRunbooks } from "../errors/bug.ts"
 import { ConfigureParams, ConfigureResult } from "./generated/base.ts"
 import {
   callTimeoutsOf,
@@ -62,7 +64,11 @@ export type PluginFactory<R = never> = (env: {
   readonly [name: string]: string
 }) => Effect.Effect<PluginHandler<R>, never, R>
 
-/** Notifications a stream holds before the handler's `notify` waits, as the owner's `STREAM_BUFFER`. */
+/**
+ * Notifications a stream holds before the handler's `notify` waits. Here
+ * that stops only the handler's own call; the owner, whose one reader serves
+ * every call, holds up to `LIMITS.maxStreamBytes` instead.
+ */
 const STREAM_BUFFER = 16
 
 const isConfigureParams = Schema.is(ConfigureParams)
@@ -152,14 +158,12 @@ const start = <K extends string, P, C, R>(
     const limitOf = (method: string): Effect.Effect<number> => {
       const limit = Object.hasOwn(limits, method) ? limits[method] : undefined
       return limit === undefined
-        ? Effect.die(new Error(`${method} is not a method of the ${protocol.kind} protocol`))
+        ? bugInRunbooks(`${method} is not a method of the ${protocol.kind} protocol`)
         : Effect.succeed(limit)
     }
     const encode = <A>(method: Method<A, unknown>, params: A) =>
       Schema.encodeUnknownEffect(method.params)(params).pipe(
-        Effect.catch(() =>
-          Effect.die(new Error(`the params of ${method.name} do not match their schema`)),
-        ),
+        Effect.catch(() => bugInRunbooks(`the params of ${method.name} do not match their schema`)),
       )
     const decode = <T>(schema: Schema.Codec<T, unknown>, raw: unknown, what: string) =>
       Effect.catch(Schema.decodeUnknownEffect(schema)(raw), () =>
@@ -202,7 +206,7 @@ const start = <K extends string, P, C, R>(
         request(
           method.name,
           encoded,
-          () => () => Effect.die(new Error(`${method.name} sends no notifications`)),
+          () => () => bugInRunbooks(`a notification came for ${method.name}, which sends none`),
           (raw) => decode(method.result, raw, `the result of ${method.name}`),
         ),
       )
@@ -259,13 +263,13 @@ const start = <K extends string, P, C, R>(
     }
     const params = yield* encode(protocol.configure, configure(fields))
     if (!isConfigureParams(params))
-      return yield* Effect.die(
-        new Error(`the ${protocol.kind} protocol's configure params drop the owner's fields`),
+      return yield* bugInRunbooks(
+        `the ${protocol.kind} protocol's configure params drop the owner's fields`,
       )
     const configured = yield* request(
       protocol.configure.name,
       params,
-      () => () => Effect.die(new Error("configure sends no notifications")),
+      () => () => bugInRunbooks("a notification came for configure, which sends none"),
       (raw) =>
         Effect.gen(function* () {
           const base = yield* decode(ConfigureResult, raw, "the result of configure")

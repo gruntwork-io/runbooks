@@ -40,8 +40,10 @@ import {
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
+import { PathPicker } from "../domain/system/pathPicker.ts"
+import { FirstLaunch } from "../domain/system/firstLaunch.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
-import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
@@ -268,6 +270,12 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
   /** An alias of Wrap, whose runs finish it too. */
   Wrapper: { name: "Wrapper", since: "0.1.0", of: "Wrap", locked: { shell: "sh" } },
+  /** A task that folds its form once done, and its outputs, as GitClone does, one of them named twice. */
+  Folds: defineTask({ ...TOY_REGISTRY.Run, name: "Folds", folds: ["form", "outputs", "form"] }),
+  /** An alias of Folds, which folds them too. */
+  Folder: { name: "Folder", since: "0.1.0", of: "Folds", locked: { shell: "sh" } },
+  /** A task that names no part to fold. */
+  FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
   /** A task whose instruction prints each value it reads, as a careless block's might. */
   Says: defineTask({
     name: "Says",
@@ -1178,6 +1186,104 @@ describe("the in-process transport", () => {
     )
   })
 
+  it("picks a path for a person with main's PathPicker, passing the kind and where to start, answers why none came, and refuses an agent", async () => {
+    const asked: Array<unknown> = []
+    const answers = [
+      Effect.succeed({ _tag: "Picked" as const, path: "/work/s1/infra" }),
+      Effect.succeed({ _tag: "Cancelled" as const }),
+      Effect.fail(new PickPathError({ message: "The dialog couldn't open: no window." })),
+    ]
+    const main = PathPicker.of({
+      pick: (request) => {
+        asked.push(request)
+        return answers[asked.length - 1] ?? Effect.die("asked once too often")
+      },
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        expect(yield* person.PickPath({ kind: "folder", startIn: "/work/s1" })).toEqual({
+          _tag: "Picked",
+          path: "/work/s1/infra",
+        })
+        expect(yield* person.PickPath({ kind: "file" })).toEqual({ _tag: "Cancelled" })
+        expect(yield* Effect.flip(person.PickPath({ kind: "folder" }))).toEqual(
+          new PickPathError({ message: "The dialog couldn't open: no window." }),
+        )
+        expect(yield* Effect.flip(agent.PickPath({ kind: "folder" }))).toEqual(
+          new Forbidden({ command: "PickPath", origin: "agent", reason: "personOnly" }),
+        )
+        // The agent's pick showed no dialog.
+        expect(asked).toEqual([
+          { kind: "folder", startIn: "/work/s1" },
+          { kind: "file" },
+          { kind: "folder" },
+        ])
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(PathPicker, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("shows no dialog to pick a path with no app's main, saying so", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* Effect.flip(person.PickPath({ kind: "folder" }))).toEqual(
+          new PickPathError({ message: "Only the Runbooks app shows a dialog to pick a path." }),
+        )
+      }),
+    )
+  })
+
+  it("gives a person why the app's own launch did not open once, with main's FirstLaunch, and refuses an agent", async () => {
+    const notice = {
+      type: "error",
+      message: "Runbooks could not open /work/missing",
+      detail: "There is no file or folder there.",
+    } as const
+    let kept: typeof notice | null = notice
+    const main = FirstLaunch.of({
+      takeNotice: Effect.sync(() => {
+        const taken = kept
+        kept = null
+        return taken
+      }),
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        expect(yield* Effect.flip(agent.TakeLaunchNotice())).toEqual(
+          new Forbidden({ command: "TakeLaunchNotice", origin: "agent", reason: "personOnly" }),
+        )
+        // The agent's ask took nothing.
+        expect(yield* person.TakeLaunchNotice()).toEqual(notice)
+        expect(yield* person.TakeLaunchNotice()).toBeNull()
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(FirstLaunch, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("gives no launch notice with no app's main", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* person.TakeLaunchNotice()).toBeNull()
+      }),
+    )
+  })
+
   it("lets a person answer an approval and refuses an agent", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
@@ -1796,6 +1902,36 @@ describe("the session's document", () => {
     )
   })
 
+  it("says which parts of its frame a task folds, each once, an alias's by its block, and no other block's", async () => {
+    const runbook = [
+      FORM,
+      '<Folds id="repo" />',
+      '<Folder id="also-repo" />',
+      '<FoldsNone id="plain" />',
+      '<Probe id="tools" command="x" />',
+      '<Folds id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            "folds" in block ? block.folds : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Folds", "Configured", ["form", "outputs"]],
+          ["Folder", "Configured", ["form", "outputs"]],
+          ["FoldsNone", "Configured", undefined],
+          ["Probe", "Configured", undefined],
+          ["Folds", "Misconfigured", undefined],
+        ])
+      }),
+    )
+  })
+
   it("says what a read of a block's view data may do, a display's or a task's, and no other block's", async () => {
     const runbook = [
       FORM,
@@ -2146,6 +2282,7 @@ describe("agent access", () => {
       GetRepositoryInfo: agent.GetRepositoryInfo(block("greet")),
       GetRepositoryFolder: agent.GetRepositoryFolder(block("greet")),
       GetRepositoryFile: agent.GetRepositoryFile({ ...block("greet"), path: "main.tf" }),
+      Lookup: agent.Lookup({ ...block("greet"), request: {} }),
       SetValues: agent.SetValues({ ...block("config"), values: { region: "eu-west-1" } }),
       ConfirmValues: agent.ConfirmValues(block("config")),
       RunBlock: agent.RunBlock(block("greet")),
@@ -2171,7 +2308,9 @@ describe("agent access", () => {
       WatchAppCommands: Stream.runCollect(agent.WatchAppCommands()),
       OpenFromUrl: agent.OpenFromUrl({ source: "github.com/org/repo" }),
       InstallCli: agent.InstallCli(),
+      PickPath: agent.PickPath({ kind: "folder" }),
       GetCustomCa: agent.GetCustomCa(),
+      TakeLaunchNotice: agent.TakeLaunchNotice(),
     }
     return commands
   }
@@ -2308,6 +2447,7 @@ const UNUSED = {
   GetRepositoryInfo: unused,
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
+  Lookup: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: unused,
@@ -2329,7 +2469,9 @@ const UNUSED = {
   WatchAppCommands: () => Stream.die("not used in this test"),
   OpenFromUrl: unused,
   InstallCli: unused,
+  PickPath: unused,
   GetCustomCa: unused,
+  TakeLaunchNotice: unused,
 }
 
 /** Stand-in `handlers`, served as `EngineHandlers` is, with the agent access check letting every caller through. */
