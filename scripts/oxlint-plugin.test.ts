@@ -34,6 +34,7 @@ const RULES = [
   "no-throw-in-blocks",
   "no-import-meta-in-core-or-blocks",
   "no-test-import-in-core-or-blocks",
+  "die-outside-bug-in-runbooks",
 ]
 
 interface Finding {
@@ -857,6 +858,53 @@ describe("no-test-import-in-core-or-blocks", () => {
     )
     expect(found.at(-1)?.message).toBe(
       "packages/core does no I/O, and a test may: @runbooks/core/zz.test.js, imported here, would run outside the tests' exemption. Move what both need into a file that is not a test.",
+    )
+  })
+})
+
+describe("die-outside-bug-in-runbooks", () => {
+  // The engine died with messages such as "A block was ready in an
+  // untrusted session.", which a person read as the block's unexpected
+  // error with nothing to say the fault was not in their runbook.
+  it("reports a die in the core's and the layers' code, by member, import or key, and not in the owner, tests, test support or other packages", () => {
+    const code = [
+      'import { Cause, Deferred, Effect, Exit } from "effect"',
+      'import { die as crash } from "effect/Effect"',
+      'export const a = Effect.die(new Error("no"))',
+      'export const b = Exit.die("no")',
+      "export const { die } = Effect",
+      'export const c = Effect.orDie(Effect.fail("no"))',
+      'export const d = Effect.fail(new Error("no"))',
+      "export const e = (d: Deferred.Deferred<void>) => Deferred.dieSync(d, () => 1)",
+      'export const f = Effect.dieMessage("no")',
+      'export const g = Effect["die"]("no")',
+      "export const h = Effect[`dieSync`]",
+      'export const i = Cause.makeDieReason("no")',
+      'export const j = Effect.orDieWith(Effect.fail("no"), () => 1)',
+      'export const { ["die"]: k } = Effect',
+      // A key held in a variable is past what a lint rule can read.
+      'const key = "die"',
+      "export const l = Effect[key]",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/engine/a.ts": code,
+      "packages/platform-node/src/layers/a.ts": code,
+      "packages/core/src/errors/bug.ts": code,
+      "packages/core/src/engine/a.test.ts": code,
+      "packages/core/src/test-utils/a.ts": code,
+      "packages/platform-node/src/integration/a.ts": code,
+      "packages/app-main/src/a.ts": code,
+      "packages/cli/src/a.ts": code,
+    }).filter((f) => f.rule === "die-outside-bug-in-runbooks")
+    expect(brief(found)).toEqual(
+      ["packages/core/src/engine/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
+        [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14].map(
+          (line) => `die-outside-bug-in-runbooks ${file}:${line}`,
+        ),
+      ),
+    )
+    expect(found[0]?.message).toContain(
+      "die through bugInRunbooks (packages/core/src/errors/bug.ts), whose message says so",
     )
   })
 })

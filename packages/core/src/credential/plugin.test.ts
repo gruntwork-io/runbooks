@@ -23,7 +23,9 @@ import { CredentialError } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import { memoryPluginProcess, type PluginHandler, type PluginRefusal } from "../plugin/memory.ts"
 import {
+  LIMITS,
   PluginExited,
+  PluginTooLarge,
   PluginProcess,
   PluginProtocolViolation,
   type PluginTransportError,
@@ -405,6 +407,36 @@ describe("the plugin's process", () => {
     )
     expect((await stopped("\n")).message).toBe(
       "The cloud credential plugin stopped with exit code 2.",
+    )
+  })
+
+  // A size is in KiB or MiB, as a person reads one, and each message says
+  // what to do: a session that ended starts again at the next call.
+  it("says which limit a plugin passed: one line, its prompts, or the bytes of prompts it sent before Runbooks took them, and what to do", async () => {
+    const tooLarge = (limit: PluginTooLarge["limit"], max: number) =>
+      withProvider(
+        {},
+        (provider) => failureOf(provider.targets("account", Option.none(), Option.none())),
+        {
+          transportFails: {
+            method: "targets",
+            error: new PluginTooLarge({ plugin: "test", limit, max }),
+          },
+        },
+      )
+    const next =
+      "Try again, and if it happens again, report it at https://github.com/gruntwork-io/runbooks/issues."
+    expect((await tooLarge("line", LIMITS.maxLineBytes)).message).toBe(
+      `The cloud credential plugin sent a line of more than 1 MiB, so Runbooks stopped it. ${next}`,
+    )
+    expect((await tooLarge("line", 64 * 1024)).message).toBe(
+      `The cloud credential plugin sent a line of more than 64 KiB, so Runbooks stopped it. ${next}`,
+    )
+    expect((await tooLarge("streamItems", LIMITS.maxStreamItems)).message).toBe(
+      `The cloud credential plugin sent more than 10,000 sign-in prompts, so Runbooks stopped it. ${next}`,
+    )
+    expect((await tooLarge("streamBytes", LIMITS.maxStreamBytes)).message).toBe(
+      `The cloud credential plugin sent more than 4 MiB of sign-in prompts before Runbooks took them, so Runbooks stopped it. ${next}`,
     )
   })
 

@@ -5635,10 +5635,12 @@ describe("the credential store", () => {
     )
   })
 
+  // The session makes the store from its own credential blocks, so another
+  // block's entry is a bug in Runbooks, and the message says so.
   it("takes no block the session did not make it for", () => {
     const store = makeCredentialStore([blockId("a")])
     expect(() => store.set(blockId("b"), cloudEnv("t"))).toThrow(
-      "b is not one of the session's credential blocks.",
+      "This is a bug in Runbooks, not in the runbook: b is not one of the session's credential blocks.",
     )
     store.set(blockId("a"), cloudEnv("one"))
     store.set(blockId("a"), cloudEnv("two"))

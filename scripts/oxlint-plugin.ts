@@ -73,6 +73,18 @@
  * no test file (`*.test.ts`, `*.spec.ts`). A test may reach the OS, through
  * `import.meta` or a global the I/O rules leave to tests, and what it
  * exports would run here, outside the tests' exemption.
+ *
+ * die-outside-bug-in-runbooks: in the core and the layers, only
+ * `bugInRunbooks` (packages/core/src/errors/bug.ts) ends an Effect with a
+ * defect. A person reads a defect as a block's or a call's unexpected
+ * error, and its message then says the fault is in Runbooks, not in the
+ * runbook. A member, import or key named `die`, `dieMessage`, `dieSync`,
+ * `makeDieReason`, `orDie` or `orDieWith` is reported, of any module, a
+ * computed key that is a string too. Tests and their support
+ * (`test-utils/`, `integration/`) may die. It can't see a key held in a
+ * variable (`Effect[key]`), or a `throw` in code an Effect runs
+ * (`Effect.sync`, `Effect.suspend`, a generator), which dies with what was
+ * thrown: such code throws `bugInRunbooksError`, by review.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
@@ -822,6 +834,55 @@ const noThrowInBlocks = {
   },
 }
 
+/** The one file of the core and the layers that ends an Effect with a defect. */
+const BUG_OWNER = "packages/core/src/errors/bug.ts"
+/** Members that end an Effect with a defect: `die` in its forms, and `orDie`, which makes any failure one. */
+const DEFECTS: ReadonlySet<string> = new Set([
+  "die",
+  "dieMessage",
+  "dieSync",
+  "makeDieReason",
+  "orDie",
+  "orDieWith",
+])
+/** The name of a member or key: as written, or, computed, the string it is. A variable's is unknown. */
+const keyName = (key: Node | undefined, computed: boolean | undefined): string | undefined =>
+  computed === true ? plainText(key) : nameOf(key)
+/** The packages whose defects reach a person: the engine's, and the layers under it. */
+const SAYS_BUG: ReadonlySet<PackageName> = new Set(["core", "platform-node"])
+/** A package's test support, which knip leaves out of production too. */
+const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
+
+const dieOutsideBugInRunbooks = {
+  meta: {
+    type: "problem",
+    docs: { description: "The core and the layers die only through bugInRunbooks" },
+    messages: {
+      die: "{{name}} ends the Effect with a defect, which a person reads as an unexpected error. In the core and the layers a defect is a bug in Runbooks: die through bugInRunbooks ({{owner}}), whose message says so. A failure a runbook, a person or the OS can cause goes in the Effect's error channel instead.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = packageOf(file)
+    if (pkg === undefined || !SAYS_BUG.has(pkg) || !/\.tsx?$/.test(file)) return {}
+    if (isTest(file) || TEST_SUPPORT.test(file) || file === BUG_OWNER) return {}
+    const report = (node: Node | undefined, name: string | undefined) => {
+      if (node !== undefined && name !== undefined && DEFECTS.has(name))
+        context.report({ node, messageId: "die", data: { name, owner: BUG_OWNER } })
+    }
+    return {
+      MemberExpression: (node: Node) =>
+        report(node.property, keyName(node.property, node.computed)),
+      ImportSpecifier: (node: Node) => report(node.imported, nameOf(node.imported)),
+      ObjectPattern: (node: Node) => {
+        for (const property of node.properties ?? [])
+          report(property.key, keyName(property.key, property.computed))
+      },
+    }
+  },
+}
+
 /** Reports each statement in `file` that is not one of its lines. `export {}` keeps an empty one a module. */
 function registryLines(
   program: Node,
@@ -853,5 +914,6 @@ export default {
     "no-throw-in-blocks": noThrowInBlocks,
     "no-import-meta-in-core-or-blocks": noImportMetaInCoreOrBlocks,
     "no-test-import-in-core-or-blocks": noTestImportInCoreOrBlocks,
+    "die-outside-bug-in-runbooks": dieOutsideBugInRunbooks,
   },
 }
