@@ -6,10 +6,8 @@
  * one for each file, and a chevron in its header folds it; a repository's
  * All files tab, one for the file picked. A generated file changed since
  * the person reviewed it says how in its header, with a button that
- * reviews it, and shows the lines that changed.
- *
- * Today's coloured the text by its language. That would take a highlighter
- * the window does not bundle, so the text is plain.
+ * reviews it, and shows the lines that changed. Its text is coloured by its
+ * language, as today's (syntax.tsx).
  */
 import { CheckIcon, ChevronRight, FileCode } from "lucide-react"
 import {
@@ -23,6 +21,7 @@ import {
 import { ScriptText } from "../scriptText.tsx"
 import { CopyButton } from "./copy.tsx"
 import { summaryText } from "./review.ts"
+import { type Colour, SyntaxText } from "./syntax.tsx"
 import { sizeText } from "./words.ts"
 
 /** A text's lines, as a card counts them: a last newline ends a line, it starts none. */
@@ -42,6 +41,7 @@ export function FileCard({
   review,
   onDismiss,
   fold,
+  colour,
 }: {
   readonly id: string
   readonly file: GeneratedFile | RepositoryFile
@@ -51,6 +51,8 @@ export function FileCard({
   readonly onDismiss?: () => void
   /** Folds it, by its header's chevron: a card without shows its text. */
   readonly fold?: Fold
+  /** Whether it may colour its text, and for which page (syntax.tsx). */
+  readonly colour: Colour
 }) {
   const { content } = file
   return (
@@ -114,6 +116,7 @@ export function FileCard({
           file={file}
           lines={review?._tag === "Modified" ? review.lines : undefined}
           cardId={id}
+          colour={colour}
         />
       )}
     </article>
@@ -150,25 +153,31 @@ const markAt = (line: number, lines: number) => ({
 })
 
 /**
- * The text, as one text node, its lines numbered by the stylesheet in a
- * gutter beside it (`data-numbers`), as today's: the numbers are no text,
- * so find in page and a copy leave them out. A line costs the page no
- * element of its own. When `lines` says which changed, each run of changed
- * lines is one mark under the text, and so is each place removed lines
- * stood: whatever the file's length, there are no more of them than the
- * edits the engine's line diff finds, at most 1,000 (core's filesOnDisk.ts).
+ * The text, its lines numbered by the stylesheet in a gutter beside it
+ * (`data-numbers`), as today's: the numbers are no text, so find in page
+ * and a copy leave them out. A line costs the page no element of its own:
+ * plain, the text is one text node, and coloured, an element for each of
+ * its tokens, which the colouring's limit bounds (syntax.tsx). When
+ * `lines` says which changed, each run of changed lines is one mark under
+ * the text, and so is each place removed lines stood: whatever the
+ * file's length, there are no more of them than the edits the engine's
+ * line diff finds, at most 1,000 (core's filesOnDisk.ts).
  * Each mark has the id of the line it starts at (`lineId`), and a run of
  * more than one line an empty mark of its last too, so a jump to a change,
  * or past one, finds either.
  */
 function NumberedText({
   text,
+  path,
   lines,
   cardId,
+  colour,
 }: {
   readonly text: string
+  readonly path: string
   readonly lines: ReviewLines
   readonly cardId: string
+  readonly colour: Colour
 }) {
   const numbers = Array.from({ length: lineCount(text) }, (_, i) => i + 1).join("\n")
   return (
@@ -204,7 +213,7 @@ function NumberedText({
             style={markAt(line, 0)}
           />
         ))}
-        <span className="files-text">{text}</span>
+        <SyntaxText text={text} path={path} colour={colour} />
       </code>
     </pre>
   )
@@ -214,15 +223,25 @@ function FileText({
   file,
   lines,
   cardId,
+  colour,
 }: {
   readonly file: GeneratedFile | RepositoryFile
   readonly lines: ReviewLines | undefined
   readonly cardId: string
+  readonly colour: Colour
 }) {
   const { content } = file
   switch (content._tag) {
     case "Text":
-      return <NumberedText text={content.text} lines={lines ?? UNCHANGED} cardId={cardId} />
+      return (
+        <NumberedText
+          text={content.text}
+          path={file.path}
+          lines={lines ?? UNCHANGED}
+          cardId={cardId}
+          colour={colour}
+        />
+      )
     case "Binary":
       return <p className="files-note">{`Binary file (${sizeText(file.size)}), not shown.`}</p>
     case "TooLarge":
