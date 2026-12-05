@@ -385,6 +385,30 @@ describe("what Update would write, above a task's buttons", () => {
     expect(again).toEqual([{ _tag: "RunBlock" }])
   })
 
+  it("marks an invisible character, a tab and a line break in a file's name, as the name of a file the template made may hold them", () => {
+    const named = (path: string) => ({ ...PROD, path })
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({
+          _tag: "Read",
+          next: nextOf(V1, [
+            named("evil\u202Etxt.exe"),
+            named("two\nlines.txt"),
+            named("plain.txt"),
+          ]),
+        }),
+      ),
+    )
+    expect(
+      Array.from(
+        frame().querySelectorAll(".next-files .files-card-path"),
+        (path) => path.textContent,
+      ),
+    ).toEqual(["evil[U+202E]txt.exe", "two[U+000A]lines.txt", "plain.txt"])
+    expect(frame().textContent).not.toContain("\u202E")
+  })
+
   it("draws nothing, and Generate as it is, for a task that shows no next files", async () => {
     const user = userEvent.setup()
     const asked: ViewRequest[] = []
