@@ -2960,6 +2960,88 @@ describe("a task's default view", () => {
     expect(screen.getByRole("dialog", { name: "Logs \u2013 set-up" })).toBeDefined()
   })
 
+  describe("its plan", () => {
+    const counts = (fields: Record<string, number>) => ({
+      add: 0,
+      change: 0,
+      destroy: 0,
+      replace: 0,
+      import: 0,
+      forget: 0,
+      move: 0,
+      ...fields,
+    })
+    /** A unit that creates one resource. */
+    const creates = (name: string) => ({
+      name,
+      planned: true,
+      counts: counts({ add: 1 }),
+      resources: [{ address: "terraform_data.this", action: "create", attributes: [] }],
+      outputs: [],
+    })
+    /** live/app's lines, one in color, then live/db's; live/web has none. */
+    const log = {
+      run: "run-1",
+      offset: 0,
+      total: 3,
+      lines: [
+        "13:01:39 STDOUT [live/app] tofu: Plan: 1 to add, 0 to change, 0 to destroy.",
+        "\u001b[32m13:01:39 STDOUT [live/app] tofu: Saved the plan to: tfplan\u001b[0m",
+        "13:01:39 STDOUT [live/db] tofu: Plan: 1 to add, 0 to change, 0 to destroy.",
+      ].map((written) => ({ stream: "stdout", text: written, at: LOGGED_AT })),
+    }
+    const plan = {
+      summary: {
+        units: [creates("live/app"), creates("live/web")],
+        totals: counts({ add: 2 }),
+      },
+    }
+    const drawn = () => {
+      const live = makeLiveStore()
+      live.set({
+        blocks: new Map([
+          ["plan", view("plan", { _tag: "Done", outcome: "success" }, { log, plan })],
+        ]),
+      })
+      render(
+        <FollowingContext value={{ ...followingViews(), live }}>
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "plan", effects: ["process"] })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+    }
+
+    it("is first at its foot, above its log, once its run has written one", () => {
+      drawn()
+      const foot = document.querySelector(".block-foot")
+      expect(foot?.firstElementChild?.getAttribute("data-testid")).toBe("view-plan")
+      expect(foot?.querySelector(".block-logs")).not.toBeNull()
+    })
+
+    it("shows only a unit's lines in its log, colored ones too, from Show in logs", async () => {
+      drawn()
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("button", { name: /^live\/app: / }))
+      await user.click(screen.getByRole("button", { name: "Show in logs" }))
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Find in logs" }).value).toBe(
+        "[live/app]",
+      )
+      expect(screen.getByText("Showing 2 of 3 lines")).toBeDefined()
+    })
+
+    it("has no Show in logs for a unit its log doesn't tag", async () => {
+      drawn()
+      await userEvent.setup().click(screen.getByRole("button", { name: /^live\/web: / }))
+      expect(screen.queryByRole("button", { name: "Show in logs" })).toBeNull()
+    })
+  })
+
   // Today's ScriptBlock sets `data-panel-tone` on its panels' wrapper, and
   // View Plan, View Outputs and View Source Code read it (bg-panel).
   it("tints its foot's panels by how its latest run ended, and not while it runs or before it has run", () => {
