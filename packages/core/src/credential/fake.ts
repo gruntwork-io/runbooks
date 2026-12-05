@@ -137,6 +137,16 @@ export interface FakeScript {
    * nothing under it.
    */
   readonly fieldNames?: { readonly [field: string]: string }
+  /**
+   * By the name of a sign-in field: what the real plugin checks of its
+   * value, as the words of the refusal for a value it refuses, none for a
+   * value it takes. A sign-in that gives the field such a value answers
+   * `invalidParams` with them. A field left out or empty is not checked, as
+   * the plugin takes it as unset.
+   */
+  readonly fieldChecks?: {
+    readonly [field: string]: (value: string) => string | undefined
+  }
   readonly methods: ReadonlyArray<FakeMethod>
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
@@ -522,6 +532,11 @@ export const fakeCredentialPlugin =
             if (value !== undefined && field.choices !== undefined)
               if (!field.choices.some((choice) => choice.value === value))
                 return yield* invalid(`${field.label} is not one of its choices.`)
+            const check = Object.hasOwn(script.fieldChecks ?? {}, field.name)
+              ? script.fieldChecks?.[field.name]
+              : undefined
+            const refused = value === undefined || value === "" ? undefined : check?.(value)
+            if (refused !== undefined) return yield* invalid(refused)
           }
           for (const group of method.oneOf ?? [])
             if (group.filter((name) => (wire.fields[name] ?? "") !== "").length !== 1)

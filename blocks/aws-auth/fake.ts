@@ -5,7 +5,8 @@
  * secret key, so a run gets AWS_SECRET_ACCESS_KEY and no other key; a
  * detection source finds a login under that name. A run gets the Default
  * Region a sign-in held as AWS_REGION, as the plugin gives it, and the
- * block's own when the sign-in held none. Its logins:
+ * block's own when the sign-in held none. It refuses a Default Region or
+ * SSO Region the plugin refuses, in the plugin's words. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
  *   user in account 111111111111 as role Admin, which it comes with.
@@ -14,6 +15,58 @@
  * - Local Profile `fake-dev`: as the static key's user.
  */
 import type { FakeScript } from "@runbooks/core/credential/fake"
+
+/** The longest region name the plugin takes, in bytes. */
+const MAX_REGION_LENGTH = 32
+
+/** The longest refused value the plugin shows: a longer one is more likely a key pasted into the wrong box. */
+const MAX_SHOWN_LENGTH = 20
+
+/** What Rust's `{:?}` writes for these characters in a string. */
+const ESCAPED: { readonly [char: string]: string } = {
+  "\n": "\\n",
+  "\r": "\\r",
+  "\t": "\\t",
+  "\0": "\\0",
+  '"': '\\"',
+  "\\": "\\\\",
+}
+
+/**
+ * `text` in quotes as Rust's `{:?}` writes it, which the plugin's refusal
+ * shows: a control, format or separator character, or a combining mark,
+ * that has no name above is written `\u{code}`.
+ */
+const quoted = (text: string): string =>
+  `"${[...text]
+    .map((char) =>
+      Object.hasOwn(ESCAPED, char)
+        ? ESCAPED[char]
+        : /[\p{C}\p{Z}\p{Mn}\p{Me}]/u.test(char) && char !== " "
+          ? `\\u{${char.codePointAt(0)?.toString(16)}}`
+          : char,
+    )
+    .join("")}"`
+
+/**
+ * The plugin's check of a region field (`Region::parse`): lower-case
+ * letters, digits and hyphens, at most 32 of them, starting with a letter,
+ * ending with a digit and holding a hyphen. Its refusal names the field
+ * and shows the value, unless it is longer than 20 characters.
+ */
+const regionCheck =
+  (field: string) =>
+  (value: string): string | undefined => {
+    if (
+      value.length <= MAX_REGION_LENGTH &&
+      value.includes("-") &&
+      /^[a-z][a-z0-9-]*[0-9]$/.test(value)
+    )
+      return undefined
+    const length = [...value].length
+    const shown = length <= MAX_SHOWN_LENGTH ? quoted(value) : `a ${length}-character value`
+    return `the ${field} field is invalid: ${shown} is not an AWS region name like us-east-1`
+  }
 
 /** The field every method has: the region a run gets when the credential names none. */
 const DEFAULT_REGION = {
@@ -27,6 +80,7 @@ export const AWS_FAKE: FakeScript = {
   prefix: "AWS",
   names: { token: "AWS_SECRET_ACCESS_KEY" },
   fieldNames: { defaultRegion: "AWS_REGION" },
+  fieldChecks: { defaultRegion: regionCheck("defaultRegion"), ssoRegion: regionCheck("ssoRegion") },
   methods: [
     {
       name: "credentials",
