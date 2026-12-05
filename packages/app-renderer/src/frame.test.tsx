@@ -2934,6 +2934,57 @@ describe("a task's default view", () => {
     }
   })
 
+  it("draws today's Name and Value over its outputs, and a value in the session's folder from `session`, its whole on hover and copied whole", async () => {
+    const FOLDER = "/work/sessions/s1"
+    // The session's folder, as the window has read it.
+    const folder = { get: () => FOLDER, subscribe: () => () => undefined }
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(
+            view(
+              "repo",
+              { _tag: "Done", outcome: "success" },
+              {
+                outputs: {
+                  clone_path: { _tag: "Shown", value: `${FOLDER}/infra` },
+                  elsewhere: { _tag: "Shown", value: "/Users/me/src/infra" },
+                  repo_name: { _tag: "Shown", value: "infra" },
+                },
+              },
+            ),
+          ),
+          sessionFolder: folder,
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "repo" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const box = document.querySelector<HTMLElement>(".block-outputs-box")
+    const head = box?.querySelector<HTMLElement>(".block-outputs-head")
+    expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual(["Name", "Value"])
+    // A screen reader reads each name and value as the list says them, without the head.
+    expect(head?.getAttribute("aria-hidden")).toBe("true")
+    const values = [...document.querySelectorAll<HTMLElement>(".block-output-value")]
+    expect(values.map((value) => [value.textContent, value.title])).toEqual([
+      ["session/infra", `${FOLDER}/infra`],
+      ["/Users/me/src/infra", ""],
+      ["infra", ""],
+    ])
+    await userEvent.setup().click(screen.getByRole("button", { name: "Copy value of clone_path" }))
+    expect(await window.navigator.clipboard.readText()).toBe(`${FOLDER}/infra`)
+    // The head folds with the list.
+    await userEvent.setup().click(screen.getByRole("button", { name: "View Outputs (3)" }))
+    expect(head?.hidden).toBe(true)
+  })
+
   it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
     const done = view(
       "setup",
