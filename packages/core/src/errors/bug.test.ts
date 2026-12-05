@@ -26,6 +26,15 @@ describe("bugInRunbooksError", () => {
       (Cause.squash(exit.cause) as Error).message,
     )
   })
+
+  it("keeps the error the state came of as its cause, and ends its message with one full stop", () => {
+    const cause = new Error("EACCES")
+    const error = bugInRunbooksError("a block was ready.", { cause })
+    expect(error.cause).toBe(cause)
+    expect(error.message).toEndWith("a block was ready.")
+    expect(error.message).not.toContain("..")
+    expect(bugInRunbooksError("a block was ready").cause).toBeUndefined()
+  })
 })
 
 describe("neverRejects", () => {
