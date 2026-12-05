@@ -356,10 +356,14 @@ class Parse {
   private warnings: ConfigWarning[] = []
   /** The warnings a source did not build, by code (`warnEach`). */
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
-  /** The references of each script file, by its path: the file is the same text for every block that names it. */
+  /**
+   * The references of each script file, by its path: the file is the same
+   * text for every block that names it. Once the files' warnings are all
+   * built (`builtForFiles`), only how many references a file holds.
+   */
   private readonly scanned = new Map<string, Reads<ScriptReference>>()
-  /** How many warnings each script file's references have built so far, for every block that names it. */
-  private readonly builtForFile = new Map<string, number>()
+  /** How many warnings the references in script files have built so far, for every file and every block that names one. */
+  private builtForFiles = 0
   /**
    * How to find a warning's suggestion, for one whose search is costly: it
    * runs only if the document lists the warning (`listed`), so a warning
@@ -787,8 +791,14 @@ class Parse {
   private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     for (const { path: relative, text } of texts) {
       const reads = this.scanned.get(relative) ?? firstReads(scriptReferences(text))
-      this.scanned.set(relative, reads)
-      this.warnEach("referenceInScript", this.withinFileLimit(relative, reads), (reference) =>
+      const own = this.withinFilesLimit(reads)
+      this.scanned.set(
+        relative,
+        this.builtForFiles < MAX_BUILT_PER_SOURCE
+          ? reads
+          : { first: [], more: reads.more + reads.first.length },
+      )
+      this.warnEach("referenceInScript", own, (reference) =>
         this.warn(
           "referenceInScript",
           referenceInScript(named.where, reference),
@@ -804,15 +814,14 @@ class Parse {
 
   /**
    * The part of a script file's `reads` that its warnings may still be
-   * built for. The file is one source, whatever the number of blocks that
-   * name it: they share its `MAX_BUILT_PER_SOURCE` warnings, the first
-   * blocks in the document building them, and the references of the rest
-   * count as not built.
+   * built for. All the script files of a runbook are one source, whatever
+   * their number and the number of blocks that name them: they share its
+   * `MAX_BUILT_PER_SOURCE` warnings, the first blocks in the document
+   * building them, and the references of the rest count as not built.
    */
-  private withinFileLimit(file: string, reads: Reads<ScriptReference>): Reads<ScriptReference> {
-    const built = this.builtForFile.get(file) ?? 0
-    const first = reads.first.slice(0, Math.max(0, MAX_BUILT_PER_SOURCE - built))
-    this.builtForFile.set(file, built + first.length)
+  private withinFilesLimit(reads: Reads<ScriptReference>): Reads<ScriptReference> {
+    const first = reads.first.slice(0, Math.max(0, MAX_BUILT_PER_SOURCE - this.builtForFiles))
+    this.builtForFiles += first.length
     return { first, more: reads.more + reads.first.length - first.length }
   }
 

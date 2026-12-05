@@ -200,12 +200,13 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
 }
 
 /**
- * The most warnings one source builds: a script file, or one prop's script.
- * The document lists `MAX_WARNINGS` in file order and places the count of
- * the rest at the first one past them, so the first `MAX_WARNINGS` of a
- * source, and one more, are all a source can list or place. Its later
- * warnings are counted, not built (`firstWarnings`), so a file of a MiB of
- * references costs what a hundred do.
+ * The most warnings one source builds: all the script files of a runbook
+ * together, or one prop's script. The document lists `MAX_WARNINGS` in file
+ * order and places the count of the rest at the first one past them, so the
+ * first `MAX_WARNINGS` of a source, and one more, are all a source can list
+ * or place. Its later warnings are counted, not built (`firstWarnings`), so
+ * a file of a MiB of references, or a thousand files of a hundred, cost what
+ * a hundred do.
  */
 export const MAX_BUILT_PER_SOURCE = MAX_WARNINGS + 1
 
