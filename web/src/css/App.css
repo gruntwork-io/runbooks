@@ -50,6 +50,7 @@
   --color-panel-destructive: var(--panel-destructive);
   --color-panel-info: var(--panel-info);
   --color-panel-warning: var(--panel-warning);
+  --color-panel-destructive-fill: var(--panel-destructive-fill);
   --color-bg-default: var(--bg-default);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -114,12 +115,16 @@
   --panel-success: oklch(0.5 0.15 150);
   --panel-destructive: oklch(0.5 0.19 27);
   --panel-info: oklch(0.5 0.18 255);
-  /* An amber fill on a panel surface, such as View Plan's update. In light mode
-     it's lighter than warning, so a solid amber and a solid red differ in
-     lightness for a reader who can't tell their hues apart. It falls short of
-     3:1 on the light surfaces, so what uses it draws an edge in
-     warning-foreground. */
+  /* An amber fill on a panel surface, such as View Plan's update. It's lighter
+     than warning, so a solid amber and a solid red differ in lightness for a
+     reader who can't tell their hues apart. It falls short of 3:1 on the light
+     surfaces, so what uses it draws an edge in warning-foreground. */
   --panel-warning: oklch(0.8 0.14 80);
+  /* The other stripe of a hatched amber, such as View Plan's forget, next to
+     panel-warning: dark, so the hatch shows against the pale one. */
+  --panel-warning-stripe: var(--warning-foreground);
+  /* A red fill on a panel surface, such as View Plan's destroy. */
+  --panel-destructive-fill: var(--destructive);
   --bg-default: hsl(48deg, 33.3%, 97.1%); /* Warm cream app background */
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
@@ -177,7 +182,12 @@
   --panel-success: oklch(0.77 0.16 150);
   --panel-destructive: oklch(0.704 0.191 22.216);
   --panel-info: oklch(0.7 0.15 255);
-  --panel-warning: var(--warning);
+  --panel-warning: oklch(0.88 0.13 86);
+  --panel-warning-stripe: var(--warning-muted);
+  /* Darker than destructive, so the red of a destroy and the amber of an
+     update differ in lightness for a reader who can't tell their hues apart,
+     with its edge still 3:1 or more on the panel. */
+  --panel-destructive-fill: oklch(0.66 0.2 23);
   --bg-default: oklch(0.18 0 0); /* Dark app background */
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);

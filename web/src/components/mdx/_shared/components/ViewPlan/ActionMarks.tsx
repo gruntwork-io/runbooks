@@ -52,7 +52,9 @@ const ICON_COLOR: Record<TabKey, string> = {
  *
  * Update and Forget are light amber, so they differ in lightness from the
  * reds of Destroy and Replace for a reader who can't tell the hues apart.
- * Their edge, in warning-foreground, is what meets 3:1.
+ * Their edge, in warning-foreground, is what meets 3:1. Forget's hatch is
+ * wider and slopes the other way from Replace's, so the two differ in shape
+ * as well as in color.
  *
  * The colors are the themes' own variables, not the --color-* ones: those
  * are set where they're declared, at the root, so they'd miss a value that's
@@ -62,10 +64,10 @@ export const ACTION_FILL: Record<TabKey, string> = {
   create: "shadow-[inset_0_0_0_1.5px_var(--panel-success)]",
   update: "bg-panel-warning shadow-[inset_0_0_0_1px_var(--warning-foreground)]",
   forget:
-    "bg-[repeating-linear-gradient(135deg,var(--panel-warning)_0_2px,var(--warning-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--warning-foreground)]",
+    "bg-[repeating-linear-gradient(45deg,var(--panel-warning)_0_3px,var(--panel-warning-stripe)_3px_6px)] shadow-[inset_0_0_0_1px_var(--warning-foreground)]",
   replace:
-    "bg-[repeating-linear-gradient(135deg,var(--destructive)_0_2px,var(--destructive-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--destructive)]",
-  delete: "bg-destructive",
+    "bg-[repeating-linear-gradient(135deg,var(--panel-destructive-fill)_0_2px,var(--destructive-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--panel-destructive-fill)]",
+  delete: "bg-panel-destructive-fill",
   import: "shadow-[inset_0_0_0_1.5px_var(--panel-info)]",
   move: "bg-info",
   read: "shadow-[inset_0_0_0_1.5px_var(--panel-muted-foreground)]",
@@ -83,13 +85,12 @@ export function SegmentFill({ action }: { action: TabKey }) {
  * The header bar's line for a main action the plan has none of: across the
  * bar's middle in the action's icon color, at 3:1 or more on the panel, and
  * thin, so it can't pass for a small count. Replace's is broken, as its fill
- * is hatched, and Update's is doubled, so neither is Destroy's: their dark
- * ambers and reds are close for a reader who can't tell hues apart.
+ * is hatched, and Update's is its fill in its edge, so neither is Destroy's:
+ * dark ambers and reds are close for a reader who can't tell hues apart.
  */
 const NONE_LINE: Partial<Record<PlanAction, string>> = {
   create: "bg-panel-success",
-  update:
-    "h-[3px] rounded-none bg-[linear-gradient(to_bottom,var(--warning-foreground)_0_1px,transparent_1px_2px,var(--warning-foreground)_2px_3px)]",
+  update: "h-1 rounded-none bg-panel-warning shadow-[inset_0_0_0_1px_var(--warning-foreground)]",
   replace:
     "bg-[repeating-linear-gradient(90deg,var(--panel-destructive)_0_2px,transparent_2px_4px)]",
   delete: "bg-panel-destructive",
