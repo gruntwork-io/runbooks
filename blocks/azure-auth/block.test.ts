@@ -3,6 +3,7 @@ import { inspect } from "node:util"
 import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
+  CredentialError,
   defineTask,
   endWithExitCode,
   MAX_REACH_ROLES,
@@ -1365,6 +1366,53 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       late,
     )
     expect(seen).toEqual({ _tag: "Accepted" })
+  })
+
+  it("keeps a row's name and last answer when the sign-in to its tenant fails, and says why", async () => {
+    const failing = (provider: CredentialProvider): CredentialProvider => ({
+      ...provider,
+      signInTo: () =>
+        Stream.fail(
+          new CredentialError({ kind: "timedOut", message: "The browser sign-in timed out." }),
+        ),
+    })
+    const seen = await trusted(
+      NEEDS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* ran(s, "pick")
+          const before = yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+          const after = yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "Ready" &&
+              view.credential.reach?.[1]?.message?.includes("did not finish") === true,
+          )
+          return { before: before?.[1], after: after.credential }
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      failing,
+    )
+    expect(seen.before).toMatchObject({ name: "Fake Fabrikam", status: "needsMfa" })
+    expect(seen.after).toMatchObject({
+      _tag: "Ready",
+      reach: [
+        { role: "landing zone" },
+        {
+          role: "billing",
+          id: FABRIKAM,
+          name: "Fake Fabrikam",
+          status: "needsMfa",
+          message: "Signing in to it did not finish: The browser sign-in timed out.",
+        },
+      ],
+    })
   })
 
   it("keeps each row's last answer while it asks again after a sign-in, so nothing that waits on a row changes until an answer does", async () => {
