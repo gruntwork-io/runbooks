@@ -115,6 +115,15 @@ export const TaskMessages = Schema.Struct({
 })
 export type TaskMessages = typeof TaskMessages.Type
 
+/**
+ * A part of a task's frame that its block folds (`TaskBlock.folds`), as
+ * today's GitClone folds them: `form`, its form, once a run is done with a
+ * pass and findings, which its view draws in the form's place, until a
+ * reset; `outputs`, its outputs, from the start, for the person to open.
+ */
+export const TaskFold = Schema.Literals(["form", "outputs"])
+export type TaskFold = typeof TaskFold.Type
+
 /** A task's messages (`TaskMessages`), each a text prop of `P` among `S`, the props it shows. */
 export type TaskMessagesOf<P, S extends keyof P & string> = {
   readonly [K in keyof TaskMessages]?: StringPropOf<P> & S
@@ -1527,6 +1536,12 @@ export interface TaskBlock<
    * finish nothing.
    */
   readonly finishesSession?: true
+  /**
+   * The parts of its frame it folds (`TaskFold`), as GitClone folds its
+   * form once a clone is done, and its outputs. Absent: none, and its form
+   * and outputs show open.
+   */
+  readonly folds?: ReadonlyArray<TaskFold>
   /**
    * Whether a run of it that ends Done with outcome `success` leaves it
    * nothing more to do, as a Finish with no final check: until a reset, its

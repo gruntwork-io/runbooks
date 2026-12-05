@@ -269,6 +269,12 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
   /** An alias of Wrap, whose runs finish it too. */
   Wrapper: { name: "Wrapper", since: "0.1.0", of: "Wrap", locked: { shell: "sh" } },
+  /** A task that folds its form once done, and its outputs, as GitClone does, one of them named twice. */
+  Folds: defineTask({ ...TOY_REGISTRY.Run, name: "Folds", folds: ["form", "outputs", "form"] }),
+  /** An alias of Folds, which folds them too. */
+  Folder: { name: "Folder", since: "0.1.0", of: "Folds", locked: { shell: "sh" } },
+  /** A task that names no part to fold. */
+  FoldsNone: defineTask({ ...TOY_REGISTRY.Run, name: "FoldsNone", folds: [] }),
   /** A task whose instruction prints each value it reads, as a careless block's might. */
   Says: defineTask({
     name: "Says",
@@ -1847,6 +1853,36 @@ describe("the session's document", () => {
           ["Wrapper", "Configured", true],
           ["Probe", "Configured", undefined],
           ["Wrap", "Misconfigured", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("says which parts of its frame a task folds, each once, an alias's by its block, and no other block's", async () => {
+    const runbook = [
+      FORM,
+      '<Folds id="repo" />',
+      '<Folder id="also-repo" />',
+      '<FoldsNone id="plain" />',
+      '<Probe id="tools" command="x" />',
+      '<Folds id="broken" args="not-a-list" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(
+          blocks.map((block) => [
+            block.tag,
+            block._tag,
+            "folds" in block ? block.folds : undefined,
+          ]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Folds", "Configured", ["form", "outputs"]],
+          ["Folder", "Configured", ["form", "outputs"]],
+          ["FoldsNone", "Configured", undefined],
+          ["Probe", "Configured", undefined],
+          ["Folds", "Misconfigured", undefined],
         ])
       }),
     )

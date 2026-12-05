@@ -27,6 +27,7 @@ import {
   RunbookPath,
   ShowCondition,
   TaskLabels,
+  TaskFold,
   TaskMessages,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -2122,6 +2123,12 @@ const configuredKeys = {
    */
   finishesSession: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * For a task whose block folds parts of its frame, for an alias its
+   * block's (`TaskBlock.folds`): its form, once a run is done with a pass
+   * and findings, and its outputs, from the start. Absent: none.
+   */
+  folds: Schema.optionalKey(Schema.NonEmptyArray(TaskFold)),
+  /**
    * For a task that names its messages, for an alias its block's
    * (`TaskBlock.messages`): which of its props says how its run stands,
    * by status. Their text is in `props`, or filled in `ShownView.props`,
@@ -2246,6 +2253,7 @@ export const DocumentBlock = everyClass(
       ...effectsKey,
       ...Struct.pick(configuredKeys, [
         "finishesSession",
+        "folds",
         "messages",
         "viewDataDoes",
         "props",

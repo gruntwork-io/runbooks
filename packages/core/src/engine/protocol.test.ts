@@ -1520,7 +1520,14 @@ describe("engine protocol", () => {
     >()
     expectTypeOf<Keys<Configured<"form">>>().toEqualTypeOf<Head | "viewDataDoes" | "nestedIn">()
     expectTypeOf<Keys<Configured<"task">>>().toEqualTypeOf<
-      Head | "finishesSession" | "messages" | "viewDataDoes" | "scriptFiles" | "showWhen" | "icon"
+      | Head
+      | "finishesSession"
+      | "folds"
+      | "messages"
+      | "viewDataDoes"
+      | "scriptFiles"
+      | "showWhen"
+      | "icon"
     >()
     expectTypeOf<Keys<Configured<"credential">>>().toEqualTypeOf<Head>()
     // A display or form block declares no effect, and only a task's own form is no step.
@@ -1621,6 +1628,33 @@ describe("engine protocol", () => {
     expect(() => Schema.decodeUnknownSync(json)({ ...wrap, finishesSession: false })).toThrow(
       /at \["finishesSession"\]/,
     )
+  })
+
+  it("carries the parts of its frame a task's block folds through JSON, at least one, on a configured task only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const clone = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Clone",
+      block: "Clone",
+      class: "task",
+      id: "repo",
+      span,
+      step: true,
+      effects: ["process"],
+      folds: ["form", "outputs"],
+    }
+    const wire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(clone))),
+    )
+    expect(wire).toEqual(clone)
+    for (const other of OTHER_THAN_TASK)
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...clone, ...other })).toThrow(
+        /Expected no excess property\n  at \["folds"\]/,
+      )
+    for (const folds of [[], ["log"]])
+      expect(() => Schema.decodeUnknownSync(json)({ ...clone, folds })).toThrow(/at \["folds"\]/)
   })
 
   it("carries the picture a task's block names through JSON, configured or not, on a task only", () => {
