@@ -58,8 +58,8 @@ describe("runbooks validate", () => {
   })
 
   it("lists a runbook's first 100 errors, and says in the report how many more there are", async () => {
-    const blocks = Array.from({ length: MAX_ERRORS + 30 }, (_, i) => `<Run id="b${i}" args="x" />`)
-    runbook("many", blocks.join("\n\n"))
+    const many = Array.from({ length: MAX_ERRORS + 30 }, (_, i) => `<Run id="b${i}" args="x" />`)
+    runbook("many", many.join("\n\n"))
     const text = await validate(["many"])
     expect(text.code).toBe(EXIT.failure)
     expect(text.stdout.match(/ error badProp: /g)).toHaveLength(MAX_ERRORS + 1)

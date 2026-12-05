@@ -28,10 +28,9 @@ import {
 import {
   type BlockErrorCode,
   byPlace,
-  ConfigError,
+  type ConfigError,
   ConfigWarning,
   firstWarnings,
-  refusesRunbook,
   type RunbookErrorCode,
   type Span,
 } from "./configError.ts"
@@ -46,6 +45,7 @@ import {
   SharedProps,
 } from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
+import { type FoundError, FoundErrors } from "./foundErrors.ts"
 import type { TreeNode } from "./tree.ts"
 import {
   type FileFact,
@@ -306,7 +306,9 @@ interface Written {
 type Where = { readonly tag: string; readonly id?: string }
 
 /** The rest of an error: its details, and the block, prop and file it is in. */
-type ErrorDetail = Partial<Pick<ConfigError, "expected" | "received" | "suggestion">> & {
+type ErrorDetail = Partial<Pick<ConfigError, "expected" | "received">> & {
+  /** The likely fix, or how to search for it if the document lists the error (`FoundErrors`). */
+  readonly suggestion?: NonNullable<FoundError["suggestion"]>
   readonly block?: Where
   readonly prop?: string
   /** A file the runbook's blocks name, when the error is in it. */
@@ -343,10 +345,8 @@ interface Further {
 type Walked = Omit<NodeFields, "files"> & GraphBlock
 
 class Parse {
-  /** Every error, the runbook's and the blocks'. */
-  private readonly errors: ConfigError[] = []
-  /** Each block's errors, by its index. */
-  private readonly blockErrors = new Map<number, ConfigError[]>()
+  /** Every error, the runbook's and the blocks': it lists the first `MAX_ERRORS`. */
+  private readonly found: FoundErrors
   private readonly warnings: ConfigWarning[] = []
   private readonly blocks: Array<Walked | undefined> = []
   /** Every reference a block makes, in file order, checked once every block is known. */
@@ -382,36 +382,36 @@ class Parse {
     this.source = source
     this.registry = registry
     this.options = options
+    this.found = new FoundErrors(options.file)
   }
 
   /** Reads the runbook. Returns each path its blocks name, once, for `finish`. */
   start(): ReadonlyArray<RunbookPath> {
     const { yaml, body } = splitFrontMatter(this.source)
     if (yaml !== undefined) this.frontMatterRead = this.frontMatter(yaml)
-    const version = this.errors.find((error) => error.code === "versionRequired")
-    if (version !== undefined) {
-      this.stopped = this.invalid(version)
+    if (this.found.find("versionRequired") !== undefined) {
+      this.stopped = this.invalid()
       return []
     }
 
     const parsed = parseMdx(body)
     if ("problem" in parsed) {
       const { reason, at } = parsed.problem
-      this.stopped = this.invalid(this.error("syntax", reason, { start: at, end: at }))
+      this.error("syntax", reason, { start: at, end: at })
+      this.stopped = this.invalid()
       return []
     }
 
     // A tree too deep is refused before any walk that recurses: the
     // refusals, the tree's conversion, the engine's encoding and the window's walk.
     if ("tooDeep" in parsed) {
-      this.stopped = this.invalid(
-        this.error(
-          "tooDeep",
-          `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
-          spanOf(parsed.tooDeep),
-          { expected: `at most ${MAX_NESTING} levels of nesting` },
-        ),
+      this.error(
+        "tooDeep",
+        `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
+        spanOf(parsed.tooDeep),
+        { expected: `at most ${MAX_NESTING} levels of nesting` },
       )
+      this.stopped = this.invalid()
       return []
     }
 
@@ -517,10 +517,10 @@ class Parse {
         !refused.has(placeOf(warning.location.prop, warning.location.span)),
     )
     this.warnings.splice(0, this.warnings.length, ...kept)
-    const refusing = this.errors.find((error) => refusesRunbook(error.code))
-    if (refusing !== undefined) return this.invalid(refusing)
+    if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     const order = byPlace(this.options.file)
+    const { errors, more } = this.found.list()
     return {
       _tag: "Parsed",
       document: {
@@ -531,7 +531,13 @@ class Parse {
           nodeOf(
             walked,
             this.named.flatMap((named) => (named.index === walked.index ? [named.path] : [])),
-            [...(this.blockErrors.get(walked.index) ?? [])].sort(order),
+            [
+              ...errors
+                .filter(({ index }) => index === walked.index)
+                .map(({ error }) => error)
+                .sort(order),
+              ...(more?.blocks.has(walked.index) === true ? [more.error] : []),
+            ],
           ),
         ),
         edges,
@@ -660,40 +666,41 @@ class Parse {
     }
   }
 
-  /** Every error so far, in file order. `first` is one of them, so there is at least one. */
-  private invalid(first: ConfigError): ParseResult {
-    const errors: [ConfigError, ...ConfigError[]] = [
-      first,
-      ...this.errors.filter((error) => error !== first),
+  /**
+   * The errors the document lists, in file order, then the one that counts
+   * the rest. An error that refuses the runbook was found, and ranks first
+   * (`FoundErrors`), so there is at least one.
+   */
+  private invalid(): ParseResult {
+    const { errors, more } = this.found.list()
+    const [first, ...rest] = [
+      ...errors.map(({ error }) => error).sort(byPlace(this.options.file)),
+      ...(more === undefined ? [] : [more.error]),
     ]
+    if (first === undefined) throw new Error("A runbook was refused with no error that refuses it.")
     return {
       _tag: "Invalid",
-      errors: errors.sort(byPlace(this.options.file)),
+      errors: [first, ...rest],
       warnings: firstWarnings([...this.warnings].sort(byPlace(this.options.file))),
     }
   }
 
   /** An error that refuses the runbook, or one in the block at `index`, which stops only it. */
-  private error(
-    code: RunbookErrorCode,
-    message: string,
-    span: Span,
-    more?: ErrorDetail,
-  ): ConfigError
+  private error(code: RunbookErrorCode, message: string, span: Span, more?: ErrorDetail): void
   private error(
     code: BlockErrorCode,
     message: string,
     span: Span,
     more: ErrorDetail & { readonly index: number },
-  ): ConfigError
+  ): void
   private error(
     code: RunbookErrorCode | BlockErrorCode,
     message: string,
     span: Span,
     more: ErrorDetail & { readonly index?: number } = {},
-  ): ConfigError {
-    const { block, prop, index, file, ...detail } = more
-    const error = new ConfigError({
+  ): void {
+    const { block, prop, file, ...detail } = more
+    this.found.add({
       code,
       message,
       location: {
@@ -704,10 +711,6 @@ class Parse {
       },
       ...detail,
     })
-    this.errors.push(error)
-    if (index !== undefined)
-      this.blockErrors.set(index, [...(this.blockErrors.get(index) ?? []), error])
-    return error
   }
 
   private warn(

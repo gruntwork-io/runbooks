@@ -1,0 +1,123 @@
+import { describe, expect, it } from "bun:test"
+import { MAX_ERRORS } from "./configError.ts"
+import { type FoundError, FoundErrors } from "./foundErrors.ts"
+
+const RUNBOOK = "demo/runbook.mdx"
+
+const at = (line: number, file = RUNBOOK) => ({
+  file,
+  span: { start: { line, column: 1 }, end: { line, column: 2 } },
+})
+
+const found = (line: number, over: Partial<FoundError> = {}): FoundError => ({
+  code: "badProp",
+  message: `at ${line}`,
+  location: at(line),
+  ...over,
+})
+
+const listed = (errors: FoundErrors) =>
+  errors.list().errors.map(({ error }) => error.location.span.start.line)
+
+describe("FoundErrors", () => {
+  it("lists the first errors in file order whatever order they are found in, and counts the rest at the first of them", () => {
+    const errors = new FoundErrors(RUNBOOK, 3)
+    for (const line of [7, 2, 9, 1, 5, 3, 8]) errors.add(found(line))
+    const { errors: first, more } = errors.list()
+    expect(first.map(({ error }) => error.message)).toEqual(["at 1", "at 2", "at 3"])
+    expect(more?.error.message).toBe("And 4 more errors from here on, not listed one by one.")
+    expect(more?.error.location.span.start.line).toBe(5)
+    expect(more?.error.code).toBe("badProp")
+  })
+
+  it("lists the runbook's own errors ahead of those in the files its blocks name", () => {
+    const errors = new FoundErrors(RUNBOOK, 2)
+    errors.add(found(1, { location: at(1, "demo/files/a.txt") }))
+    errors.add(found(9))
+    errors.add(found(3))
+    expect(errors.list().errors.map(({ error }) => error.location.file)).toEqual([RUNBOOK, RUNBOOK])
+    expect(errors.list().more?.error.location.file).toBe("demo/files/a.txt")
+  })
+
+  it("counts none, and says so, when it lists every error it was given", () => {
+    const errors = new FoundErrors(RUNBOOK, 3)
+    for (const line of [3, 1, 2]) errors.add(found(line))
+    expect(listed(errors)).toEqual([1, 2, 3])
+    expect(errors.list().more).toBeUndefined()
+  })
+
+  it("says one more error, not one more errors", () => {
+    const errors = new FoundErrors(RUNBOOK, 1)
+    errors.add(found(1))
+    errors.add(found(2))
+    expect(errors.list().more?.error.message).toBe(
+      "And 1 more error from here on, not listed one by one.",
+    )
+  })
+
+  it("lists none, and counts every one, when there is no room", () => {
+    const errors = new FoundErrors(RUNBOOK, 0)
+    errors.add(found(4))
+    errors.add(found(2))
+    expect(listed(errors)).toEqual([])
+    expect(errors.list().more?.error.location.span.start.line).toBe(2)
+    expect(errors.list().more?.error.message).toContain("And 2 more errors")
+  })
+
+  it("lists the errors that refuse the runbook ahead of the others, wherever they are", () => {
+    const errors = new FoundErrors(RUNBOOK, 2)
+    errors.add(found(1))
+    errors.add(found(2))
+    errors.add(found(90, { code: "notAllowed" }))
+    expect(errors.refuses()).toBe(true)
+    expect(errors.list().errors.map(({ error }) => error.code)).toEqual(["notAllowed", "badProp"])
+    expect(errors.list().more?.error.location.span.start.line).toBe(2)
+  })
+
+  it("lists the first MAX_ERRORS by default", () => {
+    const errors = new FoundErrors(RUNBOOK)
+    for (let line = MAX_ERRORS + 5; line >= 1; line--) errors.add(found(line))
+    expect(listed(errors)).toEqual(Array.from({ length: MAX_ERRORS }, (_, index) => 1 + index))
+    expect(errors.list().more?.error.message).toContain("And 5 more errors")
+  })
+
+  it("names each block the count is in: the block of the first not listed, and each left with no error", () => {
+    const errors = new FoundErrors(RUNBOOK, 2)
+    errors.add(found(1, { index: 0 }))
+    errors.add(found(2, { index: 1 }))
+    errors.add(found(3, { index: 1 }))
+    errors.add(found(4, { index: 2 }))
+    errors.add(found(5, { index: 0 }))
+    errors.add(found(6, { index: 3 }))
+    const { errors: first, more } = errors.list()
+    expect(first.map(({ index }) => index)).toEqual([0, 1])
+    // Block 1 has an error listed and one not: it has the count, as the first not listed is in it.
+    expect([...(more?.blocks ?? [])].sort((a, b) => a - b)).toEqual([1, 2, 3])
+  })
+
+  it("searches for a suggestion only for an error it lists, once", () => {
+    const searched: number[] = []
+    const errors = new FoundErrors(RUNBOOK, 2)
+    for (const line of [3, 1, 2, 4]) {
+      errors.add(
+        found(line, {
+          suggestion: () => {
+            searched.push(line)
+            return `mean ${line}`
+          },
+        }),
+      )
+    }
+    expect(searched).toEqual([])
+    const { errors: first } = errors.list()
+    expect(searched.sort((a, b) => a - b)).toEqual([1, 2])
+    expect(first.map(({ error }) => error.suggestion)).toEqual(["mean 1", "mean 2"])
+  })
+
+  it("gives an error no suggestion when its search finds none", () => {
+    const errors = new FoundErrors(RUNBOOK)
+    errors.add(found(1, { suggestion: () => undefined }))
+    errors.add(found(2, { suggestion: "text" }))
+    expect(errors.list().errors.map(({ error }) => error.suggestion)).toEqual([undefined, "text"])
+  })
+})

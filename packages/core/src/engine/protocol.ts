@@ -2302,7 +2302,9 @@ export const OpenResult = Schema.Union([
   /**
    * The runbook has an error that refuses it (`RunbookErrorCode`): it does
    * not parse, would run code, uses a block this version lacks, or needs
-   * another version. `errors` holds every error found. Nothing was started.
+   * another version. `errors` holds the first `MAX_ERRORS` errors found,
+   * those that refuse it among them, and one that counts the rest. Nothing
+   * was started.
    * A runbook whose errors are all in blocks opens, those blocks `Misconfigured`.
    */
   Schema.TaggedStruct("Invalid", {
