@@ -327,6 +327,12 @@ interface Credential {
   epoch: number
   /** The targets a check is asking about now, by `roleKey` and id: no other check asks for them. */
   readonly asking: Set<string>
+  /**
+   * Every target is to be asked about again, once the block is Ready: a
+   * login to one tenant can change what the others answer. Each row keeps
+   * its last answer until the new one comes.
+   */
+  askAll: boolean
   /** One check at a time. */
   readonly checks: Semaphore.Semaphore
 }
@@ -949,6 +955,7 @@ export function makeCredentials(
     answers: new Map(),
     epoch: 0,
     asking: new Set(),
+    askAll: false,
     checks: Semaphore.makeUnsafe(1),
   })
   const credentials = new Map<number, Credential>(slots.map((slot) => [slot.index, fresh(slot)]))
@@ -1079,8 +1086,12 @@ export function makeCredentials(
         emit({ _tag: "CredentialChanged", block: credential.slot.id, state: next })
       }
       if (state._tag !== "Ready") return []
+      const again = credential.askAll
+      credential.askAll = false
       const targets = rows.flatMap(({ role, id, status }) =>
-        status === "unchecked" && id !== undefined && !credential.asking.has(askKey(role, id))
+        (again || status === "unchecked") &&
+        id !== undefined &&
+        !credential.asking.has(askKey(role, id))
           ? [{ role, id }]
           : [],
       )
@@ -1707,8 +1718,8 @@ export function makeCredentials(
    * Signs in to the target of one role of a Ready block, with the sign-in's
    * own method, showing each prompt, then reads the login again and is
    * Ready. The block is not Ready meanwhile, so what needs it waits. A
-   * sign-in that ends well makes every row unchecked, as a login to
-   * another tenant can change what the others answer; one that fails or
+   * sign-in that ends well has every target asked about again (`askAll`), as
+   * a login to another tenant can change what the others answer; one that fails or
    * is given up leaves the row as it was, with why. The provider keeps the
    * target the block chose, which `accept` reads again.
    */
@@ -1760,7 +1771,7 @@ export function makeCredentials(
         )
         yield* host.update(() => {
           if (credential.turn !== turn) return
-          if (Result.isSuccess(finished)) dropAnswers(credential)
+          if (Result.isSuccess(finished)) credential.askAll = true
           else
             credential.answers.set(roleKey(row.role), {
               id: row.id,
