@@ -385,6 +385,54 @@ describe("the common auth view", () => {
     expect(request.action.fields).toEqual({})
   })
 
+  it("draws a choice whose value is empty as the list's row for none, and signs in with the field present and empty only once the person picked it", async () => {
+    const user = userEvent.setup()
+    const gcloud = {
+      name: "gcloud",
+      label: "gcloud Config",
+      fields: [
+        {
+          name: "configuration",
+          label: "gcloud configuration",
+          required: false,
+          secret: false,
+          choices: [
+            { value: "", label: "No configuration" },
+            { value: "default", label: "default" },
+            { value: "prod", label: "prod" },
+          ],
+        },
+      ],
+      defaults: {},
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [gcloud] })
+    const select = screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
+    // One row for none, the provider's, not a second one of the form's own.
+    expect(Array.from(select.options, (option) => [option.value, option.textContent])).toEqual([
+      ["", "No configuration"],
+      ["default", "default"],
+      ["prod", "prod"],
+    ])
+    const fieldsOf = (at: number) => {
+      const request = sent[at]
+      if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+        throw new Error(`sent ${JSON.stringify(sent)}`)
+      return Object.entries(request.action.fields).map(
+        ([name, value]) => [name, Redacted.value(value)] as const,
+      )
+    }
+    // Never touched: nothing said.
+    await click("Authenticate")
+    expect(fieldsOf(0)).toEqual([])
+    await user.selectOptions(select, "prod")
+    await click("Authenticate")
+    expect(fieldsOf(1)).toEqual([["configuration", "prod"]])
+    // Picked: present and empty.
+    await user.selectOptions(select, "No configuration")
+    await click("Authenticate")
+    expect(fieldsOf(2)).toEqual([["configuration", ""]])
+  })
+
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
     const user = userEvent.setup()
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS], defaultMethod: "credentials" })
