@@ -362,6 +362,35 @@ describe("the settings store hiding a key in a runbook", () => {
     expect(kept.length).toBeLessThan(16)
   })
 
+  // The setting keeps 16 runbooks, and 16 keys in each. The counts are written
+  // out here, so a change to either is a change to a test too.
+  it("keeps the 16 runbooks hidden in last, and forgets the one hidden in longest ago", async () => {
+    const runbook = (n: number) => `/runbooks/r${n}/runbook.mdx`
+    const after = await withStore(memorySettingsFile(), (store) =>
+      Effect.gen(function* () {
+        for (let n = 0; n < 17; n += 1) yield* store.hide(runbook(n), "welcome")
+        return yield* store.get
+      }),
+    )
+    expect(hiddenIn(after).map((entry) => entry.runbook)).toEqual(
+      Array.from({ length: 16 }, (_, n) => runbook(16 - n)),
+    )
+  })
+
+  it("keeps the 16 keys hidden in last in a runbook, and forgets the one hidden in longest ago", async () => {
+    const key = (n: number) => `key${n}`
+    const after = await withStore(memorySettingsFile(), (store) =>
+      Effect.gen(function* () {
+        for (let n = 0; n < 17; n += 1) yield* store.hide(A, key(n))
+        return yield* store.get
+      }),
+    )
+    expect(hiddenIn(after).map((entry) => entry.runbook)).toEqual([A])
+    expect([...(hiddenIn(after)[0]?.keys ?? [])]).toEqual(
+      Array.from({ length: 16 }, (_, n) => key(16 - n)),
+    )
+  })
+
   it("refuses a runbook path longer than the setting keeps, and saves nothing", async () => {
     const file = memorySettingsFile()
     const refused = await withStore(file, (store) =>
