@@ -160,6 +160,10 @@
             "object": "Effect",
             "property": "runPromise",
             "message": "Run the window's effects with Effect.runFork, taking the result in an Effect.sync: a call the engine closes under the window is interrupted, and runPromise rejects with nothing to catch it (sessionsDialog.tsx)."
+          },
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
           }
         ]
       }
@@ -397,6 +401,13 @@
     {
       "files": ["blocks/**"],
       "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
+          }
+        ],
         "no-restricted-globals": [
           "error",
           {
