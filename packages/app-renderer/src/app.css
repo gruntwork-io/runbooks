@@ -1121,6 +1121,32 @@
   .auth-check-again button {
     @apply cursor-pointer text-sm font-medium text-info hover:underline;
   }
+  /*
+   * A level the sign-in form asks (authChoices.tsx), as today's GitAuth host
+   * picker (HostSelect.tsx): a muted label, a bordered select, the chosen
+   * target's badges in small capitals, and Reload in muted text.
+   */
+  .auth-choice {
+    @apply mb-4 flex flex-wrap items-center gap-2 text-sm;
+  }
+  .auth-choice > label {
+    @apply text-muted-foreground;
+  }
+  .block .auth-choice > select {
+    @apply w-auto rounded border border-border bg-background px-2 py-1 text-foreground;
+  }
+  .block .auth-badges {
+    @apply m-0 flex list-none items-center gap-1 p-0;
+  }
+  .auth-badges > li {
+    @apply rounded bg-muted px-1.5 py-0.5 text-[10px] tracking-wide text-muted-foreground uppercase;
+  }
+  .auth-reload {
+    @apply flex cursor-pointer items-center gap-1 text-muted-foreground transition-colors hover:text-foreground;
+  }
+  .auth-reload > svg {
+    @apply size-3.5;
+  }
   .auth-form .form-required {
     @apply text-destructive;
   }
