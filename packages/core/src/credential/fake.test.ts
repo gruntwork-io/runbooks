@@ -663,10 +663,6 @@ describe("the fake's reach and signInTo", () => {
     ])
     const plain = await withFake((provider) => Effect.map(provider.describe, (info) => info.levels))
     expect(plain.map(({ reach }) => reach)).toEqual([undefined, undefined])
-    const without = await withFake((provider) => Effect.succeed(provider.reach), {
-      script: FAKE_SCRIPT,
-    })
-    expect(without).toBeUndefined()
   })
 
   it("answers for each target in order, naming it and why it is not reachable, and changes nothing", async () => {

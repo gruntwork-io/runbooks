@@ -42,6 +42,7 @@ import {
   type PluginRemoteError,
   type PluginSession,
   type PluginTransportError,
+  type StreamItem,
   type StreamMethod,
 } from "../plugin/transport.ts"
 import { errorMessage } from "../errors/message.ts"
@@ -56,8 +57,10 @@ import {
   Identity,
   type ProviderConfig,
   ProviderInfo,
+  type Reached,
   type ResolvedSource,
   type SignInEvent,
+  type SignInPrompt,
   type Target,
 } from "./provider.ts"
 import { isOwnerOnly, modeText } from "./stateDir.ts"
@@ -74,10 +77,17 @@ export const CREDENTIAL_LIMITS = {
   detect: 120_000,
   targets: 120_000,
   select: 120_000,
+  /**
+   * The plugin gives up on the targets it has not heard about 30 seconds
+   * in, and answers each `unknown`, so this is 15 seconds past that.
+   */
+  reach: 45_000,
   env: 120_000,
   signOut: 60_000,
   /** A device code lives about ten minutes, and a person may be slow to start. */
   signIn: 15 * 60_000,
+  /** A person signs in again to one more tenant, on the same terms as signing in. */
+  signInTo: 15 * 60_000,
 } as const
 
 /**
@@ -92,10 +102,12 @@ export const CREDENTIAL_CALL_BOUNDS = {
       CREDENTIAL_LIMITS.detect,
       CREDENTIAL_LIMITS.targets,
       CREDENTIAL_LIMITS.select,
+      CREDENTIAL_LIMITS.reach,
       CREDENTIAL_LIMITS.env,
       CREDENTIAL_LIMITS.signOut,
     ),
-  signIn: CREDENTIAL_LIMITS.configure + CREDENTIAL_LIMITS.signIn,
+  signIn:
+    CREDENTIAL_LIMITS.configure + Math.max(CREDENTIAL_LIMITS.signIn, CREDENTIAL_LIMITS.signInTo),
 } as const
 
 const method = <P, R>(
@@ -112,6 +124,11 @@ const SignIn: StreamMethod<Wire.SignInParams, Wire.SignInPrompt, Wire.SignInResu
 }
 const Targets = method("targets", Wire.TargetsParams, Wire.TargetsResult)
 const Select = method("select", Wire.SelectParams, Wire.SelectResult)
+const Reach = method("reach", Wire.ReachParams, Wire.ReachResult)
+const SignInTo: StreamMethod<Wire.SignInToParams, Wire.SignInPrompt, Wire.SignInToResult> = {
+  ...method("signInTo", Wire.SignInToParams, Wire.SignInToResult),
+  notification: { method: "signIn.prompt", params: Wire.SignInPrompt },
+}
 const Env = method("env", Schema.Struct({}), Wire.EnvResult)
 const SignOut = method("signOut", Schema.Struct({}), Wire.SignOutResult)
 
@@ -124,7 +141,7 @@ export const CREDENTIAL_PROTOCOL: PluginProtocol<
   kind: "credential",
   errorKinds: Wire.ErrorKind.literals,
   configure: Configure,
-  methods: [Detect, SignIn, Targets, Select, Env, SignOut],
+  methods: [Detect, SignIn, Targets, Select, Reach, SignInTo, Env, SignOut],
 }
 
 /**
@@ -158,6 +175,9 @@ export const stringsIn = (value: unknown): ReadonlyArray<string> => {
   }
   return found
 }
+
+/** The most ids one `reach` takes, as the wire's `reachParams.ids` allows. */
+export const MAX_REACH_IDS = 100
 
 /** The most secrets one provider remembers to look for; the oldest go first. */
 const MAX_KNOWN_SECRETS = 256
@@ -224,6 +244,7 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
 
 const RequirementsData = Schema.Array(Requirement)
 const ToolData = Schema.Struct({ tool: Schema.String, installUrl: Schema.String })
+const InteractionData = Schema.Struct({ level: Schema.String, id: Schema.String })
 const decodeIdentity = Schema.decodeUnknownEffect(Schema.toCodecJson(Identity))
 const decodeInfo = Schema.decodeUnknownEffect(Schema.toCodecJson(ProviderInfo))
 const decodeExpiry = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.DateTimeUtc))
@@ -346,12 +367,18 @@ export const openPluginProvider = (
         Schema.decodeUnknownOption(RequirementsData)(error.data["unmet"]),
       )
       const tool = Option.getOrUndefined(Schema.decodeUnknownOption(ToolData)(error.data))
+      const interaction = Option.getOrUndefined(
+        Schema.decodeUnknownOption(InteractionData)(error.data),
+      )
       return new CredentialError({
         kind: error.kind,
         message,
         ...(error.kind === "requirementNotMet" && unmet !== undefined ? { unmet } : {}),
         ...(error.kind === "toolMissing" && tool !== undefined
           ? { tool: { name: tool.tool, installUrl: tool.installUrl } }
+          : {}),
+        ...(error.kind === "interactionRequired" && interaction !== undefined
+          ? { interaction: { level: interaction.level, id: interaction.id } }
           : {}),
       })
     }
@@ -507,7 +534,7 @@ export const openPluginProvider = (
         } satisfies CredentialEnv
       })
 
-    const promptOf = (prompt: Wire.SignInPrompt): Effect.Effect<SignInEvent, CredentialError> =>
+    const promptOf = (prompt: Wire.SignInPrompt): Effect.Effect<SignInPrompt, CredentialError> =>
       Effect.gen(function* () {
         yield* noSecretIn("a sign-in prompt", prompt)
         switch (prompt.kind) {
@@ -523,6 +550,41 @@ export const openPluginProvider = (
             return { _tag: "Waiting" }
         }
       })
+
+    /**
+     * What a call that shows the person prompts gives the engine: each
+     * prompt, then what `ended` makes of the plugin's result, and a plugin's
+     * error as the engine's. Closed before the plugin answered, the call was
+     * given up or broke a rule; either way the session is over, and the next
+     * call starts another.
+     */
+    const prompting = <R, E>(
+      current: Running,
+      stream: Stream.Stream<
+        StreamItem<Wire.SignInPrompt, R>,
+        PluginTransportError | PluginRemoteError<Wire.ErrorKind>
+      >,
+      ended: (result: R) => Effect.Effect<ReadonlyArray<E>, CredentialError>,
+    ): Stream.Stream<SignInPrompt | E, CredentialError> => {
+      /** Whether the plugin answered: with a result, or an error that ends only the call. */
+      let answered = false
+      return stream.pipe(
+        Stream.mapEffect(
+          (item): Effect.Effect<ReadonlyArray<SignInPrompt | E>, CredentialError> => {
+            if (item._tag === "Notification")
+              return Effect.map(promptOf(item.params), (prompt) => [prompt])
+            answered = true
+            return ended(item.result)
+          },
+        ),
+        Stream.flattenIterable,
+        Stream.catch((error) => {
+          if (error._tag === "PluginRemoteError") answered = true
+          return Stream.fail(error._tag === "CredentialError" ? error : errorOf(error))
+        }),
+        Stream.ensuring(Effect.suspend(() => (answered ? Effect.void : retire(current)))),
+      )
+    }
 
     return {
       describe: Effect.flatMap(ensure, () =>
@@ -558,33 +620,23 @@ export const openPluginProvider = (
             for (const field of offered?.fields ?? [])
               if (field.secret && Object.hasOwn(fields, field.name))
                 remember(Redacted.value(fields[field.name] as Redacted.Redacted<string>))
-            /** Whether the plugin answered: with a result, or an error that ends only the call. */
-            let answered = false
-            return current.session
-              .stream(SignIn, {
+            return prompting(
+              current,
+              current.session.stream(SignIn, {
                 method: chosen,
                 fields: Object.fromEntries(
                   Object.entries(fields).map(([field, value]) => [field, Redacted.value(value)]),
                 ),
                 ...constraintsOf(constraints),
-              })
-              .pipe(
-                Stream.mapEffect((item) => {
-                  if (item._tag === "Notification") return promptOf(item.params)
-                  answered = true
-                  return Effect.map(identityOf("signIn", item.result), (identity): SignInEvent => ({
-                    _tag: "SignedIn",
-                    identity,
-                  }))
-                }),
-                Stream.catch((error) => {
-                  if (error._tag === "PluginRemoteError") answered = true
-                  return Stream.fail(error._tag === "CredentialError" ? error : errorOf(error))
-                }),
-                // Closed before the plugin answered, the sign-in was given up or broke a
-                // rule; either way the session is over, and the next call starts another.
-                Stream.ensuring(Effect.suspend(() => (answered ? Effect.void : retire(current)))),
-              )
+              }),
+              (identity) =>
+                Effect.map(
+                  identityOf("signIn", identity),
+                  (signedIn): ReadonlyArray<SignInEvent> => [
+                    { _tag: "SignedIn", identity: signedIn },
+                  ],
+                ),
+            )
           }),
         ),
 
@@ -605,6 +657,36 @@ export const openPluginProvider = (
         withSession((session) =>
           Effect.flatMap(session.call(Select, { targets: { ...targets } }), (identity) =>
             identityOf("select", identity),
+          ),
+        ),
+
+      reach: (level, ids) =>
+        ids.length > MAX_REACH_IDS
+          ? Effect.fail(
+              new CredentialError({
+                kind: "invalidParams",
+                message: `reach takes at most ${MAX_REACH_IDS} targets, not ${ids.length}.`,
+              }),
+            )
+          : withSession((session) =>
+              Effect.gen(function* () {
+                const result = yield* session.call(Reach, { level, ids })
+                yield* noSecretIn("a reach answer", result.targets)
+                return result.targets.map(({ id, status, name: label, message }): Reached => ({
+                  id,
+                  status,
+                  ...(label === undefined ? {} : { name: label }),
+                  ...(message === undefined ? {} : { message }),
+                }))
+              }),
+            ),
+
+      signInTo: (level, id) =>
+        Stream.unwrap(
+          Effect.map(ensure, (current) =>
+            prompting(current, current.session.stream(SignInTo, { level, id }), () =>
+              Effect.succeed([]),
+            ),
           ),
         ),
 

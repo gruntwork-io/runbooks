@@ -15,6 +15,7 @@ import {
   Option,
   Redacted,
   Result,
+  Schema,
   type Scope,
   Stream,
 } from "effect"
@@ -33,6 +34,7 @@ import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   CREDENTIAL_LIMITS,
+  MAX_REACH_IDS,
   openPluginProvider,
   pluginCredentialProviders,
   stringsIn,
@@ -1142,6 +1144,37 @@ describe("reach and signInTo", () => {
       reaching,
     )
     expect(result).toEqual({ kind: "notSignedIn", started: 1 })
+  })
+
+  it("takes the most ids the wire takes, and refuses more before it starts the plugin", async () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, i) => `t${i}`)
+    expect(Schema.is(Wire.ReachParams)({ level: "tenant", ids: ids(MAX_REACH_IDS) })).toBe(true)
+    expect(Schema.is(Wire.ReachParams)({ level: "tenant", ids: ids(MAX_REACH_IDS + 1) })).toBe(
+      false,
+    )
+    const result = await withProvider(
+      { reach: answers({ targets: [] }) },
+      (provider, processes) =>
+        Effect.gen(function* () {
+          const before = processes.envs.length
+          const refused = yield* failureOf(
+            provider.reach?.("tenant", ids(MAX_REACH_IDS + 1)) ?? Effect.die("no reach"),
+          )
+          const started = processes.envs.length
+          const taken = yield* (
+            provider.reach?.("tenant", ids(MAX_REACH_IDS)) ?? Effect.die("no reach")
+          )
+          return { before, started, taken, kind: refused.kind, message: refused.message }
+        }),
+      reaching,
+    )
+    expect(result).toEqual({
+      before: 0,
+      started: 0,
+      taken: [],
+      kind: "invalidParams",
+      message: `reach takes at most ${MAX_REACH_IDS} targets, not ${MAX_REACH_IDS + 1}.`,
+    })
   })
 
   it("shows signInTo's prompts, as a sign-in's, then ends once the plugin answers", async () => {

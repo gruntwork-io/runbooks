@@ -5799,10 +5799,11 @@ describe("a credential that expires", () => {
 
 describe("a provider that does not answer", () => {
   it("is waited on longer than a plugin may take through the credential client", () => {
-    const { configure, signIn, ...others } = CREDENTIAL_LIMITS
+    const { configure, signIn, signInTo, ...others } = CREDENTIAL_LIMITS
     for (const limit of Object.values(others))
       expect(configure + limit).toBeLessThan(PROVIDER_CALL_TIMEOUT_MILLIS)
     expect(configure + signIn).toBeLessThan(SIGN_IN_TIMEOUT_MILLIS)
+    expect(configure + signInTo).toBeLessThan(SIGN_IN_TIMEOUT_MILLIS)
   })
 
   it("is given up on once a plugin would have answered", async () => {

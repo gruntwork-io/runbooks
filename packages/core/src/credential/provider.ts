@@ -307,8 +307,9 @@ export interface CredentialProvider {
   /**
    * Where each target `ids` names at `level` stands for the sign-in
    * (`ReachStatus`), one answer for each. It asks for a token for each and
-   * changes nothing. Present only for a provider that describes `level`
-   * with `reach: true`. A call that fails fails the whole.
+   * changes nothing. A plugin-backed provider has it, and refuses a level it
+   * did not describe with `reach: true`; an in-process one has none. A call
+   * that fails fails the whole.
    */
   readonly reach?: (
     level: string,
@@ -321,7 +322,7 @@ export interface CredentialProvider {
    * target is still the one the sign-in uses afterwards, also when it fails
    * or is cancelled, unless the provider says otherwise (`notSignedIn`
    * until a choice is made again). A sign-in with no person in it (a
-   * service principal) is refused. Present only where `reach` is.
+   * service principal) is refused. Present where `reach` is.
    */
   readonly signInTo?: (level: string, id: string) => Stream.Stream<SignInPrompt, CredentialError>
 }
