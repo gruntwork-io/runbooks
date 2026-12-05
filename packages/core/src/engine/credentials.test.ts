@@ -4524,6 +4524,64 @@ describe("changing a ready block's target", () => {
     expect(argsOf("cloud", "select")).toEqual([])
   })
 
+  /** A task that takes the block's login and runs until it is stopped. */
+  const JOB = '<Script id="job" label="job" ends={["never"]} envFrom={["cloud"]} />'
+
+  it("is refused while a run that takes the block's login is running, and taken once it has ended", async () => {
+    await withCloud(runbookOf(BLOCK, JOB), { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        const ready = yield* rb.until("cloud", "Ready")
+        yield* rb.start("job")
+        expect(yield* rb.status("job")).toEqual({ _tag: "Running" })
+        const inUse: ActResult = { _tag: "InUse", by: [blockId("job")] }
+        expect(yield* rb.act("cloud", changeRole)).toEqual(inUse)
+        expect(yield* credentialOf(rb, "cloud")).toMatchObject({ credential: ready })
+        yield* rb.stop("job")
+        expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "ChoosingTarget")
+      }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
+    expect(argsOf("cloud", "targets")).toHaveLength(1)
+  })
+
+  it("is not refused for a run that does not take the block's login", async () => {
+    await withCloud(
+      runbookOf(BLOCK, '<Script id="job" label="job" ends={["never"]} />'),
+      { cloud: changing() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("job")
+          expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "Accepted" })
+          yield* rb.stop("job")
+        }),
+    )
+  })
+
+  // Fails if a block that is choosing stays Done, so a block that needs it still runs.
+  it("makes a block that needs the login wait while the picker is open, and run again once Cancel goes back", async () => {
+    await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        yield* rb.act("cloud", changeRole)
+        yield* rb.until("cloud", "ChoosingTarget")
+        expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+        expect(yield* rb.submit("deploy")).toEqual({
+          _tag: "Refused",
+          reason: WAITING_FOR_CLOUD,
+        })
+        expect((yield* rb.outputs).cloud).toBeUndefined()
+        yield* rb.act("cloud", { _tag: "Cancel" })
+        yield* rb.until("cloud", "Ready")
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        expect(yield* rb.run("deploy")).toEqual(done)
+      }),
+    )
+    expect(spawns).toEqual([])
+  })
+
   // Cancel of a first choice still signs the block out: there is no Ready to go back to.
   // Fails if Cancel in a ChoosingTarget never signs out.
   it("still signs a block out when Cancel gives up its first choice", async () => {
