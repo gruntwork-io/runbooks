@@ -86,6 +86,8 @@ A resumed \<Template\> or \<TemplateInline\> writes its files only when they wou
 
 A script that was still running when Runbooks quit shows as not run, with a notice that its last run did not finish.
 
+A resumed block's [plan](/authoring/blocks/command/#showing-a-plan) is badged in View Plan's header, since a plan describes the infrastructure as it was when it was made. The badge goes when the block runs again.
+
 \<GoogleAuth\> can sign in again from a gcloud configuration, from credentials it detected in the environment or in gcloud's application default credentials, from a key file you chose, or from another block's outputs. It can't from a key you pasted or from **Sign in with Google**: Runbooks deletes the credential files it writes for those when it quits. A block signed in that way says so and asks you to sign in again.
 
 A \<GoogleAuth\> credential that now signs in as another account is not used: the block asks you to sign in again, and later resumes start over. When signing in again fails for any other reason, such as a key file that was moved or no network, the block asks you to sign in, and the next resume tries again.
@@ -141,7 +143,7 @@ If the session you click is being opened right now, as when an agent opens its r
 Runbooks adds an entry to the session's history each time you act on a block:
 
 - You change a value in a form, submit the form, or generate its files. The entry has the form's values. Changes to one form that follow each other are one entry, so the history has the form as you left it and not every keystroke. The same goes for a \<DirPicker\> path and the fields of a \<GitPullRequest\> form.
-- A \<Command\> or \<Check\> script, the final check of a \<Finish\> block, or the check of a \<Prerequisites\> block, starts, and it ends. The entry for the end has the status, the exit code, the outputs, the newest 500 lines of the log, up to 64 KiB of text, and the files the run wrote, changed or removed, as many as fit in 128 KiB. Outputs larger than 512 KiB in total are left out. The resumed block says so, and the blocks that read them wait until it runs again.
+- A \<Command\> or \<Check\> script, the final check of a \<Finish\> block, or the check of a \<Prerequisites\> block, starts, and it ends. The entry for the end has the status, the exit code, the outputs, the newest 500 lines of the log, up to 64 KiB of text, the files the run wrote, changed or removed, as many as fit in 128 KiB, and the [plan](/authoring/blocks/command/#showing-a-plan) it showed, cut to 256 KiB from its last unit back. Outputs larger than 512 KiB in total are left out. The resumed block says so, and the blocks that read them wait until it runs again.
 - You click **Finish** on a \<Finish\> block without a final check. The entry is a run that succeeded, with no log.
 - A \<Template\> or \<TemplateInline\> writes its files. The entry has a hash of what it wrote, not the files.
 - A \<GitClone\> block gets a repository, or you start it over.
