@@ -118,6 +118,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "chapter.spec.ts",
     opens: ["chapters", "misconfigured"],
     how: "chapter by chapter",
+    unopened: { "sign-in": NOT_OPENED_YET },
   },
   check: { spec: "check.spec.ts", opens: ["end-to-end", "waits"], how: "with the Check button" },
   "dir-picker": {
