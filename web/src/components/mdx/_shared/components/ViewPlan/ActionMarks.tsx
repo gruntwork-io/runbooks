@@ -50,15 +50,19 @@ const ICON_COLOR: Record<TabKey, string> = {
  * well as hue: Create is an outline, Update and Destroy are solid, Replace
  * is hatched. Each one's edge is 3:1 or more on the panel in both themes.
  *
+ * Update and Forget are light amber, so they differ in lightness from the
+ * reds of Destroy and Replace for a reader who can't tell the hues apart.
+ * Their edge, in warning-foreground, is what meets 3:1.
+ *
  * The colors are the themes' own variables, not the --color-* ones: those
- * are set once, at the root, so in a value of their own they'd keep the
- * light theme's colors in the dark one.
+ * are set where they're declared, at the root, so they'd miss a value that's
+ * set below it, such as a theme on a wrapper, or a panel's tone.
  */
 export const ACTION_FILL: Record<TabKey, string> = {
   create: "shadow-[inset_0_0_0_1.5px_var(--panel-success)]",
-  update: "bg-panel-warning",
+  update: "bg-panel-warning shadow-[inset_0_0_0_1px_var(--warning-foreground)]",
   forget:
-    "bg-[repeating-linear-gradient(135deg,var(--panel-warning)_0_2px,var(--warning-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--panel-warning)]",
+    "bg-[repeating-linear-gradient(135deg,var(--panel-warning)_0_2px,var(--warning-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--warning-foreground)]",
   replace:
     "bg-[repeating-linear-gradient(135deg,var(--destructive)_0_2px,var(--destructive-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--destructive)]",
   delete: "bg-destructive",
@@ -79,11 +83,13 @@ export function SegmentFill({ action }: { action: TabKey }) {
  * The header bar's line for a main action the plan has none of: across the
  * bar's middle in the action's icon color, at 3:1 or more on the panel, and
  * thin, so it can't pass for a small count. Replace's is broken, as its fill
- * is hatched, so it isn't Destroy's.
+ * is hatched, and Update's is doubled, so neither is Destroy's: their dark
+ * ambers and reds are close for a reader who can't tell hues apart.
  */
 const NONE_LINE: Partial<Record<PlanAction, string>> = {
   create: "bg-panel-success",
-  update: "bg-warning-foreground",
+  update:
+    "h-[3px] rounded-none bg-[linear-gradient(to_bottom,var(--warning-foreground)_0_1px,transparent_1px_2px,var(--warning-foreground)_2px_3px)]",
   replace:
     "bg-[repeating-linear-gradient(90deg,var(--panel-destructive)_0_2px,transparent_2px_4px)]",
   delete: "bg-panel-destructive",

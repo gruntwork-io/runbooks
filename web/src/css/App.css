@@ -114,9 +114,12 @@
   --panel-success: oklch(0.5 0.15 150);
   --panel-destructive: oklch(0.5 0.19 27);
   --panel-info: oklch(0.5 0.18 255);
-  /* An amber fill on a panel surface, such as View Plan's update: warning
-     falls short of 3:1 on the light surfaces, so this is darker. */
-  --panel-warning: oklch(0.62 0.15 65);
+  /* An amber fill on a panel surface, such as View Plan's update. In light mode
+     it's lighter than warning, so a solid amber and a solid red differ in
+     lightness for a reader who can't tell their hues apart. It falls short of
+     3:1 on the light surfaces, so what uses it draws an edge in
+     warning-foreground. */
+  --panel-warning: oklch(0.8 0.14 80);
   --bg-default: hsl(48deg, 33.3%, 97.1%); /* Warm cream app background */
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
