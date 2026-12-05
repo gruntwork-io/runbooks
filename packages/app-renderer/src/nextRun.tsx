@@ -35,7 +35,12 @@
  */
 import { AlertTriangle, Link2 } from "lucide-react"
 import { Fragment, type ReactNode, useId } from "react"
-import { codePointName, type DocumentBlock, type NextRun } from "@runbooks/core/protocol"
+import {
+  codePointName,
+  type DocumentBlock,
+  markedOneLine,
+  type NextRun,
+} from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { ScriptText } from "./scriptText.tsx"
@@ -104,12 +109,14 @@ function Environment({
       <dl className="next-run-vars">
         {env.map((variable) => (
           <Fragment key={variable.name}>
-            <dt>{variable.name}</dt>
+            <dt>
+              <ScriptText text={variable.name} oneLine />
+            </dt>
             <dd>
               {variable.parts.length === 0 ? <span className="next-run-empty">(empty)</span> : null}
               {variable.parts.map((part, index) =>
                 part._tag === "Text" ? (
-                  <Fragment key={index}>{part.text}</Fragment>
+                  <ScriptText key={index} text={part.text} />
                 ) : (
                   <ReferenceView
                     key={index}
@@ -122,7 +129,7 @@ function Environment({
               )}
               {variable.tooLarge === undefined ? null : (
                 <span className="next-run-too-large">
-                  {`Too large: ${variable.name} and its value come to ${BYTES.format(variable.tooLarge)} bytes, more than a process takes for one variable, so a run fails before it starts.`}
+                  {`Too large: ${markedOneLine(variable.name)} and its value come to ${BYTES.format(variable.tooLarge)} bytes, more than a process takes for one variable, so a run fails before it starts.`}
                 </span>
               )}
             </dd>
@@ -159,25 +166,26 @@ function ReferenceView({
   readonly runGetsIt: boolean
 }) {
   const label = labelOf(source)
+  const named = <ScriptText text={label} oneLine />
   const chip = (text: ReactNode) => (
-    <span className="next-run-ref" data-state={state._tag} title={label}>
+    <span className="next-run-ref" data-state={state._tag} title={markedOneLine(label)}>
       <Link2 aria-hidden="true" />
       <span>{text}</span>
     </span>
   )
   switch (state._tag) {
     case "Shown":
-      return chip(state.value === "" ? <em>(empty)</em> : state.value)
+      return chip(state.value === "" ? <em>(empty)</em> : <ScriptText text={state.value} />)
     case "Hidden":
       return (
         <>
-          {chip(label)} <span className="next-run-says">hidden: it is sensitive</span>
+          {chip(named)} <span className="next-run-says">hidden: it is sensitive</span>
         </>
       )
     case "Waiting":
       return (
         <>
-          {chip(label)}{" "}
+          {chip(named)}{" "}
           <span className="next-run-says">
             <WaitsFor source={source} status={status} onPage={onPage} />
           </span>
@@ -186,13 +194,13 @@ function ReferenceView({
     case "Missing":
       return (
         <>
-          {chip(label)} <span className="next-run-says">missing: a run fails</span>
+          {chip(named)} <span className="next-run-says">missing: a run fails</span>
         </>
       )
     case "Skipped":
       return (
         <>
-          {chip(label)}{" "}
+          {chip(named)}{" "}
           <span className="next-run-says">
             {runGetsIt
               ? "not shown: too much to show before a run, but a run gets it"
