@@ -337,7 +337,7 @@ function heading(resource: PlanResourceChange): string {
     case "delete":
       return `${address} will be destroyed`
     case "forget":
-      return `${address} will be removed from the state but will not be destroyed`
+      return `${address} will be removed from the OpenTofu state but will not be destroyed`
     case "import":
       return `${address} will be imported`
     case "move":
@@ -346,7 +346,7 @@ function heading(resource: PlanResourceChange): string {
       return `${address} will be read during apply`
     case "replace":
       if (actionReason === "replace_because_tainted")
-        return `${address} is tainted, so must be replaced`
+        return `${address} is tainted, so it must be replaced`
       if (actionReason === "replace_by_request") return `${address} will be replaced, as requested`
       if (actionReason === "replace_by_triggers") {
         return `${address} will be replaced due to changes in replace_triggered_by`
@@ -358,10 +358,12 @@ function heading(resource: PlanResourceChange): string {
 /** Why a resource is destroyed, as OpenTofu says it under the heading. */
 function deleteReason(reason: string | undefined, parts: AddressParts): string | null {
   if (!reason) return null
-  const resource = `${parts.prefix}${parts.type}.${parts.name}`
   switch (reason) {
-    case "delete_because_no_resource_config":
-      return `(because ${resource} is not in configuration)`
+    case "delete_because_no_resource_config": {
+      // The resource as its module names it: no module path, only data. for a data source.
+      const data = parts.prefix.endsWith("data.") ? "data." : ""
+      return `(because ${data}${parts.type}.${parts.name} is not in configuration)`
+    }
     case "delete_because_no_module":
       return `(because ${parts.prefix.replace(/\.(data\.)?$/, "")} is not in configuration)`
     case "delete_because_wrong_repetition":

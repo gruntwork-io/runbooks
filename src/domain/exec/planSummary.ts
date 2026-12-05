@@ -79,9 +79,11 @@ export interface PlanResourceChange {
   /** How many changed attributes were left out past MAX_ATTRIBUTES */
   readonly omittedAttributes?: number
   /**
-   * How many top-level attributes the change leaves as they were, for the
-   * plan's "(N unchanged attributes hidden)". Only a change with a value
-   * before and after has any: an update, a replace, an import or a move.
+   * How many top-level attributes the change leaves as they were. Only a change
+   * with a value before and after has any: an update, a replace, an import or a
+   * move. OpenTofu's own "(N unchanged attributes hidden)" can be lower, since
+   * it always prints the attributes that identify a resource, such as id, name
+   * and tags. The panel prints none of them.
    */
   readonly unchangedAttributes?: number
 }
@@ -421,8 +423,8 @@ function diffLeaves(
 
 /**
  * How many top-level attributes are the same before and after: set on both
- * sides, equal, and not only known after apply. OpenTofu's plan leaves these
- * out and says how many it left out.
+ * sides, equal, and not only known after apply. The panel leaves these out
+ * and says how many.
  */
 function countUnchanged(before: unknown, after: unknown, afterUnknown: unknown): number {
   if (!isObject(before) || !isObject(after)) return 0
