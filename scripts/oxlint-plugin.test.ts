@@ -894,6 +894,15 @@ describe("die-outside-bug-in-runbooks", () => {
       // A key held in a variable is past what a lint rule can read.
       'const key = "die"',
       "export const l = Effect[key]",
+      // A promise that rejects ends the Effect with a defect, whatever it was rejected with.
+      "export const m = Effect.promise(() => Promise.resolve(1))",
+      'export const n = Effect["promise"](() => Promise.resolve(1))',
+      'import { promise as lift } from "effect/Effect"',
+      "export const { promise } = Effect",
+      // Failing with a typed error is the way, and `promise` is a member of other things.
+      "export const o = Effect.tryPromise(() => Promise.resolve(1))",
+      "export const p = Promise.withResolvers<number>().promise",
+      "export const q = (job: { promise: Promise<number> }) => job.promise",
     ].join("\n")
     const found = lint({
       "packages/core/src/engine/a.ts": code,
@@ -907,7 +916,7 @@ describe("die-outside-bug-in-runbooks", () => {
     }).filter((f) => f.rule === "die-outside-bug-in-runbooks")
     expect(brief(found)).toEqual(
       ["packages/core/src/engine/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
-        [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14].map(
+        [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20].map(
           (line) => `die-outside-bug-in-runbooks ${file}:${line}`,
         ),
       ),
@@ -915,6 +924,10 @@ describe("die-outside-bug-in-runbooks", () => {
     expect(found[0]?.message).toContain(
       "die through bugInRunbooks (packages/core/src/errors/bug.ts), whose message says so",
     )
+    // What to do instead of a promise that may reject, and for one that cannot.
+    const promised = found.find(({ line }) => line === 17)?.message ?? ""
+    expect(promised).toContain("Effect.tryPromise")
+    expect(promised).toContain("neverRejects (packages/core/src/errors/bug.ts)")
   })
 })
 
