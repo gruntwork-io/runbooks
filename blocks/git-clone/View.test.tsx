@@ -44,7 +44,7 @@ describe("GitClone's view", () => {
     const markup = drawn(DONE, FOUND)
     expect(markup.startsWith(MARKDOWN)).toBe(true)
     expect(markup).toContain(
-      '<div role="status" class="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4">',
+      '<div role="status" class="mb-3 flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4">',
     )
     expect(lines(markup)).toEqual([
       "Clone the repository.",
@@ -62,7 +62,7 @@ describe("GitClone's view", () => {
     const markup = drawn(DONE, LOCAL_FOUND)
     expect(markup.startsWith(MARKDOWN)).toBe(true)
     expect(markup).toContain(
-      '<div role="status" class="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4">',
+      '<div role="status" class="mb-3 flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4">',
     )
     expect(lines(markup)).toEqual([
       "Clone the repository.",

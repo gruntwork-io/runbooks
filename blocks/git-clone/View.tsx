@@ -89,7 +89,7 @@ function RunSummary({
   return (
     <div
       role="status"
-      className="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4"
+      className="mb-3 flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4"
     >
       <p className="m-0 flex items-center gap-2 font-medium text-success-muted-foreground">
         <CheckCircle aria-hidden="true" className="size-5" />
