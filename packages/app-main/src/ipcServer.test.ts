@@ -9,6 +9,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   EngineProtocol,
+  type LaunchNotice,
   RunbookUnreadable,
   type WatchMode,
 } from "@runbooks/core/protocol"
@@ -30,9 +31,9 @@ import {
   serveEngineToPage,
 } from "./ipcServer.ts"
 import {
+  firstLaunchNotice,
   followDropped,
   type Launch,
-  type LaunchNotice,
   type Launches,
   makeLaterLaunches,
   MAX_WAITING_LAUNCHES,
@@ -98,11 +99,14 @@ let contents: FakeContents
 let logged: string[]
 /** What main told the window of the launches it served (`Launches.tell`). */
 let told: LaunchNotice[]
+/** What main kept for the window of the app's own launch (`Launches.keepFirst`). */
+let kept: LaunchNotice[]
 beforeEach(() => {
   folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-ipc-server-")))
   contents = new FakeContents()
   logged = []
   told = []
+  kept = []
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
@@ -597,9 +601,13 @@ const noCredentials = Layer.succeed(VcsCredentials, {
  * with what cloning takes. `launchRunbook`, given last, takes the place of
  * the engine's own handler.
  */
-const launchEngine = (launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>) => {
+const launchEngine = (
+  launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
+  firstLaunch?: ReturnType<typeof firstLaunchNotice>["service"],
+) => {
   const engine = Layer.mergeAll(
     appEngine({
+      ...(firstLaunch === undefined ? {} : { firstLaunch }),
       systemTrust: unchangedSystemTrust,
       boilerplate: {
         path: "/app/resources/bin/boilerplate",
@@ -655,6 +663,7 @@ const launchesOf = (
   log: (line) => logged.push(line),
   show: () => shown.push("shown"),
   tell: (notice) => told.push(notice),
+  keepFirst: (notice) => kept.push(notice),
 })
 
 describe("a runbook the launch names", () => {
@@ -705,6 +714,7 @@ describe("a runbook the launch names", () => {
     const sessions = await listFirst(FIXTURE)
     expect(sessions.map(({ path: file }) => file)).toEqual([path.join(FIXTURE, "runbook.mdx")])
     expect(logged).toEqual([])
+    expect(kept).toEqual([])
   })
 
   it.each(["notice", "runbook", "runbookAndFiles"] as const)(
@@ -779,12 +789,61 @@ describe("a runbook the launch names", () => {
     ])
   })
 
-  it("is not open when nothing is at its path, and main says so", async () => {
+  it("is not open when nothing is at its path, and main says so, and keeps it for the window as a later launch's box says it", async () => {
     const sessions = await listFirst("missing")
     expect(sessions).toEqual([])
     expect(logged).toEqual([
       `Runbooks could not open ${path.join(folder, "missing")}: there is no file or folder there.`,
     ])
+    expect(kept).toEqual([
+      {
+        type: "error",
+        message: `Runbooks could not open ${path.join(folder, "missing")}`,
+        detail: "There is no file or folder there.",
+      },
+    ])
+    expect(told).toEqual([])
+  })
+
+  it("gives the page why it did not open once, through the engine main serves it", async () => {
+    const first = firstLaunchNotice()
+    const taken = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const client = yield* pageClient()
+          const later = yield* makeLaterLaunches()
+          yield* serveLaunch(protocol, {
+            ...launchesOf({ argument: "missing", startedIn: folder }, later),
+            keepFirst: first.keep,
+          }).pipe(Effect.provide(launchEngine(undefined, first.service)), Effect.forkScoped)
+          return [yield* client.TakeLaunchNotice(), yield* client.TakeLaunchNotice()]
+        }),
+      ),
+    )
+    expect(taken).toEqual([
+      {
+        type: "error",
+        message: `Runbooks could not open ${path.join(folder, "missing")}`,
+        detail: "There is no file or folder there.",
+      },
+      null,
+    ])
+  })
+
+  it("keeps the engine's errors for the window, as a later launch's box says them", async () => {
+    const runbook = path.join(folder, "refused.mdx")
+    writeFileSync(runbook, "# Refused\n\n[click](javascript:alert(1))\n")
+    await listFirst(runbook)
+    expect(kept.map(({ type, message }) => ({ type, message }))).toEqual([
+      { type: "error", message: `Runbooks could not open ${runbook}` },
+    ])
+    expect(kept[0]?.detail).toStartWith(`${runbook}:3:1: `)
   })
 
   it("is not open when its path can't be read, and main says why", async () => {

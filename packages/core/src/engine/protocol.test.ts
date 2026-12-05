@@ -64,6 +64,7 @@ import {
   LaunchRunbook,
   GetSessionFolder,
   InstallCli,
+  LaunchNotice,
   LIMITS,
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
@@ -105,6 +106,7 @@ import {
   Settings,
   SettingsView,
   shownSession,
+  TakeLaunchNotice,
   TrustChanges,
   TrustSession,
   TrustState,
@@ -236,6 +238,7 @@ const Handlers = EngineProtocol.toLayer({
   OpenFromUrl: unused,
   InstallCli: unused,
   GetCustomCa: unused,
+  TakeLaunchNotice: unused,
 })
 
 /** What each transport does: say who is calling. */
@@ -2773,6 +2776,24 @@ describe("engine protocol", () => {
     expect(decoded).toEqual(failure)
     expect(PERSON_ONLY).toContain("InstallCli")
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("InstallCli")
+  })
+
+  it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {
+    const answer = Schema.toCodecJson(TakeLaunchNotice.successSchema)
+    const notice = {
+      type: "error",
+      message: "Runbooks could not open /work/missing",
+      detail: "There is no file or folder there.\nA second line.",
+    } as const
+    for (const sent of [notice, null])
+      expect(
+        Schema.decodeUnknownSync(answer)(
+          JSON.parse(JSON.stringify(Schema.encodeSync(answer)(sent))),
+        ),
+      ).toEqual(sent)
+    expect(() => Schema.decodeUnknownSync(LaunchNotice)({ ...notice, type: "warning" })).toThrow()
+    expect(PERSON_ONLY).toContain("TakeLaunchNotice")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("TakeLaunchNotice")
   })
 
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {
