@@ -121,4 +121,34 @@ describe("main's dialog to pick a path (PickPath)", () => {
     close({ canceled: true, filePaths: [] })
     expect(Exit.isSuccess(await Effect.runPromise(Fiber.await(next)))).toBe(true)
   })
+
+  it("keeps one dialog at a time after a pick is interrupted: its dialog is still on screen, so the next pick is refused until the dialog closes, and the one after it shows", async () => {
+    let close: (answer: OpenDialogReturnValue) => void = () => undefined
+    const { picker, shown } = pickerAnswering(
+      () =>
+        new Promise((resolve) => {
+          close = resolve
+        }),
+    )
+    const first = Effect.runFork(picker.pick({ kind: "folder" }))
+    await Effect.runPromise(Effect.yieldNow)
+    expect(shown).toHaveLength(1)
+    await Effect.runPromise(Fiber.interrupt(first))
+    // The person has not closed the dialog: asking again must not stack another on it.
+    const again = Effect.runFork(Effect.flip(picker.pick({ kind: "folder" })))
+    await Effect.runPromise(Effect.yieldNow)
+    expect(shown).toHaveLength(1)
+    expect(await Effect.runPromise(Fiber.join(again))).toEqual(
+      new PickPathError({
+        message: "A dialog to pick a path is already open: finish with it first.",
+      }),
+    )
+    close({ canceled: true, filePaths: [] })
+    await Effect.runPromise(Effect.yieldNow)
+    const next = Effect.runFork(picker.pick({ kind: "folder" }))
+    await Effect.runPromise(Effect.yieldNow)
+    expect(shown).toHaveLength(2)
+    close({ canceled: true, filePaths: [] })
+    expect(Exit.isSuccess(await Effect.runPromise(Fiber.await(next)))).toBe(true)
+  })
 })
