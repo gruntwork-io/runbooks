@@ -1079,6 +1079,34 @@ describe(".oxlintrc.json", () => {
     )
   })
 
+  it("keeps the window, the blocks and the kit off the clipboard but through the kit's clipboard.ts, and not the window's tests", () => {
+    const code = [
+      "export const a = (text: string) => navigator.clipboard.writeText(text)",
+      'export const b = (text: string) => navigator["clipboard"].writeText(text)',
+      "export const c = (text: string) => navigator?.clipboard?.writeText(text)",
+      "export const d = () => { const { clipboard } = navigator; return clipboard }",
+      "export const e = (text: string) => window.navigator.clipboard.writeText(text)",
+    ].join("\n")
+    const files = {
+      "packages/app-renderer/src/copy.tsx": code,
+      "packages/app-renderer/src/copy.test.tsx": code,
+      "blocks/command/View.tsx": code,
+      "packages/ui/src/menu.tsx": code,
+      "packages/ui/src/clipboard.ts": code,
+    }
+    const found = reported("eslint(no-restricted-properties)", files)
+    expect(brief(found)).toEqual(
+      [
+        "blocks/command/View.tsx",
+        "packages/app-renderer/src/copy.tsx",
+        "packages/ui/src/menu.tsx",
+      ].flatMap((file) =>
+        [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-properties) ${file}:${line}`),
+      ),
+    )
+    expect(found.find(({ line }) => line === 1)?.message).toContain("@runbooks/ui/clipboard")
+  })
+
   it("keeps the core and the blocks from importing process, module or bun, and not their tests", () => {
     const imports = [
       'import { env } from "node:process"',
