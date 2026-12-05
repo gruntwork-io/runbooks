@@ -704,6 +704,7 @@ function MethodForm({
                 look.picker.none !== undefined)
             }
             value={shown(field)}
+            fallback={fallback}
             look={look}
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
@@ -746,19 +747,21 @@ function MethodForm({
 }
 
 /**
- * The rows of a field's select: a row for a value held that its choices
- * lack, which the provider answers for when the sign-in uses it; a None row
- * where the field may be left out and no choice is empty; then its choices.
- * The first is what the closed select shows until a row is picked.
+ * The rows of a field's select: a row for the block's value that its
+ * choices lack, which the provider answers for when the sign-in uses it; a
+ * None row where the field may be left out and no choice is empty; then its
+ * choices. The first is what the closed select shows until a row is picked.
  */
 const selectRows = (
   field: Method["fields"][number],
-  held: string | undefined,
+  fallback: string | undefined,
 ): ReadonlyArray<{ readonly value: string; readonly label: string }> => {
   const choices = field.choices ?? []
   const unlisted =
-    held !== undefined && held !== "" && !choices.some((choice) => choice.value === held)
-      ? [{ value: held, label: held }]
+    fallback !== undefined &&
+    fallback !== "" &&
+    !choices.some((choice) => choice.value === fallback)
+      ? [{ value: fallback, label: fallback }]
       : []
   const none =
     field.required || choices.some((choice) => choice.value === "")
@@ -772,6 +775,7 @@ function Field({
   field,
   optional,
   value,
+  fallback,
   look,
   keep,
 }: {
@@ -780,6 +784,8 @@ function Field({
   /** Whether the method signs in without it: not required, and in no `oneOf` group. */
   readonly optional: boolean
   readonly value: string | undefined
+  /** What its block fills it in with, which a select keeps a row for though the provider doesn't list it. */
+  readonly fallback: string | undefined
   /** Its placeholder and the line of help under it, as its block gives them. */
   readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
   /** Keeps what the person typed or picked; of a secret field, the caller keeps only whether it holds a value. */
@@ -797,7 +803,7 @@ function Field({
       ) : null}
     </label>
   )
-  const rows = selectRows(field, value)
+  const rows = selectRows(field, fallback)
   const helpId = look?.help === undefined ? undefined : `${id}-help`
   const help =
     look?.help === undefined ? null : (
