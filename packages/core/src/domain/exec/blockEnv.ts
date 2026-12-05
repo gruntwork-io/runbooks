@@ -20,7 +20,7 @@
  * renderer can bundle it.
  */
 import { cutText } from "../../cut-text.ts"
-import { codePointName, INVISIBLE_CHARACTER } from "../../document/invisible.ts"
+import { codePointName, INVISIBLE_CHARACTER, INVISIBLE_CLASS } from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
 export type BlockEnv = Readonly<Record<string, string>>
@@ -169,11 +169,11 @@ export function unsafeShellWord(
 }
 
 /**
- * Each character `unsafeShellWord` refuses in a word: a control, format or
- * default-ignorable one, which is the tab, the line break, the carriage
- * return and U+FE0F too.
+ * Each character `unsafeShellWord` refuses in a word: one of
+ * `INVISIBLE_CLASS`, which is the tab, the line break, the carriage return
+ * and U+FE0F too.
  */
-const REFUSED_CHARACTER = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+const REFUSED_CHARACTER = new RegExp(`[${INVISIBLE_CLASS}]`, "gu")
 
 /**
  * `word` as a step that leaves it out names it: its first `max` characters
