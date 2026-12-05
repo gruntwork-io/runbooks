@@ -1,5 +1,5 @@
 import { ChevronRight, Copy, SquareTerminal } from "lucide-react"
-import { useState } from "react"
+import { useId, useRef, useState, type Ref } from "react"
 import { CopyIconButton } from "@/components/layout/CopyIconButton"
 import { Button } from "@/components/ui/button"
 import type { PlanResourceChange, PlanUnit } from "@/lib/planSummary"
@@ -15,6 +15,9 @@ import {
   splitAddress,
   type ResourceItem,
 } from "./planView"
+
+/** A copy button's hover that shows on the panel's surface, where the title bar's wouldn't. */
+const COPY_ON_PANEL = "hover:bg-panel-selected"
 
 interface UnitDetailProps {
   unit: PlanUnit
@@ -34,6 +37,23 @@ interface UnitDetailProps {
 export function UnitDetail({ unit, onShowInLogs, onOpenUnit, hasUnit }: UnitDetailProps) {
   const [address, setAddress] = useState(() => firstResource(unit.resources))
   const resource = unit.resources.find((r) => r.address === address) ?? unit.resources[0] ?? null
+  const listRef = useRef<HTMLElement>(null)
+  const paneRef = useRef<HTMLDivElement>(null)
+
+  /** Show a resource. Where the pane is under the list, not beside it, bring it into view. */
+  const pick = (next: string) => {
+    setAddress(next)
+    const list = listRef.current
+    const pane = paneRef.current
+    if (
+      list &&
+      pane &&
+      list.offsetHeight > 0 &&
+      pane.offsetTop >= list.offsetTop + list.offsetHeight
+    ) {
+      pane.scrollIntoView({ block: "nearest" })
+    }
+  }
 
   return (
     <section
@@ -69,6 +89,7 @@ export function UnitDetail({ unit, onShowInLogs, onOpenUnit, hasUnit }: UnitDeta
           icon={Copy}
           label={`Copy unit path ${unit.name}`}
           copiedLabel={`Copied ${unit.name}`}
+          className={COPY_ON_PANEL}
         />
       </div>
 
@@ -80,8 +101,13 @@ export function UnitDetail({ unit, onShowInLogs, onOpenUnit, hasUnit }: UnitDeta
 
       {unit.resources.length > 0 ? (
         <div className="grid @2xl:grid-cols-[16rem_minmax(0,1fr)]">
-          <ResourceList unit={unit} selected={resource?.address ?? null} onSelect={setAddress} />
-          {resource && <ResourcePane resource={resource} />}
+          <ResourceList
+            ref={listRef}
+            unit={unit}
+            selected={resource?.address ?? null}
+            onSelect={pick}
+          />
+          {resource && <ResourcePane ref={paneRef} resource={resource} />}
         </div>
       ) : (
         <UnitMessage unit={unit} onOpenUnit={onOpenUnit} hasUnit={hasUnit} />
@@ -126,6 +152,18 @@ function UnitMessage({
         )
       ) : unit.result === "excluded" ? (
         <p>Not planned: an {unit.reason || "exclude"} leaves it out of this run.</p>
+      ) : errorIgnored(unit) ? (
+        <p>
+          The plan failed, and{" "}
+          {unit.cause ? (
+            <>
+              the <span className="font-mono">{unit.cause}</span> ignore block
+            </>
+          ) : (
+            "an ignore block"
+          )}{" "}
+          let the run go on past its error.
+        </p>
       ) : unit.error ? (
         <p>The plan file could not be read: {unit.error}</p>
       ) : !unit.planned ? (
@@ -151,32 +189,26 @@ function UnitMessage({
 
 /** The unit's resources by action, with long runs of one resource's instances folded, then its outputs. */
 function ResourceList({
+  ref,
   unit,
-      ) : errorIgnored(unit) ? (
-        <p>
-          The plan failed, and{" "}
-          {unit.cause ? (
-            <>
-              the <span className="font-mono">{unit.cause}</span> ignore block
-            </>
-          ) : (
-            "an ignore block"
-          )}{" "}
-          let the run go on past its error.
-        </p>
   selected,
   onSelect,
 }: {
+  ref: Ref<HTMLElement>
   unit: PlanUnit
   selected: string | null
   onSelect: (address: string) => void
 }) {
   // A run is open once toggled, or while it holds the selected resource.
   const [runsOpen, setRunsOpen] = useState<Record<string, boolean>>({})
+  const runIds = useId()
   return (
+    // Beside the pane, a long list scrolls on its own, so the pane stays in
+    // view next to whichever resource is picked.
     <nav
+      ref={ref}
       aria-label={`Resources in ${unit.name}`}
-      className="border-b border-border pt-1.5 pb-2 @2xl:border-r @2xl:border-b-0"
+      className="border-b border-border pt-1.5 pb-2 @2xl:max-h-[28rem] @2xl:overflow-y-auto @2xl:border-r @2xl:border-b-0"
     >
       {resourceGroups(unit.resources).map((group) => (
         <div key={group.action}>
@@ -198,11 +230,13 @@ function ResourceList({
             const holdsSelected = item.members.some((m) => m.resource.address === selected)
             const open = runsOpen[item.id] ?? holdsSelected
             const first = item.members[0]?.parts
+            const runId = `${runIds}-${item.id}`
             return (
               <div key={item.id}>
                 <button
                   type="button"
                   aria-expanded={open}
+                  aria-controls={open ? runId : undefined}
                   onClick={() => setRunsOpen({ ...runsOpen, [item.id]: !open })}
                   className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-mono text-xs hover:bg-foreground/5"
                 >
@@ -226,16 +260,19 @@ function ResourceList({
                     </span>
                   </span>
                 </button>
-                {open &&
-                  item.members.map((member) => (
-                    <ResourceButton
-                      key={member.resource.address}
-                      item={member}
-                      selected={selected === member.resource.address}
-                      onSelect={onSelect}
-                      inRun
-                    />
-                  ))}
+                {open && (
+                  <div id={runId}>
+                    {item.members.map((member) => (
+                      <ResourceButton
+                        key={member.resource.address}
+                        item={member}
+                        selected={selected === member.resource.address}
+                        onSelect={onSelect}
+                        inRun
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             )
           })}
@@ -324,10 +361,17 @@ function Outputs({ unit }: { unit: PlanUnit }) {
 }
 
 /** The selected resource: its address, and its change in plan notation. */
-function ResourcePane({ resource }: { resource: PlanResourceChange }) {
+function ResourcePane({
+  ref,
+  resource,
+}: {
+  ref: Ref<HTMLDivElement>
+  resource: PlanResourceChange
+}) {
   const parts = splitAddress(resource.address)
   return (
-    <div className="flex min-w-0 flex-col">
+    // Clear of the pinned chapter bar when it's scrolled into view.
+    <div ref={ref} className="flex min-w-0 scroll-mt-14 flex-col">
       <div className="flex items-center gap-2 border-b border-border py-1.5 pr-2 pl-3">
         <ActionPill action={resource.action}>{ACTION_WORD[resource.action]}</ActionPill>
         <span className="min-w-0 flex-1 font-mono text-xs [overflow-wrap:anywhere]">
@@ -347,6 +391,7 @@ function ResourcePane({ resource }: { resource: PlanResourceChange }) {
           icon={Copy}
           label={`Copy address ${resource.address}`}
           copiedLabel={`Copied ${resource.address}`}
+          className={COPY_ON_PANEL}
         />
       </div>
       <PlanCode resource={resource} />

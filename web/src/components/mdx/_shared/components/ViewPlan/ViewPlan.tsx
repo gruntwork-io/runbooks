@@ -209,7 +209,7 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
             {text}
           </ActionPill>
         ))}
-        <span className="text-xs text-muted-foreground">
+        <span className="text-xs text-panel-muted-foreground">
           · {units.length} {units.length === 1 ? "unit" : "units"}
         </span>
       </button>
