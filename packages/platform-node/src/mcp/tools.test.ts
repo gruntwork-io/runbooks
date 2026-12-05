@@ -1170,6 +1170,12 @@ describe("the MCP tools", () => {
       expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(
         "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`",
       )
+      // And what it may not: type a target of its own.
+      for (const said of [
+        "only the person types one it does not list",
+        "an agent's SignIn `typed` is NotOffered",
+      ])
+        expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(said)
       expect(
         JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema),
       ).toContain('"typed"')
