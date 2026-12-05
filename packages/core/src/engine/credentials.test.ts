@@ -4451,6 +4451,28 @@ describe("changing a ready block's target", () => {
     expect(argsOf("cloud", "targets")).toEqual([])
   })
 
+  it("stays Ready, saying why, when the provider cannot list the level, and a run still gets the values", async () => {
+    await withCloud(
+      runbookOf(BLOCK, DEPLOY),
+      { cloud: changing({ targets: () => Effect.fail(credentialError("network", "Offline.")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          const wasReady = yield* rb.until("cloud", "Ready")
+          expect(yield* rb.act("cloud", changeRole)).toEqual({
+            _tag: "NotOffered",
+            field: "level",
+            value: "role",
+            offered: [],
+            message: "Offline.",
+          })
+          expect((yield* credentialOf(rb, "cloud")).credential).toEqual(wasReady)
+          expect(yield* rb.run("deploy")).toEqual(done)
+        }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+  })
+
   it("goes back to the Ready it was on Cancel: the same state and values, and no call to the provider", async () => {
     await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
