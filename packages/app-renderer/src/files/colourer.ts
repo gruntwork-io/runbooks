@@ -102,6 +102,15 @@ interface Running {
   startTimer: ReturnType<typeof setTimeout> | undefined
 }
 
+/**
+ * What a worker's `error` event says went wrong: an ErrorEvent has a
+ * message, and a worker whose script doesn't load sends a bare Event.
+ */
+const whyFailed = (event: Event): string =>
+  "message" in event && typeof event.message === "string" && event.message !== ""
+    ? event.message
+    : "no message (a browser sends none when a worker's script doesn't load)"
+
 /** The colourer over the workers `start` starts, one at a time. */
 export function makeColourer(start: () => SyntaxWorker): Colourer {
   const spent = new WeakMap<object, number>()
@@ -185,7 +194,7 @@ export function makeColourer(start: () => SyntaxWorker): Colourer {
       // Said here, not by the window's error handler too. The card's plain
       // text says nothing of why, so the console must.
       event.preventDefault()
-      console.error("The Files cards' syntax worker failed:", event)
+      console.error("The Files cards' syntax worker failed:", whyFailed(event))
       if (!fresh.started) broken = true
       retire()
       answered(undefined)
