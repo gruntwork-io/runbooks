@@ -1370,6 +1370,22 @@ describe("parseRunbook", () => {
       expect(searches(MAX_ERRORS + 50)).toEqual([MAX_ERRORS, MAX_ERRORS])
     })
 
+    // A file of a MiB holds tens of thousands of reads, most of the same few
+    // outputs: each is read as the one it is, where it is first read.
+    it("lists a read of the same output once, at its first place in the file", () => {
+      const listed = configErrors(
+        withFile(
+          ["a {{ .outputs.gone.k }}", "b {{ .outputs.gone.j }}", "c {{ .outputs.gone.k }}"].join(
+            "\n",
+          ),
+        ),
+      )
+      expect(brief(listed).map(([code, line]) => [code, line])).toEqual([
+        ["missingReference", 1],
+        ["missingReference", 2],
+      ])
+    })
+
     it("searches for an unknown block's suggestion only for an error it lists", () => {
       const search = spyOn(nearestModule, "nearest")
       try {
