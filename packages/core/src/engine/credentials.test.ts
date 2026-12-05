@@ -5420,6 +5420,33 @@ describe("changing a ready block's target", () => {
     expect(argsOf("cloud", "targets")).toHaveLength(1)
   })
 
+  it("names every run that takes the block's login when it refuses a change, in the runbook's order", async () => {
+    await withCloud(
+      runbookOf(
+        BLOCK,
+        '<Script id="plan" label="plan" ends={["never"]} envFrom={["cloud"]} />',
+        '<Script id="apply" label="apply" ends={["never"]} envFrom={["cloud"]} />',
+      ),
+      { cloud: changing() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("apply")
+          yield* rb.start("plan")
+          expect(yield* rb.act("cloud", changeRole)).toEqual({
+            _tag: "InUse",
+            by: [blockId("plan"), blockId("apply")],
+          })
+          yield* rb.stop("plan")
+          expect(yield* rb.act("cloud", changeRole)).toEqual({
+            _tag: "InUse",
+            by: [blockId("apply")],
+          })
+          yield* rb.stop("apply")
+        }),
+    )
+  })
+
   it("refuses a ChooseTarget on a Ready block while a run that takes its login is running, as a ChangeTarget is", async () => {
     await withCloud(runbookOf(BLOCK, JOB), { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
@@ -5621,6 +5648,31 @@ describe("changing a ready block's target", () => {
         }),
     )
     expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+  })
+
+  it("takes nothing the provider listed once the block was signed out while it listed", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const list = Effect.runSync(Deferred.make<ReadonlyArray<{ id: string; name: string }>>())
+    await withCloud(
+      BLOCK,
+      {
+        cloud: changing({
+          targets: () => Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(list)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const listing = yield* Effect.forkChild(rb.act("cloud", changeRole))
+          yield* Deferred.await(asked)
+          expect(yield* rb.act("cloud", { _tag: "SignOut" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "SignedOut")
+          yield* Deferred.succeed(list, CHANGEABLE_ROLES)
+          expect(yield* Fiber.join(listing)).toEqual({ _tag: "NotAllowed", state: "SignedOut" })
+          expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("SignedOut")
+        }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "SignedOut"])
   })
 
   it("answers a Stop of another block while the provider never lists the level", async () => {
