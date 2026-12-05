@@ -2970,24 +2970,27 @@ describe("a task's default view", () => {
         ),
         placed({ id: "setup", effects: ["process"] }),
       )
-      return /class="block-foot"(?: data-panel-tone="([a-z]+)")?/.exec(markup)?.slice(1)
+      // The foot's tone, or "none": its class and no tone.
+      const foot = /class="block-foot"(?: data-panel-tone="([a-z]+)")?/.exec(markup)
+      return foot === null ? "no foot" : (foot[1] ?? "none")
     }
-    expect(toneOf({ _tag: "Done", outcome: "success" })).toEqual(["success"])
-    expect(toneOf({ _tag: "Done", outcome: "warning", exitCode: 2 })).toEqual(["warn"])
-    expect(toneOf({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })).toEqual([
-      "fail",
-    ])
+    expect(toneOf({ _tag: "Done", outcome: "success" })).toBe("success")
+    expect(toneOf({ _tag: "Done", outcome: "warning", exitCode: 2 })).toBe("warn")
+    expect(toneOf({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })).toBe("fail")
     for (const status of [{ _tag: "Idle" }, { _tag: "Running" }])
-      expect(toneOf(status)).toEqual([undefined])
+      expect(toneOf(status)).toBe("none")
   })
 
   it("draws its outputs and its source's text on the panel's tint, in the panel's gray", () => {
     const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
-    /** The utilities the rule for `selector` applies. */
+    /** The utilities the rules for `selector` apply, each rule's body in turn. */
     const applied = (selector: string) => {
-      const at = css.indexOf(`  ${selector} {`)
-      if (at === -1) throw new Error(`app.css has no rule for ${selector}`)
-      return css.slice(at, css.indexOf("}", at))
+      const bodies = css
+        .split(`  ${selector} {`)
+        .slice(1)
+        .map((rest) => rest.slice(0, rest.indexOf("}")))
+      if (bodies.length === 0) throw new Error(`app.css has no rule for ${selector}`)
+      return bodies.join("")
     }
     for (const body of [".block .block-outputs", ".block .source-view-code"]) {
       expect(applied(body)).toContain(" bg-panel ")

@@ -1212,7 +1212,9 @@ function CancelWaited({
 /**
  * The block's foot, as today's draws a script block's: full-width bars
  * under its icon column. A task's log first, from before any run, then its
- * outputs, then a source view for each script file it names. A task that
+ * outputs, then a source view for each script file it names. Once a run
+ * has ended, its panels take a tint from how (`data-panel-tone`: success,
+ * warn or fail), which bg-panel reads (theme.css), as today's. A task that
  * runs no process has no log, as today's Template has none, unless its run
  * wrote lines, which say what it left undone. Instruction
  * mode shows the script in the instruction, so the frame draws no foot
@@ -1242,7 +1244,7 @@ function Foot({
     (block.effects.includes("process") || (task.log?.total ?? 0) > 0)
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
   return (
-    <div className="block-foot">
+    <div className="block-foot" data-panel-tone={toneOf(task?.status)}>
       {log && task !== undefined ? (
         <LogView
           block={task.block}
@@ -1260,6 +1262,12 @@ function Foot({
           ))}
     </div>
   )
+}
+
+/** How a task's latest run ended, as its panels' tint names it: none while it runs or before it has run. */
+function toneOf(status: BlockStatus | undefined): "success" | "warn" | "fail" | undefined {
+  if (status?._tag === "Done") return status.outcome === "success" ? "success" : "warn"
+  return status?._tag === "Failed" ? "fail" : undefined
 }
 
 /** The block's own view, or its class's default. Credential blocks get theirs with their first blocks. */

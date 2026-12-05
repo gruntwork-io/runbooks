@@ -773,7 +773,7 @@
     cursor: pointer;
   }
 
-  /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
+  /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on the panel's tint. */
   /* A task's outputs (frame.tsx's Outputs), as today's View Outputs: a bordered box, a bar that folds them, then the table. */
   .block-outputs-box {
     @apply rounded-sm border border-border;
@@ -802,7 +802,7 @@
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
   .block .block-outputs {
-    @apply m-0 grid max-h-96 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] overflow-y-auto border-t border-border bg-muted p-3 font-mono text-xs;
+    @apply m-0 grid max-h-96 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] overflow-y-auto border-t border-border bg-panel p-3 font-mono text-xs;
   }
   .block .block-outputs[hidden] {
     @apply hidden;
@@ -813,7 +813,7 @@
     @apply flex items-start justify-between gap-2;
   }
   .block-output-copy {
-    @apply shrink-0 cursor-pointer p-1 text-muted-foreground hover:text-foreground;
+    @apply shrink-0 cursor-pointer p-1 text-panel-muted-foreground hover:text-foreground;
   }
   .block-output-value {
     @apply line-clamp-3 min-w-0;
@@ -826,7 +826,7 @@
     @apply font-normal text-foreground not-italic;
   }
   .block .block-outputs dd {
-    @apply break-all whitespace-pre-wrap text-muted-foreground;
+    @apply break-all whitespace-pre-wrap text-panel-muted-foreground;
   }
   .block .block-outputs :is(dt, dd):nth-last-child(-n + 2) {
     @apply border-b-0;
@@ -921,7 +921,8 @@
 
   /*
    * A block's source view (sourceView.tsx), as today's ViewSourceCode.tsx:
-   * a bordered row that opens on the file's facts and text, on muted.
+   * a bordered row that opens on the file's facts and text, on the panel's
+   * tint.
    */
   .source-view {
     @apply mt-3 rounded-sm border border-border;
@@ -958,7 +959,7 @@
     @apply ml-2;
   }
   .block .source-view-code {
-    @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-muted p-3 font-mono text-xs whitespace-pre;
+    @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-panel p-3 font-mono text-xs whitespace-pre;
   }
   /* A next run's facts in the head, from the next run (nextRun.tsx), beside the path. */
   .block .source-view-head .source-view-facts {
