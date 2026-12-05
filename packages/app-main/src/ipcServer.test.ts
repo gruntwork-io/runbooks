@@ -1184,14 +1184,23 @@ describe("a launch that names no runbook", () => {
           const client = yield* pageClient()
           const waiting = yield* makeLaterLaunches()
           const shown: string[] = []
-          const launches = launchesOf(first, waiting, shown)
+          // Each show, as main makes it: the test waits for them, not for a time.
+          const eachShow = yield* Queue.unbounded<void>()
+          const launches: Launches = {
+            ...launchesOf(first, waiting, shown),
+            show: () => {
+              shown.push("shown")
+              Queue.offerUnsafe(eachShow, undefined)
+            },
+          }
           for (const launch of later) waitToOpen(waiting, launch, launches.log)
           yield* serveLaunch(protocol, launches).pipe(
             Effect.provide(launchEngine()),
             Effect.forkScoped,
           )
-          yield* until(() => shown.length === shows)
-          yield* settle
+          // Main serves the page only once the first launch's open is done,
+          // and shows a later launch's runbook once its open is done.
+          yield* Queue.takeN(eachShow, shows)
           const sessions = yield* client.ListSessions()
           return { sessions: sessions.map(({ session, path: file }) => ({ session, file })), shown }
         }),
