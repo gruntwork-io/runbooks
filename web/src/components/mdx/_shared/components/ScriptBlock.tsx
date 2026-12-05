@@ -19,6 +19,7 @@ import {
 import { AutoCollapse, CollapseButton, WhenFolded } from "./AutoCollapse"
 import { DuplicateIdError } from "./DuplicateIdError"
 import { ViewPlan } from "./ViewPlan"
+import { EarlierRunBadge } from "./EarlierRunBadge"
 import { EnvVars } from "./EnvVars"
 import { ProgressStep } from "./ProgressStep"
 import { ScriptChangeNotice } from "./ScriptChangeNotice"
@@ -247,6 +248,7 @@ export function ScriptBlock({
     execute: handleExecute,
     cancel,
     outputs,
+    outputsFromEarlierRun,
     plan,
     hasScriptDrift,
     scriptFileChange,
@@ -868,6 +870,11 @@ export function ScriptBlock({
               </div>
             )}
             {status === "success" && successContent && <div className="mb-3">{successContent}</div>}
+            {!scriptless && outputsFromEarlierRun && (
+              <div className="mb-3">
+                <EarlierRunBadge data-testid={`${id}-earlier-run`} />
+              </div>
+            )}
 
             {/* Render inline Inputs children if present */}
             {childrenWithVariant && <div className="mb-4">{childrenWithVariant}</div>}
@@ -1088,6 +1095,7 @@ export function ScriptBlock({
             <ViewOutputs
               outputs={outputs}
               autoOpen={outputs !== null && Object.keys(outputs).length > 0}
+              fromEarlierRun={outputsFromEarlierRun}
             />
             {/* Only show ViewSourceCode if path is used */}
             {path && (

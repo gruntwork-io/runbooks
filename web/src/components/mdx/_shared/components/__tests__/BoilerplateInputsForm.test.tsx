@@ -1283,6 +1283,52 @@ describe("BoilerplateInputsForm options from a block's output", () => {
     expect(screen.getByText(`"northeurope" isn't one of the options.`)).toBeInTheDocument()
     expect(screen.getByRole("combobox")).toHaveTextContent("2 selected")
   })
+
+  it("says options from an earlier run's output are, until the block runs again", () => {
+    const options = '["eastus","westus"]'
+    const { rerunWith } = renderRegions({
+      list_regions: { values: { regions: options }, timestamp: "", fromEarlierRun: true },
+    })
+
+    const hint = screen.getByTestId("earlier-run-Location")
+    expect(hint).toHaveTextContent("From an earlier run of list_regions. Run it again to refresh.")
+    expect(within(hint).getByRole("button", { name: "list_regions" })).toBeInTheDocument()
+    // Only information: the options are there to pick from
+    expect(screen.getByRole("option", { name: "westus" })).toBeInTheDocument()
+
+    rerunWith(regionOutputs(options))
+    expect(screen.queryByTestId("earlier-run-Location")).toBeNull()
+  })
+
+  it("says a default that uses an earlier run's output is from it", () => {
+    renderRegions(
+      {
+        read_landing_zone: {
+          values: { subscription: "sub-old" },
+          timestamp: "",
+          fromEarlierRun: true,
+        },
+        list_regions: { values: { regions: '["eastus"]' }, timestamp: "" },
+      },
+      {
+        variables: [
+          {
+            name: "Subscription",
+            type: "string",
+            description: "",
+            default: "{{ .outputs.read_landing_zone.subscription }}",
+          },
+          { name: "Location", type: "enum", description: "", default: "eastus", optionsFrom },
+        ],
+      },
+    )
+
+    expect(screen.getByTestId("earlier-run-Subscription")).toHaveTextContent(
+      "From an earlier run of read_landing_zone. Run it again to refresh.",
+    )
+    // The options come from a run in this session
+    expect(screen.queryByTestId("earlier-run-Location")).toBeNull()
+  })
 })
 
 // Descriptions are markdown wherever a field shows, read-only fields included

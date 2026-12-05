@@ -11,6 +11,7 @@ import { useExecutableRegistry } from "@/hooks/useExecutableRegistry"
 import { useGeneratedFiles } from "@/hooks/useGeneratedFiles"
 import { useGitWorkTree } from "@/contexts/useGitWorkTree"
 import { useLogs } from "@/contexts/useLogs"
+import { usePageBlocks, type BlockComponentType } from "@/contexts/ComponentIdRegistry"
 import { extractInlineInputsId } from "../lib/extractInlineInputsId"
 import { extractTemplateDependenciesFromString } from "@/lib/extractTemplateDependencies"
 import { computeSha256Hash } from "@/lib/hash"
@@ -98,6 +99,49 @@ interface UseScriptExecutionProps {
 }
 
 const NO_ENV: BlockEnv = {}
+
+/**
+ * Blocks whose outputs describe Azure or the repository. A script that uses
+ * one of their outputs read that state.
+ */
+const AZURE_OR_REPO_BLOCK_TYPES: ReadonlySet<BlockComponentType> = new Set([
+  "AzureAuth",
+  "GitAuth",
+  "GitHubAuth",
+  "GitLabAuth",
+  "GitClone",
+])
+
+const REPO_FILES_REFERENCE = /\bREPO_FILES\b/
+
+/**
+ * Whether a block's outputs from an earlier session may describe Azure or the
+ * repository as they no longer are: the block signs in to Azure or a git host
+ * through its props, reads the repository through $REPO_FILES, or uses
+ * outputs of an Azure or git block, or outputs already marked from an earlier
+ * run.
+ */
+function readsAzureOrRepo({
+  azureAuthId,
+  gitAuthId,
+  githubAuthId,
+  scriptTexts,
+  outputBlockIds,
+  isAzureOrRepoBlock,
+}: {
+  azureAuthId?: string | undefined
+  gitAuthId?: string | undefined
+  githubAuthId?: string | undefined
+  /** The script and its env templates, as written. */
+  scriptTexts: readonly string[]
+  /** The blocks whose outputs the script or its env use. */
+  outputBlockIds: readonly string[]
+  isAzureOrRepoBlock: (blockId: string) => boolean
+}): boolean {
+  if (azureAuthId || gitAuthId || githubAuthId) return true
+  if (scriptTexts.some((text) => REPO_FILES_REFERENCE.test(text))) return true
+  return outputBlockIds.some(isAzureOrRepoBlock)
+}
 
 /** Information about an unmet auth dependency (AWS or GitHub) */
 export interface UnmetAuthDependency {
@@ -321,6 +365,11 @@ interface UseScriptExecutionReturn {
   // Block outputs (key-value pairs produced by script via $RUNBOOK_OUTPUT).
   // Sensitive ones are Redacted, so ViewOutputs masks them.
   outputs: OutputValues | null
+  /**
+   * The outputs are restored from a run in an earlier session and may be out
+   * of date (see BlockOutputs.fromEarlierRun). Cleared when the block runs.
+   */
+  outputsFromEarlierRun: boolean
 
   // What the plans the script wrote to $RUNBOOK_PLAN_DIR will change
   plan: PlanSummary | null
@@ -376,10 +425,18 @@ export function useScriptExecution({
   const { registerLogs } = useLogs()
 
   // Get runbook context for registering outputs and getting template context
-  const { registerOutputs, getTemplateContext } = useRunbookContext()
+  const { registerOutputs, markOutputsFromEarlierRun, getTemplateContext } = useRunbookContext()
 
   // Get the session's history, which keeps this block's runs
   const history = useSessionHistory()
+
+  // Whether the block's registered outputs, if any, are the ones restored
+  // from its last run in the history: true until it runs (see
+  // outputsFromEarlierRun)
+  const [hasRestoredOutputs, setHasRestoredOutputs] = useState(true)
+
+  // The kinds of the blocks on the page, by id
+  const { componentTypeOf } = usePageBlocks()
 
   // Callback to handle files captured from command execution
   const handleFilesCaptured = useCallback(
@@ -407,6 +464,7 @@ export function useScriptExecution({
   // no outputs" (an empty entry) apart from "hasn't run yet" (no entry).
   const handleFinished = useCallback(
     (outputValues: OutputValues) => {
+      setHasRestoredOutputs(false)
       registerOutputs(componentId, outputValues)
     },
     [componentId, registerOutputs],
@@ -568,6 +626,11 @@ export function useScriptExecution({
   const allDeps = useMemo(
     () => extractTemplateDependenciesFromString(rawScriptContent, ...Object.values(envTemplates)),
     [rawScriptContent, envTemplates],
+  )
+  // The blocks whose outputs the script or its env use
+  const allOutputBlockIds = useMemo(
+    () => [...new Set(allDeps.flatMap((dep) => (dep.type === "output" ? [dep.blockId] : [])))],
+    [allDeps],
   )
   // An output entered by hand isn't waited for
   const neededDeps = useMemo(
@@ -788,6 +851,35 @@ export function useScriptExecution({
       restoredRun?.status === "fail"
     if (ended) registerOutputs(componentId, restoredRun.outputs ?? {})
   }, [restoredRun, componentId, registerOutputs])
+
+  // Restored outputs of a block that read Azure or the repository are marked
+  // as from an earlier run: either may have changed since. The mark stays
+  // until a run of this block registers new outputs (handleFinished), even if
+  // what decided it changes. A block whose script file loads later, or whose
+  // upstream block is marked later, is marked then.
+  const ownOutputs = allOutputs[normalizeBlockId(componentId)]
+  const restoredOutputsReadAzureOrRepo =
+    hasRestoredOutputs &&
+    ownOutputs !== undefined &&
+    Object.keys(ownOutputs.values).length > 0 &&
+    readsAzureOrRepo({
+      azureAuthId,
+      gitAuthId,
+      githubAuthId,
+      scriptTexts: [rawScriptContent, ...Object.values(envTemplates)],
+      outputBlockIds: allOutputBlockIds,
+      isAzureOrRepoBlock: (blockId) => {
+        const type = componentTypeOf(blockId)
+        return (
+          (type !== undefined && AZURE_OR_REPO_BLOCK_TYPES.has(type)) ||
+          allOutputs[normalizeBlockId(blockId)]?.fromEarlierRun === true
+        )
+      },
+    })
+  useEffect(() => {
+    if (restoredOutputsReadAzureOrRepo) markOutputsFromEarlierRun(componentId)
+  }, [restoredOutputsReadAzureOrRepo, componentId, markOutputsFromEarlierRun])
+  const outputsFromEarlierRun = ownOutputs?.fromEarlierRun === true
 
   const handleRunStarted = useCallback(() => {
     history.record(componentId, "run", runStarted())
@@ -1189,6 +1281,7 @@ export function useScriptExecution({
 
     // Block outputs
     outputs,
+    outputsFromEarlierRun,
 
     // What the script's plans will change
     plan: execState.plan,
