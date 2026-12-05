@@ -90,6 +90,10 @@ const RUNS: ToolHints = {
 const TYPED_TARGET =
   "At a ChoosingTarget `level` with `typed`, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's is NotOffered."
 
+/** What ChangeTarget does to a Ready block, and when it is refused. */
+const CHANGE_TARGET =
+  "ChangeTarget at a `level` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as `current`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with `InUse` while a run that uses the block's login is running."
+
 const RUNS_FOR_REAL =
   "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
 
@@ -256,7 +260,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     ActOnCredential: {
       name: "act_on_block",
       title: "Act on a sign-in block",
-      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${TYPED_TARGET} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${CHANGE_TARGET} ${TYPED_TARGET} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     ReadEvents: {
