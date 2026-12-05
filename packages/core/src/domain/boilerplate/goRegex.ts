@@ -10,7 +10,8 @@
  * A match takes time in proportion to the value and to the pattern's size
  * (`MAX_PROGRAM_SIZE`), where a backtracking engine's time can double with
  * each character of the value: no pattern stalls the engine, whatever value
- * it meets.
+ * it meets. Compiling takes time in proportion to the size too, so the
+ * patterns of one document share a budget (`MAX_DOCUMENT_PROGRAM`).
  */
 import { Option, Result } from "effect"
 import { RE2JS } from "re2js"
@@ -28,6 +29,51 @@ import { MAX_PATTERN_CHARS, RegexRule } from "@runbooks/blocks-core/form"
  */
 export const MAX_PROGRAM_SIZE = 2 * MAX_PATTERN_CHARS
 
+/**
+ * The most instructions the patterns of one document may compile to
+ * together, eight of the largest a pattern may be. Compiling costs time and
+ * memory in proportion to the size: 70 to 200 ms and up to about 200 MB for
+ * the largest RE2 takes, which a document of a hundred such patterns would
+ * pay a hundred times. The patterns of this repository's runbooks and docs
+ * come to 80 instructions at the most for a document. A pattern that takes the total over is compiled, since
+ * only that shows its size, and refused; so is each one after it, without
+ * being compiled.
+ */
+export const MAX_DOCUMENT_PROGRAM = 8 * MAX_PROGRAM_SIZE
+
+/**
+ * The patterns one document compiles: each distinct pattern once, whichever
+ * block reads it and however many times, with what it came to, and how much
+ * of the document's budget they have used. A parse makes one and the session
+ * reads the document through it, so the parser's reads of a form and a
+ * block's `fields` get the same answers.
+ */
+export class PatternScope {
+  /** The instructions of every pattern compiled so far, those refused included. */
+  spent = 0
+  readonly compiled = new Map<string, Result.Result<RE2JS, string>>()
+}
+
+/** The scope a form's patterns are read through, set by `withPatternScope`. */
+let current: PatternScope | undefined
+
+/**
+ * Runs `run`, which reads forms, with each pattern it compiles taken from
+ * `scope` and charged to it. A block's props and hooks take no argument for
+ * the document, and their reads are synchronous, so the scope is set for the
+ * length of the call. A pattern read outside any scope is compiled each time
+ * and charged to none.
+ */
+export function withPatternScope<A>(scope: PatternScope, run: () => A): A {
+  const outer = current
+  current = scope
+  try {
+    return run()
+  } finally {
+    current = outer
+  }
+}
+
 /** The most characters of what RE2 says is wrong with a pattern, which can quote the rest of it. */
 const MAX_REASON_CHARS = 200
 
@@ -38,15 +84,28 @@ const reasonOf = (err: unknown): string => {
 }
 
 /**
- * The regex rule for `pattern`, in Go's syntax, its error `says` when a value
- * doesn't match it, or why it can't be one: a pattern over `MAX_PATTERN_CHARS`,
- * one RE2 refuses, or one that compiles to over `MAX_PROGRAM_SIZE` instructions.
+ * `pattern` compiled, or why it can't be: RE2 refuses it, it is over
+ * `MAX_PROGRAM_SIZE`, or it takes the document over `MAX_DOCUMENT_PROGRAM`.
+ * Within a scope, the answer is remembered, so a later read gets the same.
  */
-export function goRegexRule(pattern: string, says?: string): Result.Result<RegexRule, string> {
-  if (pattern.length > MAX_PATTERN_CHARS)
-    return Result.fail(
-      `it is ${pattern.length} characters long, more than the ${MAX_PATTERN_CHARS} a pattern may have`,
-    )
+function compile(pattern: string, scope: PatternScope | undefined): Result.Result<RE2JS, string> {
+  const known = scope?.compiled.get(pattern)
+  if (known !== undefined) return known
+  const result =
+    scope !== undefined && scope.spent >= MAX_DOCUMENT_PROGRAM
+      ? Result.fail(
+          `it isn't compiled: the patterns before it came to the ${MAX_DOCUMENT_PROGRAM} instructions a runbook may compile`,
+        )
+      : compileCharging(pattern, scope)
+  scope?.compiled.set(pattern, result)
+  return result
+}
+
+/** Compiles `pattern` and charges its size to `scope`, refused or not: the work is done. */
+function compileCharging(
+  pattern: string,
+  scope: PatternScope | undefined,
+): Result.Result<RE2JS, string> {
   let compiled: RE2JS
   try {
     compiled = RE2JS.compile(pattern)
@@ -54,16 +113,38 @@ export function goRegexRule(pattern: string, says?: string): Result.Result<Regex
     return Result.fail(reasonOf(err))
   }
   const size = compiled.programSize()
+  const before = scope?.spent ?? 0
+  if (scope !== undefined) scope.spent += size
   if (size > MAX_PROGRAM_SIZE)
     return Result.fail(
       `it is too large: it compiles to ${size} instructions, more than the ${MAX_PROGRAM_SIZE} a pattern may (a repeat such as x{1000} is 1,000)`,
     )
+  if (scope !== undefined && before + size > MAX_DOCUMENT_PROGRAM)
+    return Result.fail(
+      `it takes the runbook's patterns over the ${MAX_DOCUMENT_PROGRAM} instructions it may compile: it is ${size}, after the ${before} of those before it`,
+    )
+  return Result.succeed(compiled)
+}
+
+/**
+ * The regex rule for `pattern`, in Go's syntax, its error `says` when a value
+ * doesn't match it, or why it can't be one: a pattern over `MAX_PATTERN_CHARS`,
+ * one RE2 refuses, one that compiles to over `MAX_PROGRAM_SIZE` instructions,
+ * or one that takes the document over `MAX_DOCUMENT_PROGRAM`.
+ */
+export function goRegexRule(pattern: string, says?: string): Result.Result<RegexRule, string> {
+  if (pattern.length > MAX_PATTERN_CHARS)
+    return Result.fail(
+      `it is ${pattern.length} characters long, more than the ${MAX_PATTERN_CHARS} a pattern may have`,
+    )
+  const compiled = compile(pattern, current)
+  if (Result.isFailure(compiled)) return Result.fail(compiled.failure)
   return Option.match(
     RegexRule.makeOption({
       kind: "regex",
       syntax: "go",
       pattern,
-      regexp: compiled,
+      regexp: compiled.success,
       ...(says === undefined ? {} : { message: says }),
     }),
     {

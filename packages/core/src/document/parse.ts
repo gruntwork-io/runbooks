@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import { Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
+import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
 import {
   BlockId,
@@ -119,11 +120,15 @@ export function startParse(
   options: ParseOptions,
 ): StartedParse {
   const parse = new Parse(source, registry, options)
-  const files = parse.start()
+  // The blocks read their forms as the parse decodes their props, names their
+  // files and lists their ignored settings: each step reads patterns through
+  // the document's scope.
+  const { patterns } = parse
+  const files = withPatternScope(patterns, () => parse.start())
   return {
     files,
-    more: (facts) => parse.more(facts).unread,
-    finish: (facts) => parse.finish(facts),
+    more: (facts) => withPatternScope(patterns, () => parse.more(facts).unread),
+    finish: (facts) => withPatternScope(patterns, () => parse.finish(facts)),
   }
 }
 
@@ -369,6 +374,8 @@ class Parse {
     number,
     { readonly doc: Document.Parsed; readonly lines: LineCounter; readonly start: Span["start"] }
   >()
+  /** The regex patterns the blocks' forms compile, within the document's budget. */
+  readonly patterns = new PatternScope()
   private frontMatterRead: FrontMatter = {}
   private tree: TreeNode = { type: "root", children: [] }
   /** The result when the parse stopped early, at the front matter's version or a syntax error. */
@@ -541,6 +548,7 @@ class Parse {
       texts,
       source: this.source,
       files,
+      patterns: this.patterns,
     }
   }
 

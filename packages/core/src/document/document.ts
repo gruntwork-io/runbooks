@@ -15,6 +15,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { templateText } from "@runbooks/blocks-core/form"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
+import type { PatternScope } from "../domain/boilerplate/goRegex.ts"
 import { byPlace, ConfigError, ConfigWarning, Span } from "./configError.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
@@ -399,6 +400,12 @@ export type ParseResult =
        * same source parsed with other facts is the runbook with other files.
        */
       readonly files: ReadonlyMap<RunbookPath, FileFact>
+      /**
+       * The regex patterns the parse compiled, which a block's `fields` reads
+       * through (`withPatternScope`), so each is compiled once for the
+       * document and the session sees what the parser did.
+       */
+      readonly patterns: PatternScope
     }
   | {
       readonly _tag: "Invalid"

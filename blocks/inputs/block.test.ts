@@ -10,6 +10,7 @@ import {
   type ConfigWarning,
   MAX_WARNINGS,
 } from "@runbooks/core/document/configError"
+import { MAX_DOCUMENT_PROGRAM } from "@runbooks/core/domain/boilerplate/goRegex"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
@@ -1128,7 +1129,7 @@ describe("Inputs regex rules compile within the document's budget", () => {
     expect(found.map(({ code }) => code)).toEqual(["badChildren", "badChildren", "badChildren"])
     found.forEach(({ message }, i) => {
       expect(message).toContain(`the field "F${8 + i}"`)
-      expect(message).toContain("65536")
+      expect(message).toContain(`${MAX_DOCUMENT_PROGRAM}`)
     })
   })
 })

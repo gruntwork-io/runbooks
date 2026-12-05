@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { Result } from "effect"
 import { MAX_PATTERN_CHARS } from "@runbooks/blocks-core/form"
-import { goRegexRule, MAX_PROGRAM_SIZE } from "./goRegex.ts"
+import {
+  goRegexRule,
+  MAX_DOCUMENT_PROGRAM,
+  MAX_PROGRAM_SIZE,
+  PatternScope,
+  withPatternScope,
+} from "./goRegex.ts"
 
 /** Whether the value matches `pattern`, somewhere in it, as the form checks it. */
 function matches(pattern: string, value: string): boolean {
@@ -142,5 +148,51 @@ describe("goRegexRule, refusing", () => {
   it("takes a pattern of the greatest length with no large repeat in it", () => {
     expect(Result.isSuccess(goRegexRule("a".repeat(MAX_PATTERN_CHARS)))).toBe(true)
     expect(Result.isSuccess(goRegexRule("(?:a|b)".repeat((MAX_PATTERN_CHARS / 7) | 0)))).toBe(true)
+  })
+})
+
+describe("withPatternScope", () => {
+  const rule = (pattern: string) => Result.getOrThrow(goRegexRule(pattern)).regexp
+
+  it("gives each read of a pattern in a scope the one matcher, where reads outside it compile again", () => {
+    const scope = new PatternScope()
+    const [first, second] = withPatternScope(scope, () => [rule("^[a-z]+$"), rule("^[a-z]+$")])
+    expect(second).toBe(first)
+    expect(rule("^[a-z]+$")).not.toBe(first)
+    // Each scope has its own, and one that ends restores the outer.
+    withPatternScope(scope, () => {
+      const inner = withPatternScope(new PatternScope(), () => rule("^[a-z]+$"))
+      expect(inner).not.toBe(first)
+      expect(rule("^[a-z]+$")).toBe(first)
+    })
+  })
+
+  it("answers a pattern the same each time once the budget has refused it, and refuses new ones uncompiled", () => {
+    const scope = new PatternScope()
+    const outcomes = withPatternScope(scope, () => {
+      const eight = Array.from({ length: 8 }, (_, i) =>
+        `${String.fromCharCode(97 + i)}{1000}`.repeat(8),
+      )
+      const within = eight.map((pattern) => Result.isSuccess(goRegexRule(pattern)))
+      const over = goRegexRule("i{1000}".repeat(8))
+      const after = goRegexRule("j{1000}")
+      return { within, over, after, again: goRegexRule("i{1000}".repeat(8)) }
+    })
+    expect(outcomes.within).toEqual(Array.from({ length: 8 }, () => true))
+    expect(outcomes.over).toEqual(
+      Result.fail(
+        expect.stringContaining(`over the ${MAX_DOCUMENT_PROGRAM} instructions it may compile`),
+      ),
+    )
+    expect(outcomes.after).toEqual(
+      Result.fail(
+        expect.stringContaining(
+          `came to the ${MAX_DOCUMENT_PROGRAM} instructions a runbook may compile`,
+        ),
+      ),
+    )
+    expect(outcomes.again).toEqual(outcomes.over)
+    // Outside any scope there is no budget.
+    expect(Result.isSuccess(goRegexRule("j{1000}"))).toBe(true)
   })
 })
