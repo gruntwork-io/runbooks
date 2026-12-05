@@ -1378,6 +1378,51 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     })
   })
 
+  it("offers no change of tenant where the subscription is pinned and the tenant is not, as today's app doesn't, since the pair may not exist", async () => {
+    expect(request(props({ subscriptionId: MANAGEMENT })).offersChange).toBe(false)
+    expect(request(props({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).offersChange).toBe(
+      true,
+    )
+    const seen = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${MANAGEMENT}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SignedOut")
+          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+          yield* choose(s, "azure", "tenant", CONTOSO)
+          return yield* once(s, "azure", "Ready")
+        }),
+    )
+    expect(seen.credential?._tag).toBe("Ready")
+    expect(seen.credential).not.toHaveProperty("change")
+  })
+
+  it("offers a service principal no change of tenant, which it has only the one of, but a change of subscription once the tenant is pinned", async () => {
+    const SP = (pin: string) =>
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} defaultTab="service_principal" ${pin} />`
+    const free = await trusted(SP(""), (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* signInWithSecret(s, "azure")
+        yield* choose(s, "azure", "subscription", WORKLOAD)
+        return yield* once(s, "azure", "Ready")
+      }),
+    )
+    expect(free.credential).toMatchObject({ _tag: "Ready", identity: { kind: "servicePrincipal" } })
+    expect(free.credential).not.toHaveProperty("change")
+    const pinned = await trusted(SP(`tenantId="${CONTOSO}"`), (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* signInWithSecret(s, "azure")
+        yield* choose(s, "azure", "subscription", WORKLOAD)
+        return yield* once(s, "azure", "Ready")
+      }),
+    )
+    expect(pinned.credential).toMatchObject({
+      change: { level: "subscription", label: "Subscription" },
+    })
+  })
+
   it("lists both tenants with the current one marked, goes back on Cancel to the same sign-in, and changes the tenant and then the subscription it chooses", async () => {
     const seen = await trusted(CLI, (s) =>
       Effect.gen(function* () {
