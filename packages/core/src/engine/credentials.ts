@@ -2056,9 +2056,10 @@ export function makeCredentials(
 
   /**
    * Chooses another target, or none, for a Ready block, at a level after
-   * sign-in it does not pin. At a level that takes a typed target, an id is
-   * checked before the block stops: a refusal, a defect or an interrupt
-   * leaves it Ready, its expiry watched and its values given to runs.
+   * sign-in it does not pin. An id is listed first, and checked at a level
+   * that takes a typed target, before the block stops: a refusal, a defect
+   * or an interrupt leaves it Ready, its expiry watched and its values
+   * given to runs.
    */
   const changeTarget = (
     credential: Credential,
@@ -2100,30 +2101,36 @@ export function makeCredentials(
         )
         return accepted
       }
+      if (id !== null) {
+        // Listed before the block stops, as a typed id is: a provider that cannot list the
+        // level, as AWS cannot for keys whose account and role are fixed, leaves it Ready.
+        const listed = yield* Effect.result(
+          bounded(opened.provider.targets(level.name, parent, Option.none())),
+        )
+        if (Result.isFailure(listed))
+          return typedRefused([], refusedWords(listed.failure.message, secretsOf(credential)))
+            .refused
+        const moved = movedSince(credential, state)
+        if (moved !== undefined) return moved
+        const option = listed.success.find((candidate) => candidate.id === id)
+        yield* stop(credential)
+        yield* start(credential, () =>
+          option === undefined
+            ? Effect.succeed({
+                _tag: "ChoosingTarget",
+                level,
+                options: listed.success,
+                chosen: before,
+                identity,
+                toward: { _tag: "Accept", source },
+              } satisfies Move)
+            : accept(credential, opened, identity, source, { ...before, [level.name]: option }),
+        )
+        return accepted
+      }
       yield* stop(credential)
       yield* start(credential, () =>
-        Effect.gen(function* () {
-          if (id === null)
-            return yield* accept(credential, opened, identity, source, {
-              ...before,
-              [level.name]: null,
-            })
-          const options = yield* bounded(opened.provider.targets(level.name, parent, Option.none()))
-          const option = options.find((candidate) => candidate.id === id)
-          if (option === undefined)
-            return {
-              _tag: "ChoosingTarget",
-              level,
-              options,
-              chosen: before,
-              identity,
-              toward: { _tag: "Accept", source },
-            } satisfies Move
-          return yield* accept(credential, opened, identity, source, {
-            ...before,
-            [level.name]: option,
-          })
-        }),
+        accept(credential, opened, identity, source, { ...before, [level.name]: null }),
       )
       return accepted
     })
