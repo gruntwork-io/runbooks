@@ -777,22 +777,23 @@ describe("Template's contract", () => {
     ])
   })
 
-  // The template's own form wins a variable both it and a form `inputsId` names
-  // have, as the render takes it (`valueSourcesOf`), so the wait looks at that one.
+  // The form its `inputsId` names wins a variable both it and the template's own form have: the
+  // template shows its value, read-only, and renders it, so the wait looks at that one.
   describe("a variable both its own form and a form its inputsId names have", () => {
     const variable = (def: string) =>
       `  - name: Owner\n    type: string\n${def === "" ? "" : `    default: ${def}\n`}`
     const team = (def: string) =>
       `<Form id="team">\n\`\`\`yaml\n- name: Owner\n  type: string\n${def === "" ? "" : `  default: ${def}\n`}\`\`\`\n</Form>`
-    /** The template's status as it opens, then once `entered` is its own, and what it renders. */
+    /** The template's status as it opens, then once `entered` is the other form's, and what it renders. */
     const withTemplate = (own: string, other: string, entered?: string) =>
       withSession(
         [team(other), '<Template id="vpc" path="templates/vpc" inputsId="team" />'].join("\n\n"),
         (s) =>
           Effect.gen(function* () {
             const opened = statusOf(yield* s.view("vpc"))
-            if (entered !== undefined) yield* s.set("vpc", { Owner: entered })
+            if (entered !== undefined) yield* s.set("team", { Owner: entered })
             const then = statusOf(yield* s.view("vpc"))
+            yield* s.run("team")
             yield* s.run("vpc")
             return [opened, then, s.renders[0]?.variables.inputs] as const
           }),
@@ -804,21 +805,57 @@ describe("Template's contract", () => {
         },
       )
 
-    it("waits on its own form's empty field, though the other form has a value", async () => {
-      const [opened, then, inputs] = await withTemplate("", "from-team", "ana")
+    it("waits on the other form's empty field, though its own form has a default", async () => {
+      const [opened, then, inputs] = await withTemplate("from-own", "", "ana")
       expect(opened).toEqual({
         _tag: "Blocked",
-        by: [{ _tag: "EmptyInput", block: blockId("vpc"), input: "Owner" }],
+        by: [{ _tag: "EmptyInput", block: blockId("team"), input: "Owner" }],
       })
       expect(then).toEqual({ _tag: "Idle" })
-      // The render takes the own form's, once it has one.
+      // The render takes the other form's, once it has a value.
       expect(inputs).toEqual({ Owner: "ana" })
     })
 
-    it("does not wait on the other form's empty field, when its own form has a value", async () => {
-      const [opened, , inputs] = await withTemplate("from-own", "")
+    it("does not wait on its own form's empty field, when the other form has a value", async () => {
+      const [opened, , inputs] = await withTemplate("", "from-team")
       expect(opened).toEqual({ _tag: "Idle" })
-      expect(inputs).toEqual({ Owner: "from-own" })
+      expect(inputs).toEqual({ Owner: "from-team" })
+    })
+
+    it("reads a key of the other form's map field, though its own form's field is a string", async () => {
+      const errors = await withSession(
+        [
+          '<Form id="team">\n```yaml\n- name: Owner\n  type: map\n  default:\n    name: ana\n```\n</Form>',
+          '<Template id="vpc" path="templates/vpc" inputsId="team" />',
+        ].join("\n\n"),
+        (s) =>
+          Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml": "variables:\n  - name: Owner\n    type: string\n",
+            "templates/vpc/main.tf": 'o = "{{ .inputs.Owner.name }}"\n',
+          },
+        },
+      )
+      expect(errors.map((e) => e.message)).toEqual([])
+    })
+
+    it("still refuses a key of a field that is no map in the other form, which is the form that gives the value", async () => {
+      const errors = await withSession(
+        [team("ana"), '<Template id="vpc" path="templates/vpc" inputsId="team" />'].join("\n\n"),
+        (s) =>
+          Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml":
+              "variables:\n  - name: Owner\n    type: map\n    default:\n      name: x\n",
+            "templates/vpc/main.tf": 'o = "{{ .inputs.Owner.name }}"\n',
+          },
+        },
+      )
+      expect(errors.map((e) => e.message).join("\n")).toMatch(
+        /Owner is a string field of <Form id="team">/,
+      )
     })
   })
 
