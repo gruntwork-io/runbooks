@@ -772,15 +772,17 @@ describe("ViewPlan", () => {
       // The leaf and the " / " before it are one tail, cut at the cell's end
       // with an ellipsis when the leaf alone is longer than the cell. It leaves
       // the parent 5 characters, no more, so a long leaf can't push the parent
-      // out; below 5.5rem, where the parent and the " / " are hidden, it has
-      // the cell.
+      // out, but is never cut below 11: an 8-character leaf ("identity") and
+      // the " / " before it, plus 1px, since an 11ch box can come out a
+      // fraction narrower than its text and take an ellipsis anyway. Below
+      // 5.5rem, where the parent and the " / " are hidden, it has the cell.
       const tail = bdi.parentElement!.nextElementSibling!
       expect(tail).toHaveClass(
         "shrink-0",
         "overflow-hidden",
         "text-ellipsis",
         "whitespace-pre",
-        "max-w-[calc(100%-5ch)]",
+        "max-w-[max(calc(100%-5ch),calc(11ch+1px))]",
         "@max-[5.5rem]/crumb:max-w-full",
       )
       expect(tail).not.toHaveClass("max-w-full")
