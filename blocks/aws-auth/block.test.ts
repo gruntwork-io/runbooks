@@ -596,6 +596,104 @@ describe("AwsAuth against the fake", () => {
     expect(states.other.credential?._tag).not.toBe("Ready")
   })
 
+  it("is Unavailable, in the plugin's words, when the Default Region the block sets is not a region name, and starts with one it takes", async () => {
+    const stateOf = (attributes: string) =>
+      trusted(
+        `<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} ${attributes} />`,
+        (s) => viewWhen(s, "aws", asCredential, (view) => view.credential?._tag !== "Detecting"),
+      )
+    const refused = await stateOf('defaultRegion="us=east-1"')
+    expect(refused.credential).toMatchObject({
+      _tag: "Unavailable",
+      error: {
+        kind: "invalidParams",
+        message:
+          'settings.defaultRegion is invalid: "us=east-1" is not an AWS region name like us-east-1',
+      },
+    })
+    const long = await stateOf(`defaultRegion="${"r".repeat(40)}"`)
+    expect(long.credential).toMatchObject({
+      _tag: "Unavailable",
+      error: {
+        message:
+          "settings.defaultRegion is invalid: a 40-character value is not an AWS region name like us-east-1",
+      },
+    })
+    expect((await stateOf('defaultRegion="eu-west-1"')).credential?._tag).toBe("SignedOut")
+  })
+
+  it("refuses an env prefix the plugin can't read, in its words, and finds the login under one it reads", async () => {
+    const states = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="lower" detectCredentials={[{ env: { prefix: "prod_" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="bare" detectCredentials={[{ env: { prefix: "PROD" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="good" detectCredentials={[{ env: { prefix: "PROD_" } }]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const lower = yield* once(s, "lower", "SignedOut")
+          const bare = yield* once(s, "bare", "SignedOut")
+          const good = yield* once(s, "good", "Found")
+          return { lower, bare, good }
+        }),
+      { PROD_AWS_SECRET_ACCESS_KEY: SECRET },
+    )
+    const rule =
+      "is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_"
+    expect(states.lower.credential).toMatchObject({
+      lastError: { kind: "invalidParams", message: `the env source's prefix "prod_" ${rule}` },
+    })
+    expect(states.bare.credential).toMatchObject({
+      lastError: { kind: "invalidParams", message: `the env source's prefix "PROD" ${rule}` },
+    })
+    expect(states.good.credential).toMatchObject({ _tag: "Found", source: "env" })
+  })
+
+  it("refuses an account pin that is not 12 digits, in the plugin's words, with keys and with an SSO sign-in", async () => {
+    const states = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="keys" ssoAccountId="1234" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="sso" detectCredentials={false} ssoAccountId="not-an-account" ssoRoleName="Admin" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const keys = yield* once(s, "keys", "SignedOut")
+          yield* once(s, "sso", "SignedOut")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("sso"),
+            action: {
+              _tag: "SignIn",
+              method: "sso",
+              fields: { ssoStartUrl: Redacted.make("https://fake.awsapps.example/start") },
+            },
+          })
+          const sso = yield* viewWhen(
+            s,
+            "sso",
+            asCredential,
+            (view) => view.credential?._tag === "SignedOut" && "lastError" in view.credential,
+          )
+          return { keys, sso }
+        }),
+      { AWS_SECRET_ACCESS_KEY: SECRET },
+    )
+    expect(states.keys.credential).toMatchObject({
+      lastError: {
+        kind: "invalidParams",
+        message:
+          'the account pin is invalid: "1234" is not an AWS account id: it should be 12 digits',
+      },
+    })
+    expect(states.sso.credential).toMatchObject({
+      lastError: {
+        kind: "invalidParams",
+        message:
+          'the account pin is invalid: "not-an-account" is not an AWS account id: it should be 12 digits',
+      },
+    })
+  })
+
   it("is Ready with keys that have no role: found in the environment and confirmed, and signed in as a profile", async () => {
     const states = await trusted(
       [

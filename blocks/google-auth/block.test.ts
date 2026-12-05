@@ -983,6 +983,68 @@ describe("GoogleAuth against the fake", () => {
       expect(said.after.outputs).toMatchObject({ [name]: { _tag: "Shown", value: "europe-west1" } })
   })
 
+  it("is Unavailable, in the plugin's words, when the region or zone the block sets is not a name, naming each, and takes a name it reads", async () => {
+    const stateOf = (attributes: string) =>
+      trusted(
+        `<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} ${attributes} />`,
+        (s) => viewWhen(s, "google", asCredential, (view) => view.credential?._tag !== "Detecting"),
+      )
+    const rule =
+      "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
+    expect((await stateOf('defaultRegion="US Central"')).credential).toMatchObject({
+      _tag: "Unavailable",
+      error: {
+        kind: "invalidParams",
+        message: `settings.defaultRegion must be a Google Cloud region, such as us-central1: ${rule}`,
+      },
+    })
+    expect(
+      (await stateOf('defaultRegion="US Central" defaultZone="us-central1-"')).credential,
+    ).toMatchObject({
+      _tag: "Unavailable",
+      error: {
+        message: `settings.defaultRegion must be a Google Cloud region, such as us-central1: ${rule}; settings.defaultZone must be a Google Cloud zone, such as us-central1-a: ${rule}`,
+      },
+    })
+    expect(
+      (await stateOf('defaultRegion="us-central1" defaultZone="us-central1-a"')).credential?._tag,
+    ).toBe("SignedOut")
+  })
+
+  it("refuses a Default Region the person types that is not a name, in the plugin's words, and takes an empty one", async () => {
+    const rule =
+      "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
+    const signIn = (region: string) =>
+      trusted(
+        '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} />',
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "google", "SignedOut")
+            yield* act(s, "google", {
+              _tag: "SignIn",
+              method: "service_account",
+              fields: { key: Redacted.make(KEY), defaultRegion: Redacted.make(region) },
+            })
+            return yield* viewWhen(
+              s,
+              "google",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" ||
+                (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+            )
+          }),
+      )
+    expect((await signIn("Europe West")).credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "invalidParams",
+        message: `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${rule}`,
+      },
+    })
+    expect((await signIn("")).credential?._tag).toBe("Ready")
+  })
+
   it("gives a run that names it in envFrom its key, the key's file and its project, and no run the machine's Google names", async () => {
     const machine = {
       GOOGLE_CREDENTIALS: "fake-machine-key",
