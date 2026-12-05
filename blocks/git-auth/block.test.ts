@@ -76,7 +76,68 @@ describe("GitAuth's request", () => {
       defaultMethod: Option.some("oauth"),
       methodDefaults: {},
       methodLooks: expect.any(Object),
+      nothingFoundHint:
+        "Sign in below, set GITHUB_TOKEN or GITLAB_TOKEN, or run 'gh auth login' or 'glab auth login'.",
     })
+  })
+
+  it("asks its host in the sign-in form, in today's picker's words, when it pins its provider and not its host", () => {
+    const looks = (written: Partial<GitAuthProps>) => request(props(written)).levelLooks
+    const instanceUrl = {
+      label: "GitLab Instance URL",
+      placeholder: "https://gitlab.com",
+      help: "Leave blank for the GitLab host above. Set this to validate a token for a self-hosted instance (e.g. `https://gitlab.example.com`).",
+    }
+    expect(looks({ provider: "gitlab", hideProviderSelect: true })).toEqual({
+      host: { label: "GitLab host", typed: instanceUrl },
+    })
+    expect(gitLabAuth.locked).toMatchObject({ provider: "gitlab", hideProviderSelect: true })
+    // GitHub's picker has no field of its own: its Other instance… opens the engine's.
+    expect(looks({ hideProviderSelect: true })).toEqual({ host: { label: "GitHub host" } })
+    // A pinned host, or GitLab's instanceUrl, leaves nothing to ask; a block that pins no
+    // provider asks the provider, then the host, once the person signs in.
+    expect([
+      looks({ host: "github.example.com" }),
+      looks({ instanceUrl: "https://gitlab.example.com" }),
+      looks({ provider: "gitlab", hideProviderSelect: true, host: "gitlab.example.com" }),
+      looks({ provider: "gitlab" }),
+      looks({}),
+    ]).toEqual([undefined, undefined, undefined, undefined, undefined])
+  })
+
+  it("says today's words when detection finds nothing: each token variable and CLI sign-in, at the host it pins, and nothing with detection off", () => {
+    const hint = (written: Partial<GitAuthProps>) => request(props(written)).nothingFoundHint
+    expect(hint({ provider: "gitlab", hideProviderSelect: true })).toBe(
+      "Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+    )
+    expect(hint({ hideProviderSelect: true })).toBe(
+      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login'.",
+    )
+    expect(hint({ instanceUrl: "https://gitlab.example.com" })).toBe(
+      "Sign in below, set GITLAB_TOKEN, or run 'glab auth login --hostname gitlab.example.com'.",
+    )
+    expect(hint({ host: "github.com" })).toBe(
+      "Sign in below, set GITHUB_TOKEN, or run 'gh auth login'.",
+    )
+    expect(hint({ provider: "gitlab" })).toBe(
+      "Sign in below, set GITLAB_TOKEN or GITHUB_TOKEN, or run 'glab auth login' or 'gh auth login'.",
+    )
+    expect(hint({ provider: "gitlab", detectCredentials: false })).toBeUndefined()
+  })
+
+  it("tells a GitLab block that asks its host to click Reload by it, as today's did, and any other to click Check again", () => {
+    const last = (written: Partial<GitAuthProps>) =>
+      request(props(written))
+        .methodLooks?.["pat"]?.help?.find(({ question }) => question.includes("automatically"))
+        ?.answer.split("\n")
+        .at(-1)
+    expect(last({ provider: "gitlab", hideProviderSelect: true })).toBe(
+      "Then click **Reload**, and Runbooks finds them: no need to reload the runbook.",
+    )
+    for (const written of [{ instanceUrl: "https://gitlab.example.com" }, { provider: "gitlab" }])
+      expect(last(written)).toBe(
+        "Then click **Check again**, and Runbooks finds them: no need to reload the runbook.",
+      )
   })
 
   it("names each method's button in today's words, Authenticate where it gives none", () => {
@@ -1044,6 +1105,78 @@ describe("an agent at GitAuth's host level, through the engine and the git provi
   })
 })
 
+describe("GitAuth's host asked in its sign-in form, through the engine and the git provider", () => {
+  const TOKEN = "glpat-fake-form-token-0001"
+  const signIn = (host: string) => ({
+    _tag: "SignIn" as const,
+    method: METHODS.pat,
+    fields: { [TOKEN_FIELD]: Redacted.make(TOKEN) },
+    targets: { host },
+  })
+
+  it("lists the hosts glab knows, badged, refuses an Instance URL over http://, and signs in at a listed host with no question after", async () => {
+    const checks: Array<readonly [GitProvider, string]> = []
+    const seen = await throughEngine(
+      '<GitLabAuth id="lab" title="GitLab" />',
+      (provider, host) =>
+        Effect.sync(() => {
+          checks.push([provider, host])
+          return { user: Option.some("tanuki"), scopes: Option.none(), expiresAt: Option.none() }
+        }),
+      ({ person, session, once }) =>
+        Effect.gen(function* () {
+          const block = blockId("lab")
+          const signedOut = yield* once("lab", "SignedOut")
+          const plain = yield* person.ActOnCredential({
+            session,
+            block,
+            action: signIn("http://gitlab.example.com"),
+          })
+          const checksAfterPlain = checks.length
+          const listed = yield* person.ActOnCredential({
+            session,
+            block,
+            action: signIn("https://gitlab.corp.example"),
+          })
+          const ready = yield* once("lab", "Ready")
+          return { signedOut, plain, checksAfterPlain, listed, ready }
+        }),
+      {
+        cliHosts: (provider) =>
+          Effect.succeed(provider === "gitlab" ? ["gitlab.corp.example"] : []),
+      },
+    )
+    expect(seen.signedOut).toMatchObject({
+      nothingFound: true,
+      nothingFoundHint: "Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+      choices: [
+        {
+          level: { name: "host" },
+          look: { label: "GitLab host", typed: { label: "GitLab Instance URL" } },
+          options: [
+            { id: "https://gitlab.com", name: "gitlab.com" },
+            { id: "https://gitlab.corp.example", name: "gitlab.corp.example", foundIn: ["glab"] },
+          ],
+        },
+      ],
+    })
+    expect(seen.plain).toEqual({
+      _tag: "NotOffered",
+      field: "id",
+      value: null,
+      offered: ["https://gitlab.com", "https://gitlab.corp.example"],
+      message:
+        "Runbooks sends a typed host's token only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp.",
+    })
+    expect(seen.checksAfterPlain).toBe(0)
+    expect(seen.listed).toEqual({ _tag: "Accepted" })
+    expect(seen.ready).toMatchObject({
+      identity: { targets: { host: { id: "https://gitlab.corp.example" } } },
+    })
+    expect(checks).toEqual([["gitlab", "https://gitlab.corp.example"]])
+  })
+})
+
 // Today's app takes GitAuth's provider from a form's input, so the rebuild
 // does too.
 describe("GitAuth's provider from a value", () => {
@@ -1385,7 +1518,7 @@ describe("GitAuth's methods, through the engine and the git provider", () => {
 
 /**
  * A trusted session of `runbook` against the git provider, whose `check`
- * is `check`, with no device flow, gh or glab: `use` gets the person's
+ * is `check`, with no device flow, gh or glab but as `more` says: `use` gets the person's
  * client, an agent's, the session, and a wait for a block's credential
  * state.
  */
@@ -1398,6 +1531,7 @@ const throughEngine = <A>(
     readonly session: SessionId
     readonly once: (block: string, tag: string) => Effect.Effect<CredentialView, unknown>
   }) => Effect.Effect<A, unknown>,
+  more: Partial<GitAuthServices> = {},
 ): Promise<A> => {
   const services: GitAuthServices = {
     check,
@@ -1406,6 +1540,7 @@ const throughEngine = <A>(
     glabMaySend: () => Effect.succeed(false),
     cliHosts: () => Effect.succeed([]),
     runbooksGithubToken: false,
+    ...more,
   }
   const providers = withInProcess(
     { git: Effect.succeed(makeGitProvider(services)) },
