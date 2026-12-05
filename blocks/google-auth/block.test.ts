@@ -905,6 +905,36 @@ describe("GoogleAuth against the fake", () => {
     }
   })
 
+  it("asks for the key, pasted or as a file, one of the two, and refuses a sign-in that gives both", async () => {
+    const { signedOut, both } = await trusted(
+      '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} />',
+      (s) =>
+        Effect.gen(function* () {
+          const before = yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", {
+            _tag: "SignIn",
+            method: "service_account",
+            fields: { key: Redacted.make(KEY), keyFile: Redacted.make("/keys/fake-key.json") },
+          })
+          const refused = yield* viewWhen(
+            s,
+            "google",
+            asCredential,
+            (view) => view.credential?._tag === "SignedOut" && "lastError" in view.credential,
+          )
+          return { signedOut: before, both: refused }
+        }),
+    )
+    expect(signedOut.credential).toMatchObject({
+      _tag: "SignedOut",
+      methods: [{ name: "service_account", oneOf: [["key", "keyFile"]] }, {}, {}],
+    })
+    expect(both.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "invalidParams" },
+    })
+  })
+
   it("gives a run that names it in envFrom its key, the key's file and its project, and no run the machine's Google names", async () => {
     const machine = {
       GOOGLE_CREDENTIALS: "fake-machine-key",
