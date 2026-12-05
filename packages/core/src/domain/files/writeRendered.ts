@@ -7,7 +7,10 @@
  * Generate and Update.
  *
  * A file written or removed outside the folder through a symbolic link, or
- * in a folder git reads as `.git`, fails the run there.
+ * in a folder git reads as `.git`, fails the run there. A file to remove
+ * that is one of the files the run wrote, under other letters on a file
+ * system that ignores case (`sameAsWritten`), stays: it is the file just
+ * written.
  */
 import { Effect, Stream } from "effect"
 import {
@@ -20,6 +23,7 @@ import {
 import { joinedPath } from "../boilerplate/formSpec.ts"
 import { gitFolderPartReal } from "../git/git-folder.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
+import { sameAsWritten } from "./sameFile.ts"
 
 /** How a run's messages name the files it writes. */
 export interface Naming {
@@ -110,29 +114,43 @@ const writeFiles = (
 
 /**
  * Removes each of `removed`, by its path in `into`, as a `File` event
- * `deleted`: one gone already is skipped.
+ * `deleted`: one gone already is skipped, and so is one that is the same
+ * file as one of `written`, the paths the run wrote, as the file system
+ * counts files.
  */
 const removeFiles = (
   fs: FileSystemShape,
   removed: ReadonlyArray<string>,
+  written: ReadonlyArray<string>,
   into: string,
   naming: Naming,
 ): Stream.Stream<TaskEvent<never>, TaskError> =>
-  Stream.fromIterable(removed).pipe(
-    Stream.mapEffect(
-      Effect.fnUntraced(function* (relative): Effect.fn.Return<
-        ReadonlyArray<TaskEvent<never>>,
-        TaskError
-      > {
-        const name = naming.shown(relative)
-        const at = joinedPath(into, relative)
-        if (!(yield* fs.exists(at))) return []
-        yield* checkPlace(fs, at, into, name, naming)
-        yield* fs.rm(at).pipe(Effect.mapError(() => failed(`Runbooks could not remove ${name}.`)))
-        return [{ _tag: "File", path: at, change: "deleted" }]
-      }),
-    ),
-    Stream.flattenIterable,
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const kept = yield* sameAsWritten(
+        fs,
+        removed.map((relative) => joinedPath(into, relative)),
+        written,
+      )
+      return Stream.fromIterable(removed).pipe(
+        Stream.mapEffect(
+          Effect.fnUntraced(function* (relative): Effect.fn.Return<
+            ReadonlyArray<TaskEvent<never>>,
+            TaskError
+          > {
+            const name = naming.shown(relative)
+            const at = joinedPath(into, relative)
+            if (kept.has(at) || !(yield* fs.exists(at))) return []
+            yield* checkPlace(fs, at, into, name, naming)
+            yield* fs
+              .rm(at)
+              .pipe(Effect.mapError(() => failed(`Runbooks could not remove ${name}.`)))
+            return [{ _tag: "File", path: at, change: "deleted" }]
+          }),
+        ),
+        Stream.flattenIterable,
+      )
+    }),
   )
 
 /**
@@ -147,9 +165,16 @@ export const writeRendered = (
   Stream.unwrap(
     Effect.gen(function* () {
       const fs = yield* FileSystem
+      const written: string[] = []
       return Stream.concat(
-        writeFiles(fs, rendered.folder, into, naming),
-        removeFiles(fs, rendered.removed, into, naming),
+        writeFiles(fs, rendered.folder, into, naming).pipe(
+          Stream.tap((event) =>
+            Effect.sync(() => {
+              if (event._tag === "File") written.push(event.path)
+            }),
+          ),
+        ),
+        removeFiles(fs, rendered.removed, written, into, naming),
       )
     }),
   )

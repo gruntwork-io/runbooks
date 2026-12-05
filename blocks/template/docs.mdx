@@ -84,7 +84,7 @@ Each file comes out as the `boilerplate` CLI renders the template's file: a scri
 
 Once the block has generated, its button reads **Update**, and above it the block shows what Update would change in the output folder against what is there now. It checks again each time a value, or an output its files read, changes:
 
-- Each file Update would add, change or remove, with the lines it adds and removes, as the Files panel shows a repository's changes. Update removes a file the block's last run wrote that the template no longer renders, such as one whose name a value fills, once that value changes.
+- Each file Update would add, change or remove, with the lines it adds and removes, as the Files panel shows a repository's changes. Update removes a file the block's last run wrote that the template no longer renders, such as one whose name a value fills, once that value changes. Where the file system ignores case, as macOS's and Windows's do by default, a name that changes only its case, such as `readme.txt` to `README.txt`, is the same file: Update writes it and doesn't remove it.
 - **Nothing to update** when the files are already as it would write them. Update isn't offered then: it would write the same files again.
 - Why the template can't be rendered, when it can't. **Update** is still offered, and fails the block with that reason.
 

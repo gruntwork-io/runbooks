@@ -18,6 +18,7 @@ import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { lineDiff } from "../../engine/filesOnDisk.ts"
 import { type DiffLine, LIMITS, type NextFile, type NextFileDiff } from "../../engine/protocol.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
+import { sameAsWritten } from "./sameFile.ts"
 
 /** What one read of the render and the output folder found. */
 export interface NextFilesRead {
@@ -195,10 +196,19 @@ export const readNextFiles = (
   previous: ReadonlyArray<string>,
 ): Effect.Effect<NextFilesRead, TaskFailed, FileSystem> =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem
     const written = yield* renderedFiles(rendered)
     const given = new Set(written)
-    const gone = [...new Set(previous)].filter((at) => !given.has(at)).sort(byCodeUnit)
     const inOutput = (at: string) => path.join(output, ...at.split("/"))
+    // A file the render no longer gives under its old name, that it gives under another: the same file where the file system ignores case.
+    const renamed = yield* sameAsWritten(
+      fs,
+      [...new Set(previous)].filter((at) => !given.has(at)).map(inOutput),
+      written.map(inOutput),
+    )
+    const gone = [...new Set(previous)]
+      .filter((at) => !given.has(at) && !renamed.has(inOutput(at)))
+      .sort(byCodeUnit)
     const files: NextFile[] = []
     const removed: string[] = []
     const overwrites: string[] = []
