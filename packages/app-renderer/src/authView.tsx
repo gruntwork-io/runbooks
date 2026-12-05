@@ -64,7 +64,13 @@ import {
   useState,
 } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  MAX_TYPED_TARGET,
+  markedOneLine,
+  providerWords,
+  unmetName,
+} from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   anyShown,
@@ -884,8 +890,14 @@ function Picker({
               <span className="auth-picker-empty">{placeholder}</span>
             ) : (
               <span className="auth-picker-picked">
-                <span className="auth-picker-value">{picked}</span>
-                {named === undefined ? null : <span>{named.label}</span>}
+                <span className="auth-picker-value">
+                  <ScriptText text={picked} oneLine />
+                </span>
+                {named === undefined ? null : (
+                  <span>
+                    <ScriptText text={named.label} oneLine />
+                  </span>
+                )}
               </span>
             )}
             <ChevronsUpDown aria-hidden="true" />
@@ -920,13 +932,17 @@ function Picker({
                     key={choice.value}
                     value={choice.value}
                     keywords={[choice.label]}
-                    aria-label={`${choice.value} ${choice.label}`}
+                    aria-label={markedOneLine(`${choice.value} ${choice.label}`)}
                     aria-checked={choice.value === picked}
                     onSelect={() => pick(choice.value)}
                   >
                     <CheckIcon aria-hidden="true" className="auth-picker-check" />
-                    <span className="auth-picker-value">{choice.value}</span>
-                    <span className="auth-picker-label">{choice.label}</span>
+                    <span className="auth-picker-value">
+                      <ScriptText text={choice.value} oneLine />
+                    </span>
+                    <span className="auth-picker-label">
+                      <ScriptText text={choice.label} oneLine />
+                    </span>
                   </CommandItem>
                 ))}
               </CommandList>
