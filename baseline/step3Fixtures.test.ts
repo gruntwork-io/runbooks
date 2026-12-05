@@ -259,8 +259,10 @@ describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads 
   it("finds none where a test that runs and asserts names the fixture, as a string or through a top-level constant", () => {
     expect(problemsOf(spec([OPENS]))).toEqual([])
     expect(problemsOf(spec([opening("await launch({ args: [CHAPTERS] })")], CONSTANT))).toEqual([])
-    // One test that runs is enough, beside one that is skipped.
-    expect(problemsOf(spec([OPENS.replace("test(", "test.skip("), OPENS]))).toEqual([])
+    // One test that runs and asserts is enough, beside one that doesn't.
+    expect(
+      problemsOf(spec([OPENS.replace("    await expect(page)", "    await page"), OPENS])),
+    ).toEqual([])
     // Another spec opens it, by openedBy.
     expect(
       notDrivenOpenProblems(filesOf({ "e2e/check.spec.ts": spec([OPENS]) }), ELSEWHERE),

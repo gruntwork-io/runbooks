@@ -58,7 +58,7 @@ import {
 import { folderOf } from "../../scripts/docs/props-table.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
-import { caseFaultOf, codeOf } from "./fakes.ts"
+import { caseFaultOf, caseNamingFaultOf, codeOf } from "./fakes.ts"
 import { patchedFixtures } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -502,22 +502,37 @@ export function ledgerProblems(
 /**
  * What is wrong with the specs `notDriven` (NOT_DRIVEN) says open each
  * fixture of a block the window's step 3 spec does not drive, one line
- * each: a spec that does not hold the fixture's name as a string. A fixture
- * of an entry's `opens` is the entry's `spec`'s, and one of its `openedBy`
- * is the spec it gives.
+ * each: a spec that isn't there, one in e2e/ that Playwright doesn't run,
+ * and a fixture that no test of its spec that runs and asserts names
+ * (`caseNamingFaultOf`, by the rules `ledgerProblems` holds a ledger's test
+ * to: a name in a comment or outside a test, a skipped test, a body that
+ * asserts nothing). A fixture of an entry's `opens` is the entry's `spec`'s,
+ * and one of its `openedBy` is the spec it gives.
  */
 export function notDrivenOpenProblems(
   files: TestFiles,
   notDriven: Readonly<Record<string, NotDriven>> = NOT_DRIVEN,
 ): ReadonlyArray<string> {
-  return Object.entries(notDriven).flatMap(([folder, { spec, opens, openedBy = {} }]) =>
-    [
-      ...opens.map((name) => [spec, name] as const),
-      ...Object.entries(openedBy).map(([name, other]) => [other, name] as const),
-    ]
-      .filter(([file, name]) => !(files.text(`e2e/${file}`) ?? "").includes(JSON.stringify(name)))
-      .map(([file, name]) => `e2e/${file} does not open blocks/${folder}/testdata/${name}`),
-  )
+  return Object.entries(notDriven).flatMap(([folder, { spec, opens, openedBy = {} }]) => {
+    const fixture = (name: string) => `blocks/${folder}/testdata/${name}`
+    const bySpec = new Map<string, Array<string>>()
+    for (const [file, name] of [
+      ...opens.map((each) => [spec, each] as const),
+      ...Object.entries(openedBy).map(([each, other]) => [other, each] as const),
+    ])
+      bySpec.set(file, [...(bySpec.get(file) ?? []), name])
+    return [...bySpec].flatMap(([specFile, fixtures]) => {
+      const file = `e2e/${specFile}`
+      const named = `which NOT_DRIVEN's ${folder} entry names to open ${fixtures.map(fixture).join(", ")}`
+      const source = files.text(file)
+      if (source === undefined) return [`${file} is not there, ${named}`]
+      if (!files.runs(file)) return [`${file} is not a spec Playwright runs, ${named}`]
+      return fixtures.flatMap((each) => {
+        const fault = caseNamingFaultOf(source, each, file)
+        return fault === undefined ? [] : [`${file} does not open ${fixture(each)}: ${fault}`]
+      })
+    })
+  })
 }
 
 /** A cell of the matrix. */
