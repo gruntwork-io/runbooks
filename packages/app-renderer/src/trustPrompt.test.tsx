@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import {
@@ -377,6 +377,80 @@ describe("the trust prompt", () => {
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual(["deploy.sh changed", ...counted])
+  })
+
+  describe("the list of changed files as a tab stop", () => {
+    const CHANGED = '[aria-label="What changed since you trusted it"]'
+    const ROW = 20
+    // The box stops at 12rem, as the stylesheet draws it.
+    const BOX = 192
+    // jsdom lays nothing out: each row of the list is 20px tall, in a box that stops at 12rem.
+    const rowsOf = (list: HTMLElement) => list.children.length * ROW
+    let restore = () => {}
+    beforeEach(() => {
+      const proto = HTMLElement.prototype
+      Object.defineProperty(proto, "scrollHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.matches(CHANGED) ? rowsOf(this) : 0
+        },
+      })
+      Object.defineProperty(proto, "clientHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.matches(CHANGED) ? Math.min(rowsOf(this), BOX) : 0
+        },
+      })
+      restore = () => {
+        Reflect.deleteProperty(proto, "scrollHeight")
+        Reflect.deleteProperty(proto, "clientHeight")
+      }
+    })
+    afterEach(() => restore())
+
+    const changedOf = (count: number, more = 0) => ({
+      trust: {
+        trusted: false,
+        changed: {
+          _tag: "Named",
+          files: Array.from({ length: count }, (_, n) => ({
+            path: `file${n}.sh`,
+            change: "changed",
+          })),
+          more,
+        },
+      },
+    })
+    const listOf = () => screen.getByRole("list", { name: "What changed since you trusted it" })
+
+    it("is none for a list that fits its box, which has nothing to scroll", () => {
+      for (const count of [1, 3, 9]) {
+        render(pageOf([COMMAND], changedOf(count)))
+        expect(listOf().hasAttribute("tabindex")).toBe(false)
+        cleanup()
+      }
+    })
+
+    it("is one for a list that scrolls, so a keyboard can scroll it", () => {
+      // The 10th row is the first past the box.
+      for (const [count, more] of [
+        [10, 0],
+        [20, 7],
+      ] as const) {
+        render(pageOf([COMMAND], changedOf(count, more)))
+        expect(listOf().getAttribute("tabindex")).toBe("0")
+        cleanup()
+      }
+    })
+
+    it("follows the list as it changes: one when it grows past its box, none when it shrinks back", () => {
+      const { rerender } = render(pageOf([COMMAND], changedOf(2)))
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+      rerender(pageOf([COMMAND], changedOf(20, 7)))
+      expect(listOf().getAttribute("tabindex")).toBe("0")
+      rerender(pageOf([COMMAND], changedOf(2)))
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+    })
   })
 
   it("says what changed since in a status region", () => {

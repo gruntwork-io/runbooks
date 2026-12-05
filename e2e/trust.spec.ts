@@ -226,6 +226,10 @@ test.describe("the trust prompt", () => {
       wide: list.scrollWidth > list.clientWidth,
     }))
     expect(box).toEqual({ scrolls: true, wide: false })
+    // A list that scrolls is a tab stop, and takes the keyboard to scroll.
+    await changed.focus()
+    await expect(changed).toBeFocused()
+    expect(await changed.evaluate((list) => list.tabIndex)).toBe(0)
   })
 
   for (const paths of [["a.sh"], ["a.sh", "b.sh", "c.sh"]]) {
@@ -243,6 +247,8 @@ test.describe("the trust prompt", () => {
         return { scrolled: list.scrollTop, scrollbar: list.offsetWidth - list.clientWidth }
       })
       expect(box).toEqual({ scrolled: 0, scrollbar: 0 })
+      // And no tab stop: a keyboard has nothing to scroll there.
+      expect(await changed.evaluate((list) => list.tabIndex)).toBe(-1)
     })
   }
 
