@@ -643,6 +643,154 @@ describe("the fake credential plugin", () => {
   })
 })
 
+describe("the fake's reach and signInTo", () => {
+  /** A script whose second account wants multi-factor authentication until the person signs in to it. */
+  const REACHING: FakeScript = {
+    ...FAKE_SCRIPT,
+    reach: { level: "account", refused: { "222222222222": "needsMfa" } },
+  }
+
+  it("marks only the level it names as one it can check", async () => {
+    const levels = await withFake(
+      (provider) => Effect.map(provider.describe, (info) => info.levels),
+      {
+        script: REACHING,
+      },
+    )
+    expect(levels.map(({ name, reach }) => [name, reach])).toEqual([
+      ["account", true],
+      ["role", undefined],
+    ])
+    const plain = await withFake((provider) => Effect.map(provider.describe, (info) => info.levels))
+    expect(plain.map(({ reach }) => reach)).toEqual([undefined, undefined])
+    const without = await withFake((provider) => Effect.succeed(provider.reach), {
+      script: FAKE_SCRIPT,
+    })
+    expect(without).toBeUndefined()
+  })
+
+  it("answers for each target in order, naming it and why it is not reachable, and changes nothing", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          const before = yield* kindOf(
+            provider.reach?.("account", ["111111111111"]) ?? Effect.die("no reach"),
+          )
+          yield* signIn(
+            provider,
+            "token",
+            { token: TOKEN },
+            { pins: { account: "111111111111" }, requirements: [] },
+          )
+          const envBefore = yield* revealedEnv(provider)
+          const answers = yield* (
+            provider.reach?.("account", ["222222222222", "111111111111", "999"]) ??
+            Effect.die("no reach")
+          )
+          const wrongLevel = yield* kindOf(
+            provider.reach?.("role", ["Admin"]) ?? Effect.die("no reach"),
+          )
+          const envAfter = yield* revealedEnv(provider)
+          return {
+            before,
+            answers,
+            wrongLevel,
+            same:
+              envBefore.length === envAfter.length &&
+              JSON.stringify(envBefore) === JSON.stringify(envAfter),
+          }
+        }),
+      { script: REACHING },
+    )
+    expect(result.before).toBe("notSignedIn")
+    expect(result.answers.map(({ id, status, name }) => [id, status, name])).toEqual([
+      ["222222222222", "needsMfa", "Staging"],
+      ["111111111111", "reachable", "Production"],
+      ["999", "noAccess", undefined],
+    ])
+    expect(result.answers[0]?.message).toBeString()
+    expect(result.wrongLevel).toBe("invalidParams")
+    expect(result.same).toBe(true)
+  })
+
+  it("signs in to one target, which then answers reachable, and leaves the identity and the chosen target as they were", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(
+            provider,
+            "token",
+            { token: TOKEN },
+            { pins: { account: "111111111111" }, requirements: [] },
+          )
+          const events = yield* Stream.runCollect(
+            provider.signInTo?.("account", "222222222222") ?? Stream.die("no signInTo"),
+          )
+          const answers = yield* (
+            provider.reach?.("account", ["222222222222", "111111111111"]) ?? Effect.die("no reach")
+          )
+          const identity = yield* provider.select({ account: "111111111111" })
+          return { events, answers, identity }
+        }),
+      { script: REACHING },
+    )
+    expect(result.events).toHaveLength(1)
+    expect(result.events[0]).toMatchObject({
+      _tag: "SignedIn",
+      identity: {
+        principal: "fake-user@example.com",
+        targets: { account: { id: "111111111111" } },
+      },
+    })
+    expect(result.answers.map(({ id, status }) => [id, status])).toEqual([
+      ["222222222222", "reachable"],
+      ["111111111111", "reachable"],
+    ])
+    expect(result.identity.targets["account"]?.id).toBe("111111111111")
+  })
+
+  it("refuses to sign in to a target the level does not list, and one for a login with no person in it, leaving each as it was", async () => {
+    const script: FakeScript = {
+      ...REACHING,
+      logins: [
+        ...FAKE_SCRIPT.logins,
+        { token: "fake-sp-token", principal: "sp", kind: "servicePrincipal" },
+      ],
+      methods: [
+        ...FAKE_SCRIPT.methods,
+        { name: "sp", label: "SP", fields: [], signsInAs: "fake-sp-token" },
+      ],
+    }
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          const unlisted = yield* kindOf(
+            Stream.runCollect(provider.signInTo?.("account", "999") ?? Stream.die("no signInTo")),
+          )
+          const afterUnlisted = yield* (
+            provider.reach?.("account", ["222222222222"]) ?? Effect.die("no reach")
+          )
+          yield* signIn(provider, "sp", {})
+          const servicePrincipal = yield* kindOf(
+            Stream.runCollect(
+              provider.signInTo?.("account", "222222222222") ?? Stream.die("no signInTo"),
+            ),
+          )
+          const afterSp = yield* (
+            provider.reach?.("account", ["222222222222"]) ?? Effect.die("no reach")
+          )
+          return { unlisted, afterUnlisted, servicePrincipal, afterSp }
+        }),
+      { script },
+    )
+    expect(result.unlisted).toBe("invalidParams")
+    expect(result.afterUnlisted[0]?.status).toBe("needsMfa")
+    expect(result.servicePrincipal).toBe("invalidParams")
+    expect(result.afterSp[0]?.status).toBe("needsMfa")
+  })
+})
+
 describe("each of the fake's faults", () => {
   type Steps = (provider: CredentialProvider) => Effect.Effect<unknown, CredentialError>
   const signInThenEnv =

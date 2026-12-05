@@ -33,7 +33,7 @@ import { PROTOCOL_VERSION } from "../plugin/transport.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
 import { pluginCredentialProviders } from "./plugin.ts"
-import type { CredentialProviders } from "./provider.ts"
+import type { CredentialProviders, ReachStatus } from "./provider.ts"
 
 /** A login the fake knows, by the token that signs in as it. */
 export interface FakeLogin {
@@ -140,6 +140,17 @@ export interface FakeScript {
   readonly logins: ReadonlyArray<FakeLogin>
   /** Whether `env` names a credentials file it writes in the state directory, owner-only. */
   readonly file?: boolean
+  /**
+   * A level whose targets the provider checks one by one and signs in to
+   * (`CredentialProvider.reach` and `signInTo`), in the fake provider only:
+   * the credential protocol has neither yet. `refused` holds the targets a
+   * check answers with a status other than reachable, until `signInTo`
+   * signs in to them.
+   */
+  readonly reach?: {
+    readonly level: string
+    readonly refused: { readonly [id: string]: Exclude<ReachStatus, "reachable"> }
+  }
   /** Errors to answer instead of a result, by method name: any kind, one the app does not know included. */
   readonly refuse?: { readonly [method: string]: PluginRefusal }
   readonly faults?: ReadonlyArray<FakeFault>
