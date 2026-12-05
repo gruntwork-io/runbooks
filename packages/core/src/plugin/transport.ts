@@ -61,6 +61,16 @@ export const LIMITS = {
   /** Notifications one streaming call may produce. */
   maxStreamItems: 10_000,
   /**
+   * Bytes of one stream's notifications read from the plugin and not yet
+   * taken by the stream's reader, each counted as the line it came in. The
+   * owner reads standard output for every call, so it never waits on one
+   * stream's reader; past this the session ends. Four of the longest lines:
+   * signIn, the one stream, sends a handful of prompts, each a kind, a URL
+   * and a code of a few hundred bytes, so a reader taking them as they come
+   * holds next to nothing.
+   */
+  maxStreamBytes: 4 * 1024 * 1024,
+  /**
    * After standard input closes, how long the plugin has to exit before it
    * is killed. A plugin must stop what it started within it: the owner's
    * kill reaches only the plugin's process group, and the Azure plugin
@@ -151,10 +161,13 @@ export class PluginTimedOut extends Schema.TaggedError<PluginTimedOut>()("Plugin
   afterMillis: Schema.Int,
 }) {}
 
-/** A line or a stream's items passed its limit. */
+/**
+ * A line, a stream's items, or the bytes a stream held before its reader
+ * took them (`streamBytes`) passed its limit.
+ */
 export class PluginTooLarge extends Schema.TaggedError<PluginTooLarge>()("PluginTooLarge", {
   plugin: Schema.String,
-  limit: Schema.Literals(["line", "streamItems"]),
+  limit: Schema.Literals(["line", "streamItems", "streamBytes"]),
   max: Schema.Int,
 }) {}
 
@@ -257,10 +270,10 @@ export const callTimeoutsOf = <K extends string, P, C>(
   )
 
 /**
- * One running plugin, configured. A timeout, a protocol violation, a line or
- * a stream's items past its limit, or an exit ends the session: standard
- * input closes, and every open call fails with the error that ended it, as
- * does every later call. A call or stream given up before its answer ends it
+ * One running plugin, configured. A timeout, a protocol violation, a line,
+ * a stream's items or the bytes it holds past its limit, or an exit ends
+ * the session: standard input closes, and every open call fails with the
+ * error that ended it, as does every later call. A call or stream given up before its answer ends it
  * too, since closing standard input is the protocol's only cancel: the calls
  * left fail with `PluginExited` once the plugin stops. A remote error ends
  * only its call.

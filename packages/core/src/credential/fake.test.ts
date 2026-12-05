@@ -541,6 +541,42 @@ describe("the fake credential plugin", () => {
     expect(unset.values.map(([name]) => name)).not.toContain("FAKE_CLOUD")
   })
 
+  it("gives a run what a sign-in field held, under the name fieldNames gives it, and nothing for one the sign-in left out", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "token",
+          label: "Token",
+          fields: [
+            { name: "token", label: "Token", required: true, secret: true },
+            { name: "region", label: "Region", required: false, secret: false },
+          ],
+        },
+      ],
+      fieldNames: { region: "FAKE_DEFAULT_REGION" },
+    }
+    const run = (fields: Record<string, string>) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const names = (yield* provider.describe).names
+            yield* signIn(provider, "token", fields)
+            const values = yield* revealedEnv(provider)
+            return {
+              names,
+              values: values.map(({ name, value, sensitive }) => [name, value, sensitive]),
+            }
+          }),
+        { script },
+      )
+    const picked = await run({ token: TOKEN, region: "us-west-2" })
+    expect(picked.names).toContain("FAKE_DEFAULT_REGION")
+    expect(picked.values).toContainEqual(["FAKE_DEFAULT_REGION", "us-west-2", false])
+    const left = await run({ token: TOKEN })
+    expect(left.values.map(([name]) => name)).not.toContain("FAKE_DEFAULT_REGION")
+  })
+
   it("reads the token from the field of its oneOf group that is filled, when tokenField names the group", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,

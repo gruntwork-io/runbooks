@@ -54,6 +54,7 @@ import {
   openingMethod,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
+import { AWS_REGIONS } from "./regions.ts"
 
 /** Every name the provider may set for a run, the keys among them. */
 const AWS_NAMES = [
@@ -80,10 +81,16 @@ const LABELS = {
   profile: "Local Profile",
 } satisfies Record<(typeof METHODS)[number], string>
 
-/** Each tab's Default Region, with today's help. */
+/**
+ * Each tab's Default Region, with today's help, picked from today's list
+ * of regions. It has no row that empties it, as today's: every tab has a
+ * default, `defaultRegion` or us-east-1.
+ */
 const REGION_LOOK = {
   defaultRegion: {
+    placeholder: "Select region...",
     help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+    picker: { choices: AWS_REGIONS, search: "Search regions...", noMatch: "No region found." },
   },
 }
 

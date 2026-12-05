@@ -888,9 +888,11 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     expect(staged()).toEqual(EVERY_CHANGE)
   })
 
-  it("stops when it can't tell whether a file outside the cone is there", async () => {
+  it("stops with a GitError when it can't tell whether a file outside the cone is there", async () => {
     // A folder it may not search: its main.tf may be there or not, and
     // either guess commits the wrong thing (the edit left out, or a deletion).
+    // The OS refusing a read is no bug in Runbooks, so it is a failure the
+    // block shows, not a defect.
     keepSkipWorktreeBits()
     const rds = path.join(work, "modules", "rds")
     fs.mkdirSync(rds)
@@ -903,7 +905,15 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
         }).pipe(Effect.provide(layer), Effect.exit),
       )
       expect(exit._tag).toBe("Failure")
-      if (exit._tag === "Failure") expect(Cause.hasDies(exit.cause)).toBe(true)
+      if (exit._tag === "Failure") {
+        expect(Cause.hasDies(exit.cause)).toBe(false)
+        expect(Option.getOrUndefined(Cause.findErrorOption(exit.cause))).toMatchObject({
+          _tag: "GitError",
+          command: "git add",
+          stoppedByRunbooks: true,
+          stderr: expect.stringContaining("modules/rds/main.tf"),
+        })
+      }
     } finally {
       fs.chmodSync(rds, 0o755)
     }

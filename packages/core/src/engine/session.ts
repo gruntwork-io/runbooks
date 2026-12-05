@@ -112,6 +112,7 @@ import { CredentialAction, statusOf as credentialStatus } from "../credential/li
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
+import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import {
   type BlockNode,
@@ -2765,9 +2766,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const record = records.get(index)
     // The session changes only what a block of its document holds.
     if (record === undefined)
-      throw new Error(
-        `This is a bug in Runbooks, not in the runbook: the session has no record of a block at place ${index}.`,
-      )
+      throw bugInRunbooksError(`the session has no record of a block at place ${index}`)
     return record
   }
   /** The latest run of the block at `index`: none while it is idle. */
@@ -4123,7 +4122,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const credentialRequestOf = (slot: Slot): Result.Result<CredentialRequest, PropError> => {
     const credential = credentialSlotAt.get(slot.index)
     // The session asks only of a credential block with no configuration errors.
-    if (credential === undefined) throw new Error(`${slot.id} is not a credential block.`)
+    if (credential === undefined) throw bugInRunbooksError(`${slot.id} is not a credential block`)
     return Result.map(credentialPropsOf(credential), (props) =>
       withEnvPrefix(credential.block.request(props), options.envPrefixes.get(slot.id)),
     )
@@ -5564,7 +5563,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       // checks that it still is when the run reads it.
       return state?._tag === "Done"
         ? Effect.succeed(taskSource(block, state.env))
-        : Effect.die(new Error(`The envFrom source ${block} was not done when a run started.`))
+        : bugInRunbooks(`the envFrom source ${block} was not done when a run started`)
     })
 
   /**
@@ -5847,7 +5846,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       // `notReady` refuses an untrusted session's block, so this holds the runner.
       if (trust._tag === "Untrusted")
-        return yield* Effect.die(new Error("A block was ready in an untrusted session."))
+        return yield* bugInRunbooks("a block was ready in an untrusted session")
       const { runner } = trust
       const previous = runAt(slot.index)
       const at: RunRoots = { roots, repository: repositoryFor(slot) }
@@ -6414,10 +6413,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     // this text parsed before. A file a block names stops that block alone (`badFile`).
     return next._tag === "Parsed"
       ? Effect.succeed(next)
-      : Effect.die(
-          new Error(
-            `This is a bug in Runbooks, not in the runbook: the runbook parsed, but not with the files the session holds or a block showed on disk (${next.errors[0].message}).`,
-          ),
+      : bugInRunbooks(
+          `the runbook parsed, but not with the files the session holds or a block showed on disk (${next.errors[0].message})`,
         )
   }
 
@@ -7008,7 +7005,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 }
                 case "act":
                   if (trust._tag === "Untrusted")
-                    return yield* Effect.die(new Error("An approval held in an untrusted session."))
+                    return yield* bugInRunbooks("an approval held in an untrusted session")
                   // Only an agent's action waits for approval (`asksApproval`).
                   yield* credentials.act(
                     slot.index,
