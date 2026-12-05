@@ -13,6 +13,7 @@ import {
   defineDisplay,
   defineForm,
   defineTask,
+  type FieldPicker,
   type LevelLook,
   type MethodLook,
   RunbookPath,
@@ -606,6 +607,17 @@ const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: 
  * scope is AwsAuth's, "aws", so `awsAuthId` may name it.
  */
 /** CloudLogin's look of its `keys` method, which names a field the method lacks, and none of `sso`. */
+/** Two regions to pick from, as a block's look lists them. */
+export const TOY_PICKER: FieldPicker = {
+  choices: [
+    { value: "us-east-1", label: "US East (N. Virginia)" },
+    { value: "eu-west-1", label: "Europe (Ireland)" },
+  ],
+  search: "Search regions...",
+  noMatch: "No region found.",
+  none: "No default region",
+}
+
 const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
   keys: {
     icon: "key-round",
@@ -614,8 +626,9 @@ const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
     help: [{ question: "Where are my keys?", answer: "In the [console](https://example.com)." }],
     fields: {
       accessKey: { placeholder: "AKIAEXAMPLE", help: "It starts with `AKIA`." },
-      secretKey: { placeholder: "wJalrEXAMPLEKEY" },
-      region: { placeholder: "us-east-1" },
+      secretKey: { placeholder: "wJalrEXAMPLEKEY", picker: TOY_PICKER },
+      region: { placeholder: "Select region...", picker: TOY_PICKER },
+      zone: { picker: TOY_PICKER },
     },
   },
 }

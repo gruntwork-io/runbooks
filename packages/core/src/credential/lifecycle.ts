@@ -20,7 +20,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { cutText } from "../cut-text.ts"
 import { markedInvisible } from "../document/invisible.ts"
 import { TreeNode } from "../document/tree.ts"
-import { Identity, Level, Method, Target } from "./provider.ts"
+import { FieldChoices, Identity, Level, Method, Target } from "./provider.ts"
 
 /**
  * How long before expiry the block asks to sign in again: 5 minutes, as
@@ -89,12 +89,24 @@ export const MethodLookView = Schema.Struct({
   submit: Schema.optionalKey(Schema.String),
   /** Disclosures under the button, each a question and its answer. */
   help: Schema.Array(Schema.Struct({ question: Schema.String, answer: TreeNode })),
-  /** By field name: an example of what to type, shown in the empty box, and a line under the field. */
+  /**
+   * By field name: an example of what to type, shown in the empty box, a
+   * line under the field, and the list to pick its value from (the
+   * contract's `FieldPicker`), never a secret field's.
+   */
   fields: Schema.Record(
     Schema.String,
     Schema.Struct({
       placeholder: Schema.optionalKey(Schema.String),
       help: Schema.optionalKey(TreeNode),
+      picker: Schema.optionalKey(
+        Schema.Struct({
+          choices: FieldChoices,
+          search: Schema.String,
+          noMatch: Schema.String,
+          none: Schema.optionalKey(Schema.String),
+        }),
+      ),
     }),
   ),
 })

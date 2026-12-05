@@ -3,7 +3,9 @@
  * the AWS plugin describes them, answered from memory, for `runbooks test`
  * and the app's dev mode (`blocks/fakes.ts`). It names one value, the
  * secret key, so a run gets AWS_SECRET_ACCESS_KEY and no other key; a
- * detection source finds a login under that name. Its logins:
+ * detection source finds a login under that name. A run gets the Default
+ * Region a sign-in held as AWS_REGION, as the plugin gives it, and the
+ * block's own when the sign-in held none. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
  *   user in account 111111111111 as role Admin, which it comes with.
@@ -24,6 +26,7 @@ const DEFAULT_REGION = {
 export const AWS_FAKE: FakeScript = {
   prefix: "AWS",
   names: { token: "AWS_SECRET_ACCESS_KEY" },
+  fieldNames: { defaultRegion: "AWS_REGION" },
   methods: [
     {
       name: "credentials",

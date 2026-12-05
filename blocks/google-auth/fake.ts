@@ -18,6 +18,10 @@
  * - The `adc` source: a user with gcloud's default scopes only, and no
  *   project, so a block that requires the admin scope goes past it.
  *
+ * Service Account Key takes one of its key and its key file, as the
+ * plugin's sign-in does, which refuses both and neither. The plugin's
+ * describe doesn't say so yet; this does, so the form asks for one.
+ *
  * Unlike the plugin, it reads no key file or client file, and tells no
  * credential type: its env gives no GOOGLE_AUTH_TYPE.
  */
@@ -59,6 +63,7 @@ export const GOOGLE_FAKE: FakeScript = {
         field("keyFile", "Key file"),
         field("project", "Project ID"),
       ],
+      oneOf: [["key", "keyFile"]],
     },
     {
       name: "oauth",

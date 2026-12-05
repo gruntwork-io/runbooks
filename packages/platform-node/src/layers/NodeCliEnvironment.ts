@@ -10,9 +10,10 @@
  */
 import { Effect, FileSystem, Layer, Path, Sink, Stdio, Stream, Terminal } from "effect"
 import { ChildProcessSpawner } from "effect/process"
+import { bugInRunbooks } from "@runbooks/core/errors/bug"
 
 const unused = (what: string) =>
-  Effect.die(new Error(`The runbooks CLI does not use ${what}: no flag or prompt asks for it.`))
+  bugInRunbooks(`the runbooks CLI does not use ${what}, as no flag or prompt asks for it`)
 
 const writeTo = (stream: NodeJS.WriteStream) => () =>
   Sink.forEach((chunk: string | Uint8Array) =>
