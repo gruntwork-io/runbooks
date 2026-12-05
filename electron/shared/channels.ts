@@ -785,6 +785,47 @@ export interface IpcChannelMap {
     }
     result: AzureSignInResultIpc
   }
+  /**
+   * Ask for a token for each tenant in a block's sign-in dir, and say what
+   * each needs (src/domain/azure/tenantRoles.ts). `ended`: the dir is gone.
+   */
+  "azure:check-tenants": {
+    params: { blockId: string; configDir: string; tenantIds: string[] }
+    result: {
+      ended?: boolean
+      cliMissing?: boolean
+      tenants: Array<{
+        tenantId: string
+        status: "ready" | "needs_sign_in" | "needs_mfa" | "no_access" | "error"
+        error?: string
+        displayName?: string
+        defaultDomain?: string
+      }>
+    }
+  }
+  /**
+   * Sign in to one tenant role's tenant in the block's sign-in dir, keeping
+   * the block's own tenant and subscription. Polled with
+   * azure:tenant-role-login-poll.
+   */
+  "azure:tenant-role-login-start": {
+    params: {
+      blockId: string
+      configDir: string
+      tenantId: string
+      deviceCode: boolean
+      restoreTenantId: string
+      restoreSubscriptionId?: string
+    }
+    result: { flowId?: string; error?: string; cliMissing?: boolean }
+  }
+  "azure:tenant-role-login-poll": {
+    params: { flowId: string }
+    result:
+      | { status: "pending"; verificationUri?: string; userCode?: string }
+      | { status: "done" }
+      | { status: "failed"; error: string }
+  }
   "azure:validate-session": {
     params: { blockId: string; configDir: string; tenantId: string }
     /**

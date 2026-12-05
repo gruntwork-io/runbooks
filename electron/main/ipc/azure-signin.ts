@@ -12,6 +12,7 @@ import {
 import {
   activeCloud,
   checkRequiredRoles,
+  checkTenantToken,
   detectEnvServicePrincipal,
   interactiveLoginArgs,
   isTenantGuid,
@@ -517,6 +518,7 @@ interface LoginFlow {
   readonly dir: string
   readonly cloud: AzureCloud | undefined
   readonly tenantSignIn?: TenantSignIn | undefined
+  readonly roleSignIn?: RoleSignIn | undefined
   readonly authType: AzureAuthType
   readonly startedAt: number
   readonly process: SpawnedProcess
@@ -531,7 +533,9 @@ let nextFlowId = 0
 
 function killFlow(flow: LoginFlow): void {
   void runtime.runPromise(flow.process.kill).catch(() => {})
-  if (flow.result === undefined && !flow.tenantSignIn) abandonConfigDir(flow.at.blockId, flow.dir)
+  if (flow.result === undefined && !flow.tenantSignIn && !flow.roleSignIn) {
+    abandonConfigDir(flow.at.blockId, flow.dir)
+  }
 }
 
 interface LoginStart {
@@ -622,6 +626,7 @@ function watchFlow(
   authType: AzureAuthType,
   process: SpawnedProcess,
   tenantSignIn?: TenantSignIn,
+  roleSignIn?: RoleSignIn,
 ): string {
   const flow: LoginFlow = {
     id: `azure-login-${++nextFlowId}`,
@@ -629,6 +634,7 @@ function watchFlow(
     dir,
     cloud,
     ...(tenantSignIn ? { tenantSignIn } : {}),
+    ...(roleSignIn ? { roleSignIn } : {}),
     authType,
     startedAt: Date.now(),
     process,
@@ -692,7 +698,9 @@ export async function handleLoginPoll(
   params: AzureSignInPinsIpc & { flowId: string },
 ): Promise<Result | { status: "pending"; verificationUri?: string; userCode?: string }> {
   const flow = flows.get(params.flowId)
-  if (!flow) return { status: "failed", error: "This sign-in is no longer running. Start again." }
+  if (!flow || flow.roleSignIn) {
+    return { status: "failed", error: "This sign-in is no longer running. Start again." }
+  }
 
   if (flow.exitCode === undefined) {
     if (Date.now() - flow.startedAt > FLOW_TIMEOUT_MS) {
@@ -835,4 +843,167 @@ export async function handleValidateSession(params: {
     const error = toErrorMessage(err)
     return { valid: false, error, ...(UNREACHABLE.test(error) ? { unreachable: true } : {}) }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Tenant roles: one token check per tenant a runbook declares, and a sign-in
+// to one of them in the block's own sign-in dir.
+// ---------------------------------------------------------------------------
+
+export interface TenantCheck {
+  tenantId: string
+  status: "ready" | "needs_sign_in" | "needs_mfa" | "no_access" | "error"
+  error?: string
+  displayName?: string
+  defaultDomain?: string
+}
+
+/**
+ * Ask for a token for each tenant in the block's sign-in dir, in parallel, and
+ * say what each needs. Names and domains come from the profile and, where the
+ * sign-in can list tenants, from Azure. `ended` when the dir is gone or isn't
+ * one of the block's.
+ */
+export async function handleCheckTenants(params: {
+  blockId: string
+  configDir: string
+  tenantIds: string[]
+}): Promise<{ ended?: boolean; cliMissing?: boolean; tenants: TenantCheck[] }> {
+  if (!adoptConfigDir(params.blockId, params.configDir)) return { ended: true, tenants: [] }
+  const ctx: AzContext = { configDir: params.configDir }
+  const ids = [...new Set(params.tenantIds.map((id) => id.trim()).filter(Boolean))]
+  try {
+    const [checks, profileTenants, listedTenants] = await Promise.all([
+      Promise.all(ids.map((id) => runtime.runPromise(checkTenantToken(ctx, id)))),
+      runtime.runPromise(listProfileTenants(ctx)).catch((): AzureTenant[] => []),
+      runtime.runPromise(listTenants(ctx)).catch((): AzureTenant[] => []),
+    ])
+    const known = [...listedTenants, ...profileTenants]
+    return {
+      tenants: ids.map((tenantId, i) => {
+        const check = checks[i]!
+        const lower = tenantId.toLowerCase()
+        const tenant = known.find(
+          (t) => t.tenantId === lower || t.defaultDomain?.toLowerCase() === lower,
+        )
+        const displayName =
+          tenant?.displayName ?? known.find((t) => t.tenantId === tenant?.tenantId)?.displayName
+        return {
+          tenantId,
+          status: check.status,
+          ...(check.error ? { error: toErrorMessage(check.error) } : {}),
+          ...(displayName ? { displayName } : {}),
+          ...(tenant?.defaultDomain ? { defaultDomain: tenant.defaultDomain } : {}),
+        }
+      }),
+    }
+  } catch (err) {
+    if (isCliMissing(err)) return { cliMissing: true, tenants: [] }
+    const error = toErrorMessage(err)
+    return { tenants: ids.map((tenantId) => ({ tenantId, status: "error", error })) }
+  }
+}
+
+/** A sign-in to one tenant role's tenant, in a block's existing sign-in dir. */
+interface RoleSignIn {
+  readonly ctx: AzContext
+  /** The block's own tenant and subscription, made the dir's default again after. */
+  readonly restore: { tenantId: string; subscriptionId?: string | undefined }
+}
+
+/**
+ * Sign in to one more tenant (browser or device code) in the block's sign-in
+ * dir, so the tenant's MFA happens there. The block keeps its tenant and
+ * subscription. Polled with azure:tenant-role-login-poll.
+ */
+export async function handleTenantRoleLoginStart(params: {
+  blockId: string
+  configDir: string
+  tenantId: string
+  deviceCode: boolean
+  restoreTenantId: string
+  restoreSubscriptionId?: string
+}): Promise<LoginStart> {
+  const tenantId = params.tenantId.trim()
+  if (!tenantId) return { error: "No tenant to sign in to" }
+  if (!adoptConfigDir(params.blockId, params.configDir)) {
+    return { error: "This sign-in ended. Sign in again." }
+  }
+  const at = newAttempt(params.blockId)
+  const ctx: AzContext = { configDir: params.configDir }
+  let process: SpawnedProcess
+  try {
+    process = await runtime.runPromise(
+      spawnAz(ctx, interactiveLoginArgs(params.deviceCode, tenantId)),
+    )
+  } catch (err) {
+    return startError(err)
+  }
+  const cloud = await runtime.runPromise(activeCloud(ctx)).catch(() => undefined)
+  return {
+    flowId: watchFlow(
+      at,
+      ctx.configDir,
+      cloud,
+      params.deviceCode ? "device_code" : "cli",
+      process,
+      undefined,
+      {
+        ctx,
+        restore: {
+          tenantId: params.restoreTenantId,
+          ...(params.restoreSubscriptionId ? { subscriptionId: params.restoreSubscriptionId } : {}),
+        },
+      },
+    ),
+  }
+}
+
+/**
+ * az login lists only the subscriptions of the tenant it signed in to, and
+ * makes one of them the default: list them all again, and give the block its
+ * own default back.
+ */
+async function restoreDefault(signIn: RoleSignIn): Promise<void> {
+  const { ctx, restore } = signIn
+  await refreshSubscriptionList(ctx)
+  try {
+    const account =
+      restore.subscriptionId ??
+      (await runtime.runPromise(tenantDefaultAccount(ctx, restore.tenantId)))
+    if (account) await runtime.runPromise(setSubscription(ctx, account))
+  } catch (err) {
+    log.warn(
+      `Couldn't make tenant ${restore.tenantId} the default again in ${ctx.configDir}: ${toErrorMessage(err)}`,
+    )
+  }
+}
+
+export async function handleTenantRoleLoginPoll(params: {
+  flowId: string
+}): Promise<
+  | { status: "pending"; verificationUri?: string; userCode?: string }
+  | { status: "done" }
+  | { status: "failed"; error: string }
+> {
+  const flow = flows.get(params.flowId)
+  const signIn = flow?.roleSignIn
+  if (!flow || !signIn) {
+    return { status: "failed", error: "This sign-in is no longer running. Start again." }
+  }
+  if (flow.exitCode === undefined) {
+    if (Date.now() - flow.startedAt > FLOW_TIMEOUT_MS) {
+      flows.delete(flow.id)
+      killFlow(flow)
+      return { status: "failed", error: "The sign-in timed out. Start again." }
+    }
+    return { status: "pending", ...flow.prompt }
+  }
+  flows.delete(flow.id)
+  // A failed az login may still have changed the dir's default
+  await restoreDefault(signIn)
+  if (flow.exitCode !== 0) {
+    return { status: "failed", error: toErrorMessage(azFailure(flow.stderr, "az login")) }
+  }
+  return { status: "done" }
 }

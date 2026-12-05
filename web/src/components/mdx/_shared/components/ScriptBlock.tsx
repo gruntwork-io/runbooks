@@ -1,4 +1,4 @@
-import { XCircle, Square, AlertTriangle } from "lucide-react"
+import { XCircle, Square, AlertTriangle, Loader2 } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { Admonition } from "@/components/mdx/Admonition"
 import { useState, useMemo, cloneElement, isValidElement, useRef, useEffect } from "react"
@@ -39,6 +39,7 @@ import { runEnded } from "@/lib/sessionHistory"
 import { resolveTemplateReferences } from "@/lib/templateUtils"
 import type { AppError } from "@/types/error"
 import { scriptTemplateWarning } from "../../../../../../src/domain/exec/scriptTemplates.ts"
+import { parseRequiredRoles } from "../../../../../../src/domain/azure/tenantRoles.ts"
 import {
   describeShowWhenBlock,
   type ShowWhenBlockProp,
@@ -114,7 +115,10 @@ export interface ScriptBlockProps {
   gitAuthId?: string | undefined
   /** Reference to a GoogleAuth block by ID for Google Cloud credentials. The block's credentials will be passed as environment variables (GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT, GOOGLE_PROJECT, CLOUDSDK_CORE_ACCOUNT, and the region/zone vars). */
   googleAuthId?: string | undefined
+  /** Reference to an AzureAuth block by ID. The block's AZURE_CONFIG_DIR, tenant, subscription and service principal vars, and its tenant roles' AZURE_TENANT_<ROLE> IDs, are passed as environment variables. */
   azureAuthId?: string | undefined
+  /** The tenant roles of the azureAuthId block this script needs, e.g. `["landing zone", "billing"]`. The block runs only once each is ready, and they are checked again just before it does. */
+  azureTenants?: string[] | undefined
   successMessage?: string | undefined
   /** Warning message (Check only — Command never reaches the warn state). */
   warnMessage?: string | undefined
@@ -161,6 +165,7 @@ export function ScriptBlock({
   gitAuthId,
   googleAuthId,
   azureAuthId,
+  azureTenants,
   successMessage = "Success",
   warnMessage = "Warning",
   failMessage = "Failed",
@@ -196,6 +201,13 @@ export function ScriptBlock({
 
   const { reportError, clearError } = useErrorReporting()
 
+  const parsedAzureTenants = parseRequiredRoles(azureTenants)
+  const azureTenantsError = parsedAzureTenants.ok
+    ? parsedAzureTenants.roles.length > 0 && !azureAuthId
+      ? "azureTenants needs azureAuthId, the AzureAuth block that declares the roles"
+      : null
+    : parsedAzureTenants.error
+
   // Instruction mode flattens this block into a copy-pasteable instruction.
   const { enabled: instructionMode } = useInstructionMode()
 
@@ -224,6 +236,8 @@ export function ScriptBlock({
     hasGoogleAuthDependency,
     unmetAzureAuthDependency,
     hasAzureAuthDependency,
+    unmetAzureTenants,
+    checkingAzureTenants,
     isRendering,
     renderError,
     templateContext,
@@ -251,6 +265,7 @@ export function ScriptBlock({
     gitAuthId,
     googleAuthId,
     azureAuthId,
+    azureTenants: parsedAzureTenants.ok ? parsedAzureTenants.roles : undefined,
     children,
     componentType: variant.componentType,
     usePty,
@@ -419,6 +434,13 @@ export function ScriptBlock({
         severity: "error",
         message: envError,
       })
+    } else if (azureTenantsError) {
+      reportError({
+        componentId: id,
+        componentType: variant.name,
+        severity: "error",
+        message: azureTenantsError,
+      })
     } else if (showWhenBlockError) {
       reportError({
         componentId: id,
@@ -442,6 +464,7 @@ export function ScriptBlock({
     isDuplicate,
     getFileError,
     envError,
+    azureTenantsError,
     showWhenBlockError,
     missingInputsConfig,
     inputDependencies,
@@ -477,6 +500,9 @@ export function ScriptBlock({
     ]) {
       if (dep) reasons.push(`Auth block "${dep.blockId}" hasn't authenticated`)
     }
+    if (azureTenantsError) reasons.push(azureTenantsError)
+    else if (!unmetAzureAuthDependency) reasons.push(...unmetAzureTenants)
+    if (checkingAzureTenants) reasons.push("Checking the Azure tenants it needs")
     for (const { run, reason } of runBlockers.running) {
       reasons.push(
         reason === "exclusive"
@@ -711,6 +737,9 @@ export function ScriptBlock({
     !hasGitHubAuthDependency ||
     !hasGoogleAuthDependency ||
     !hasAzureAuthDependency ||
+    unmetAzureTenants.length > 0 ||
+    !!azureTenantsError ||
+    checkingAzureTenants ||
     isRunBlocked(runBlockers) ||
     (scriptless && status === "success")
 
@@ -963,6 +992,34 @@ export function ScriptBlock({
                 heading="Waiting for Azure authentication:"
                 hint="Sign in with the referenced AzureAuth block first."
               />
+            )}
+
+            {hasAllInputDependencies &&
+              hasAllOutputDependencies &&
+              hasAzureAuthDependency &&
+              (unmetAzureTenants.length > 0 || azureTenantsError) && (
+                <div
+                  className="mb-3 text-sm text-warning-foreground flex items-start gap-2"
+                  data-testid={`${id}-azure-tenants`}
+                >
+                  <AlertTriangle className="size-4 mt-0.5 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <strong>Waiting for Azure tenants:</strong>
+                    <ul className="list-disc ml-5 mt-1 text-xs">
+                      {(azureTenantsError ? [azureTenantsError] : unmetAzureTenants).map(
+                        (reason) => (
+                          <li key={reason}>{reason}</li>
+                        ),
+                      )}
+                    </ul>
+                  </div>
+                </div>
+              )}
+            {checkingAzureTenants && (
+              <div className="mb-3 text-sm text-info flex items-center gap-2" role="status">
+                <Loader2 className="size-4 animate-spin" />
+                Checking the Azure tenants this block needs...
+              </div>
             )}
 
             <RunBlockedWarning
