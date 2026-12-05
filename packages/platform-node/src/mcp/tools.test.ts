@@ -971,6 +971,23 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says a session is on a remote runbook in list_sessions only, the one tool that gives it", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const declares = (name: string) =>
+        JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema).includes(
+          '"remote":{',
+        )
+      expect(
+        ["list_sessions", "open_session", "get_session"].map((name) => [name, declares(name)]),
+      ).toEqual([
+        ["list_sessions", true],
+        ["open_session", false],
+        ["get_session", false],
+      ])
+    })
+  })
+
   it("says, through each schema that gives a session's trust, whether it is remembered, and what changed since the person chose to trust it until it changed", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
