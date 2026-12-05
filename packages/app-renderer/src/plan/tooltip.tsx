@@ -2,7 +2,7 @@
  * View Plan's tooltips, as today's kit tooltip draws them
  * (web/src/components/ui/tooltip.tsx): Radix's, with a provider of its own,
  * the foreground's color, and an arrow. The kit has none, so it stays with
- * the plan, for its bars and its Show in logs.
+ * the plan, for its bars, its Show in logs and its copy buttons.
  */
 import { Arrow, Content, Portal, Provider, Root, Trigger } from "@radix-ui/react-tooltip"
 import type { ReactElement, ReactNode } from "react"
@@ -14,6 +14,8 @@ export function Tip({
   sideOffset = 0,
   delay,
   passThrough = false,
+  open,
+  onOpenChange,
   className,
   children,
 }: {
@@ -28,13 +30,21 @@ export function Tip({
    * points at, so a pointer can't stop on it.
    */
   readonly passThrough?: boolean
+  /** Whether it shows, for a caller that decides: absent, hover and focus do. */
+  readonly open?: boolean | undefined
+  /** Hears hover and focus ask it to show or go, when the caller decides (`open`). */
+  readonly onOpenChange?: ((open: boolean) => void) | undefined
   readonly className?: string
   /** What it points at: one element, which takes its handlers */
   readonly children: ReactElement
 }) {
   return (
     <Provider delayDuration={delay}>
-      <Root disableHoverableContent={passThrough}>
+      <Root
+        disableHoverableContent={passThrough}
+        {...(open === undefined ? {} : { open })}
+        {...(onOpenChange === undefined ? {} : { onOpenChange })}
+      >
         <Trigger asChild>{children}</Trigger>
         <Portal>
           <Content

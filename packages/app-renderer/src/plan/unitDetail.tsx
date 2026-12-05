@@ -10,8 +10,8 @@ import {
 } from "react"
 import type { PlanAction, PlanResourceChange, PlanUnit } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
-import { CopyButton } from "../logs/copyButton.tsx"
 import { ACTION_FILL, ActionLabel, KEEP_COLORS } from "./actionMarks.tsx"
+import { CopyButton } from "./copyButton.tsx"
 import { Breakable, PlanCode } from "./planCode.tsx"
 import {
   ACTION_WORD,
@@ -117,11 +117,6 @@ export function UnitDetail({
   const tabRefs = useRef(new Map<TabKey, HTMLButtonElement>())
   const ids = useId()
   const tabId = (key: TabKey) => `${ids}-tab-${key}`
-  // Why the clipboard took nothing, after a copy that failed. The copy
-  // buttons are the log's (logs/copyButton.tsx), which leave saying it to
-  // where they sit; today's said nothing. Where today's said "Copied <path>"
-  // in a tooltip, the log's say "Copied!" in their title.
-  const [copyFailed, setCopyFailed] = useState<string | undefined>(undefined)
   const panelId = `${ids}-panel`
 
   /** Show a resource. Where the pane is under the list, not beside it, bring it into view. */
@@ -246,16 +241,12 @@ export function UnitDetail({
         >
           {onShowInLogs && <ShowInLogsButton onClick={onShowInLogs} />}
           <CopyButton
+            value={unit.name}
             label={`Copy unit path ${unit.name}`}
-            text={() => unit.name}
-            onFailed={setCopyFailed}
+            className={HOVER_ON_PANEL}
           />
         </span>
       </div>
-
-      {copyFailed !== undefined && (
-        <p className="border-b border-border px-3 py-2 text-xs text-foreground">{copyFailed}</p>
-      )}
 
       {unit.result === "failed" && tabs.length > 0 && (
         <div className="flex flex-col gap-2 border-b border-border px-3 py-2.5 text-xs text-foreground">
@@ -291,9 +282,7 @@ export function UnitDetail({
                 selected={resource?.address ?? null}
                 onSelect={pick}
               />
-              {resource && (
-                <ResourcePane ref={paneRef} resource={resource} onCopyFailed={setCopyFailed} />
-              )}
+              {resource && <ResourcePane ref={paneRef} resource={resource} />}
             </div>
           ) : current?.unlisted ? (
             <p className="px-3 py-2.5 text-xs text-foreground">
@@ -608,11 +597,9 @@ function OutputItems({ unit }: { unit: PlanUnit }) {
 function ResourcePane({
   ref,
   resource,
-  onCopyFailed,
 }: {
   ref: Ref<HTMLDivElement>
   resource: PlanResourceChange
-  onCopyFailed: (why: string) => void
 }) {
   const parts = splitAddress(resource.address)
   return (
@@ -632,9 +619,9 @@ function ResourcePane({
           </span>
         </span>
         <CopyButton
+          value={resource.address}
           label={`Copy address ${resource.address}`}
-          text={() => resource.address}
-          onFailed={onCopyFailed}
+          className={HOVER_ON_PANEL}
         />
       </div>
       <PlanCode resource={resource} />
