@@ -7324,6 +7324,7 @@ describe("an agent's credential action awaiting approval", () => {
             approval,
             block: blockId("cloud"),
             action: "ChangeTarget",
+            target: { level: "role" },
           })
           yield* rb.start("job")
           expect(asCredential(yield* rb.view("cloud")).approval).toBeUndefined()
@@ -7366,6 +7367,38 @@ describe("an agent's credential action awaiting approval", () => {
     )
     expect(approvals()).toEqual([`asked ChooseTarget ${approval}`, `denied ${approval}`])
     expect(argsOf("cloud", "select")).toEqual([])
+  })
+
+  it("names the target an agent's ChooseTarget asks for, the name too when the picker lists it, and keeps a long id to a line", async () => {
+    const asked = (rb: EnvSession, id: string) =>
+      Effect.gen(function* () {
+        awaiting(yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id })))
+        return asCredential(yield* rb.view("cloud")).approval
+      })
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          targets: () => Effect.succeed(ROLES),
+          select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* asked(rb, "ReadOnly")).toMatchObject({
+            action: "ChooseTarget",
+            target: { level: "role", id: "ReadOnly" },
+          })
+          // The id is the agent's, whatever its length.
+          const long = (yield* asked(rb, "x".repeat(10_000)))?.target
+          expect(long?.id?.length).toBeLessThanOrEqual(200)
+          expect(long?.id?.startsWith("xxxx")).toBe(true)
+          expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(5_000)
+        }),
+      AGENTS,
+    )
   })
 
   /** Only the person types a target a level does not list: an agent's is refused so. */

@@ -43,7 +43,7 @@ import {
   Tabs,
 } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
-import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
+import { CredentialAction, CredentialState, MAX_ROW_NAME } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
@@ -876,11 +876,32 @@ export const RunApproval = Schema.Struct({
   answer: Schema.optionalKey(Schema.Struct({ choice: Schema.String, does: Schema.String })),
 })
 
+/** A text of an approval's target: a page's line at most (`MAX_ROW_NAME`). */
+const TargetText = Schema.String.check(Schema.isMaxLength(MAX_ROW_NAME))
+
+/**
+ * What a credential action asks to act on, as the agent named it, so the
+ * person approves one thing and not just "sign in to another tenant":
+ * SignInTo names the role, and the tenant it goes to as the block's row
+ * has it; ChooseTarget the level and the id (null: none), and the
+ * target's name when the picker lists it; ChangeTarget the level. Each
+ * text is cut to `MAX_ROW_NAME`; a window draws it as text it did not
+ * write, each invisible character marked.
+ */
+const ApprovalTarget = Schema.Struct({
+  level: Schema.optionalKey(TargetText),
+  role: Schema.optionalKey(TargetText),
+  id: Schema.optionalKey(Schema.NullOr(TargetText)),
+  name: Schema.optionalKey(TargetText),
+})
+
 /** A credential block's action that waits for the person (`Approval`). */
 export const CredentialApproval = Schema.Struct({
   approval: ApprovalId,
   block: BlockId,
   action: Schema.Literals(APPROVED_CREDENTIAL_ACTIONS),
+  /** What the action acts on, for the actions that name something (`ApprovalTarget`). */
+  target: Schema.optionalKey(ApprovalTarget),
 })
 
 export const Approval = Schema.Union([RunApproval, CredentialApproval])

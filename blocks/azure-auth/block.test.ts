@@ -1286,16 +1286,24 @@ describe("AzureAuth's tenant rows, against the fake", () => {
           signIns: s.calls().filter((call) => call.method === "signInTo").length,
         }
         if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+        const card = asCredential(yield* s.view("azure")).approval
         yield* s.client.ResolveApproval({
           session: s.session,
           approval: asked.approval,
           approve: true,
         })
         const rows = yield* rowsWhen(s, (all) => all[1]?.status === "reachable")
-        return { asked, before, rows }
+        return { asked, before, rows, card }
       }),
     )
     expect(seen.asked._tag).toBe("AwaitingApproval")
+    // The card names the tenant the sign-in is for.
+    expect(seen.card).toEqual({
+      approval: expect.any(String),
+      block: blockId("azure"),
+      action: "SignInTo",
+      target: { role: "billing", id: FABRIKAM, name: "Fake Fabrikam" },
+    })
     expect(seen.before).toEqual({ state: "Ready", signIns: 0 })
     expect(seen.rows?.[1]?.status).toBe("reachable")
   })
