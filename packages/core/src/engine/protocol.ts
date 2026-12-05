@@ -65,7 +65,15 @@ export { CliInstallError } from "../errors/index.ts"
 export { MarkdownPart } from "../document/tree.ts"
 
 /** A run's plan, as its view has it (`BlockView.plan`): the window draws it by these. */
-export { PlanSummary } from "../domain/plan/summary.ts"
+export {
+  hasChanges,
+  PlanSummary,
+  type PlanAction,
+  type PlanAttributeChange,
+  type PlanCounts,
+  type PlanResourceChange,
+  type PlanUnit,
+} from "../domain/plan/summary.ts"
 
 /**
  * A block's id, as a summary or view names it, and the status of a block
