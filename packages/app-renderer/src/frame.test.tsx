@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -2957,6 +2958,45 @@ describe("a task's default view", () => {
     )
     await userEvent.setup().click(screen.getByRole("button", { name: "Maximize logs" }))
     expect(screen.getByRole("dialog", { name: "Logs \u2013 set-up" })).toBeDefined()
+  })
+
+  // Today's ScriptBlock sets `data-panel-tone` on its panels' wrapper, and
+  // View Plan, View Outputs and View Source Code read it (bg-panel).
+  it("tints its foot's panels by how its latest run ended, and not while it runs or before it has run", () => {
+    const toneOf = (status: Record<string, unknown>) => {
+      const markup = page(
+        followingViews(
+          view("setup", status, { outputs: { region: { _tag: "Shown", value: "x" } } }),
+        ),
+        placed({ id: "setup", effects: ["process"] }),
+      )
+      return /class="block-foot"(?: data-panel-tone="([a-z]+)")?/.exec(markup)?.slice(1)
+    }
+    expect(toneOf({ _tag: "Done", outcome: "success" })).toEqual(["success"])
+    expect(toneOf({ _tag: "Done", outcome: "warning", exitCode: 2 })).toEqual(["warn"])
+    expect(toneOf({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })).toEqual([
+      "fail",
+    ])
+    for (const status of [{ _tag: "Idle" }, { _tag: "Running" }])
+      expect(toneOf(status)).toEqual([undefined])
+  })
+
+  it("draws its outputs and its source's text on the panel's tint, in the panel's gray", () => {
+    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+    /** The utilities the rule for `selector` applies. */
+    const applied = (selector: string) => {
+      const at = css.indexOf(`  ${selector} {`)
+      if (at === -1) throw new Error(`app.css has no rule for ${selector}`)
+      return css.slice(at, css.indexOf("}", at))
+    }
+    for (const body of [".block .block-outputs", ".block .source-view-code"]) {
+      expect(applied(body)).toContain(" bg-panel ")
+      expect(applied(body)).not.toContain("bg-muted")
+    }
+    for (const words of [".block .block-outputs dd", ".block-output-copy"]) {
+      expect(applied(words)).toContain("text-panel-muted-foreground")
+      expect(applied(words)).not.toContain("text-muted-foreground ")
+    }
   })
 
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {
