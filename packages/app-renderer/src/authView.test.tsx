@@ -1024,6 +1024,66 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["ChooseTarget role ReadOnly", "ChooseTarget role null"])
   })
 
+  describe("at a level with many targets", () => {
+    const accounts = (count: number) =>
+      Array.from({ length: count }, (_, at) => ({
+        id: String(100_000_000_000 + at),
+        name: at === 3 ? "Data platform" : `Account ${at}`,
+      }))
+    const ACCOUNTS = (count: number) => ({
+      _tag: "ChoosingTarget",
+      level: { name: "account", label: "AWS account", chosen: "afterSignIn" },
+      options: accounts(count),
+      chosen: {},
+    })
+    const names = () =>
+      Array.from(
+        screen.getByRole("group", { name: "Choose the AWS account" }).querySelectorAll("button"),
+        (b) => b.textContent,
+      )
+
+    it("offers no search for a few targets, and a search for more than eight", () => {
+      drawn(ACCOUNTS(8))
+      expect(screen.queryByRole("searchbox")).toBeNull()
+      cleanup()
+      drawn(ACCOUNTS(9))
+      expect(screen.getByRole("searchbox", { name: "Search the AWS account" })).toBeDefined()
+    })
+
+    it("narrows the targets to those whose name or id holds what is typed, and says when none does", async () => {
+      const sent = drawn(ACCOUNTS(40))
+      const user = userEvent.setup()
+      const search = screen.getByRole("searchbox", { name: "Search the AWS account" })
+      await user.type(search, "data PLAT")
+      expect(names()).toEqual(["Data platform (100000000003)"])
+      await user.clear(search)
+      await user.type(search, "100000000017")
+      expect(names()).toEqual(["Account 17 (100000000017)"])
+      await user.clear(search)
+      await user.type(search, "nothing like it")
+      expect(names()).toEqual([])
+      expect(screen.getByText('No AWS account matches "nothing like it".')).toBeDefined()
+      await user.clear(search)
+      await user.type(search, "platform")
+      await user.click(screen.getByRole("button", { name: "Data platform (100000000003)" }))
+      expect(actions(sent)).toEqual(["ChooseTarget account 100000000003"])
+    })
+
+    it("draws at most 100 targets, and says how many more match, which a narrower search brings", async () => {
+      drawn(ACCOUNTS(1_050))
+      expect(names()).toHaveLength(100)
+      expect(screen.getByText("and 950 more: type to find one")).toBeDefined()
+      const user = userEvent.setup()
+      await user.type(
+        screen.getByRole("searchbox", { name: "Search the AWS account" }),
+        "Account 10",
+      )
+      // Account 10, 100 to 109 and 1000 to 1049: 61 match, all drawn.
+      expect(names()).toHaveLength(61)
+      expect(screen.queryByText(/more: type to find one/)).toBeNull()
+    })
+  })
+
   describe("at a level that takes a typed target", () => {
     const HOST = {
       _tag: "ChoosingTarget",
