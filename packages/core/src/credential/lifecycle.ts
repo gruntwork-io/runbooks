@@ -213,6 +213,13 @@ export const CredentialState = Schema.Union([
      * which the view marks. Absent while choosing for the first time.
      */
     current: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /**
+     * Why the last choice of a Ready block's change did not go through: the
+     * provider refused it or could not list the next level. The block keeps
+     * the login it had, and the picker stays at the level that was being
+     * chosen, for another choice or Cancel. Absent otherwise.
+     */
+    lastError: Schema.optionalKey(CredentialError),
   }),
   Schema.TaggedStruct("RequirementNotMet", {
     /**

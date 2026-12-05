@@ -243,6 +243,12 @@ export function AuthView({
             send={send}
             ask={(action) => ask({ _tag: "ActOnCredential", action })}
           />
+          {state.lastError === undefined ? null : (
+            <p className="form-error" role="alert">
+              {"Not changed: "}
+              <ProviderText text={state.lastError.message} />
+            </p>
+          )}
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
       )

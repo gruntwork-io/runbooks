@@ -58,6 +58,11 @@
  *   so a block that needs its login waits. Cancel, there or at a later
  *   level the choice goes on to, goes back to the Ready it was, with its
  *   values and no call to the provider; Cancel of a first choice signs out.
+ *   A choice the provider refuses, or a next level it cannot list, leaves
+ *   the block at the level it was choosing, `lastError` saying why, with
+ *   the Ready it was still there for Cancel: unless the provider's `select`
+ *   had been called and did not refuse, when the target it holds is not
+ *   known and the block is signed out as for any other failed sign-in.
  * - A Ready credential is Expired from `EXPIRY_WARNING_MILLIS` before its
  *   expiry, which withdraws its values. Before then the engine refreshes it
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
@@ -303,6 +308,12 @@ interface Credential {
   turn: number
   /** What the ChoosingTarget the block is in goes on to. */
   choosing: Option.Option<Choosing>
+  /**
+   * The provider's `select` has answered for the call running, so the
+   * target it holds may no longer be the one the block's state shows.
+   * Reset when a call starts to take an identity (`accept`).
+   */
+  switched: boolean
   /** Opened by the block's next move, so a watch waiting on its expiry looks again. */
   moved: Latch.Latch
   /** The block a detection source names that detection waits for, while it waits. */
@@ -816,11 +827,14 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
         ...shownUnmet(next.unmet, secrets),
         ...(next.message === undefined ? {} : { message: words(next.message) }),
       }
+    case "ChoosingTarget":
+      return next.lastError === undefined
+        ? next
+        : { ...next, lastError: errorShown(next.lastError) }
     case "Detecting":
     case "Found":
     case "Confirming":
     case "SigningIn":
-    case "ChoosingTarget":
     case "Ready":
     case "Expired":
       return next
@@ -990,6 +1004,7 @@ export function makeCredentials(
     call: undefined,
     turn: 0,
     choosing: Option.none(),
+    switched: false,
     moved: Latch.makeUnsafe(false),
     waiting: undefined,
     choices: [],
@@ -1135,10 +1150,20 @@ export function makeCredentials(
 
   /** Where an error from a call made in the block's state leaves it. */
   const afterError = (credential: Credential, error: CredentialError): Move => {
-    const { state, opened } = credential
+    const { state, opened, choosing } = credential
     const allowed = TRANSITIONS[state?._tag ?? "Detecting"]
     if (Option.isNone(opened) || (isUnavailable(error.kind) && allowed.includes("Unavailable")))
       return { _tag: "Unavailable", error }
+    // A choice that fails while the person changes a Ready block's target leaves the login it has,
+    // at the level it was choosing, unless the provider had already switched.
+    if (
+      state?._tag === "ChoosingTarget" &&
+      Option.isSome(choosing) &&
+      choosing.value._tag === "Accept" &&
+      choosing.value.from !== undefined &&
+      !credential.switched
+    )
+      return { ...state, lastError: error, toward: choosing.value }
     if (error.kind === "requirementNotMet" && allowed.includes("RequirementNotMet")) {
       const identity = state?._tag === "ChoosingTarget" ? state.identity : undefined
       return {
@@ -1349,6 +1374,7 @@ export function makeCredentials(
       const optional = new Set(
         levels.flatMap((level) => (level.optional === true ? [level.name] : [])),
       )
+      credential.switched = false
       const picked: Record<string, Target | null> = Object.fromEntries(
         Object.entries(chosen).filter(([name, target]) => target !== null || optional.has(name)),
       )
@@ -1381,7 +1407,17 @@ export function makeCredentials(
       const changed = Object.entries(picked).some(
         ([name, target]) => idOf(identity.targets[name]) !== idOf(target),
       )
-      const selected = changed ? yield* bounded(opened.provider.select(idsOf(picked))) : identity
+      // From the call on, the provider may hold the new target: until it says it refused, or never answers.
+      if (changed) credential.switched = true
+      const selected = changed
+        ? yield* bounded(opened.provider.select(idsOf(picked))).pipe(
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (error.kind !== "timedOut") credential.switched = false
+              }),
+            ),
+          )
+        : identity
       const unmet = unmetPins(pins, selected)
       if (unmet.length > 0) return signedOut(credential, opened, pinMismatch(unmet, selected))
       const env = yield* bounded(opened.provider.env)
