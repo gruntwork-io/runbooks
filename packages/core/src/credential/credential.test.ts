@@ -8,6 +8,7 @@ import {
   CredentialState as CredentialStateSchema,
   type CredentialStateTag,
   MAX_PROVIDER_WORDS,
+  MethodLookView,
   TRANSITIONS,
   confirmsDetected,
   providerWords,
@@ -143,6 +144,25 @@ describe("credential wire schema", () => {
       expect(() => decode(schema)({ ...profile, secret: false, choices: choices(1001) })).toThrow()
     }
     expect(() => decode(MethodField)({ ...profile, secret: true, choices: choices(1) })).toThrow()
+  })
+
+  it("carries a field's picker in a method's look to the view whole, at most 1,000 choices of it", () => {
+    const picker = (count: number) => ({
+      choices: Array.from({ length: count }, (_, i) => ({ value: `r${i}`, label: `Region ${i}` })),
+      search: "Search regions...",
+      noMatch: "No region found.",
+      none: "No default region",
+    })
+    const look = (count: number) => ({
+      help: [],
+      fields: { region: { placeholder: "Select region...", picker: picker(count) } },
+    })
+    const carried = Schema.encodeSync(MethodLookView)(decode(MethodLookView)(look(1000)))
+    expect(carried.fields["region"]).toEqual({
+      placeholder: "Select region...",
+      picker: picker(1000),
+    })
+    expect(() => decode(MethodLookView)(look(1001))).toThrow()
   })
 
   it("lets a method ask for exactly one field of a group, naming only its own fields", () => {
