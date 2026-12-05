@@ -151,4 +151,28 @@ describe("main's dialog to pick a path (PickPath)", () => {
     close({ canceled: true, filePaths: [] })
     expect(Exit.isSuccess(await Effect.runPromise(Fiber.await(next)))).toBe(true)
   })
+
+  it("gives the permit back when the dialog can't open, whether it throws or rejects, so the next pick shows", async () => {
+    for (const fails of [
+      () => {
+        throw new Error("the window is gone")
+      },
+      () => Promise.reject(new Error("the window is gone")),
+    ]) {
+      let broken = true
+      const { picker, shown } = pickerAnswering(() => {
+        if (broken) return fails()
+        return Promise.resolve({ canceled: false, filePaths: ["/Users/me/src/infra"] })
+      })
+      expect(await Effect.runPromise(Effect.flip(picker.pick({ kind: "folder" })))).toEqual(
+        new PickPathError({ message: "The dialog couldn't open: the window is gone" }),
+      )
+      broken = false
+      expect(await Effect.runPromise(picker.pick({ kind: "folder" }))).toEqual({
+        _tag: "Picked",
+        path: "/Users/me/src/infra",
+      })
+      expect(shown).toHaveLength(2)
+    }
+  })
 })
