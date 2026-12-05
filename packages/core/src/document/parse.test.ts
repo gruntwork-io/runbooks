@@ -1369,6 +1369,20 @@ describe("parseRunbook", () => {
       // The reads past the errors listed are counted, and searched for no more.
       expect(searches(MAX_ERRORS + 50)).toEqual([MAX_ERRORS, MAX_ERRORS])
     })
+
+    it("searches for an unknown block's suggestion only for an error it lists", () => {
+      const search = spyOn(nearestModule, "nearest")
+      try {
+        const source = Array.from({ length: MAX_ERRORS + 50 }, () => "<Runn />").join("\n\n")
+        const found = configErrors(parse(source))
+        expect(found.slice(0, MAX_ERRORS).map(({ suggestion }) => suggestion)).toEqual(
+          Array.from({ length: MAX_ERRORS }, () => "<Run>"),
+        )
+        expect(search.mock.calls).toHaveLength(MAX_ERRORS)
+      } finally {
+        search.mockRestore()
+      }
+    })
   })
 
   describe("warnings", () => {

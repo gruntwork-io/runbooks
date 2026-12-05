@@ -850,12 +850,17 @@ class Parse {
     const span = spanOf(node)
     const resolved = resolveTag(this.registry, tag, this.asWritten(node))
     if (resolved === undefined) {
-      const suggestion = nearest(tag, Object.keys(this.registry))
       this.error(
         "unknownBlock",
         `This runbook uses <${tag}>, a block that Runbooks ${this.options.appVersion} doesn't have. If a later version of Runbooks added it, update Runbooks to use this runbook. Otherwise, check its name.`,
         span,
-        { block: { tag }, ...(suggestion ? { suggestion: `<${suggestion}>` } : {}) },
+        {
+          block: { tag },
+          suggestion: () => {
+            const near = nearest(tag, Object.keys(this.registry))
+            return near === undefined ? undefined : `<${near}>`
+          },
+        },
       )
       return []
     }
