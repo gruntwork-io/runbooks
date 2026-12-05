@@ -9,7 +9,7 @@ import {
   roleEnvName,
 } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { ReachRow } from "@runbooks/core/credential/lifecycle"
+import { MAX_ROLE_ID_LENGTH, type ReachRow } from "@runbooks/core/credential/lifecycle"
 import { type FakeScript, fakeCredentialPlugin } from "@runbooks/core/credential/fake"
 import { MAX_REACH_IDS, pluginCredentialProviders } from "@runbooks/core/credential/plugin"
 import { configErrors } from "@runbooks/core/document/document"
@@ -517,6 +517,13 @@ describe("AzureAuth's tenants", () => {
     expect(messages).toContain("AZURE_TENANT_LANDING_ZONE")
   })
 
+  it("names the most roles a block lists, and the number it lists, when it lists more", () => {
+    const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
+    const [error] = errorsIn(`<AzureAuth id="many" title="t" tenants={[${many.join(", ")}]} />`)
+    expect(error?.prop).toBe("tenants")
+    expect(error?.message).toContain(String(MAX_REACH_ROLES))
+  })
+
   it("refuses tenants that are not a list of roles with text, and more roles than it checks", () => {
     const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
     expect(
@@ -747,6 +754,42 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         message: expect.any(String),
       },
     ])
+  })
+
+  it("does not ask the provider about an id longer than it takes, and says so on its row, which holds the steps that need it", async () => {
+    const long = "a".repeat(MAX_ROLE_ID_LENGTH + 1)
+    const seen = await trusted(
+      [
+        '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[{ role: "landing zone" }, { role: "billing", id: "{{ .outputs.pick.BillingTenantId }}" }]} />',
+        `<Pick id="pick" value="${long}" />`,
+        '<Needy id="billing_step" envFrom={["azure"]} azureTenants={["billing"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* ran(s, "pick")
+          const rows = yield* rowsWhen(s, (all) => all[1]?.status === "unknown")
+          const refused = yield* s.client.RunBlock({
+            session: s.session,
+            block: blockId("billing_step"),
+          })
+          return { rows, asked: reaches(s).map((call) => call.params), refused }
+        }),
+    )
+    expect(seen.rows?.[1]).toEqual({
+      role: "billing",
+      status: "unknown",
+      message: `Its id is longer than ${MAX_ROLE_ID_LENGTH} characters, so it was not asked about.`,
+    })
+    // Nothing asked holds the id, and the step is held with the sign-in named.
+    expect(JSON.stringify(seen.asked)).not.toContain(long)
+    expect(seen.refused).toEqual({
+      _tag: "Refused",
+      reason: {
+        _tag: "Blocked",
+        by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+      },
+    })
   })
 
   it("asks about the most tenants a block lists in one call, which the plugin takes", async () => {

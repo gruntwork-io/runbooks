@@ -161,6 +161,14 @@ export function whyUnreached(status: RowStatus): string | undefined {
   }
 }
 
+/**
+ * The most characters (UTF-16 code units) of a role's id that the engine asks
+ * a provider about: a tenant's GUID, or a domain name, which is at most 253.
+ * Each id comes back in the provider's answer, which a line of 1 MiB bounds,
+ * so a longer one is not asked about.
+ */
+export const MAX_ROLE_ID_LENGTH = 256
+
 /** The most of a target's name, in UTF-16 code units, that a row keeps: a page of text, cut as a provider's words are. */
 export const MAX_ROW_NAME = 200
 
