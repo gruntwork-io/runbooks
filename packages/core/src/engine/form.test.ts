@@ -1841,6 +1841,42 @@ describe("a form's fields nobody edited", () => {
     expect(savedValuesOf(cleared).unedited).toEqual(["count", "debug", "tags", "pair", "token"])
   })
 
+  it("count a field typed in and cleared as unedited when it has no default, and as edited when it has one, text and number alike", () => {
+    const empty = toyFormSpec([
+      field("note"),
+      field("amount", { type: "int" }),
+      field("region", { default: "us-west-2" }),
+      field("count", { type: "int", default: 3 }),
+    ])
+    const typed = enter(
+      formOf(empty),
+      { note: "n", amount: 7, region: "eu", count: 4 },
+      "person",
+      NONE,
+    ).form
+    // A text box emptied sends "", and a number box does too.
+    const cleared = enter(
+      typed,
+      { note: "", amount: "", region: "", count: "" } as never,
+      "person",
+      NONE,
+    ).form
+    const saved = savedValuesOf(cleared)
+    expect(saved.unedited).toEqual(["note", "amount"])
+    expect(saved.values).toMatchObject({ region: "", count: null })
+    // The runbook gives the two fields a default since: they start from it, and the cleared two stay empty.
+    const now = toyFormSpec([
+      field("note", { default: "n2" }),
+      field("amount", { type: "int", default: 9 }),
+      field("region", { default: "us-east-1" }),
+      field("count", { type: "int", default: 5 }),
+    ])
+    const resumed = resumeValues(formOf(now), saved)
+    expect(given(resumed)).toMatchObject({ note: "n2", amount: 9 })
+    expect(given(resumed)).not.toMatchObject({ region: "us-east-1" })
+    expect(given(resumed)["count"]).toBeUndefined()
+  })
+
   it("start from the default the runbook gives now when the session is resumed, and keep each one that was edited", () => {
     const edited = enter(
       formOf(OLD),
