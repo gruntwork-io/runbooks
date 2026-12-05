@@ -83,7 +83,29 @@
  * (`test-utils/`, `integration/`) may die. It can't see a key held in a
  * variable (`Effect[key]`), or a `throw` in code an Effect runs
  * (`Effect.sync`, `Effect.suspend`, a generator), which dies with what was
- * thrown: such code throws `bugInRunbooksError`, by review.
+ * thrown: such code throws `bugInRunbooksError`, by review. `Effect.promise`
+ * is reported too, as a member, an import or a key of `Effect`: its promise
+ * that rejects ends the Effect with a defect carrying the rejection alone, the
+ * OS's own words, which a person reads as the runbook's. A promise that can
+ * reject for a reason the OS, a person or a runbook causes goes through
+ * `Effect.tryPromise` with an error of its own; one Runbooks settles without
+ * rejecting, through `neverRejects` (the same file as `bugInRunbooks`).
+ *
+ * no-focused-tests: no test or describe is focused with `only`, in bun's,
+ * Playwright's or Jest's forms (`it.only(`, `test.describe.serial.only(`).
+ * A focused test runs alone and the rest of the run is reported as not
+ * run, in a green run. Oxlint's own rule reads only the names a test
+ * framework's module exports, and takes `it` from "bun:test" for no
+ * test's. A key held in a variable (`test[key]`) can't be read.
+ *
+ * clipboard-outside-owner: the window (not its tests), the blocks and the
+ * kit copy through @runbooks/ui/clipboard, whose own file alone touches
+ * `navigator.clipboard`. `no-restricted-properties` in .oxlintrc.json
+ * refuses the member in each form it can be written; this refuses it read
+ * by a call with its name as a string: `Reflect.get(navigator,
+ * "clipboard")`, and `Reflect.getOwnPropertyDescriptor` and
+ * `Object.getOwnPropertyDescriptor` of it. A name held in a variable
+ * can't be read.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
@@ -831,6 +853,8 @@ const DEFECTS: ReadonlySet<string> = new Set([
   "orDie",
   "orDieWith",
 ])
+/** The member of `Effect` that ends it with a defect when its promise rejects. */
+const PROMISE = "promise"
 /** The name of a member or key: as written, or, computed, the string it is. A variable's is unknown. */
 const keyName = (key: Node | undefined, computed: boolean | undefined): string | undefined =>
   computed === true ? plainText(key) : nameOf(key)
@@ -845,6 +869,8 @@ const dieOutsideBugInRunbooks = {
     docs: { description: "The core and the layers die only through bugInRunbooks" },
     messages: {
       die: "{{name}} ends the Effect with a defect, which a person reads as an unexpected error. In the core and the layers a defect is a bug in Runbooks: die through bugInRunbooks ({{owner}}), whose message says so. A failure a runbook, a person or the OS can cause goes in the Effect's error channel instead.",
+      promise:
+        "Effect.promise ends the Effect with a defect when its promise rejects, carrying the rejection alone, which a person reads as an unexpected error. A promise that can reject for a reason the OS, a person or a runbook causes goes through Effect.tryPromise, with an error of its own in the error channel. One that Runbooks settles without rejecting goes through neverRejects ({{owner}}), whose message says a rejection is a bug in Runbooks.",
     },
     schema: ROOT_OPTION,
   },
@@ -857,13 +883,102 @@ const dieOutsideBugInRunbooks = {
       if (node !== undefined && name !== undefined && DEFECTS.has(name))
         context.report({ node, messageId: "die", data: { name, owner: BUG_OWNER } })
     }
+    /** `Effect.promise`, wherever it is named: the member, the import or the key. */
+    const promise = (node: Node | undefined) => {
+      if (node !== undefined)
+        context.report({ node, messageId: "promise", data: { owner: BUG_OWNER } })
+    }
+    const isEffect = (node: Node | null | undefined) =>
+      node?.type === "Identifier" && node.name === "Effect"
     return {
-      MemberExpression: (node: Node) =>
-        report(node.property, keyName(node.property, node.computed)),
+      MemberExpression: (node: Node) => {
+        report(node.property, keyName(node.property, node.computed))
+        if (isEffect(node.object) && keyName(node.property, node.computed) === PROMISE)
+          promise(node.property)
+      },
       ImportSpecifier: (node: Node) => report(node.imported, nameOf(node.imported)),
+      ImportDeclaration: (node: Node) => {
+        if (node.source?.value !== "effect" && node.source?.value !== "effect/Effect") return
+        for (const specifier of node.specifiers ?? [])
+          if (specifier.type === "ImportSpecifier" && nameOf(specifier.imported) === PROMISE)
+            promise(specifier.imported)
+      },
       ObjectPattern: (node: Node) => {
         for (const property of node.properties ?? [])
           report(property.key, keyName(property.key, property.computed))
+      },
+      VariableDeclarator: (node: Node) => {
+        if (node.id?.type !== "ObjectPattern" || !isEffect(node.init)) return
+        for (const property of node.id.properties ?? [])
+          if (keyName(property.key, property.computed) === PROMISE) promise(property.key)
+      },
+    }
+  },
+}
+
+/** What a test file declares tests with: `test`, `it` and `describe`, whose members (`test.describe.serial`) do too. */
+const TEST_DECLARERS: ReadonlySet<string> = new Set(["test", "it", "describe"])
+
+/** Whether `node` is a test declarer or a member of one: `test`, `test.describe`, `test.describe.serial`. */
+const declaresTests = (node: Node | undefined): boolean =>
+  node?.type === "Identifier"
+    ? TEST_DECLARERS.has(node.name ?? "")
+    : node?.type === "MemberExpression" && declaresTests(node.object)
+
+const noFocusedTests = {
+  meta: {
+    type: "problem",
+    docs: { description: "No test or describe is focused with only" },
+    messages: {
+      only: "A test focused with `only` runs alone, and the rest of the run is reported as not run, in a green run. Remove `only`: to run one test while working, name it with `--grep`, `-t` or the test file.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    return {
+      MemberExpression: (node: Node) => {
+        if (keyName(node.property, node.computed) === "only" && declaresTests(node.object))
+          context.report({ node, messageId: "only" })
+      },
+    }
+  },
+}
+
+/** The one file that reads the clipboard: the kit's. */
+const CLIPBOARD_OWNER = "packages/ui/src/clipboard.ts"
+/** Where the clipboard is copied to through the owner: the window, but not its tests, the blocks and the kit. */
+const clipboardScope = (file: string): boolean =>
+  file !== CLIPBOARD_OWNER &&
+  (file.startsWith("blocks/") ||
+    file.startsWith("packages/ui/") ||
+    (file.startsWith("packages/app-renderer/") && !isTest(file)))
+/** The calls that read a member by its name: `Reflect.get(object, "name")`, and the descriptor of it. */
+const READS_BY_NAME: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["Reflect", new Set(["get", "getOwnPropertyDescriptor"])],
+  ["Object", new Set(["getOwnPropertyDescriptor"])],
+])
+
+const clipboardOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "The clipboard is reached only through @runbooks/ui/clipboard" },
+    messages: {
+      read: "{{call}} reads the clipboard by its name. Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    if (!clipboardScope(file) || !/\.tsx?$/.test(file)) return {}
+    return {
+      CallExpression: (node: Node) => {
+        const callee = node.callee
+        if (callee?.type !== "MemberExpression" || callee.object?.type !== "Identifier") return
+        const receiver = callee.object.name ?? ""
+        const method = keyName(callee.property, callee.computed)
+        if (method === undefined || !READS_BY_NAME.get(receiver)?.has(method)) return
+        if (plainText(node.arguments?.[1]) === "clipboard")
+          context.report({ node, messageId: "read", data: { call: `${receiver}.${method}` } })
       },
     }
   },
@@ -901,5 +1016,7 @@ export default {
     "no-import-meta-in-core-or-blocks": noImportMetaInCoreOrBlocks,
     "no-test-import-in-core-or-blocks": noTestImportInCoreOrBlocks,
     "die-outside-bug-in-runbooks": dieOutsideBugInRunbooks,
+    "no-focused-tests": noFocusedTests,
+    "clipboard-outside-owner": clipboardOutsideOwner,
   },
 }

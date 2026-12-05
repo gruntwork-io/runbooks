@@ -21,7 +21,7 @@ import type {
   WasmRuntimeShape,
 } from "@runbooks/core/services/WasmRuntime"
 import { WasmError } from "@runbooks/core/errors"
-import { bugInRunbooks } from "@runbooks/core/errors/bug"
+import { bugInRunbooks, neverRejects } from "@runbooks/core/errors/bug"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { type BoilerplateWasm, RenderReply, type RenderRequest, WorkerStarted } from "./wasmLoad.ts"
 
@@ -227,7 +227,7 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
       catch: (error) => new WasmError({ message: failedWorker(error), kind: "load", cause: error }),
     }).pipe(
       Effect.flatMap((running) =>
-        Effect.promise(() => running.started).pipe(
+        neverRejects("the WASM worker's start", () => running.started).pipe(
           Effect.flatMap((started) => {
             if (started._tag === "Loaded")
               return within(

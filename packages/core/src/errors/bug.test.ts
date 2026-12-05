@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Cause, Effect, Exit, Option } from "effect"
-import { bugInRunbooks, bugInRunbooksError } from "./bug.ts"
+import { bugInRunbooks, bugInRunbooksError, neverRejects } from "./bug.ts"
 
 describe("bugInRunbooks", () => {
   it("ends the Effect with a defect, not a failure, whose message says the fault is in Runbooks and then what broke", async () => {
@@ -25,5 +25,32 @@ describe("bugInRunbooksError", () => {
     expect(bugInRunbooksError("a block was ready").message).toBe(
       (Cause.squash(exit.cause) as Error).message,
     )
+  })
+})
+
+describe("neverRejects", () => {
+  it("gives what the promise resolves with, and passes its abort signal on", async () => {
+    expect(await Effect.runPromise(neverRejects("a count", () => Promise.resolve(3)))).toBe(3)
+    const seen = await Effect.runPromise(
+      neverRejects("a signal", (signal) => Promise.resolve(signal.aborted)),
+    )
+    expect(seen).toBe(false)
+  })
+
+  // Effect.promise ends the Effect with what the promise was rejected with: the OS's own words, which a person reads as the runbook's.
+  it("ends the Effect with a bug in Runbooks, naming the promise and what it was rejected with, when the promise rejects", async () => {
+    for (const rejection of [new Error("EACCES: permission denied"), "a string"]) {
+      const exit = await Effect.runPromiseExit(
+        neverRejects("closing the watcher", () => Promise.reject(rejection)),
+      )
+      if (!Exit.isFailure(exit)) throw new Error("neverRejects succeeded")
+      expect(Option.isNone(Cause.findErrorOption(exit.cause))).toBe(true)
+      const defect = Cause.squash(exit.cause)
+      expect(defect).toBeInstanceOf(Error)
+      const message = defect instanceof Error ? defect.message : ""
+      expect(message).toStartWith("This is a bug in Runbooks, not in the runbook: ")
+      expect(message).toContain("closing the watcher rejected")
+      expect(message).toContain(rejection instanceof Error ? rejection.message : rejection)
+    }
   })
 })

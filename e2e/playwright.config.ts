@@ -17,6 +17,8 @@ export default defineConfig({
   // start of each run, so a test's folders a killed worker left go then.
   outputDir: "test-results",
   timeout: 60_000,
+  // A `test.only` left in a spec fails the run in CI, rather than running that one test in a green run.
+  forbidOnly: !!process.env.CI,
   reporter: [["list"]],
   use: {
     trace: "retain-on-failure",
