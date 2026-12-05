@@ -118,19 +118,25 @@ const renderer = () => {
     renderFileStrict: strict,
     // The bounded render, as strict as `strict`, its text cut at `bounds.maxChars`, as the runtime cuts it.
     renderPreview: (template, variables, bounds) =>
-      template.includes("{{ slow }}")
-        ? Effect.suspend(() => {
-            calls.push({
-              template,
-              variables: { ...variables },
-              timeLimitMillis: bounds.timeLimitMillis,
-            })
-            return Effect.fail(new RenderError({ message: "took too long", tookTooLong: true }))
+      template.includes("{{ huge }}")
+        ? // A render past the limit: the runtime gives a cut of its text, and its whole length.
+          Effect.succeed({
+            text: "y".repeat(Math.min(bounds.maxChars, 100)),
+            length: LIMITS.maxRenderedBytes + 1,
           })
-        : Effect.map(strict(template, { ...variables }), (text) => ({
-            text: text.slice(0, bounds.maxChars),
-            length: text.length,
-          })),
+        : template.includes("{{ slow }}")
+          ? Effect.suspend(() => {
+              calls.push({
+                template,
+                variables: { ...variables },
+                timeLimitMillis: bounds.timeLimitMillis,
+              })
+              return Effect.fail(new RenderError({ message: "took too long", tookTooLong: true }))
+            })
+          : Effect.map(strict(template, { ...variables }), (text) => ({
+              text: text.slice(0, bounds.maxChars),
+              length: text.length,
+            })),
     renderTemplate: () => Effect.die("TemplateInline renders no folder"),
   }
   return { shape, calls }
@@ -730,6 +736,27 @@ describe("TemplateInline's Generate", () => {
         }),
     )
     expect(text).toBe(`${word.repeat(uses)}\n`)
+  })
+
+  it("fails a file of more than `maxRenderedBytes` characters, naming the limit and its size, and writes nothing", async () => {
+    const [status, written] = await withSession(
+      inline('id="gen" generateFile', "{{ huge }}"),
+      (s) =>
+        Effect.gen(function* () {
+          return [yield* s.run("gen"), yield* s.fs.exists(generatedOf(s))] as const
+        }),
+    )
+    const size = LIMITS.maxRenderedBytes + 1
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "TaskFailed",
+        message: expect.stringContaining(
+          `at least ${size.toLocaleString("en-US")} bytes, more than the ${LIMITS.maxRenderedBytes.toLocaleString("en-US")} bytes`,
+        ),
+      },
+    })
+    expect(written).toBe(false)
   })
 
   it("decides a bare `if` in its path as its template does: an unticked box is false", async () => {
