@@ -111,8 +111,8 @@ export const AZURE_FAKE: FakeScript = {
   ],
   targets: {
     tenant: [
-      { id: CONTOSO, name: "Fake Contoso" },
-      { id: FABRIKAM, name: "Fake Fabrikam" },
+      { id: CONTOSO, name: "Fake Contoso", domain: "fakecontoso.onmicrosoft.com" },
+      { id: FABRIKAM, name: "Fake Fabrikam", domain: "fakefabrikam.onmicrosoft.com" },
     ],
     subscription: [
       { id: MANAGEMENT, name: "Fake Management", parent: CONTOSO },
@@ -121,7 +121,13 @@ export const AZURE_FAKE: FakeScript = {
     ],
   },
   named: { cli: "fake-azure-cli-0001" },
-  reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" } },
+  reach: {
+    level: "tenant",
+    refused: { [FABRIKAM]: "needsMfa" },
+    // A tenant's GUID, or its domain.
+    idPattern:
+      "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
+  },
   requirements: ["roles"],
   logins: [
     {

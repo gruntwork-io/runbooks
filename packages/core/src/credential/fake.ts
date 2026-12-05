@@ -454,16 +454,17 @@ export const fakeCredentialPlugin =
         return key === undefined ? undefined : checks.refused[key]
       }
 
-      /** `interactionRequired` for a target the person has to sign in to first, naming it. */
+      /** `interactionRequired` for a target the person has to sign in to first, naming it, with `message` or the plugin's words for a commit. */
       const needsInteraction = (
         script: FakeScript,
         login: FakeLogin,
         level: string,
         target: Wire.Target,
+        message: string = `Sign in to ${target.name} to use it.`,
       ) => {
         const status = refusalOf(script, login, level, target.id)
         return status === "needsMfa" || status === "needsSignIn"
-          ? refusal("interactionRequired", `Sign in to ${target.name} to use it.`, {
+          ? refusal("interactionRequired", message, {
               kind: "interactionRequired",
               level,
               id: target.id,
@@ -691,6 +692,20 @@ export const fakeCredentialPlugin =
           if (level.chosen === "afterSignIn" && signedIn === undefined)
             return yield* refusal("notSignedIn", "Sign in first.")
           const login = signedIn?.login
+          // The listing of a level under the one `reach` checks needs a sign-in to the parent the login holds no account in.
+          const above = script.levels[script.levels.indexOf(level) - 1]
+          const parent =
+            above === undefined || wire.parent === undefined
+              ? undefined
+              : script.targets[above.name]?.find((listed) => listed.id === wire.parent)
+          if (login !== undefined && above !== undefined && parent !== undefined)
+            yield* needsInteraction(
+              script,
+              login,
+              above.name,
+              { id: parent.id, name: parent.name },
+              `${parent.name} has no account in this sign-in: sign in to it to list its ${level.label.toLowerCase()}s.`,
+            )
           return {
             targets: (script.targets[level.name] ?? [])
               .filter((target) => wire.parent === undefined || target.parent === wire.parent)
@@ -745,12 +760,21 @@ export const fakeCredentialPlugin =
             targets: wire.ids.map((id, at): Wire.ReachTarget => {
               if (pattern !== undefined && !pattern.test(id))
                 return { id, status: "unknown", message: `ids[${at}] is not a ${wire.level} id` }
-              const target = script.targets[wire.level]?.find(
-                (listed) => lowerCase(listed.id) === lowerCase(id),
-              )
-              if (target === undefined || !mayReach(script, state.login, wire.level, target.id))
+              const target = namedTarget(script, wire.level, id)
+              // A tenant the sign-in lists nothing of, which no refusal says more about.
+              if (target === undefined)
+                return {
+                  id,
+                  status: "unknown",
+                  message: id.includes(".")
+                    ? `no tenant in this sign-in has the domain ${id}`
+                    : "The fake could not get a token for it.",
+                }
+              if (!mayReach(script, state.login, wire.level, target.id))
                 return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
-              if (checks.silent?.some((silent) => lowerCase(silent) === lowerCase(id)) === true)
+              if (
+                checks.silent?.some((silent) => lowerCase(silent) === lowerCase(target.id)) === true
+              )
                 return {
                   id,
                   status: "unknown",
@@ -777,9 +801,7 @@ export const fakeCredentialPlugin =
             return yield* invalid(`signInTo: id is not a ${wire.level} id.`)
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
-          const target = script.targets[wire.level]?.find(
-            (listed) => lowerCase(listed.id) === lowerCase(wire.id),
-          )
+          const target = namedTarget(script, wire.level, wire.id)
           if (target === undefined)
             return yield* invalid(`The fake has no ${wire.level} ${wire.id} to sign in to.`)
           if (state.login.kind === "servicePrincipal")
@@ -964,6 +986,14 @@ const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: strin
   targetOf(script, level, id) !== undefined && (login.access?.[level]?.includes(id) ?? true)
 
 const lowerCase = (id: string): string => id.toLowerCase()
+
+/** The target `text` names at `level`, by its id or its domain, without regard to case. */
+const namedTarget = (script: FakeScript, level: string, text: string): FakeTarget | undefined =>
+  script.targets[level]?.find(
+    (listed) =>
+      lowerCase(listed.id) === lowerCase(text) ||
+      (listed.domain !== undefined && lowerCase(listed.domain) === lowerCase(text)),
+  )
 
 /**
  * Whether `level` holds only the target `login` came with, as a guest's or a
