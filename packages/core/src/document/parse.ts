@@ -349,6 +349,12 @@ class Parse {
   /** Each block's errors, by its index. */
   private readonly blockErrors = new Map<number, ConfigError[]>()
   private readonly warnings: ConfigWarning[] = []
+  /**
+   * How to find a warning's suggestion, for one whose search is costly: it
+   * runs only if the document lists the warning (`listed`), so a warning
+   * past those costs none.
+   */
+  private readonly searches = new Map<ConfigWarning, () => string | undefined>()
   private readonly blocks: Array<Walked | undefined> = []
   /** Every reference a block makes, in file order, checked once every block is known. */
   private readonly references: WrittenReference[] = []
@@ -541,7 +547,7 @@ class Parse {
         ),
         edges,
         hash: documentHash(this.source, hashes),
-        warnings: firstWarnings([...this.warnings].sort(order)),
+        warnings: this.listed(),
       },
       texts,
       source: this.source,
@@ -602,8 +608,8 @@ class Parse {
     const byId = new Map<BlockId, Walked>()
     for (const walked of blocks)
       if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
-    const known = new Map<number, ReadonlyArray<string> | undefined>()
-    const fieldsOf = (walked: Walked | undefined): ReadonlyArray<string> | undefined => {
+    const known = new Map<number, ReadonlySet<string> | undefined>()
+    const fieldsOf = (walked: Walked | undefined): ReadonlySet<string> | undefined => {
       if (walked === undefined) return undefined
       if (!known.has(walked.index)) known.set(walked.index, this.fieldNames(walked, texts))
       return known.get(walked.index)
@@ -618,8 +624,9 @@ class Parse {
       if (at === undefined || reads.length === 0) continue
       const sources = [...(reader.shared.inputsId ?? []).map((id) => byId.get(id)), reader]
       const fields = sources.map(fieldsOf)
-      if (fields.some((names) => names === undefined)) continue
-      const has = fields.flatMap((names) => names ?? [])
+      if (fields.includes(undefined)) continue
+      // Each form once, though `inputsId` may name it twice.
+      const forms = [...new Set(fields)].filter((names) => names !== undefined)
       const where = {
         tag: reader.tag,
         ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
@@ -627,7 +634,7 @@ class Parse {
       const warned = new Set<string>()
       for (const { variable, path } of reads) {
         const [field = path] = path.split(".")
-        if (has.includes(field) || warned.has(`${variable}.${field}`)) continue
+        if (forms.some((names) => names.has(field)) || warned.has(`${variable}.${field}`)) continue
         warned.add(`${variable}.${field}`)
         this.warn(
           "unknownField",
@@ -635,7 +642,11 @@ class Parse {
           at,
           where,
           "env",
-          nearest(field, has),
+          () =>
+            nearest(
+              field,
+              forms.flatMap((names) => [...names]),
+            ),
         )
       }
     }
@@ -650,14 +661,14 @@ class Parse {
   private fieldNames(
     walked: Walked,
     texts: ReadonlyMap<number, RunbookTexts>,
-  ): ReadonlyArray<string> | undefined {
+  ): ReadonlySet<string> | undefined {
     const { block, props, index } = walked
     if (props === undefined || this.blockErrors.has(index)) return undefined
     const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
-    if (fields === undefined) return []
+    if (fields === undefined) return new Set()
     // `fields` gets no services and does no I/O, so it runs here as it does when a session opens.
     const read = Effect.runSyncExit(fields(props, texts.get(index) ?? new Map()))
-    return Exit.isSuccess(read) ? read.value.fields.map(({ name }) => name) : undefined
+    return Exit.isSuccess(read) ? new Set(read.value.fields.map(({ name }) => name)) : undefined
   }
 
   /**
@@ -762,8 +773,26 @@ class Parse {
     return {
       _tag: "Invalid",
       errors: errors.sort(byPlace(this.options.file)),
-      warnings: firstWarnings([...this.warnings].sort(byPlace(this.options.file))),
+      warnings: this.listed(),
     }
+  }
+
+  /**
+   * The warnings the document lists (`firstWarnings`), in file order, each
+   * with its suggestion, searched for now (`searches`).
+   */
+  private listed(): ReadonlyArray<ConfigWarning> {
+    return firstWarnings([...this.warnings].sort(byPlace(this.options.file))).map((warning) => {
+      const suggestion = this.searches.get(warning)?.()
+      return suggestion === undefined
+        ? warning
+        : new ConfigWarning({
+            code: warning.code,
+            message: warning.message,
+            location: warning.location,
+            suggestion,
+          })
+    })
   }
 
   /** An error that refuses the runbook, or one in the block at `index`, which stops only it. */
@@ -810,23 +839,24 @@ class Parse {
     /** The block the warning is in, and its prop; neither for the front matter. */
     block: { readonly tag: string; readonly id?: string } | undefined,
     prop: string | undefined,
-    suggestion?: string,
+    /** The likely fix, or how to search for it if the document lists the warning (`searches`). */
+    suggestion?: string | (() => string | undefined),
     /** A file the runbook's blocks name, when the warning is in it. */
     file?: string,
   ): void {
-    this.warnings.push(
-      new ConfigWarning({
-        code,
-        message,
-        location: {
-          file: file ?? this.options.file,
-          span,
-          ...(block === undefined ? {} : { block }),
-          ...(prop === undefined ? {} : { prop }),
-        },
-        ...(suggestion !== undefined ? { suggestion } : {}),
-      }),
-    )
+    const warning = new ConfigWarning({
+      code,
+      message,
+      location: {
+        file: file ?? this.options.file,
+        span,
+        ...(block === undefined ? {} : { block }),
+        ...(prop === undefined ? {} : { prop }),
+      },
+      ...(typeof suggestion === "string" ? { suggestion } : {}),
+    })
+    this.warnings.push(warning)
+    if (typeof suggestion === "function") this.searches.set(warning, suggestion)
   }
 
   // -------------------------------------------------------------------------
