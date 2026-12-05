@@ -53,7 +53,7 @@ const shows = (choice: Choice): boolean =>
  * lacks it; with none picked, the one the engine marks, else the only one
  * listed.
  */
-const pickedOf = (choice: Choice, picked: Picked | undefined): Target | undefined => {
+const shownOf = (choice: Choice, picked: Picked | undefined): Target | undefined => {
   if (picked?.id !== undefined) return choice.options.find((target) => target.id === picked.id)
   return (
     choice.options.find((target) => target.default === true) ??
@@ -108,7 +108,7 @@ export function formTargets(
   for (const choice of choices.filter(shows)) {
     const picked = picks.get(choice.level.name)
     const text = picked?.text?.trim() ?? ""
-    const target = pickedOf(choice, picked)
+    const target = shownOf(choice, picked)
     const typing = picked?.typing === true
     shown.push([choice.level.name, typing ? OTHER : (target?.id ?? NONE)])
     if (typedFieldOf(choice, picked) !== undefined && text !== "")
@@ -150,7 +150,7 @@ export function ChoiceRows({
   return shown.map((choice, index) => {
     const { level, look, options } = choice
     const picked = picks.get(level.name)
-    const target = pickedOf(choice, picked)
+    const target = shownOf(choice, picked)
     const typing = picked?.typing === true && look.typed === undefined
     const selectId = `${id}-${level.name}-pick`
     const choose = (value: string) => {

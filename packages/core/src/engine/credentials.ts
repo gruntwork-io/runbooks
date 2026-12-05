@@ -359,6 +359,9 @@ const levelLookView = (look: LevelLook, level: Level): LevelChoice["look"] => ({
       }),
 })
 
+/** What a SignIn chooses at the levels its form asks: the targets picked from the listing, and the text typed, by level. */
+type FormPicks = Pick<Extract<CredentialAction, { readonly _tag: "SignIn" }>, "targets" | "typed">
+
 /**
  * The first MAX_FORM_TARGETS of a level's targets, the one the provider
  * marks as the default in the place of the last if it is past them, and
@@ -1705,10 +1708,7 @@ export function makeCredentials(
    */
   const formChoices = (
     credential: Credential,
-    action: {
-      readonly targets?: Readonly<Record<string, string>>
-      readonly typed?: Readonly<Record<string, string>>
-    },
+    action: FormPicks,
     origin: Origin,
   ):
     | { readonly refused: ActResult }
@@ -1764,7 +1764,7 @@ export function makeCredentials(
     credential: Credential,
     opened: Opened,
     state: CredentialState,
-    action: Parameters<typeof formChoices>[1],
+    action: FormPicks,
     origin: Origin,
   ): Effect.Effect<{ readonly refused: ActResult } | { readonly chosen: Chosen }> =>
     Effect.gen(function* () {
