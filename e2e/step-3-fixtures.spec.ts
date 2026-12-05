@@ -270,9 +270,21 @@ function waitingForTrust(page: Page) {
 /**
  * Types `value` into the field `field` of the block `block`, as a person
  * does: text into its one control; a list's items each into its box, then
- * Add; a map's entries each as a Key and a Value, then Add.
+ * Add; a map's entries each as a Key and a Value, then Add. Then it leaves
+ * the field, as a person does before pressing the block's button: the form
+ * shows a left field's error, which moves the buttons below it, so a press
+ * that left the field on its mouse down would find the button gone from
+ * under it on its mouse up, and the click would be lost.
  */
 async function enter(page: Page, block: string, field: string, value: Given) {
+  await typeInto(page, block, field, value)
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  })
+}
+
+/** Types `value` into the field, and stays in it. */
+async function typeInto(page: Page, block: string, field: string, value: Given) {
   const box = blockOf(page, block).getByTestId(`field-${field}`)
   if (typeof value !== "string") {
     // A test case's value replaces the field's, as the CLI's does: added to entries it holds, it would not.
