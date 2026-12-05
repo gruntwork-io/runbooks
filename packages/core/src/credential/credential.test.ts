@@ -9,10 +9,14 @@ import {
   type CredentialStateTag,
   MAX_PROVIDER_WORDS,
   MethodLookView,
+  RowStatus,
   TRANSITIONS,
   confirmsDetected,
+  holdsRun,
   providerWords,
+  signInFixes,
   statusOf,
+  whyUnreached,
 } from "./lifecycle.ts"
 import {
   CredentialProviders,
@@ -430,6 +434,24 @@ describe("no credential providers", () => {
         kind: "providerFailed",
         message: "runbooks test does not run credential providers yet, so aws cannot sign in.",
       }),
+    )
+  })
+})
+
+describe("what each status of a role's row means", () => {
+  const statuses = RowStatus.literals
+
+  it("holds a step that needs the role while the sign-in cannot reach the target, and no other", () => {
+    expect(statuses.filter(holdsRun)).toEqual(["needsMfa", "needsSignIn", "noAccess", "unknown"])
+  })
+
+  it("offers a sign-in to the target where it wants the person or the check could not tell, and not where it has no access", () => {
+    expect(statuses.filter(signInFixes)).toEqual(["needsMfa", "needsSignIn", "unknown"])
+  })
+
+  it("says why a target is held for each status that holds a step, and for no other", () => {
+    expect(statuses.filter((status) => whyUnreached(status) !== undefined)).toEqual(
+      statuses.filter(holdsRun),
     )
   })
 })

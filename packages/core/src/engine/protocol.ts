@@ -126,7 +126,7 @@ export { providerWords } from "../credential/lifecycle.ts"
  * block's state, and the most it keeps: the window cuts each name it
  * draws the same way.
  */
-export { MAX_UNMET_NAME, unmetName, whyUnreached } from "../credential/lifecycle.ts"
+export { MAX_UNMET_NAME, signInFixes, unmetName, whyUnreached } from "../credential/lifecycle.ts"
 
 /**
  * The characters a window marks in a script it draws, by their code points,

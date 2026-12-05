@@ -81,7 +81,13 @@ import {
   useState,
 } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  MAX_TYPED_TARGET,
+  providerWords,
+  signInFixes,
+  unmetName,
+} from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   anyShown,
@@ -294,7 +300,7 @@ export function AuthView({
       )
     case "Ready": {
       const signInTo = (state.reach ?? []).flatMap((row) =>
-        row.id !== undefined && SIGN_IN_FIXES.has(row.status)
+        row.id !== undefined && signInFixes(row.status)
           ? [[`Sign in to ${tenantName(row)}`, { _tag: "SignInTo", role: row.role }] as const]
           : [],
       )
@@ -1092,9 +1098,6 @@ function Prompt({
     </>
   )
 }
-
-/** The statuses a sign-in to the tenant may fix: it wants the person, or the check could not tell. */
-const SIGN_IN_FIXES: ReadonlySet<Row["status"]> = new Set(["needsMfa", "needsSignIn", "unknown"])
 
 /** How each status of a row reads, with the icon and colour it has. */
 const ROW_STATUS = {

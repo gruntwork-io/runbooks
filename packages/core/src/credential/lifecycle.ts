@@ -147,27 +147,45 @@ export const RowStatus = Schema.Literals([
 export type RowStatus = typeof RowStatus.Type
 
 /**
+ * What each status of a role's row means, one entry each, so a status
+ * added to `RowStatus` fails the build until it says: whether a step that
+ * needs the role waits (`holdsRun`), whether a sign-in to the target may
+ * fix it (`signInFixes`: it wants the person, or the check could not
+ * tell), and why the target cannot be reached, as a phrase for after a
+ * comma (`why`), absent for a status that says it can be, or says nothing
+ * about it.
+ */
+const ROW_STATUS: {
+  readonly [S in RowStatus]: {
+    readonly holdsRun: boolean
+    readonly signInFixes: boolean
+    readonly why?: string
+  }
+} = {
+  reachable: { holdsRun: false, signInFixes: false },
+  needsMfa: { holdsRun: true, signInFixes: true, why: "which needs MFA" },
+  needsSignIn: { holdsRun: true, signInFixes: true, why: "which needs a sign-in" },
+  noAccess: { holdsRun: true, signInFixes: false, why: "which the sign-in has no access to" },
+  unknown: { holdsRun: true, signInFixes: true, why: "which couldn't be checked" },
+  pending: { holdsRun: false, signInFixes: false },
+  notNeeded: { holdsRun: false, signInFixes: false },
+  unchecked: { holdsRun: false, signInFixes: false },
+}
+
+/** Whether a step that needs a role waits while its row has `status`: the sign-in cannot reach the target. */
+export const holdsRun = (status: RowStatus): boolean => ROW_STATUS[status].holdsRun
+
+/** Whether a sign-in to the target of a row with `status` may fix it. */
+export const signInFixes = (status: RowStatus): boolean => ROW_STATUS[status].signInFixes
+
+/**
  * Why a row's tenant cannot be reached, as a phrase for after a comma:
  * "which needs MFA". None for a status that says it can be, or that says
  * nothing about it (`pending`, `notNeeded`, `unchecked`). Every client that
  * says why a run waits for a role uses it.
  */
 export function whyUnreached(status: RowStatus): string | undefined {
-  switch (status) {
-    case "needsMfa":
-      return "which needs MFA"
-    case "needsSignIn":
-      return "which needs a sign-in"
-    case "noAccess":
-      return "which the sign-in has no access to"
-    case "unknown":
-      return "which couldn't be checked"
-    case "reachable":
-    case "pending":
-    case "notNeeded":
-    case "unchecked":
-      return undefined
-  }
+  return ROW_STATUS[status].why
 }
 
 /** The most of a target's name, in UTF-16 code units, that a row keeps: a page of text, cut as a provider's words are. */

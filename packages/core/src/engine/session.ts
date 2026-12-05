@@ -118,10 +118,11 @@ import {
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
 import {
   CredentialAction,
+  holdsRun,
   statusOf as credentialStatus,
   targetText,
 } from "../credential/lifecycle.ts"
-import type { CredentialState, ReachRow } from "../credential/lifecycle.ts"
+import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning, type Span } from "../document/configError.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
@@ -714,14 +715,6 @@ type Submit =
   | { readonly state: "submitted" | "reset"; readonly last: Form }
 
 const NEVER_SUBMITTED: Submit = { state: "never" }
-
-/** The statuses of a role's row that hold back a run that needs it: the sign-in cannot reach the target. */
-const UNREACHED: ReadonlyArray<ReachRow["status"]> = [
-  "needsMfa",
-  "needsSignIn",
-  "noAccess",
-  "unknown",
-]
 
 /** A block's form: a form block's, or a task's own. */
 interface BlockForm {
@@ -3542,7 +3535,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         case "Own":
         case "Known": {
           const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
-          return row !== undefined && UNREACHED.includes(row.status) ? [unreachable] : []
+          return row !== undefined && holdsRun(row.status) ? [unreachable] : []
         }
       }
     })

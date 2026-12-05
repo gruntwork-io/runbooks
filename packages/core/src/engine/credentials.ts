@@ -148,6 +148,7 @@ import {
   type MethodView,
   providerWords,
   type ReachRow,
+  signInFixes,
   TRANSITIONS,
   unmetName,
   withWords,
@@ -596,14 +597,10 @@ const sameState = (now: CredentialState | undefined, state: CredentialState): bo
 /** The states a block keeps what a check said of its roles' targets in: the login is the same. */
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
-/** The statuses a sign-in to the target may fix: it wants the person, or the check could not tell. */
-const SIGN_IN_FIXES: ReadonlyArray<ReachStatus> = ["needsMfa", "needsSignIn", "unknown"]
-
-/** A row a sign-in may fix: it has an id, and a status a check answered. */
+/** A row a sign-in may fix (`signInFixes`): it has an id, and a status a check answered. */
 type Fixable = ReachRow & { readonly id: string; readonly status: ReachStatus }
 
-const isFixable = (row: ReachRow): row is Fixable =>
-  row.id !== undefined && (SIGN_IN_FIXES as ReadonlyArray<string>).includes(row.status)
+const isFixable = (row: ReachRow): row is Fixable => row.id !== undefined && signInFixes(row.status)
 
 /** What a role's check is asking about: its key and the id. */
 const askKey = (role: string, id: string): string => `${roleKey(role)} ${id}`
@@ -2031,7 +2028,7 @@ export function makeCredentials(
 
   /**
    * The row of the role `role` a Ready block has, if it is one a sign-in
-   * may fix (`SIGN_IN_FIXES`), with its id; or the roles it is, for a
+   * may fix (`signInFixes`), with its id; or the roles it is, for a
    * refusal to offer.
    */
   const fixableRow = (
