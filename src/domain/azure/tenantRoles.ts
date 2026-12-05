@@ -55,6 +55,11 @@ export interface TenantRow {
   readonly status: TenantStatus
   /** Why the token request failed. */
   readonly error?: string | undefined
+  /**
+   * A token is being asked for again. The status is still the last answer
+   * until the new one lands, so a routine check doesn't hold up other blocks.
+   */
+  readonly rechecking?: boolean | undefined
   /** The blocks or inputs a pending ID waits for. */
   readonly pendingOn?: readonly string[] | undefined
   readonly when?: string | undefined
