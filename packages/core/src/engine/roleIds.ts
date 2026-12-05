@@ -17,13 +17,13 @@ export type RoleId =
   | { readonly _tag: "NotNeeded" }
   /**
    * An id that is no target of the level: what is wrong with it, as a phrase
-   * for after the role's name, and its start, quoted, never the whole.
+   * for after the role's name, and its start, quoted, never the whole;
+   * none for an id that is empty.
    */
-  | { readonly _tag: "Invalid"; readonly problem: string; readonly quoted: string }
+  | { readonly _tag: "Invalid"; readonly problem: string; readonly quoted?: string }
   /**
    * The id has no value yet: the blocks whose outputs it reads that have
-   * none, and the fields it reads that have none, each by its path. Both
-   * empty for a role that is not optional whose id came to nothing.
+   * none, and the fields it reads that have none, each by its path.
    */
   | {
       readonly _tag: "Pending"
@@ -75,5 +75,9 @@ export function roleIdOf(
   }
   return role.optional === true
     ? { _tag: "NotNeeded" }
-    : { _tag: "Pending", blocks: [], inputs: [] }
+    : {
+        _tag: "Invalid",
+        problem:
+          "is empty, and the role is not optional: give it a value, or mark the role optional",
+      }
 }

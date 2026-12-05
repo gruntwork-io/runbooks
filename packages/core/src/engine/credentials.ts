@@ -1284,7 +1284,7 @@ export function makeCredentials(
           ...shown,
           status: "invalid",
           message: shownWords(
-            `The ID of the role "${role.role}", ${id.quoted}, ${id.problem}.`,
+            `The ID of the role "${role.role}"${id.quoted === undefined ? "" : `, ${id.quoted},`} ${id.problem}.`,
             secretsOf(credential),
           ),
         }

@@ -1968,7 +1968,8 @@ export const roleEnvName = (env: string, role: string): string => `${env}${roleK
  * reports at the role's own `role`, `label` or `when`: none that names
  * nothing or is named past `MAX_REACH_ROLE_NAME`, none whose key is one
  * `reserved` takes (the variable is the block's own), none that makes the
- * variable of an earlier one, and no label or `when` past `MAX_REACH_TEXT`.
+ * variable of an earlier one, no label or `when` past `MAX_REACH_TEXT`, and
+ * no more than `MAX_REACH_ROLES` of them, said with how many there are.
  * An id is not checked here: it may read a value, and the props are checked
  * again once filled, which would fail the whole block for one role's id. It
  * is checked where it is read (`Reach.idProblem`). `at` is the roles' path
@@ -1987,48 +1988,60 @@ export const reachRoleIssues = (
   },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey>; readonly issue: string }> => {
   const named = new Map<string, string>()
-  return roles.flatMap(({ role, label, when }, index) => {
-    const path = [...at, index, "role"]
-    const long = (field: "label" | "when", text: string | undefined) =>
-      text !== undefined && text.length > MAX_REACH_TEXT
-        ? [
-            {
-              path: [...at, index, field],
-              issue: `the ${field} of the role ${excerpt(role)} is ${text.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_TEXT} a line may have`,
-            },
-          ]
-        : []
-    const rest = [...long("label", label), ...long("when", when)]
-    if (role.length > MAX_REACH_ROLE_NAME)
-      return [
-        {
-          path,
-          issue: `the role ${excerpt(role)} is ${role.length.toLocaleString("en-US")} characters long: a role is named in at most ${MAX_REACH_ROLE_NAME}`,
-        },
-        ...rest,
-      ]
-    const key = roleKey(role)
-    if (key === "") return [{ path, issue: "a role is named by letters or digits" }, ...rest]
-    if (reserved.includes(key))
-      return [
-        {
-          path,
-          issue: `the role "${role}" would set ${env}${key}, which the block sets itself: name it something else`,
-        },
-        ...rest,
-      ]
-    const earlier = named.get(key)
-    named.set(key, earlier ?? role)
-    return earlier === undefined
-      ? rest
-      : [
+  const many =
+    roles.length > MAX_REACH_ROLES
+      ? [
+          {
+            path: [...at],
+            issue: `it lists ${roles.length} roles, at most ${MAX_REACH_ROLES}: each is a tenant the block checks`,
+          },
+        ]
+      : []
+  return [
+    ...many,
+    ...roles.flatMap(({ role, label, when }, index) => {
+      const path = [...at, index, "role"]
+      const long = (field: "label" | "when", text: string | undefined) =>
+        text !== undefined && text.length > MAX_REACH_TEXT
+          ? [
+              {
+                path: [...at, index, field],
+                issue: `the ${field} of the role ${excerpt(role)} is ${text.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_TEXT} a line may have`,
+              },
+            ]
+          : []
+      const rest = [...long("label", label), ...long("when", when)]
+      if (role.length > MAX_REACH_ROLE_NAME)
+        return [
           {
             path,
-            issue: `the roles "${earlier}" and "${role}" both set ${env}${key}: give each role its own name`,
+            issue: `the role ${excerpt(role)} is ${role.length.toLocaleString("en-US")} characters long: a role is named in at most ${MAX_REACH_ROLE_NAME}`,
           },
           ...rest,
         ]
-  })
+      const key = roleKey(role)
+      if (key === "") return [{ path, issue: "a role is named by letters or digits" }, ...rest]
+      if (reserved.includes(key))
+        return [
+          {
+            path,
+            issue: `the role "${role}" would set ${env}${key}, which the block sets itself: name it something else`,
+          },
+          ...rest,
+        ]
+      const earlier = named.get(key)
+      named.set(key, earlier ?? role)
+      return earlier === undefined
+        ? rest
+        : [
+            {
+              path,
+              issue: `the roles "${earlier}" and "${role}" both set ${env}${key}: give each role its own name`,
+            },
+            ...rest,
+          ]
+    }),
+  ]
 }
 
 /**

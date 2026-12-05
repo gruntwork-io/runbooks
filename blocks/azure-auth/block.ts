@@ -57,7 +57,6 @@ import {
   type DetectSource,
   type MethodLook,
   type InstructionStep,
-  MAX_REACH_ROLES,
   ReachRole,
   reachRoleIssues,
   requiredTitle,
@@ -288,7 +287,7 @@ const AzureAuthProps = Schema.Struct({
     }),
   ),
   tenants: Schema.optionalKey(
-    Schema.Array(ReachRole).check(Schema.isMaxLength(MAX_REACH_ROLES)).annotate({
+    Schema.Array(ReachRole).annotate({
       description:
         "The tenants the runbook acts in, each by what it is for: `{ role, id?, label?, optional?, when? }`. A `Command` or `Check` names the roles it needs in `azureTenants`, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words, such as `AZURE_TENANT_LANDING_ZONE`. A role with no `id` is the tenant the block signed in at. An `id` may read a value, `{{ .outputs.pick.BillingTenantId }}`. `optional` makes an empty `id` mean the runbook does not need the tenant, and `when` says in words when it does. The block shows each, checks the sign-in can get a token there, and offers a sign-in to one that needs it. Nothing waits for what `tenants` reads, and a change to it does not start the sign-in over; a step that needs a role waits for what that role's `id` reads. `id` and `name` are the block's own, so no role is named either.",
     }),
