@@ -33,7 +33,7 @@
  */
 import { Effect } from "effect"
 import { AlertTriangle } from "lucide-react"
-import { useContext, useState } from "react"
+import { useContext, useLayoutEffect, useRef, useState } from "react"
 import type { DocumentBlock, DocumentView, TrustChanges } from "@runbooks/core/protocol"
 import { viewDataDoesOf } from "./byClass.ts"
 import {
@@ -113,6 +113,18 @@ const andMore = (count: number) => `and ${count} more ${count === 1 ? "file" : "
  * (`TrustChange.path`); two cut alike are listed by their place.
  */
 function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
+  const list = useRef<HTMLUListElement>(null)
+  const [scrolls, setScrolls] = useState(false)
+  // Whether the list holds more than its box shows: measured as it is drawn, and again when its rows change or a resize of the window rewraps them.
+  useLayoutEffect(() => {
+    const box = list.current
+    if (box === null) return
+    const measure = () => setScrolls(box.scrollHeight > box.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [changes])
   if (changes._tag === "Unnamed")
     return (
       <div className="trust-since" role="status">
@@ -125,8 +137,12 @@ function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
   return (
     <div className="trust-since" role="status">
       <p>You chose to trust this runbook until it changed, and it has:</p>
-      {/* It scrolls in a box of its own: focusable, so a keyboard scrolls it too. */}
-      <ul aria-label="What changed since you trusted it" tabIndex={0}>
+      {/* It scrolls in a box of its own, a tab stop only once there is something to scroll to, so a keyboard scrolls it too. */}
+      <ul
+        ref={list}
+        aria-label="What changed since you trusted it"
+        tabIndex={scrolls ? 0 : undefined}
+      >
         {changes.files.map(({ path, change }, place) => (
           <li key={place}>
             <code>{path}</code> {change}

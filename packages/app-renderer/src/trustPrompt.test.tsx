@@ -22,7 +22,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
-const { cleanup, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -381,13 +381,18 @@ describe("the trust prompt", () => {
 
   describe("the list of changed files as a tab stop", () => {
     const CHANGED = '[aria-label="What changed since you trusted it"]'
-    const ROW = 20
     // The box stops at 12rem, as the stylesheet draws it.
     const BOX = 192
-    // jsdom lays nothing out: each row of the list is 20px tall, in a box that stops at 12rem.
-    const rowsOf = (list: HTMLElement) => list.children.length * ROW
+    // jsdom lays nothing out: each row of the list is `rowHeight` tall, the box stops at 12rem, and
+    // the boxes a ResizeObserver watches say so when `resize` is called, as a window's resize would.
+    let rowHeight = 20
+    let observed: Array<() => void> = []
+    const resize = () => act(() => observed.forEach((callback) => callback()))
+    const rowsOf = (list: HTMLElement) => list.children.length * rowHeight
     let restore = () => {}
     beforeEach(() => {
+      rowHeight = 20
+      observed = []
       const proto = HTMLElement.prototype
       Object.defineProperty(proto, "scrollHeight", {
         configurable: true,
@@ -401,9 +406,25 @@ describe("the trust prompt", () => {
           return this.matches(CHANGED) ? Math.min(rowsOf(this), BOX) : 0
         },
       })
+      const before = Reflect.get(globalThis, "ResizeObserver")
+      class Observer {
+        private readonly callback: () => void
+        constructor(callback: () => void) {
+          this.callback = callback
+        }
+        observe() {
+          observed.push(this.callback)
+        }
+        unobserve() {}
+        disconnect() {
+          observed = observed.filter((callback) => callback !== this.callback)
+        }
+      }
+      Reflect.set(globalThis, "ResizeObserver", Observer)
       restore = () => {
         Reflect.deleteProperty(proto, "scrollHeight")
         Reflect.deleteProperty(proto, "clientHeight")
+        Reflect.set(globalThis, "ResizeObserver", before)
       }
     })
     afterEach(() => restore())
@@ -441,6 +462,18 @@ describe("the trust prompt", () => {
         expect(listOf().getAttribute("tabindex")).toBe("0")
         cleanup()
       }
+    })
+
+    it("follows the window: one once its width wraps the paths past the box, none when they fit again", () => {
+      render(pageOf([COMMAND], changedOf(5)))
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+      // Narrower, each path takes 3 lines.
+      rowHeight = 60
+      resize()
+      expect(listOf().getAttribute("tabindex")).toBe("0")
+      rowHeight = 20
+      resize()
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
     })
 
     it("follows the list as it changes: one when it grows past its box, none when it shrinks back", () => {
