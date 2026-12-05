@@ -1423,6 +1423,19 @@ describe("parseRunbook", () => {
       expect(messages[0]).toContain(`<Sh id="${"i".repeat(60)}…">`)
     })
 
+    it("quotes at most 60 characters of the block and the key of an output the script warning holds", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        `echo "{{ .outputs.${"b".repeat(100_000)}.${"k".repeat(100_000)} }}"\n`,
+      )
+      const messages = warningsOf(result).map(({ message }) => message)
+      expect(messages).toHaveLength(1)
+      expect(messages[0]?.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+      expect(messages[0]).toContain(`{{ .outputs.${"b".repeat(60)}….${"k".repeat(60)}… }}`)
+      // The variable that takes its value is named for the key, cut the same.
+      expect(messages[0]).toContain(`env={{ ${"k".repeat(60)}…: `)
+    })
+
     it("counts the references in scripts past the warnings it lists", () => {
       const references = Array.from(
         { length: MAX_WARNINGS + 2 },
