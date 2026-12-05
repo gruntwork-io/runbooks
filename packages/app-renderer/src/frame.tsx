@@ -148,6 +148,7 @@ import {
   fieldLabel,
   type IconName,
   type Instruction,
+  markedInvisible,
   markedOneLine,
   type NextRun,
   type OutputView,
@@ -1983,9 +1984,11 @@ function OutputValue({
         <dd>
           <span
             className="block-output-value"
-            title={shown !== value || value.length > SHOWN_CHARS ? value : undefined}
+            title={
+              shown !== value || value.length > SHOWN_CHARS ? markedInvisible(value) : undefined
+            }
           >
-            {shown}
+            <ScriptText text={shown} />
           </span>
           <button
             type="button"
