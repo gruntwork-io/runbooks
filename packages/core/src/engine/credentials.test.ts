@@ -26,6 +26,7 @@ import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
+  type CredentialState,
   type CredentialStateTag,
   MAX_FORM_TARGETS,
   MAX_PROVIDER_WORDS,
@@ -4537,18 +4538,71 @@ describe("a level with no target", () => {
     expect(argsOf("cloud", "targets")).toEqual([["role", Option.some("111"), Option.none()]])
   })
 
-  it("asks for a level that is not optional when the provider answers no target for it", async () => {
+  /** A provider whose login has no role, as an IAM user has none, and that refuses to list one. */
+  const withoutRole = (detected: Identity = who("111", null)) =>
+    cloud({
+      info: CLOUD_INFO,
+      detect: () => found(detected),
+      targets: () =>
+        Effect.fail(
+          credentialError("invalidParams", "There is no role to choose for these credentials."),
+        ),
+      select: (targets) => Effect.succeed(who(targets.account ?? "", null)),
+    })
+
+  /** The levels a block's identity draws a row for. */
+  const rowsOf = (state: CredentialState) =>
+    "identity" in state && state.identity !== undefined ? Object.keys(state.identity.targets) : []
+
+  it("settles a level that is not optional when the provider answers no target for it: Ready with no row for it, and the level never listed", async () => {
+    await withCloud('<CloudLogin id="cloud" account="111" />', { cloud: withoutRole() }, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "Ready")
+        expect(rowsOf(state)).toEqual(["account"])
+      }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("settles it for a login the person confirms, and shows it no row for it either", async () => {
+    await withCloud('<CloudLogin id="cloud" />', { cloud: withoutRole() }, (rb) =>
+      Effect.gen(function* () {
+        expect(rowsOf(yield* rb.until("cloud", "Found"))).toEqual(["account"])
+        yield* rb.act("cloud", { _tag: "Confirm" })
+        expect(rowsOf(yield* rb.until("cloud", "Ready"))).toEqual(["account"])
+      }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("refuses a pin at a level the login has no target at, naming the pin and saying the credentials have no such level, and selects nothing", async () => {
     await withCloud(
-      '<CloudLogin id="cloud" account="111" />',
-      { cloud: selecting(CLOUD_INFO, who("111", null)) },
+      '<CloudLogin id="cloud" account="111" role="Admin" />',
+      { cloud: withoutRole() },
       (rb) =>
         Effect.gen(function* () {
-          const choosing = yield* rb.until("cloud", "ChoosingTarget")
-          expect(choosing._tag === "ChoosingTarget" && choosing.chosen).toEqual({
-            account: { id: "111", name: "acct-111" },
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError).toMatchObject({
+            kind: "pinMismatch",
+            message:
+              "The block pins role Admin; these credentials have no role level (arn:cloud::111:role/none).",
           })
         }),
     )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect"])
+  })
+
+  it("selects the levels it can, and never sends a null for one that is not optional", async () => {
+    const accountNotChosen: Identity = { ...who("111", null), targets: { role: null } }
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: withoutRole(accountNotChosen) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(rowsOf(yield* rb.until("cloud", "Ready"))).toEqual(["account"])
+        }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([[{ account: "111" }]])
   })
 })
 

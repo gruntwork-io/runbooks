@@ -31,6 +31,8 @@ import { AWS_FAKE } from "./fake.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const SECRET = "fake-aws-secret-0001"
+/** The fake's role session keys: they come with role Admin, as `sts assume-role` keys do. */
+const ROLE_SESSION = "fake-aws-role-0001"
 const blockId = Schema.decodeSync(BlockId)
 const TITLE = { title: "Sign in to AWS" }
 /** Its props, decoded, with the title every AwsAuth must have. */
@@ -444,12 +446,13 @@ describe("AwsAuth against the fake", () => {
       _tag: "Ready",
       identity: {
         principal: "arn:aws:iam::111111111111:user/fake-dev",
-        targets: {
-          account: { id: "111111111111", name: "fake-production" },
-          role: { id: "Admin", name: "Admin" },
-        },
+        targets: { account: { id: "111111111111", name: "fake-production" } },
       },
     })
+    // An IAM user has no role, so its card has no row for one.
+    expect(
+      ready.credential?._tag === "Ready" && Object.keys(ready.credential.identity.targets),
+    ).toEqual(["account"])
     expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
     // Its region, us-east-1 as none was picked, and no key.
     expect(ready.outputs).toEqual({ AWS_REGION: { _tag: "Shown", value: "us-east-1" } })
@@ -585,12 +588,80 @@ describe("AwsAuth against the fake", () => {
           const other = asCredential(yield* s.view("other"))
           return { found, prod, other }
         }),
-      { AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: SECRET },
+      { AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
     )
     expect(states.found.credential).toMatchObject({ _tag: "Found", source: "env" })
     expect(states.prod.credential?._tag).toBe("Ready")
     // The login comes with account 111111111111, so a pin on another is refused.
     expect(states.other.credential?._tag).not.toBe("Ready")
+  })
+
+  it("is Ready with keys that have no role: found in the environment and confirmed, and signed in as a profile", async () => {
+    const states = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="env" />',
+        '<AwsAuth title="Sign in to AWS" id="profile" detectCredentials={false} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const act = (
+            block: string,
+            action: Parameters<EngineClient["ActOnCredential"]>[0]["action"],
+          ) => s.client.ActOnCredential({ session: s.session, block: blockId(block), action })
+          const found = yield* once(s, "env", "Found")
+          yield* act("env", { _tag: "Confirm" })
+          const confirmed = yield* once(s, "env", "Ready")
+          yield* once(s, "profile", "SignedOut")
+          yield* act("profile", {
+            _tag: "SignIn",
+            method: "profile",
+            fields: { profile: Redacted.make("fake-dev") },
+          })
+          const profile = yield* once(s, "profile", "Ready")
+          return { found, confirmed, profile }
+        }),
+      { AWS_SECRET_ACCESS_KEY: SECRET },
+    )
+    for (const state of [states.found, states.confirmed, states.profile]) {
+      expect(state.credential).toMatchObject({
+        identity: {
+          principal: "arn:aws:iam::111111111111:user/fake-dev",
+          targets: { account: { id: "111111111111" } },
+        },
+      })
+      expect(
+        state.credential && "identity" in state.credential
+          ? Object.keys(state.credential.identity.targets)
+          : [],
+      ).toEqual(["account"])
+    }
+  })
+
+  it("refuses a role pin on keys that have no role, and takes a role session's", async () => {
+    const states = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="user" detectCredentials={[{ env: { prefix: "USER_" } }]} ssoAccountId="111111111111" ssoRoleName="Admin" />',
+        '<AwsAuth title="Sign in to AWS" id="session" detectCredentials={[{ env: { prefix: "SESSION_" } }]} ssoAccountId="111111111111" ssoRoleName="Admin" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const user = yield* once(s, "user", "SignedOut")
+          const session = yield* once(s, "session", "Ready")
+          return { user, session }
+        }),
+      { USER_AWS_SECRET_ACCESS_KEY: SECRET, SESSION_AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
+    )
+    expect(states.user.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "pinMismatch", message: "The login has no role." },
+    })
+    expect(states.session.credential).toMatchObject({
+      _tag: "Ready",
+      identity: {
+        principal: "arn:aws:sts::111111111111:assumed-role/Admin/fake-session",
+        targets: { account: { id: "111111111111" }, role: { id: "Admin" } },
+      },
+    })
   })
 
   it("shows only the tabs it offers, in its order, and still takes a login it finds in the environment", async () => {

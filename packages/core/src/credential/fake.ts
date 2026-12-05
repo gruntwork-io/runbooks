@@ -62,9 +62,18 @@ export interface FakeLogin {
   /**
    * The target it comes with at each level, by level name, as an access key
    * comes with its account and role: selected when it signs in or is
-   * detected. A pin that names another answers `pinMismatch`.
+   * detected. A pin that names another answers `pinMismatch`. Null: it has
+   * no target at that level, as an IAM user has no role, and a pin at that
+   * level answers `pinMismatch` too.
    */
-  readonly targets?: { readonly [level: string]: string }
+  readonly targets?: { readonly [level: string]: string | null }
+  /**
+   * Every target it comes with is fixed, as an access key's account and
+   * role are: `targets` and `select` answer `invalidParams` for it, as the
+   * AWS plugin does for keys. A login that chooses its targets after it
+   * signs in, as an SSO login does, is not fixed.
+   */
+  readonly fixedTargets?: true
 }
 
 export interface FakeMethod {
@@ -402,12 +411,12 @@ export const fakeCredentialPlugin =
           for (const [level, id] of Object.entries(pins))
             if (!mayReach(script, login, level, id))
               return yield* refusal("pinMismatch", `The login cannot reach ${level} ${id}.`)
-          for (const [level, id] of Object.entries(pins))
-            if (login.targets?.[level] !== undefined && login.targets[level] !== id)
-              return yield* refusal(
-                "pinMismatch",
-                `The login comes with ${level} ${login.targets[level]}.`,
-              )
+          for (const [level, id] of Object.entries(pins)) {
+            const comes = login.targets?.[level]
+            if (comes === null) return yield* refusal("pinMismatch", `The login has no ${level}.`)
+            if (comes !== undefined && comes !== id)
+              return yield* refusal("pinMismatch", `The login comes with ${level} ${comes}.`)
+          }
           const unmet = requirements.flatMap((requirement): Array<Wire.Requirement> => {
             if (requirement.kind === "scopes") {
               const missing = requirement.scopes.filter((scope) => !login.scopes?.includes(scope))
@@ -422,6 +431,10 @@ export const fakeCredentialPlugin =
             })
           const selected = new Map<string, Wire.Target | null>()
           for (const [level, id] of Object.entries({ ...login.targets, ...pins })) {
+            if (id === null) {
+              selected.set(level, null)
+              continue
+            }
             const target = targetOf(script, level, id)
             if (target !== undefined) selected.set(level, target)
           }
@@ -590,6 +603,10 @@ export const fakeCredentialPlugin =
           if (level.chosen === "afterSignIn" && signedIn === undefined)
             return yield* refusal("notSignedIn", "Sign in first.")
           const login = signedIn?.login
+          if (login?.fixedTargets === true)
+            return yield* invalid(
+              `There is no ${level.label} to choose for these credentials: their targets are fixed.`,
+            )
           return {
             targets: (script.targets[level.name] ?? [])
               .filter((target) => wire.parent === undefined || target.parent === wire.parent)
@@ -605,6 +622,10 @@ export const fakeCredentialPlugin =
           const wire = yield* decodeParams(Wire.SelectParams, params, "select")
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state.login.fixedTargets === true)
+            return yield* invalid(
+              "There is nothing to select for these credentials: their targets are fixed.",
+            )
           for (const [name, id] of Object.entries(wire.targets)) {
             const level = script.levels.find((declared) => declared.name === name)
             if (level === undefined) return yield* invalid(`The fake has no level ${name}.`)

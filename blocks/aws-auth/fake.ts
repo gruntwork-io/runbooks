@@ -9,7 +9,12 @@
  * SSO Region the plugin refuses, in the plugin's words. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
- *   user in account 111111111111 as role Admin, which it comes with.
+ *   user in account 111111111111, which it comes with, and with no role, as
+ *   an IAM user has none: its role is null, as the plugin answers for
+ *   keys, and `targets` refuses for it.
+ * - The secret key `fake-aws-role-0001`: the keys of a role session in the
+ *   same account as role Admin, as `sts assume-role` or a web identity
+ *   gives. It comes with both, and `targets` refuses for it too.
  * - AWS SSO, which opens a page and waits: a user who reaches both
  *   accounts, so the person chooses an account, then a role.
  * - Local Profile `fake-dev`: as the static key's user.
@@ -141,7 +146,15 @@ export const AWS_FAKE: FakeScript = {
       token: "fake-aws-secret-0001",
       principal: "arn:aws:iam::111111111111:user/fake-dev",
       kind: "user",
+      targets: { account: "111111111111", role: null },
+      fixedTargets: true,
+    },
+    {
+      token: "fake-aws-role-0001",
+      principal: "arn:aws:sts::111111111111:assumed-role/Admin/fake-session",
+      kind: "role",
       targets: { account: "111111111111", role: "Admin" },
+      fixedTargets: true,
     },
     {
       token: "fake-aws-sso-0001",
