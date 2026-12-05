@@ -58,6 +58,8 @@ interface Options {
   readonly started?: { readonly interval?: number; readonly expiresIn?: number }
   readonly cliTokens?: Readonly<Record<string, string>>
   readonly cliHosts?: Partial<Record<GitProvider, ReadonlyArray<string>>>
+  /** The host each CLI uses when none is named, as glab's config says. */
+  readonly cliDefaultHost?: Partial<Record<GitProvider, string>>
   /** glab's config.yml, which says the hosts glab reaches over http (`api_protocol`). */
   readonly glabConfig?: string
   readonly expired?: boolean
@@ -144,7 +146,10 @@ const open = async (options: Options = {}) => {
     cliHosts: (provider) =>
       Effect.sync(() => {
         seen.hosts.push(provider)
-        return options.cliHosts?.[provider] ?? []
+        return {
+          hosts: options.cliHosts?.[provider] ?? [],
+          defaultHost: Option.fromUndefinedOr(options.cliDefaultHost?.[provider]),
+        }
       }),
     runbooksGithubToken: false,
   }

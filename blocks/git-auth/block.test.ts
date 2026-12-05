@@ -1156,7 +1156,10 @@ describe("GitAuth's host asked in its sign-in form, through the engine and the g
         }),
       {
         cliHosts: (provider) =>
-          Effect.succeed(provider === "gitlab" ? ["gitlab.corp.example"] : []),
+          Effect.succeed({
+            hosts: provider === "gitlab" ? ["gitlab.corp.example"] : [],
+            defaultHost: Option.none(),
+          }),
       },
     )
     expect(seen.signedOut).toMatchObject({
@@ -1381,7 +1384,7 @@ describe("GitAuth's provider from a value", () => {
       deviceFlow: Option.none(),
       cliToken: () => Effect.succeed(Option.none()),
       glabMaySend: () => Effect.succeed(false),
-      cliHosts: () => Effect.succeed([]),
+      cliHosts: () => Effect.succeed({ hosts: [], defaultHost: Option.none() }),
       runbooksGithubToken: false,
     }
     const runbook = `${FORM}\n\n<GitAuth id="git" title="Sign in" inputsId="where" provider="{{ .inputs.GitProvider }}" hideProviderSelect detectCredentials={["env"]} />`
@@ -1551,7 +1554,7 @@ const throughEngine = <A>(
     deviceFlow: Option.none(),
     cliToken: () => Effect.succeed(Option.none()),
     glabMaySend: () => Effect.succeed(false),
-    cliHosts: () => Effect.succeed([]),
+    cliHosts: () => Effect.succeed({ hosts: [], defaultHost: Option.none() }),
     runbooksGithubToken: false,
     ...more,
   }

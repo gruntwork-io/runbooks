@@ -105,6 +105,12 @@ export interface DeviceFlow {
   ) => Effect.Effect<OAuthPollResult, CredentialError>
 }
 
+/** The hosts a CLI is logged into, and the one it uses when none is named. */
+export interface CliHosts {
+  readonly hosts: ReadonlyArray<string>
+  readonly defaultHost: Option.Option<string>
+}
+
 /** What the provider reaches outside itself through. Each entry point gives its own. */
 export interface GitAuthServices {
   /** Checks a token at `provider`'s `host`: over the network, or at face value. */
@@ -136,11 +142,14 @@ export interface GitAuthServices {
     host: string,
     environment: Readonly<Record<string, string>>,
   ) => Effect.Effect<boolean>
-  /** The hosts the CLI is logged into, its config found by `environment`. */
+  /**
+   * The hosts the CLI is logged into, and the one it uses when none is
+   * named (glab's), its config found by `environment`.
+   */
   readonly cliHosts: (
     provider: GitProvider,
     environment: Readonly<Record<string, string>>,
-  ) => Effect.Effect<ReadonlyArray<string>>
+  ) => Effect.Effect<CliHosts>
   /**
    * `runbooks test`'s rule: RUNBOOKS_GITHUB_TOKEN comes first for
    * github.com when an environment source has no prefix, as today's test
@@ -629,7 +638,7 @@ export const makeGitProvider =
           if (host !== undefined) return [host]
           const hosts = [
             DEFAULT_HOSTS[provider],
-            ...(yield* services.cliHosts(provider, environment)),
+            ...(yield* services.cliHosts(provider, environment)).hosts,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
           return [...new Set(hosts)]
         })
@@ -945,7 +954,7 @@ export const makeGitProvider =
             provider === "github"
               ? [bindings.standard, bindings.enterprise]
               : [gitlabHost === undefined ? undefined : hostToBaseUrl(gitlabHost)]
-          const cliListed = yield* services.cliHosts(provider, environment)
+          const { hosts: cliListed } = yield* services.cliHosts(provider, environment)
           const known = [
             DEFAULT_HOSTS[provider],
             ...fromEnvironment.flatMap((each) => each ?? []),

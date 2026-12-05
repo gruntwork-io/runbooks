@@ -34,6 +34,14 @@ export const Target = Schema.Struct({
    * protocol has none. Absent: the provider says nothing of where.
    */
   foundIn: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_FOUND_IN))),
+  /**
+   * The target the provider starts a form on when the person has picked
+   * none, as today's host picker starts on the host the environment
+   * names, else the CLI's default, else the public one. At most one
+   * target of a listing has it. An in-process provider's alone: the
+   * plugin protocol has none. Absent: the provider has no choice.
+   */
+  default: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Target = typeof Target.Type
 
