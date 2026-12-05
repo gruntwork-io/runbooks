@@ -97,6 +97,10 @@ export function ViewPlan({
   const detailIds = useId()
 
   const units = plan.units
+  // Units left out, from the end, to fit the plan's size: the header counts
+  // them, and a line under the list says the log has them.
+  const omittedUnits = plan.omittedUnits ?? 0
+  const unitCount = units.length + omittedUnits
   // A plan of one unit opens on it.
   const openUnit = chosen === undefined ? (units.length === 1 ? units[0]!.name : null) : chosen
   const quiet = units.filter(isQuiet)
@@ -346,9 +350,14 @@ export function ViewPlan({
           })}
         </span>
         <span className="text-xs text-panel-muted-foreground">
-          {units.length} {units.length === 1 ? "unit" : "units"}
+          {unitCount} {unitCount === 1 ? "unit" : "units"}
         </span>
         {/* In the header, so a folded panel says it too. */}
+        {plan.unread && (
+          <span className="text-xs text-warning-foreground">
+            Some units may be missing: the plan folder held more than Runbooks reads.
+          </span>
+        )}
         {fromEarlierRun && <EarlierRunBadge />}
       </button>
 
@@ -421,6 +430,12 @@ export function ViewPlan({
             )}
             {showQuiet && quiet.map(unitRow)}
           </section>
+          {omittedUnits > 0 && (
+            <p className="text-xs text-panel-muted-foreground">
+              {omittedUnits} more {omittedUnits === 1 ? "unit" : "units"}{" "}
+              {omittedUnits === 1 ? "isn't" : "aren't"} listed. The log has the full plan.
+            </p>
+          )}
         </div>
       )}
     </div>

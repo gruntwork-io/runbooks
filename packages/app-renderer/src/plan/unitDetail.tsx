@@ -564,6 +564,23 @@ function AlsoNote({ text }: { text: string }) {
  * keeps no output values, only what happens to each.
  */
 function OutputList({ unit }: { unit: PlanUnit }) {
+  // Those left out to fit the plan's size, which the log still has.
+  const omitted = unit.omittedOutputs ?? 0
+  return (
+    <>
+      {unit.outputs.length > 0 && <OutputItems unit={unit} />}
+      {omitted > 0 && (
+        <p className="px-3 py-2.5 text-xs text-panel-muted-foreground">
+          {omitted} more {omitted === 1 ? "output" : "outputs"} in this unit{" "}
+          {omitted === 1 ? "isn't" : "aren't"} listed. The log has the full plan.
+        </p>
+      )}
+    </>
+  )
+}
+
+/** The outputs the plan lists, each signed. */
+function OutputItems({ unit }: { unit: PlanUnit }) {
   return (
     <ul aria-label={`Outputs of ${unit.name}`} className="py-1.5">
       {unit.outputs.map((output) => {

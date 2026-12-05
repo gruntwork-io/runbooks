@@ -373,7 +373,8 @@ export function unitTabs(unit: PlanUnit): UnitTab[] {
       ...(group ? {} : { unlisted: true }),
     })
   }
-  const outputs = unit.outputs.length
+  // Those left out to fit the plan's size count too, as a resource tab's do.
+  const outputs = unit.outputs.length + (unit.omittedOutputs ?? 0)
   if (outputs > 0) {
     tabs.push({
       key: "outputs",
