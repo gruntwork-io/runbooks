@@ -4642,14 +4642,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * and would start now as it would have then. A task's: the same run, the
    * same values read, the same env and outputs from the blocks it takes
    * them from, and nothing keeping it from starting. A credential block's:
-   * the same state, which took the action when it was asked.
+   * the same state, which took the action when it was asked, and for a
+   * ChangeTarget no run that uses the login running (`InUse`).
    */
   const holds = ({ slot, asked }: Pending): boolean => {
     switch (asked._tag) {
       case "run":
         return runHolds(slot, asked)
       case "act":
-        return credentials.stateOf(slot.index) === asked.state
+        return (
+          credentials.stateOf(slot.index) === asked.state &&
+          (asked.action._tag !== "ChangeTarget" || usersRunning(slot).length === 0)
+        )
     }
   }
 
