@@ -414,6 +414,76 @@ describe("the GitHub browser, for a list too long to list", () => {
   })
 })
 
+describe("the browsers, for names a forge gives", () => {
+  // Anyone with push access names a branch or a tag, and a forge's own
+  // rules let a name hold characters no reader sees or that reorder what is
+  // read around them. The list and the box that shows a name mark each,
+  // as a form's `<select>` of a folder's names does; the form is filled with
+  // the name as the forge gave it.
+  const ORGANIZATION = "ac‮me"
+  const REPOSITORY = `${ORGANIZATION}/in​fra`
+  const REVERSED_BRANCH = "rel‮e-gnp"
+  const SPLIT_TAG = "v1​.0"
+  const LINED_TAG = "v2\nrelease"
+  const FORGE: Account = {
+    source: SOURCE_GITHUB,
+    owners: [owner(ORGANIZATION, 1)],
+    repositories: { [ORGANIZATION]: [repository(REPOSITORY, 10, { defaultBranch: "main" })] },
+    refs: {
+      [REPOSITORY]: [
+        { name: "main", type: "branch" },
+        { name: REVERSED_BRANCH, type: "branch" },
+        { name: SPLIT_TAG, type: "tag" },
+        { name: LINED_TAG, type: "tag" },
+      ],
+    },
+  }
+
+  const optionsListed = async () =>
+    (await screen.findAllByRole("option")).map((option) => option.textContent)
+
+  it("marks the characters it can't show in an organization's and a repository's name, in the list and in the box that holds the pick", async () => {
+    const user = userEvent.setup()
+    draw(FORGE)
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await user.click(await screen.findByRole("combobox", { name: /Select organization/ }))
+    expect(await optionsListed()).toEqual(["ac[U+202E]me"])
+    await user.click(screen.getByRole("option"))
+    expect(screen.getByRole("combobox", { name: /^Organization/ }).textContent).toBe("ac[U+202E]me")
+    await user.click(await screen.findByRole("combobox", { name: /Select repository/ }))
+    expect(await optionsListed()).toEqual(["in[U+200B]fra"])
+    await user.click(screen.getByRole("option"))
+    expect(screen.getByRole("combobox", { name: /^Repository/ }).textContent).toBe("in[U+200B]fra")
+  })
+
+  it("marks the characters it can't show in a branch's and a tag's name, in the list and in the box that holds the pick, and fills the Ref with the name the forge gave", async () => {
+    const user = userEvent.setup()
+    const { sent } = draw(FORGE)
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^ac/)
+    await pickIn(user, /Select repository/, /in/)
+    await waitFor(() => expect(sentValues(sent)).toContainEqual({ ref: "main" }))
+    const ref = () => screen.getByRole("combobox", { name: /^Ref/ })
+    await user.click(ref())
+    expect((await optionsListed()).slice(1)).toEqual([
+      "rel[U+202E]e-gnp",
+      "v1[U+200B].0",
+      "v2[U+000A]release",
+    ])
+    await user.click(screen.getByRole("option", { name: "rel[U+202E]e-gnp" }))
+    expect(ref().textContent).toBe("rel[U+202E]e-gnp")
+    await pickIn(user, /^Ref/, /^v1/)
+    expect(ref().textContent).toBe("v1[U+200B].0")
+    await pickIn(user, /^Ref/, /^v2/)
+    expect(ref().textContent).toBe("v2[U+000A]release")
+    expect(
+      sentValues(sent)
+        .filter((values) => "ref" in values)
+        .slice(-3),
+    ).toEqual([{ ref: REVERSED_BRANCH }, { ref: SPLIT_TAG }, { ref: LINED_TAG }])
+  })
+})
+
 describe("the GitLab browser", () => {
   it("is GitLab's: its words, and its instance's URL in the Git URL's box", async () => {
     draw(GITLAB)
