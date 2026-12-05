@@ -10,7 +10,7 @@
  * syntax.css colours, light and dark. No inline style, and no element
  * inside another.
  */
-import { useEffect, useEffectEvent, useState } from "react"
+import { createContext, useContext, useEffect, useEffectEvent, useState } from "react"
 import { type Colourer, makeColourer } from "./colourer.ts"
 import type { Language, Token } from "./syntaxTokens.ts"
 
@@ -144,12 +144,16 @@ export function colouredFiles(
  */
 export type Colour = { readonly page: object } | "plain"
 
-/** The window's colourer, whose worker starts when a card first asks. */
-let colourer: Colourer | undefined
-const theColourer = () =>
-  (colourer ??= makeColourer(
-    () => new Worker(new URL("./syntaxWorker.ts", import.meta.url), { type: "module" }),
-  ))
+/**
+ * The colourer the window's cards ask for their tokens. The window gives
+ * one (`makeWindowColourer`, which main.tsx makes); without one, as in a
+ * test that doesn't colour, every card shows its text plain.
+ */
+export const ColourerContext = createContext<Colourer | undefined>(undefined)
+
+/** A colourer over the syntax worker, which starts when a card first asks. */
+export const makeWindowColourer = (): Colourer =>
+  makeColourer(() => new Worker(new URL("./syntaxWorker.ts", import.meta.url), { type: "module" }))
 
 /**
  * `text`, the text of the file at `path`, in its card: plain, then
@@ -167,7 +171,8 @@ export function SyntaxText({
   readonly path: string
   readonly colour: Colour
 }) {
-  const language = colour === "plain" ? undefined : languageOf(text, path)
+  const colourer = useContext(ColourerContext)
+  const language = colour === "plain" || colourer === undefined ? undefined : languageOf(text, path)
   const [found, setFound] = useState<
     | {
         readonly text: string
@@ -179,12 +184,12 @@ export function SyntaxText({
   // The page when the card asks: the panel's next read of its files is
   // another, but the card asks again only for another text.
   const ask = useEffectEvent((asked: Language, answer: (tokens?: ReadonlyArray<Token>) => void) =>
-    colour === "plain" ? undefined : theColourer().colour(colour.page, text, asked, answer),
+    colour === "plain" ? undefined : colourer?.colour(colour.page, text, asked, answer),
   )
   useEffect(() => {
     if (language === undefined) return undefined
     return ask(language, (tokens) => setFound({ text, language, tokens }))
-  }, [text, language])
+  }, [text, language, colourer])
   const shown = found?.text === text && found.language === language ? found : undefined
   return (
     <span

@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
 import { BlockView, DocumentView, LIMITS, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
+import type { Colourer } from "./colourer.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
@@ -11,6 +12,7 @@ import { installDom } from "../testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { FilesSplit } = await import("./filesPanel.tsx")
+const { ColourerContext, makeWindowColourer } = await import("./syntax.tsx")
 const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
@@ -58,6 +60,9 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
+/** The window's colourer, one worker for the file's tests, as the window's has for its life. */
+const windowColourer = makeWindowColourer()
+
 const scopes: Scope.Closeable[] = []
 const stops: Array<() => void> = []
 afterEach(async () => {
@@ -84,6 +89,8 @@ interface Main {
   /** What `ReviewGeneratedFiles` answers, given its files: by default, done. */
   review?: (files: unknown) => unknown
   settings?: Record<string, unknown>
+  /** What colours the cards' text: the window's, over a worker, by default. */
+  colourer?: Colourer
 }
 
 /** The split around a pane, following a main that answers as `given` says. */
@@ -137,9 +144,11 @@ const shown = async (given: Main = {}) => {
   const following: Following = { ...followed, live }
   const { container } = render(
     <FollowingContext value={following}>
-      <FilesSplit engine={engine} session={SESSION}>
-        <main className="app-main">The runbook</main>
-      </FilesSplit>
+      <ColourerContext value={given.colourer ?? windowColourer}>
+        <FilesSplit engine={engine} session={SESSION}>
+          <main className="app-main">The runbook</main>
+        </FilesSplit>
+      </ColourerContext>
     </FollowingContext>,
   )
   const split = container.querySelector<HTMLElement>(".files-split")
