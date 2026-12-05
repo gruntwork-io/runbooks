@@ -333,6 +333,37 @@ describe("the common auth view", () => {
     expect(region === undefined ? undefined : Redacted.value(region)).toBe("us-west-2")
   })
 
+  it("opens a picker with nothing searched for, whether its last search ended in Escape or in a pick", async () => {
+    const user = userEvent.setup()
+    const { none: _none, ...withoutNone } = PICKER
+    const regions = {
+      ...CREDENTIALS,
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: withoutNone } },
+      },
+    }
+    drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
+    const picker = screen.getByRole("combobox", { name: "Default Region" })
+    const search = () =>
+      screen.getByRole("combobox", { name: "Search Default Region" }) as HTMLInputElement
+    const rows = () => screen.queryAllByRole("option").length
+
+    await user.click(picker)
+    await user.type(search(), "oregon")
+    expect(rows()).toBe(1)
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await user.click(picker)
+    expect([search().value, rows()]).toEqual(["", 3])
+
+    await user.type(search(), "oregon")
+    await user.click(screen.getByRole("option", { name: "us-west-2 US West (Oregon)" }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await user.click(picker)
+    expect([search().value, rows()]).toEqual(["", 3])
+  })
+
   it("offers the picker's row that empties a field while its method has no default, and signs in with the field present and empty once it is", async () => {
     const user = userEvent.setup()
     const regions = {
