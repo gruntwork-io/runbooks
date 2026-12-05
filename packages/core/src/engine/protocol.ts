@@ -2464,9 +2464,10 @@ export const ActResult = Schema.Union([
     message: Schema.optionalKey(Schema.String),
   }),
   /**
-   * A ChangeTarget while a run that uses the block's login is running
-   * (`by`, the runs in the runbook's order): the target the login selects
-   * is not moved under a run. Asked once the block's state takes the action
+   * A ChangeTarget, or a ChooseTarget on a Ready block, while a run that
+   * uses the block's login is running (`by`, the runs in the runbook's
+   * order): the target the login selects is not moved under a run. A first
+   * choice, before the block is Ready, is not refused so. Asked once the block's state takes the action
    * and offers what it names, before an approval. Nothing changed; take it
    * again once they end.
    */

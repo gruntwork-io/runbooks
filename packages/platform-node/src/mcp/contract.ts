@@ -92,7 +92,7 @@ const TYPED_TARGET =
 
 /** What ChangeTarget does to a Ready block, and when it is refused. */
 const CHANGE_TARGET =
-  "ChangeTarget at a `level` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as `current`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with `InUse` while a run that uses the block's login is running."
+  "ChangeTarget at a `level` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as `current`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with `InUse` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block."
 
 const RUNS_FOR_REAL =
   "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
