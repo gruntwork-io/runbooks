@@ -1838,13 +1838,21 @@ const NOTHING_SAVED: SavedBlock = {
 export type FormValues = "afterSubmit" | "live"
 
 /**
- * Whether a run's events ended with its script exited: they ended, or
- * failed as a script's exit code fails them (`TaskFailed`). Not when the
- * run was stopped at its time limit (`TaskTimedOut`) or cancelled.
+ * Whether a run's plan is read, as today's app reads it: once its script
+ * exits, whatever the exit code (its events end, or fail as a script's exit
+ * code fails them, `TaskFailed`), and once its time limit stops it
+ * (`TaskTimedOut`). Not when the person cancels it, as today's reads none
+ * then. By the time a stopped run's events end, its script's processes have
+ * been asked to end and, past a grace, killed (`ProcessSpawner`'s `kill`),
+ * so nothing writes to the folder as it is read; a file cut short reads as
+ * a unit whose plan could not be read.
  */
-const scriptExited = (ran: Exit.Exit<unknown, TaskError>): boolean =>
+const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
   Exit.isSuccess(ran) ||
-  Option.exists(Cause.findErrorOption(ran.cause), (error) => error._tag === "TaskFailed")
+  Option.exists(
+    Cause.findErrorOption(ran.cause),
+    (error) => error._tag === "TaskFailed" || error._tag === "TaskTimedOut",
+  )
 
 /**
  * What a run found, as its view is sent it (`BlockView.findings`): encoded
@@ -5442,10 +5450,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * The run itself: its environment built and its paths resolved inside
    * their roots, before anything is made or started; then, for a process
    * task, the files its script writes to; then its events recorded as they
-   * come, its log flushed now and then. Only a run whose events end well
-   * (exit 0 or 2) has its files read; then its end is recorded, and the
-   * folder holding the files goes. A run that `fails` fails with it before
-   * any of that.
+   * come, its log flushed now and then. Its plan is read as `planIsRead`
+   * says. Only a run whose events end well (exit 0 or 2) has its other
+   * files read; then its end is recorded, and the folder holding the files
+   * goes. A run that `fails` fails with it before any of that.
    */
   const task = (
     run: Run,
@@ -5504,10 +5512,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             record(run, runnable, batch),
           ),
         )
-        // Once the script has exited, whatever its exit code, what it left in
-        // `$RUNBOOK_PLAN_DIR` is read; not once it was stopped, which may have
-        // cut what it was writing short.
-        if (files !== undefined && scriptExited(ran)) {
+        // Once the script has exited, whatever its exit code, or its time limit
+        // has stopped it, what it left in `$RUNBOOK_PLAN_DIR` is read.
+        if (files !== undefined && planIsRead(ran)) {
           const plan = yield* runner.readPlan(files)
           run.plan = Option.match(plan, {
             onNone: () => undefined,
