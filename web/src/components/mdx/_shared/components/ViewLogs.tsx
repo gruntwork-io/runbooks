@@ -92,8 +92,8 @@ interface LogFind {
   anchor: LogPosition | null
   /**
    * The reader's own query and options, while Show in logs has put its search
-   * in their place. Editing the query brings their options back, and closing
-   * the search brings back both.
+   * in their place. Closing that search untouched brings them back. Editing
+   * its query or setting an option makes it the reader's, as it stands.
    */
   own: Pick<LogFind, "query" | "matchCase" | "regex" | "onlyMatching"> | null
 }
@@ -272,7 +272,8 @@ export function ViewLogs({
 
   /**
    * Close the search, keeping its query and options for next time: the
-   * reader's own, where Show in logs had put its search in their place.
+   * reader's own, where Show in logs had put its search in their place and
+   * they haven't touched it.
    */
   const closeSearch = (returnFocus: boolean) => {
     if (!find.open) return
@@ -422,11 +423,9 @@ export function ViewLogs({
     invalid: find.invalid,
     count: matches.length,
     current,
-    // A query the reader types is a search of their own, with their own options.
-    onQueryChange: (query: string) => {
-      const { matchCase, regex, onlyMatching } = find.own ?? find
-      runSearch({ ...find, query, matchCase, regex, onlyMatching, own: null })
-    },
+    // A query the reader edits is theirs, with the options it has now: swapping
+    // them mid-edit would drop the filter, or read `[unit]` as a regex.
+    onQueryChange: (query: string) => runSearch({ ...find, query, own: null }),
     onToggle: toggleOption,
     onStep: step,
     onClose: () => closeSearch(true),
