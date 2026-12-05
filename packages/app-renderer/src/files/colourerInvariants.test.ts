@@ -520,17 +520,8 @@ describe("the colourer's page time", () => {
 
   it("gives a card a worker when its page has 100 ms left, and none when it has less", async () => {
     const spent = PAGE_TIME_MS - 2 * CARD_TIME_MS
-    expect(await askedAfterThirdFolds(spent - 100)).toEqual([
-      "a\n",
-      "b\n",
-      "c\n",
-      "d\n",
-    ])
-    expect(await askedAfterThirdFolds(spent - 99.5)).toEqual([
-      "a\n",
-      "b\n",
-      "c\n",
-    ])
+    expect(await askedAfterThirdFolds(spent - 100)).toEqual(["a\n", "b\n", "c\n", "d\n"])
+    expect(await askedAfterThirdFolds(spent - 99.5)).toEqual(["a\n", "b\n", "c\n"])
   })
 })
 
