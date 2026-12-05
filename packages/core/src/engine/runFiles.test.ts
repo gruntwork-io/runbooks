@@ -51,6 +51,7 @@ const FILES: RunFiles = {
   RUNBOOK_OUTPUT: "/run/output",
   RUNBOOK_ENV: "/run/env",
   GENERATED_FILES: "/run/files",
+  RUNBOOK_PLAN_DIR: "/run/plans",
 }
 
 /** What `readRunFiles` makes of `files`, its outputs revealed. */

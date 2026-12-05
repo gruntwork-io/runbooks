@@ -117,6 +117,7 @@ import { sessionNameCandidates, sessionNameProblem } from "../domain/sessions/na
 import { RANDOM_BYTES, sessionIdAt } from "../domain/sessions/ids.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
+import { readPlanDir } from "../domain/plan/planDir.ts"
 import {
   type FormValues,
   makeSession,
@@ -574,6 +575,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           makeRunFiles: Effect.provideContext(makeRunFiles, fileSystem),
           readRunFiles: (written) => Effect.provideContext(readRunFiles(written), fileSystem),
           copyGenerated: (from, to) => Effect.provideContext(copyGenerated(from, to), fileSystem),
+          readPlan: (written) =>
+            Effect.provideContext(readPlanDir(written.RUNBOOK_PLAN_DIR), fileSystem),
           // The block's state folder is made owner-only before its provider starts.
           openProvider: (provider, config) =>
             Effect.andThen(

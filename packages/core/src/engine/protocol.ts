@@ -46,6 +46,7 @@ import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
 import { TreeNode } from "../document/tree.ts"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
+import { PlanSummary } from "../domain/plan/summary.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
 /**
@@ -62,6 +63,9 @@ export { CliInstallError } from "../errors/index.ts"
 
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
 export { MarkdownPart } from "../document/tree.ts"
+
+/** A run's plan, as its view has it (`BlockView.plan`): the window draws it by these. */
+export { PlanSummary } from "../domain/plan/summary.ts"
 
 /**
  * A block's id, as a summary or view names it, and the status of a block
@@ -184,6 +188,13 @@ export const LIMITS = {
    * as JSON. The engine keeps none over it, and says so in the run's log.
    */
   maxFindingsChars: 65_536,
+  /**
+   * The characters of a run's plan summary (`BlockView.plan`), as JSON.
+   * Past it, the engine leaves out detail from the last unit back
+   * (`fitPlan`). One unit of 1,000 resources of 25 attributes each comes to
+   * 436,373 characters with the summary's own limits.
+   */
+  maxPlanChars: 1_048_576,
   /**
    * The notices a block's view holds at once (`BlockView.notices`), the
    * newest: past it, the oldest goes. The engine posts two kinds, a
@@ -1267,6 +1278,30 @@ export type ViewDataDecoded<V> =
  * `Outputs`, `Sections`, and those their own schemas carry), as
  * `FieldView`'s do: a JSON Schema of a view holds each once.
  */
+/**
+ * A run's plan, as a task's view has it (`BlockView.plan`): its summary,
+ * at most `LIMITS.maxPlanChars` characters of JSON (`fitPlan` in
+ * domain/plan/summary.ts). The summary holds no value the plan marks
+ * sensitive, nor one that holds such a value: every client is sent it, as
+ * the log is.
+ */
+export const PlanView = Schema.Struct({
+  summary: PlanSummary.check(
+    Schema.makeFilter((summary: PlanSummary) =>
+      JSON.stringify(summary).length <= LIMITS.maxPlanChars
+        ? undefined
+        : `Expected a plan of at most ${LIMITS.maxPlanChars} characters as JSON.`,
+    ),
+  ),
+  /**
+   * Present for a plan a resumed session took back with its run: it
+   * describes the infrastructure as it was then. It goes when the block
+   * runs again.
+   */
+  fromEarlierRun: Schema.optionalKey(Schema.Literal(true)),
+})
+export type PlanView = typeof PlanView.Type
+
 const viewKeys = {
   /**
    * The last event this view reflects, as a session's view has it
@@ -1351,6 +1386,16 @@ const viewKeys = {
     ),
   ),
   /**
+   * What the plans of the block's latest run will change: for a process
+   * task whose script wrote OpenTofu or Terraform plans as JSON, or a
+   * Terragrunt run report, to `$RUNBOOK_PLAN_DIR`. The engine reads that
+   * folder once the script has exited, whatever its exit code. Absent while
+   * a run runs, for a run that was cancelled or stopped at its time limit
+   * (what its script was writing may be cut short), for one that wrote
+   * none, and once the block is reset.
+   */
+  plan: Schema.optionalKey(PlanView),
+  /**
    * Present while a file the block names differs on disk from the text the
    * session holds, in a session that watches them (`WatchMode`): the block
    * runs the text the session holds until `ReloadFiles` takes them.
@@ -1417,6 +1462,7 @@ export const BlockView = everyClass(
         "files",
         "filesTruncated",
         "findings",
+        "plan",
         "filesOnDisk",
         "viewData",
         "notices",
