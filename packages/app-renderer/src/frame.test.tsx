@@ -132,6 +132,90 @@ describe("a block's frame", () => {
     expect(shown).toContain("Line 3: set `command`")
   })
 
+  describe("its author's text", () => {
+    /** `word`, then a U+202E, a U+200B, a tab and a line break. */
+    const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
+    /** As one line draws it: each of those a mark, its code point's name. */
+    const line = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
+    /** As prose draws it: the U+202E and the U+200B marks, its tab and line break kept. */
+    const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
+    /** What `markup` draws in `selector`, and how many marks. */
+    const drawn = (markup: string, selector: string) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = markup
+      const element = box.querySelector(selector)
+      return [element?.textContent, element?.querySelectorAll("mark.next-run-invisible").length]
+    }
+    const deploy = (status: Record<string, unknown>, fields: Record<string, unknown> = {}) =>
+      page(followingViews(view("deploy", status)), placed({ id: "deploy", ...fields }))
+
+    it("marks each invisible character in its title, tab and line break too, and in its description, keeping its line breaks", () => {
+      const shown = deploy({ _tag: "Idle" }, { title: odd("Deploy"), description: odd("Runs") })
+      expect(drawn(shown, ".block-title")).toEqual([line("Deploy"), 4])
+      expect(drawn(shown, ".block-description")).toEqual([prose("Runs"), 2])
+    })
+
+    it("marks each invisible character in a failure's message, in its own message for a status, and in a configuration error, as one line", () => {
+      const failed = (error: Record<string, unknown>, fields?: Record<string, unknown>) =>
+        drawn(deploy({ _tag: "Failed", error }, fields), ".block-status")
+      expect(failed({ _tag: "TaskFailed", message: odd("tofu") })).toEqual([
+        `Failed: ${prose("tofu")}`,
+        2,
+      ])
+      expect(failed({ _tag: "PropError", prop: "env", message: odd("reads") })).toEqual([
+        `Failed: \`env\` ${prose("reads")}`,
+        2,
+      ])
+      const own = { props: { failMessage: odd("Not") }, messages: { failure: "failMessage" } }
+      expect(failed({ _tag: "TaskFailed", message: "exit 1", exitCode: 1 }, own)).toEqual([
+        prose("Not"),
+        2,
+      ])
+      const misconfigured = framed(
+        placed({
+          _tag: "Misconfigured",
+          id: "setup",
+          errors: [
+            {
+              _tag: "ConfigError",
+              code: "badProp",
+              message: odd("set"),
+              location: { file: RUNBOOK, span: SPAN },
+            },
+          ],
+        }),
+      )
+      expect(drawn(misconfigured, '[aria-label="Configuration errors"] li')).toEqual([
+        `Line 3: ${line("set")}`,
+        4,
+      ])
+    })
+
+    it("draws at most 1,000 marks of each, then says the rest isn't drawn", () => {
+      // 100,000 characters, every other one invisible: 50,000 marks, were each drawn.
+      const long = "a\u200B".repeat(50_000)
+      const shown = deploy(
+        { _tag: "Failed", error: { _tag: "TaskFailed", message: long } },
+        { title: long, description: long },
+      )
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = shown
+      expect(
+        [".block-title", ".block-description", ".block-status"].map((selector) => {
+          const element = box.querySelector(selector)
+          return [
+            element?.querySelectorAll("mark.next-run-invisible").length,
+            element?.querySelector(".next-run-cut") !== null,
+          ]
+        }),
+      ).toEqual([
+        [1_000, true],
+        [1_000, true],
+        [1_000, true],
+      ])
+    })
+  })
+
   it("gives a block with an id an anchor that a link to it scrolls to", () => {
     expect(framed(placed({ id: "setup" }))).toContain('id="runbook-block-setup"')
   })
