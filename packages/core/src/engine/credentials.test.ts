@@ -6155,6 +6155,41 @@ describe("an agent's credential action awaiting approval", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
   })
 
+  it("withdraws an agent's ChangeTarget the person has not approved once a run that uses the login starts", async () => {
+    let approval: ApprovalId | undefined
+    await withCloud(
+      runbookOf(
+        '<CloudLogin id="cloud" account="111" />',
+        '<Script id="job" label="job" ends={["never"]} envFrom={["cloud"]} />',
+      ),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          targets: () => Effect.succeed(ROLES),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          approval = awaiting(
+            yield* asAgent(rb.act("cloud", { _tag: "ChangeTarget", level: "role" })),
+          )
+          expect(asCredential(yield* rb.view("cloud")).approval).toEqual({
+            approval,
+            block: blockId("cloud"),
+            action: "ChangeTarget",
+          })
+          yield* rb.start("job")
+          expect(asCredential(yield* rb.view("cloud")).approval).toBeUndefined()
+          expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("Ready")
+          yield* rb.stop("job")
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([`asked ChangeTarget ${approval}`, `denied ${approval}`])
+    expect(argsOf("cloud", "targets")).toEqual([])
+  })
+
   /** Only the person types a target a level does not list: an agent's is refused so. */
   const ONLY_THE_PERSON_TYPES = (label: string) =>
     `${label}: only the person types one the block does not list, in the window. Choose one it lists.`
