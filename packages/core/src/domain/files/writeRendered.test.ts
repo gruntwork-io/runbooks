@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Stream } from "effect"
 import type { RenderedOutput, TaskEvent } from "@runbooks/blocks-core/contract"
+import { FileWriteError } from "../../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { caseFoldingFileSystem } from "../../test-utils/CaseFoldingFileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
@@ -84,6 +85,39 @@ describe("writing a render into a task's output folder", () => {
       { _tag: "File", path: `${OUTPUT}/readme.txt`, change: "deleted" },
     ])
     expect(await Effect.runPromise(fs.exists(`${OUTPUT}/README.txt`))).toBe(true)
+  })
+
+  it("writes over a file its owner may only read, as it keeps a template file's mode: it replaces the file", async () => {
+    // The OS refuses to open a file with no write bit for writing, as copyFile does onto it.
+    const inner = testFileSystem(
+      {
+        ...under(RENDERED, { "ro.txt": "new\n" }),
+        ...under(OUTPUT, { "ro.txt": "old\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    const fs: FileSystemShape = {
+      ...inner,
+      copyFile: (from, to) =>
+        to === `${OUTPUT}/ro.txt`
+          ? Effect.flatMap(inner.exists(to), (there) =>
+              there
+                ? Effect.fail(
+                    new FileWriteError({
+                      path: to,
+                      cause: Object.assign(new Error("EACCES: permission denied"), {
+                        code: "EACCES",
+                      }),
+                    }),
+                  )
+                : inner.copyFile(from, to),
+            )
+          : inner.copyFile(from, to),
+    }
+    expect(events(await write(fs))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/ro.txt`, change: "modified" },
+    ])
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/ro.txt`))).toBe("new\n")
   })
 
   it("writes no symbolic link the render gave, and says so in its log", async () => {

@@ -98,8 +98,8 @@ interface Rendered {
   readonly variables: Record<string, unknown>
   /** The template's files, by their path in its folder, as the renderer found them. */
   readonly files: Record<string, string>
-  /** The same files' bytes, in hex, and whether their owner may run them. */
-  readonly copied: Record<string, { readonly hex: string; readonly executable: boolean }>
+  /** The same files' bytes, in hex, and their permission bits. */
+  readonly copied: Record<string, { readonly hex: string; readonly mode: number }>
   /** The folder the render may read, which holds the template's. */
   readonly readRoot: string | undefined
   /** The files in `readRoot`, by their path in it. */
@@ -161,7 +161,7 @@ const renderer = (
             const { mode } = yield* Effect.orDie(fs.stat(entry.path))
             copied[entry.relativePath] = {
               hex: Buffer.from(bytes).toString("hex"),
-              executable: Option.exists(mode, (bits) => (bits & 0o100) !== 0),
+              mode: Option.getOrElse(mode, () => 0),
             }
           }
         calls.push({ templateDir, outputDir, variables, files, copied, readRoot, read })
@@ -1017,7 +1017,7 @@ describe("Template's Generate", () => {
     expect(shown).toEqual({ _tag: "Shown", value: "prod" })
   })
 
-  it("gives the renderer each file of its template byte for byte, with its executable bit", async () => {
+  it("gives the renderer each file of its template byte for byte, with its permission bits as the file has them", async () => {
     const fs = fileSystemOf('<Template id="t" path="templates/t" />', {
       "templates/t/boilerplate.yml": "variables: []\n",
       "templates/t/logo.png": "",
@@ -1027,6 +1027,10 @@ describe("Template's Generate", () => {
         yield* fs.rm("/rb/templates/t/logo.png")
         yield* fs.writeFile("/rb/templates/t/logo.png", Buffer.from([0x89, 0x00, 0xff, 0x0a]))
         yield* fs.writeFile("/rb/templates/t/run.sh", "echo hi\n", { mode: 0o755 })
+        // A key, a file its owner may only read, and one its group may write: the CLI keeps each as it is.
+        yield* fs.writeFile("/rb/templates/t/id.key", "key\n", { mode: 0o600 })
+        yield* fs.writeFile("/rb/templates/t/ro.txt", "ro\n", { mode: 0o444 })
+        yield* fs.writeFile("/rb/templates/t/shared.txt", "shared\n", { mode: 0o664 })
       }),
     )
     const copied = await withSession(
@@ -1038,10 +1042,14 @@ describe("Template's Generate", () => {
         }),
       { fs },
     )
+    const hex = (text: string) => Buffer.from(text).toString("hex")
     expect(copied).toEqual({
-      "boilerplate.yml": { hex: Buffer.from("variables: []\n").toString("hex"), executable: false },
-      "logo.png": { hex: "8900ff0a", executable: false },
-      "run.sh": { hex: Buffer.from("echo hi\n").toString("hex"), executable: true },
+      "boilerplate.yml": { hex: hex("variables: []\n"), mode: 0o644 },
+      "logo.png": { hex: "8900ff0a", mode: 0o644 },
+      "run.sh": { hex: hex("echo hi\n"), mode: 0o755 },
+      "id.key": { hex: hex("key\n"), mode: 0o600 },
+      "ro.txt": { hex: hex("ro\n"), mode: 0o444 },
+      "shared.txt": { hex: hex("shared\n"), mode: 0o664 },
     })
   })
 
