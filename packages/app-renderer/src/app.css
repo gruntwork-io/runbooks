@@ -789,10 +789,24 @@
   .block .block-outputs-not-copied {
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
-  .block .block-outputs {
-    @apply m-0 grid max-h-96 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] overflow-y-auto border-t border-border bg-muted p-3 font-mono text-xs;
+  /* The list under today's table head (ViewOutputs.tsx), Name and Value, scrolling as one with the
+     head on top. Folded, the box shows neither. */
+  .block .block-outputs-list {
+    @apply max-h-96 overflow-y-auto border-t border-border bg-muted px-3 pb-3;
   }
-  .block .block-outputs[hidden] {
+  .block .block-outputs-list:has(> .block-outputs[hidden]) {
+    @apply hidden;
+  }
+  .block .block-outputs-head {
+    @apply sticky top-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-muted pt-3 text-sm font-medium text-muted-foreground;
+  }
+  .block-outputs-head > span {
+    @apply border-b border-border px-2 py-1;
+  }
+  .block .block-outputs {
+    @apply m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] font-mono text-xs;
+  }
+  .block :is(.block-outputs, .block-outputs-head)[hidden] {
     @apply hidden;
   }
   /* A value beside its copy button, as today's row: the value cut to three lines, about today's

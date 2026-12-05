@@ -19,7 +19,7 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication } from "@playwright/test"
+import type { ElectronApplication, Locator } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 import { readFromMain, runInMain } from "./main-process.ts"
 
@@ -47,6 +47,16 @@ const dialogPicks = (app: ElectronApplication, picked: string) =>
 /** The options main showed the dialog with, at each Browse… since `dialogPicks`. */
 const dialogShown = (app: ElectronApplication) =>
   readFromMain(app, () => Reflect.get(globalThis, "dialogShown") as unknown, undefined)
+
+/**
+ * The clone's folder, whole: `block`'s clone_path, which the window shows
+ * from `session`, as today's, with the whole path on hover.
+ */
+async function clonePathOf(block: Locator): Promise<string> {
+  const value = block.getByLabel("Outputs", { exact: true }).locator(".block-output-value").first()
+  await expect(value).toHaveText(/^session\//)
+  return (await value.getAttribute("title")) ?? ""
+}
 
 /** Every output name a GitClone gives, in the order the window lists them. */
 const OUTPUT_NAMES = ["clone_path", "repo_owner", "repo_name", "org_id", "repo_id"]
@@ -128,16 +138,20 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByLabel("Outputs", { exact: true })).toBeHidden()
     await outputsBar.click()
     await expect(clone.getByLabel("Outputs", { exact: true })).toBeVisible()
+    await expect(clone.locator(".block-outputs-head")).toHaveText("NameValue")
     await expect(clone.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(
       OUTPUT_NAMES,
     )
+    // The clone's folder from `session`, today's way, its whole on hover.
     await expect(clone.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
-      /\/infra$/,
+      "session/infra",
       "acme",
       "infra",
       "",
       "",
     ])
+    expect(path.basename(await clonePathOf(clone))).toBe("infra")
+    expect(path.isAbsolute(await clonePathOf(clone))).toBe(true)
 
     await after.getByRole("button", { name: "Run", exact: true }).click()
     await expect(after).toHaveAttribute("data-status", "Done")
@@ -206,8 +220,7 @@ test.describe("GitClone in the window", () => {
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
-    const cloned =
-      (await clone.getByLabel("Outputs", { exact: true }).locator("dd").first().textContent()) ?? ""
+    const cloned = await clonePathOf(clone)
     const working = path.dirname(cloned)
     const field = checkout.getByRole("textbox", { name: "Local Checkout" })
     const browse = checkout.getByRole("button", { name: "Browse for Local Checkout" })
@@ -264,8 +277,7 @@ test.describe("GitClone in the window", () => {
       await expect(block).toHaveAttribute("data-status", "Done")
       await expect(block).toHaveAttribute("data-outcome", "success")
     }
-    const folder =
-      (await clone.getByLabel("Outputs", { exact: true }).locator("dd").first().textContent()) ?? ""
+    const folder = await clonePathOf(clone)
     expect(folder).toMatch(/\/infra$/)
     const marker = path.join(folder, "marker.txt")
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
@@ -305,12 +317,13 @@ test.describe("GitClone in the window", () => {
       "from https://git.example.com/acme/infra.git, as it is: nothing is fetched or checked out.",
     )
     await expect(again.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
-      folder,
+      "session/infra",
       "acme",
       "infra",
       "",
       "",
     ])
+    expect(await clonePathOf(again)).toBe(folder)
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
 
     // Delete & Clone: asked again, as the folder is still there, then a fresh clone, with no marker.
@@ -449,9 +462,7 @@ test.describe("GitClone in the window", () => {
         "",
         "",
       ])
-      const clone =
-        (await adopt.getByLabel("Outputs", { exact: true }).locator("dd").first().textContent()) ??
-        ""
+      const clone = await clonePathOf(adopt)
       expect(path.relative(made, clone).startsWith("..")).toBe(true)
 
       // The checkout's last commit, its origin, its objects packed by git (--no-local), none linked, and not its changes.

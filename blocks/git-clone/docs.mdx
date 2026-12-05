@@ -186,7 +186,7 @@ For a repository past a limit:
 
 ## Outputs
 
-Once a clone is done, the block says **Clone complete** in green in place of its form, with how many files it downloaded and its **Local path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back. A local checkout or **Use existing** clones nothing, so the block shows no such summary for it, and keeps its form. Below the log, **View Outputs** lists the outputs, as every block's does, closed until the user opens it (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)).
+Once a clone is done, the block says **Clone complete** in green in place of its form, with how many files it downloaded and its **Local path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back. A local checkout or **Use existing** clones nothing, so the block shows no such summary for it, and keeps its form. Below the log, **View Outputs** lists the outputs, as every block's does, closed until the user opens it (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). A clone in the session's working folder shows there as `session/infra`, with its whole path on hover.
 
 The block always gives all of these, each empty when it doesn't apply, so a script can test one with `[ -n "$REPO_ID" ]`:
 

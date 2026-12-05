@@ -164,6 +164,7 @@ import {
   useBlockView,
   useHidden,
   useInstructionMode,
+  useSessionFolder,
   useShown,
 } from "./following.ts"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
@@ -175,6 +176,7 @@ import { filesOf, NextRunView } from "./nextRun.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptText } from "./scriptText.tsx"
+import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -1832,8 +1834,11 @@ function copiedValue(output: OutputView): string {
  * View Outputs (ViewOutputs.tsx) draws them: a bar with their count that
  * folds them, open from the start, as today's Command's are once a run
  * gave some, or folded, as today's GitClone's (`startsFolded`), and Copy
- * JSON beside it. Each value is text, cut to three
- * lines with a long one's whole on hover, with its own copy button, or
+ * JSON beside it. Today's Name and Value head the list, for the eye: a
+ * screen reader reads each name and value as the list says them. Each
+ * value is text, a path in the session's folder shown from `session`
+ * (`sessionFolder.ts`), cut to three lines, its whole on hover when it
+ * shows otherwise, with its own copy button, which copies the whole, or
  * a mask for a hidden one, whose value the window never gets. A task's
  * latest done run's, also once a rerun after it was cancelled
  * (`BlockView.keptOutputs`).
@@ -1906,19 +1911,25 @@ function Outputs({
           {notCopied}
         </p>
       )}
-      <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
-        {named.map(([name, output]) => (
-          <Fragment key={name}>
-            <dt>{name}</dt>
-            <OutputValue
-              name={name}
-              output={output}
-              copied={copied?.what === name}
-              onCopy={(value) => copy(name, value)}
-            />
-          </Fragment>
-        ))}
-      </dl>
+      <div className="block-outputs-list">
+        <div className="block-outputs-head" aria-hidden="true" hidden={!open}>
+          <span>Name</span>
+          <span>Value</span>
+        </div>
+        <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
+          {named.map(([name, output]) => (
+            <Fragment key={name}>
+              <dt>{name}</dt>
+              <OutputValue
+                name={name}
+                output={output}
+                copied={copied?.what === name}
+                onCopy={(value) => copy(name, value)}
+              />
+            </Fragment>
+          ))}
+        </dl>
+      </div>
     </div>
   )
 }
@@ -1937,17 +1948,19 @@ function OutputValue({
   readonly copied: boolean
   readonly onCopy: (value: string) => void
 }) {
+  const folder = useSessionFolder()
   switch (output._tag) {
     case "Shown": {
       const { value } = output
+      const shown = shortenedIn(folder, value)
       const Icon = copied ? Check : Copy
       return (
         <dd>
           <span
             className="block-output-value"
-            title={value.length > SHOWN_CHARS ? value : undefined}
+            title={shown !== value || value.length > SHOWN_CHARS ? value : undefined}
           >
-            {value}
+            {shown}
           </span>
           <button
             type="button"
