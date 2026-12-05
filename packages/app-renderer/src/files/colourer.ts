@@ -16,7 +16,8 @@
  *   worker, its time so far counted.
  *
  * A worker that can't start, as when the window's policy refuses its
- * script, colours nothing, and the colourer starts no other.
+ * script, or that says nothing in a card's time of its start, colours
+ * nothing, and the colourer starts no other.
  */
 import { type ColourRequest, replyOf } from "./syntaxMessages.ts"
 import type { Language, Token } from "./syntaxTokens.ts"
@@ -75,6 +76,8 @@ interface Running {
   readonly worker: SyntaxWorker
   /** Whether it said it started, and so takes requests. */
   started: boolean
+  /** Gives up on it if it hasn't started in a card's time; cleared once it has. */
+  startTimer: ReturnType<typeof setTimeout> | undefined
 }
 
 /** The colourer over the workers `start` starts, one at a time. */
@@ -92,11 +95,19 @@ export function makeColourer(start: () => SyntaxWorker): Colourer {
       }
     | undefined
   let asked = 0
-  /** Whether a worker couldn't start: then none will. */
+  /**
+   * Whether a worker couldn't start, for good: what stops one (the window's
+   * policy refuses its script, the build has none, it hangs as it loads)
+   * stops the next, and each page would wait a card's time on it for
+   * nothing. A worker that is only slow past a card's time is judged the
+   * same: its cards stay plain until the window loads again.
+   */
   let broken = false
 
   const retire = () => {
-    running?.worker.terminate()
+    if (running === undefined) return
+    clearTimeout(running.startTimer)
+    running.worker.terminate()
     running = undefined
   }
   /** Takes the card the worker is on off it, its time counted against its page. */
@@ -122,12 +133,18 @@ export function makeColourer(start: () => SyntaxWorker): Colourer {
       broken = true
       return undefined
     }
-    const fresh: Running = { worker, started: false }
+    const fresh: Running = { worker, started: false, startTimer: undefined }
+    fresh.startTimer = setTimeout(() => {
+      broken = true
+      retire()
+      next()
+    }, CARD_TIME_MS)
     worker.addEventListener("message", (event) => {
       if (running !== fresh) return
       const reply = replyOf(event.data)
       if (reply?._tag === "Started" && !fresh.started) {
         fresh.started = true
+        clearTimeout(fresh.startTimer)
         return next()
       }
       // A worker that says what it doesn't, or answers out of turn, ends.
