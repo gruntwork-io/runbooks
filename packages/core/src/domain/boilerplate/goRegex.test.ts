@@ -1,5 +1,6 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { Result } from "effect"
+import { RE2JS } from "re2js"
 import { MAX_PATTERN_CHARS } from "@runbooks/blocks-core/form"
 import {
   goRegexRule,
@@ -143,6 +144,22 @@ describe("goRegexRule, refusing", () => {
     )
     // Under 100 characters, so the length limit isn't what refuses it.
     expect(problem("\\pL{1000}".repeat(9))).toContain("it is too large")
+  })
+
+  it("refuses a pattern whose repeats make it far too large, without compiling it", () => {
+    // 315 times (a|b){0,1000}: 4,095 characters, under the length cap, and 1,260,002
+    // instructions, which take 600 to 800 ms and 900 MB to compile.
+    const huge = "(a|b){0,1000}".repeat(315)
+    expect(huge.length).toBeLessThan(MAX_PATTERN_CHARS)
+    const compile = spyOn(RE2JS, "compile")
+    try {
+      const start = performance.now()
+      expect(problem(huge)).toContain("it is too large")
+      expect(compile).not.toHaveBeenCalled()
+      expect(performance.now() - start).toBeLessThan(100)
+    } finally {
+      compile.mockRestore()
+    }
   })
 
   it("takes a pattern of the greatest length with no large repeat in it", () => {
