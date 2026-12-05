@@ -108,7 +108,7 @@ In every mode, Runbooks watches the files that blocks name. When one changes on 
 4. It reads the shebang line to pick the interpreter, defaulting to `bash`.
 5. It runs the interpreter on the file without a terminal and with empty standard input, in the session's directory, or in the repository the block names.
 6. It streams the script's output to the window.
-7. When the script ends with exit code 0 or 2, it reads `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`, and copies `$GENERATED_FILES` into the generated folder. Whatever the exit code, it reads the plans in `$RUNBOOK_PLAN_DIR`, within [limits](/authoring/blocks/command/#showing-a-plan), unless the run was stopped. Then it deletes the run's folder.
+7. When the script ends with exit code 0 or 2, it reads `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`, and copies `$GENERATED_FILES` into the generated folder. Whatever the exit code, and when the block's time limit stopped the script, it reads the plans in `$RUNBOOK_PLAN_DIR`, within [limits](/authoring/blocks/command/#showing-a-plan). It reads none from a run you stop. Then it deletes the run's folder.
 
 Scripts run with your user's permissions. Only run runbooks you trust.
 

@@ -663,7 +663,7 @@ terragrunt plan -out=tfplan
 terragrunt show -json tfplan > "$RUNBOOK_PLAN_DIR/vpc.json"
 ```
 
-The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A run you stop, or that the block's time limit stops, shows none, as what the script was writing may be cut short. The panel goes when the block runs again or is reset. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one. The panel keeps each value to 300 characters, and says so where it cut one. Where a long value changes past that, it keeps the 300 characters around the first change, and says when it changes again past them.
+The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A run that the block's time limit stops shows the plans its script wrote by then. A run you stop shows none. The panel goes when the block runs again or is reset. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one. The panel keeps each value to 300 characters, and says so where it cut one. Where a long value changes past that, it keeps the 300 characters around the first change, and says when it changes again past them.
 
 
 Runbooks bounds what it reads and holds of a plan, so a large stack can't stall the app:

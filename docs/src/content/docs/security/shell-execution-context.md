@@ -15,7 +15,7 @@ Every run of a `<Command>`, `<Check>` or `<Finish>` script is a new process. Wha
 | Writes `key=value` to `$RUNBOOK_OUTPUT` | An output, once the script exits 0 or 2 |
 | Writes `NAME=value` to `$RUNBOOK_ENV` | A variable, in the blocks that name it in `envFrom`, once the script exits 0 or 2 |
 | Leaves files in `$GENERATED_FILES` | Files in the generated folder, once the script exits 0 or 2 |
-| Writes plans as JSON to `$RUNBOOK_PLAN_DIR` | Nothing. Its own block shows what they will change, once the script exits, whatever its exit code |
+| Writes plans as JSON to `$RUNBOOK_PLAN_DIR` | Nothing. Its own block shows what they will change, once the script exits, whatever its exit code, or its time limit stops it |
 | Writes files anywhere else, such as in `$REPO_FILES` | The files on disk, whatever its exit code |
 
 Earlier versions of Runbooks kept a Bash script's exports, unsets and `cd` for every later block. See [Migrating](/authoring/migrating/), and [Environment variables](/authoring/inputs-and-outputs/#environment-variables) for `$RUNBOOK_ENV` and `envFrom`.
