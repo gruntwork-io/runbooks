@@ -89,6 +89,18 @@ const METHODS = [
   },
 ]
 
+/** Regions to pick from, as a block's look lists them for a field. */
+const PICKER = {
+  choices: [
+    { value: "us-east-1", label: "US East (N. Virginia)" },
+    { value: "us-west-2", label: "US West (Oregon)" },
+    { value: "eu-west-1", label: "Europe (Ireland)" },
+  ],
+  search: "Search regions...",
+  noMatch: "No region found.",
+  none: "No default region",
+}
+
 /** The blocks on the page: `aws`, the block drawn, and `keys`, a block it may read. */
 const ON_PAGE = new Set(["aws", "keys"])
 
@@ -250,6 +262,101 @@ describe("the common auth view", () => {
     })
     expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("value", "")
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
+  })
+
+  it("draws a field with a picker as today's region picker: its value beside its name, a search over both, a check by the one picked, and signs in with it", async () => {
+    const user = userEvent.setup()
+    const regions = {
+      ...CREDENTIALS,
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
+    const picker = screen.getByRole("combobox", { name: "Default Region (optional)" })
+    expect([picker.textContent, picker.getAttribute("aria-expanded")]).toEqual([
+      "eu-west-1Europe (Ireland)",
+      "false",
+    ])
+
+    await user.click(picker)
+    const search = screen.getByRole("combobox", { name: "Search Default Region" })
+    expect(document.activeElement).toBe(search)
+    expect(search.getAttribute("placeholder")).toBe("Search regions...")
+    const options = () =>
+      screen
+        .getAllByRole("option")
+        .map((option) => [option.textContent, option.getAttribute("aria-checked")])
+    // The method has a default, which an empty field signs in with: no row empties it.
+    expect(options()).toEqual([
+      ["us-east-1US East (N. Virginia)", "false"],
+      ["us-west-2US West (Oregon)", "false"],
+      ["eu-west-1Europe (Ireland)", "true"],
+    ])
+    // The search matches a name, or a value.
+    await user.type(search, "oregon")
+    expect(options()).toEqual([["us-west-2US West (Oregon)", "false"]])
+    await user.clear(search)
+    await user.type(search, "nowhere")
+    expect(screen.queryByRole("option")).toBeNull()
+    expect(screen.getByRole("dialog", { name: "Default Region" }).textContent).toContain(
+      "No region found.",
+    )
+    await user.clear(search)
+    await user.click(screen.getByRole("option", { name: "us-west-2 US West (Oregon)" }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(picker.textContent).toBe("us-west-2US West (Oregon)")
+
+    // The pick stays while the block is drawn, as a typed field's text does.
+    await user.click(screen.getByRole("tab", { name: "AWS SSO" }))
+    await user.click(screen.getByRole("tab", { name: "Static Credentials" }))
+    expect(screen.getByRole("combobox", { name: "Default Region (optional)" }).textContent).toBe(
+      "us-west-2US West (Oregon)",
+    )
+    await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(Object.keys(request.action.fields)).toEqual([
+      "accessKeyId",
+      "secretAccessKey",
+      "defaultRegion",
+    ])
+    // toEqual can't tell two Redacted values apart: compare what each holds.
+    const region = request.action.fields["defaultRegion"]
+    expect(region === undefined ? undefined : Redacted.value(region)).toBe("us-west-2")
+  })
+
+  it("offers the picker's row that empties a field while its method has no default, and signs in without the field once it is empty", async () => {
+    const user = userEvent.setup()
+    const regions = {
+      name: "key",
+      label: "Service Account Key",
+      fields: [{ name: "defaultRegion", label: "Default Region", required: false, secret: false }],
+      defaults: {},
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [regions] })
+    const picker = screen.getByRole("combobox", { name: "Default Region (optional)" })
+    expect(picker.textContent).toBe("Select region...")
+    await user.click(picker)
+    // Nothing is picked yet: there is nothing to empty.
+    expect(screen.queryByRole("option", { name: "No default region" })).toBeNull()
+    await user.click(screen.getByRole("option", { name: "us-east-1 US East (N. Virginia)" }))
+    await user.click(picker)
+    await user.click(screen.getByRole("option", { name: "No default region" }))
+    expect(picker.textContent).toBe("Select region...")
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(request.action.fields).toEqual({})
   })
 
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
