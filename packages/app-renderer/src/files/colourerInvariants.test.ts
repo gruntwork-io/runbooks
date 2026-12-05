@@ -652,6 +652,38 @@ describe("the colourer, one case at a time", () => {
     expect(workers).toHaveLength(1)
   })
 
+  it("lets a worker it replaced before it started end neither the worker after it nor the colours", async () => {
+    const workers: FakeWorker[] = []
+    const colourer = makeColourer(() => {
+      const worker = new FakeWorker(workers.length === 0 ? "never" : "now")
+      workers.push(worker)
+      return worker
+    })
+    const page = {}
+    const answers: unknown[] = ["waiting", "waiting"]
+    for (const [i, text] of ["a\n", "b\n"].entries())
+      colourer.colour(page, text, "hcl", (tokens) => {
+        answers[i] = tokens
+      })
+    await flush()
+    await advance(100)
+    // The first worker answers a card it was never given, before it says it
+    // started: it ends, and a second takes its place.
+    workers[0]!.say({ _tag: "Coloured", id: 1, tokens: [] })
+    await flush()
+    expect(workers).toHaveLength(2)
+    expect(workers[0]!.terminated).toBe(true)
+    // Past the time the first worker had to start.
+    await advance(CARD_TIME_MS - 50)
+    expect(workers[1]!.terminated).toBe(false)
+    expect(sentToConsole).toEqual([])
+    for (let i = 0; i < 2; i += 1) {
+      workers[1]!.say(coloured(workers[1]!.lastRequest()))
+      await flush()
+    }
+    expect(answers).toEqual([[["token x", "a\n"]], [["token x", "b\n"]]])
+  })
+
   it("ends a worker that says it started a second time, and leaves its card plain", async () => {
     const { colourer, workers } = colourerOver()
     let first: unknown = "waiting"
