@@ -866,7 +866,8 @@ describe("the git provider's sign-in", () => {
       GITLAB_HOST: ["gitlab.com", "shown", "env+output"],
       GIT_PROVIDER: ["gitlab", "shown", "output"],
     })
-    const http = await open({ settings: { providers: "gitlab" } })
+    // The block pins the instance, which it can over http:// only with allowPlainHttp.
+    const http = await open({ settings: { providers: "gitlab", host: "http://gitlab.local:8080" } })
     await kindOf(
       signInWith(
         http.provider,
@@ -1160,6 +1161,39 @@ describe("the git provider's targets and login", () => {
       ["gitlab.com", [], false],
       ["gitlab.plain.example", ["env"], true],
     ])
+  })
+
+  it("refuses a token typed in for an http:// instance the CLI lists, as for one typed, sending it nowhere, and signs in at one only where the block pins it", async () => {
+    const plain = "http://gitlab.plain.example"
+    const token = "fake-gitlab-token-0001"
+    const listed = await open({ settings: { providers: "gitlab" }, cliHosts: { gitlab: [plain] } })
+    // The CLI lists it, as a hand-edited glab configuration may.
+    expect(await listing("gitlab", { cliHosts: { gitlab: [plain] } })).toContainEqual([
+      "http://gitlab.plain.example",
+      ["glab"],
+      false,
+    ])
+    const result = await run(
+      Stream.runDrain(
+        signInWith(listed.provider, "pat", { token }, pins({ provider: "gitlab", host: plain })),
+      ),
+    )
+    if (result._tag === "Success")
+      throw new Error("signed in at an http:// instance the block did not pin")
+    expect(result.failure.kind).toBe("invalidParams")
+    expect(result.failure.message).toBe(
+      "http://gitlab.plain.example is an http:// instance, and Runbooks sends a token you type in only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp.",
+    )
+    expect(Bun.inspect(result.failure)).not.toContain(token)
+    expect(listed.seen.checks).toEqual([])
+    // The block pins it, and has opted in.
+    const pinned = await open({ settings: { providers: "gitlab", host: plain } })
+    expect(
+      await kindOf(
+        signInWith(pinned.provider, "pat", { token }, pins({ provider: "gitlab", host: plain })),
+      ),
+    ).toBe("succeeded")
+    expect(pinned.seen.checks).toEqual([["gitlab", plain, token]])
   })
 
   it("lists only the pinned host", async () => {
