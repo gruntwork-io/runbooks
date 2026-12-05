@@ -1135,10 +1135,10 @@ describe("parseRunbook", () => {
               : [],
       }),
     }
-    const found = (text: string): FileFact => ({
+    const found = (text: string, path = "scripts/use.sh"): FileFact => ({
       _tag: "Found",
       hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-      texts: [{ path: "scripts/use.sh", text }],
+      texts: [{ path, text }],
     })
     const withScripts = (source: string, script?: string) =>
       parseRunbook(
@@ -1557,6 +1557,38 @@ describe("parseRunbook", () => {
         `And ${blocks * 150 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
       )
     })
+
+    /**
+     * A runbook of `files` blocks, each naming a script file of its own, of
+     * `references` references each. The files are `scripts/f00000.sh` and
+     * on, so they sort as the blocks that name them are written.
+     */
+    const namingFiles = (files: number, references: number) => {
+      const text = "{{ .inputs.a }}\n".repeat(references)
+      const paths = Array.from(
+        { length: files },
+        (_, n) => `scripts/f${String(n).padStart(5, "0")}.sh`,
+      )
+      return parseRunbook(
+        paths.map((path, n) => `<Sh id="b${n}" path="${path}" />`).join("\n\n"),
+        SCRIPT_REGISTRY,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        new Map(paths.map((path) => [toPath(path), found(text, path)])),
+      )
+    }
+
+    // A runbook file is read before it is trusted, and each `<Sh path="…" />` in it names a file of
+    // its own: 10,000 of them, of 101 references each, are a million warnings to filter.
+    it("parses a runbook that names 10,000 script files of 101 references each", () => {
+      const files = 10_000
+      const result = namingFiles(files, 101)
+      expect(result._tag).toBe("Parsed")
+      const warnings = warningsOf(result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${files * 101 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    }, 60_000)
 
     it("warns for the first blocks that name a file, and counts the references of the rest", () => {
       // Three references a block: the 34th block holds the 101st, the last one built.
