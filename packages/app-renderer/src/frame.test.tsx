@@ -3327,6 +3327,54 @@ describe("a task's default view", () => {
     expect(outputs?.hidden).toBe(false)
   })
 
+  it("draws an output's invisible characters as marks, in its text and its hover, keeps its line breaks, and copies its characters whole", async () => {
+    const [short, lines, long] = ["a\u202Eb", "one\u200Btwo\nthree", `c\u2066${"y".repeat(120)}`]
+    render(
+      <FollowingContext
+        value={followingViews(
+          view(
+            "setup",
+            { _tag: "Done", outcome: "success" },
+            {
+              outputs: {
+                short: { _tag: "Shown", value: short },
+                lines: { _tag: "Shown", value: lines },
+                long: { _tag: "Shown", value: long },
+              },
+            },
+          ),
+        )}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "setup" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const values = [...document.querySelectorAll<HTMLElement>(".block-output-value")]
+    expect(values.map((value) => value.textContent)).toEqual([
+      "aU+202Eb",
+      "oneU+200Btwo\nthree",
+      `cU+2066${"y".repeat(120)}`,
+    ])
+    expect(values.map((value) => value.querySelectorAll("mark.next-run-invisible").length)).toEqual(
+      [1, 1, 1],
+    )
+    // The hover of the long one says its marks too, never its characters.
+    expect(values.map((value) => value.title)).toEqual(["", "", `c[U+2066]${"y".repeat(120)}`])
+    expect(document.body.innerHTML).not.toMatch(/[\u202E\u200B\u2066]/u)
+    // A copy puts the characters themselves on the clipboard: it is the value a script takes.
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "Copy value of short" }))
+    expect(await navigator.clipboard.readText()).toBe(short)
+    await user.click(screen.getByRole("button", { name: "Copy value of long" }))
+    expect(await navigator.clipboard.readText()).toBe(long)
+  })
+
   it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, status, children }) => (
       <div className="toy">
