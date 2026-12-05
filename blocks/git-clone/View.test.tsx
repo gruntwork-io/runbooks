@@ -1,10 +1,17 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { codePointName } from "@runbooks/core/protocol"
+import { installDom } from "@runbooks/ui/test-dom"
 import type { CloneFindings } from "./findings.ts"
-import { GitCloneView } from "./View.tsx"
+
+// The view draws with Radix and cmdk, which decide as they load whether there
+// is a page: it loads once a page is installed (test-dom.ts), so that no test
+// after this one finds a popover that never opens.
+const uninstall = installDom()
+afterAll(uninstall)
+const { GitCloneView } = await import("./View.tsx")
 
 // What GitClone's view draws from its status and what its run found. The view
 // in the window, with the frame's task view below it, is e2e/git-clone.spec.ts's.

@@ -326,7 +326,13 @@ describe("the GitHub browser", () => {
     await user.click(await screen.findByRole("combobox", { name: /main/ }))
     await user.click(await screen.findByRole("option", { name: "release" }))
     await pickIn(user, /infra/, /infra/)
-    expect(sentValues(sent).at(-1)).toEqual({ ref: "release" })
+    // The URL is set again, and the Ref left as the person set it.
+    expect(sentValues(sent).at(-1)).toEqual({ gitUrl: "https://github.com/acme/infra" })
+    expect(
+      sentValues(sent)
+        .filter((values) => "ref" in values)
+        .at(-1),
+    ).toEqual({ ref: "release" })
     await pickIn(user, /infra/, /secrets/)
     await waitFor(() => expect(sentValues(sent).at(-1)).toEqual({ ref: "trunk" }))
   })
@@ -339,8 +345,8 @@ describe("the GitHub browser", () => {
       refValue: "release",
     })
     await user.click(await browserButton("Browse GitHub repositories"))
-    expect(await screen.findByRole("combobox", { name: "acme" })).toBeTruthy()
-    expect(await screen.findByRole("combobox", { name: "infra" })).toBeTruthy()
+    expect(await screen.findByRole("combobox", { name: /acme$/ })).toBeTruthy()
+    expect(await screen.findByRole("combobox", { name: /infra$/ })).toBeTruthy()
     expect(await screen.findByRole("combobox", { name: /Select ref/ })).toBeTruthy()
     expect(sent).toEqual([])
   })
@@ -450,8 +456,8 @@ describe("the GitLab browser", () => {
       prefilled: "https://gitlab.acme.dev/acme/platform/vpc.git",
     })
     await user.click(await browserButton("Browse GitLab projects"))
-    expect(await screen.findByRole("combobox", { name: "acme/platform" })).toBeTruthy()
-    expect(await screen.findByRole("combobox", { name: "vpc" })).toBeTruthy()
+    expect(await screen.findByRole("combobox", { name: /acme\/platform$/ })).toBeTruthy()
+    expect(await screen.findByRole("combobox", { name: /vpc$/ })).toBeTruthy()
   })
 
   it("starts on nothing for a URL on another host, as its path means nothing on this instance", async () => {
