@@ -1106,6 +1106,26 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     const first = seen.statuses.findIndex((rows) => rows[1] === "needsMfa")
     expect(seen.statuses.slice(first).flat()).not.toContain("unchecked")
   })
+
+  it("holds nothing for an optional role whose id comes to nothing", async () => {
+    const empty = NEEDS.replace(`value="${FABRIKAM}"`, 'value=""')
+    const seen = await trusted(empty, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* ran(s, "pick")
+        const rows = yield* rowsWhen(s, (all) => all[1]?.status === "notNeeded")
+        const status = yield* viewWhen(
+          s,
+          "billing_step",
+          asTask,
+          (view) => view.status._tag === "Idle",
+        )
+        return { rows: rows?.map((row) => row.status), status: status.status }
+      }),
+    )
+    expect(seen.rows).toEqual(["reachable", "notNeeded"])
+    expect(seen.status).toEqual({ _tag: "Idle" })
+  })
 })
 
 describe("AzureAuth's instruction", () => {
