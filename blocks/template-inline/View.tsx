@@ -16,7 +16,8 @@
  *   has today's two copy buttons (CodeFileHeader.tsx): Copy local path,
  *   beside the name, and Copy raw file, at the right, for a file shown
  *   whole. Each copies what the block shows, a sensitive value
- *   `<redacted>`;
+ *   `<redacted>`; Copy raw file copies an invisible character the file
+ *   holds as itself (`RenderedFile.raw`), where the text drawn marks it;
  * - took too long, too large to render or to show, or a fault in the
  *   render, a box that says so.
  *
@@ -26,9 +27,10 @@
  * template, to draw as written in instruction mode.
  */
 import { CheckIcon, CopyIcon } from "lucide-react"
-import { type ReactNode, useEffect, useState } from "react"
+import type { ReactNode } from "react"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { LIMITS, type ViewDataDecoded } from "@runbooks/core/protocol"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { type DisplayProps, MAX_PREVIEW_CHARS, type RenderedFile } from "./block.ts"
 
 type Shown = ViewDataDecoded<RenderedFile>
@@ -66,15 +68,8 @@ function Failure({ message, details }: { readonly message: string; readonly deta
   )
 }
 
-/** What a copy button's click came to: copied, or not, and why. */
-type Copied = { readonly _tag: "Copied" } | { readonly _tag: "NotCopied"; readonly why: string }
-
-/**
- * How long a copy button says what its click came to: today's two seconds
- * (useCopyToClipboard(2000)) that it copied, and long enough to read why
- * it did not.
- */
-const SAID_FOR_MS: Record<Copied["_tag"], number> = { Copied: 2000, NotCopied: 6000 }
+/** How long a copy button says why the clipboard took nothing: long enough to read it. */
+const NOT_COPIED_FOR_MS = 6000
 
 /**
  * One of the bar's copy buttons, as today's: a click copies `text`, and for
@@ -90,33 +85,23 @@ function CopyButton({
   readonly text: string
   readonly iconSize: string
 }) {
-  const [said, setSaid] = useState<Copied | undefined>(undefined)
-  useEffect(() => {
-    if (said === undefined) return
-    const timer = setTimeout(() => setSaid(undefined), SAID_FOR_MS[said._tag])
-    return () => clearTimeout(timer)
-  }, [said])
-  const copy = () => {
-    window.navigator.clipboard.writeText(text).then(
-      () => setSaid({ _tag: "Copied" }),
-      (error: unknown) =>
-        setSaid({
-          _tag: "NotCopied",
-          why: `Not copied: ${error instanceof Error ? error.message : String(error)}`,
-        }),
-    )
-  }
-  const tip = said === undefined ? label : said._tag === "Copied" ? "Copied!" : said.why
+  const { result, copy } = useCopyToClipboard({ notCopiedForMs: NOT_COPIED_FOR_MS })
+  const tip =
+    result === undefined
+      ? label
+      : result._tag === "Copied"
+        ? "Copied!"
+        : `Not copied: ${result.reason}`
   return (
     <>
       <button
         type="button"
         aria-label={label}
         title={tip}
-        onClick={copy}
+        onClick={() => void copy(text)}
         className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:cursor-pointer hover:bg-accent hover:text-accent-foreground"
       >
-        {said?._tag === "Copied" ? (
+        {result?._tag === "Copied" ? (
           <CheckIcon aria-hidden className="h-2 w-2" />
         ) : (
           <CopyIcon aria-hidden className={iconSize} />
@@ -124,7 +109,7 @@ function CopyButton({
       </button>
       {/* What the click came to, for a screen reader, as the tip shows it. */}
       <span role="status" aria-label={label} className="sr-only">
-        {said === undefined ? "" : tip}
+        {result === undefined ? "" : tip}
       </span>
     </>
   )
