@@ -1019,6 +1019,25 @@ export function makeCredentials(
   }
 
   /**
+   * Lists the form's targets again after a detection that failed and
+   * leaves the block signed out, as one that finds nothing does: they need
+   * no login. A provider that cannot be opened or listed leaves them as
+   * they were.
+   */
+  const relistAfter = (
+    credential: Credential,
+    opening: Effect.Effect<Opened, CredentialError>,
+    error: CredentialError,
+  ) =>
+    afterError(credential, error)._tag === "SignedOut"
+      ? Effect.ignore(
+          Effect.gen(function* () {
+            credential.choices = yield* listChoices(credential, yield* opening)
+          }),
+        )
+      : Effect.void
+
+  /**
    * Runs `call` for the block in a fiber of the session's scope, and moves
    * the block to the state it ends in, or the one its error leaves it in,
    * if no action came since it started. A stopped call moves nothing. A
@@ -1423,7 +1442,9 @@ export function makeCredentials(
           credential.choices = yield* listChoices(credential, yield* opening)
           return login.value
         }
-        const found = yield* walk(credential, opening, turn)
+        const found = yield* walk(credential, opening, turn).pipe(
+          Effect.tapError((error) => relistAfter(credential, opening, error)),
+        )
         const opened = yield* opening
         credential.choices = yield* listChoices(credential, opened)
         if (Option.isNone(found))
