@@ -5121,6 +5121,91 @@ describe("changing a ready block's target", () => {
     expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
   })
 
+  it("keeps the login and the picker, saying why, when the provider refuses the choice, and Cancel goes back to the Ready it was", async () => {
+    const MFA = "AADSTS50076: you must use multi-factor authentication to access 'ReadOnly'."
+    await withCloud(
+      runbookOf(BLOCK, DEPLOY),
+      {
+        cloud: changing({ select: () => Effect.fail(credentialError("accessDenied", MFA)) }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const wasReady = yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", changeRole)
+          yield* rb.until("cloud", "ChoosingTarget")
+          expect(
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
+          ).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "role" },
+            options: CHANGEABLE_ROLES,
+            current: "Admin",
+            lastError: { kind: "accessDenied", message: MFA },
+          })
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
+          expect(yield* rb.run("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({
+            CLOUD_TOKEN: "tok-SECRET",
+            CLOUD_ACCOUNT: "111",
+          })
+        }),
+    )
+    expect(movesOf("cloud")).toEqual([
+      "Detecting",
+      "Ready",
+      "ChoosingTarget",
+      "ChoosingTarget",
+      "Ready",
+    ])
+  })
+
+  it("keeps the login and the level it was at, saying why, when the provider cannot list the next level, and a choice there goes on", async () => {
+    const ACCOUNTS = [
+      { id: "111", name: "acct-111" },
+      { id: "222", name: "acct-222" },
+    ]
+    let offline = true
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      {
+        cloud: changing({
+          targets: (level) =>
+            level === "account"
+              ? Effect.succeed(ACCOUNTS)
+              : offline
+                ? Effect.fail(credentialError("network", "Offline."))
+                : Effect.succeed(CHANGEABLE_ROLES),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          const wasReady = yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", { _tag: "ChangeTarget", level: "account" })
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: "222" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "account" },
+            options: ACCOUNTS,
+            current: "111",
+            lastError: { kind: "network", message: "Offline." },
+          })
+          // The person tries again once the provider is back.
+          offline = false
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: "222" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "role" },
+            chosen: { account: { id: "222" } },
+          })
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
+        }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
+  })
+
   it("goes back to the Ready it was on Cancel: the same state and values, and no call to the provider", async () => {
     await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: changing() }, (rb) =>
       Effect.gen(function* () {
