@@ -928,6 +928,20 @@ export function makeCredentials(
     ...host.secrets.map((secret) => Redacted.value(secret)),
   ]
 
+  /**
+   * The level a Ready block's view offers a button to change, for a block
+   * whose request asks for one: the first level after sign-in it does not pin.
+   */
+  const changeOffered = (credential: Credential): Pick<Ready, "change"> => {
+    const { request, opened } = credential
+    if (request?.offersChange !== true || Option.isNone(opened)) return {}
+    const level = opened.value.info.levels.find(
+      (candidate) =>
+        candidate.chosen === "afterSignIn" && !Object.hasOwn(request.pins, candidate.name),
+    )
+    return level === undefined ? {} : { change: { level: level.name, label: level.label } }
+  }
+
   /** The one place a block's state changes, and where the provider's words in it are made fit to show. */
   const move = (credential: Credential, moved: Move, emit: (event: EngineEvent) => void) => {
     const next = providerWordsIn(moved, secretsOf(credential))
@@ -942,9 +956,13 @@ export function makeCredentials(
     credential.choosing = Option.none()
     host.store.delete(credential.slot.id)
     if (next._tag === "Ready") {
-      const { env, ...ready } = next
-      host.store.set(credential.slot.id, env)
-      state = ready
+      host.store.set(credential.slot.id, next.env)
+      state = {
+        _tag: "Ready",
+        identity: next.identity,
+        source: next.source,
+        ...changeOffered(credential),
+      }
     } else if (next._tag === "ChoosingTarget") {
       const { toward, ...choosing } = next
       credential.choosing = Option.some(toward)
