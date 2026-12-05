@@ -637,6 +637,34 @@ describe("AwsAuth against the fake", () => {
     }
   })
 
+  it("keeps the login of keys when an agent asks to change their account or role, which are fixed, and says so", async () => {
+    const answers = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" />',
+      (s) =>
+        Effect.gen(function* () {
+          const act = (action: Parameters<EngineClient["ActOnCredential"]>[0]["action"]) =>
+            s.client.ActOnCredential({ session: s.session, block: blockId("aws"), action })
+          yield* once(s, "aws", "Found")
+          yield* act({ _tag: "Confirm" })
+          yield* once(s, "aws", "Ready")
+          const role = yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+          const account = yield* act({
+            _tag: "ChooseTarget",
+            level: "account",
+            id: "222222222222",
+          })
+          return { role, account, after: yield* s.view("aws") }
+        }),
+      { AWS_SECRET_ACCESS_KEY: SECRET },
+    )
+    for (const answer of [answers.role, answers.account])
+      expect(answer).toMatchObject({
+        _tag: "NotOffered",
+        message: expect.stringContaining("their targets are fixed"),
+      })
+    expect(asCredential(answers.after).credential?._tag).toBe("Ready")
+  })
+
   it("refuses a role pin on keys that have no role, and takes a role session's", async () => {
     const states = await trusted(
       [

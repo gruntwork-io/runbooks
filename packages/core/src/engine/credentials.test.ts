@@ -2768,6 +2768,35 @@ describe("signing in", () => {
     )
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
   })
+  it("keeps a Ready login whose provider refuses to list a level, and refuses the action in the provider's words", async () => {
+    const words = "There is no role to choose for these credentials: their targets are fixed."
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          targets: () => Effect.fail(credentialError("invalidParams", words)),
+          select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
+          ).toEqual({ _tag: "NotOffered", field: "id", value: null, offered: [], message: words })
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: who("111"),
+          })
+          // Its values are still the runs'.
+          expect((yield* rb.outputs).cloud).toBeDefined()
+        }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+    expect(argsOf("cloud", "select")).toEqual([])
+  })
+
   describe("a target typed at a level that takes one", () => {
     const TYPED_HOST = {
       name: "host",
