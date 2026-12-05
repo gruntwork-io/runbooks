@@ -1184,6 +1184,45 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.at(-1)).toBe("reachable")
   })
 
+  it("takes a change of tenant whose listing was under way while a row changed, as a row is no move of the login", async () => {
+    const listing = Effect.runSync(Deferred.make<void>())
+    let armed = false
+    let asked = false
+    const late = (provider: CredentialProvider): CredentialProvider => ({
+      ...provider,
+      targets: (level, parent, typed) =>
+        !armed || asked
+          ? provider.targets(level, parent, typed)
+          : Effect.andThen(
+              Effect.sync(() => void (asked = true)),
+              Effect.andThen(Deferred.await(listing), provider.targets(level, parent, typed)),
+            ),
+    })
+    const seen = await trusted(
+      NEEDS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          armed = true
+          const changing = yield* Effect.forkChild(
+            act(s, "azure", { _tag: "ChangeTarget", level: "tenant" }),
+          )
+          yield* viewWhen(s, "azure", asCredential, () => asked)
+          // The id of billing's tenant becomes known meanwhile: its row changes, the login does not.
+          yield* ran(s, "pick")
+          yield* rowsWhen(s, (rows) => rows[1]?.id !== undefined)
+          yield* Deferred.succeed(listing, undefined)
+          return yield* Fiber.join(changing)
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      late,
+    )
+    expect(seen).toEqual({ _tag: "Accepted" })
+  })
+
   it("keeps each row's last answer while it asks again after a sign-in, so nothing that waits on a row changes until an answer does", async () => {
     const seen = await trusted(NEEDS, (s) =>
       Effect.gen(function* () {
