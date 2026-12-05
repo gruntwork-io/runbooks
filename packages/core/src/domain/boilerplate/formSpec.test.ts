@@ -1,8 +1,14 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Option, Result } from "effect"
-import { type Field, LengthRule, MAX_VALUE_DEPTH, regexRule } from "@runbooks/blocks-core/form"
+import { Result } from "effect"
+import {
+  type Field,
+  LengthRule,
+  MAX_PATTERN_CHARS,
+  MAX_VALUE_DEPTH,
+} from "@runbooks/blocks-core/form"
 import { parseYaml, yamlData } from "../../document/yamlData.ts"
+import { goRegexRule } from "./goRegex.ts"
 import {
   boilerplateFileIn,
   joinedPath,
@@ -36,6 +42,10 @@ const plain = (name: string, type: Exclude<Field["type"], "enum"> = "string"): F
   ...common(name),
   type,
 })
+
+/** The regex rule for `pattern`, in Go's syntax. */
+const goRule = (pattern: string, message?: string) =>
+  Result.getOrThrow(goRegexRule(pattern, message))
 
 /** A length rule from `min` to `max`. */
 const length = (min: number, max: number, message?: string) =>
@@ -98,8 +108,7 @@ describe("a boilerplate config's form", () => {
         required: true,
         validations: [
           { kind: "required" },
-          // Compiled with no flags, as today.
-          Option.getOrThrow(regexRule("^[a-z-0-9]+$", "lowercase")),
+          goRule("^[a-z-0-9]+$", "lowercase"),
           length(1, 20, "short"),
           length(2, 9),
         ],
@@ -136,7 +145,7 @@ describe("a boilerplate config's form", () => {
         "  - name: Size",
         "    type: enum",
         "    options: [1, true, small]",
-        '    validations: [Email, digit, "length(1,5)", { type: Weird, message: none }]',
+        '    validations: [Email, digit, "length(1,5)", "Foo(1)", { type: Weird, message: none }]',
         "  - name: Plain",
         "    type: list",
         "    x-options: []",
@@ -154,7 +163,9 @@ describe("a boilerplate config's form", () => {
         validations: [
           { kind: "email" },
           { kind: "digit" },
-          // A name with arguments is no validation it knows, so it is never checked, as the docs say.
+          // Boilerplate writes a length with arguments, and the form checks it.
+          length(1, 5),
+          // A name with other arguments is no validation it knows, so it is never checked, as the docs say.
           { kind: "custom" },
           { kind: "custom", message: "none" },
         ],
@@ -443,8 +454,10 @@ describe("a boilerplate config's form", () => {
     expect(problems).toEqual([
       {
         path: ["variables", 0, "validations", 0],
-        message:
-          'the regex validation of the field "name" has a pattern that isn\'t a valid regular expression',
+        // The reason after it is the engine's own words.
+        message: expect.stringMatching(
+          /^the regex validation of the field "name" has the pattern `\[`, which can't be checked: ./,
+        ),
       },
       {
         path: ["variables", 0, "validations", 1],
@@ -616,6 +629,134 @@ describe("a boilerplate config's form", () => {
     expect(accounts).toMatchObject({
       schema: { email: "string" },
       schemaInstanceLabel: "Account",
+    })
+  })
+
+  describe("a length or regex rule as Boilerplate writes it", () => {
+    const rulesOf = (...rules: ReadonlyArray<string>) => {
+      const { spec, problems } = read(
+        `variables:\n  - name: x\n    validations:\n${rules.map((rule) => `      - ${JSON.stringify(rule)}`).join("\n")}`,
+      )
+      return { rules: spec.fields[0]?.validations ?? [], problems }
+    }
+
+    it("reads length(min, max) and regex(...) in a string, as Boilerplate reads them", () => {
+      const { rules, problems } = rulesOf(
+        "length(1, 64)",
+        "  length( 0 ,256 )  ",
+        "length(-1,+2)",
+        'regex("^[a-z0-9][a-z0-9-]{0,62}$")',
+        'regex("^\\d+ \\"quoted\\" \\\\\\\\ end$")',
+        'regex(`^"raw" \\d$`)',
+        'regex("(a)(b)")',
+      )
+      expect(problems).toEqual([])
+      expect(rules).toEqual([
+        length(1, 64),
+        length(0, 256),
+        length(-1, 2),
+        goRule("^[a-z0-9][a-z0-9-]{0,62}$"),
+        goRule(String.raw`^\d+ "quoted" \\ end$`),
+        goRule(String.raw`^"raw" \d$`),
+        goRule("(a)(b)"),
+      ])
+    })
+
+    it("reads either as the object form's `type`, with its message", () => {
+      const { spec, problems } = read(
+        [
+          "variables:",
+          "  - name: x",
+          "    validations:",
+          "      - type: length(3, 24)",
+          "        message: Storage account names are 3 to 24 characters",
+          '      - type: regex("^[a-z0-9]+$")',
+          "        description: Lowercase letters and digits only",
+        ].join("\n"),
+      )
+      expect(problems).toEqual([])
+      expect(spec.fields[0]?.validations).toEqual([
+        length(3, 24, "Storage account names are 3 to 24 characters"),
+        goRule("^[a-z0-9]+$", "Lowercase letters and digits only"),
+      ])
+    })
+
+    it("reads the object form's `regex` pattern in Go's syntax, as the string form's", () => {
+      const { spec, problems } = read(
+        "variables:\n  - name: x\n    validations:\n      - { type: regex, regex: '(?i)^[[:alpha:]]+$' }\n      - { type: regex, args: ['\\Aab\\z'] }",
+      )
+      expect(problems).toEqual([])
+      expect(spec.fields[0]?.validations).toEqual([
+        goRule("(?i)^[[:alpha:]]+$"),
+        goRule(String.raw`\Aab\z`),
+      ])
+    })
+
+    it("takes the name as Boilerplate does, in lowercase and with its parenthesis: others are never checked", () => {
+      const { rules, problems } = rulesOf("Length(1, 5)", "REGEX(a)", "length (1, 5)", "regexp(a)")
+      expect(problems).toEqual([])
+      expect(rules).toEqual([
+        { kind: "custom" },
+        { kind: "custom" },
+        { kind: "custom" },
+        { kind: "custom" },
+      ])
+    })
+
+    it.each([
+      ["length(1)", "length", "expected length(min, max)"],
+      ["length(1, 64", "length", "expected length(min, max)"],
+      ["length(a, 64)", "length", `min "a" isn't an integer`],
+      ["length(1, 2.5)", "length", `max "2.5" isn't an integer`],
+      ["length(1, 99999999999999999999)", "length", `max "99999999999999999999" is too large`],
+      ["length(5, 1)", "length", "min is more than max"],
+      [
+        "regex(^[a-z]+$)",
+        "regex",
+        'the pattern must be quoted, as in regex("pattern") or regex(`pattern`)',
+      ],
+      [
+        'regex("a"b")',
+        "regex",
+        'the pattern has an unescaped "; write \\" for a literal quote, or quote the pattern with backticks',
+      ],
+    ])("refuses the malformed rule %s at its place, saying what is wrong", (rule, kind, why) => {
+      const { rules, problems } = rulesOf("required", rule)
+      expect(rules).toEqual([{ kind: "required" }])
+      expect(problems).toEqual([
+        {
+          path: ["variables", 0, "validations", 1],
+          message: `the ${kind} validation of the field "x" has the rule \`${rule}\`, which can't be read: ${why}`,
+        },
+      ])
+    })
+
+    it("refuses a pattern Go can't compile, in either form, naming it and why", () => {
+      const lookahead = "Go doesn't support lookahead or lookbehind"
+      expect(rulesOf('regex("(?=a)")').problems).toEqual([
+        {
+          path: ["variables", 0, "validations", 0],
+          message: `the regex validation of the field "x" has the pattern \`(?=a)\`, which can't be checked: ${lookahead}`,
+        },
+      ])
+      const { problems } = read(
+        "variables:\n  - name: x\n    validations:\n      - { type: regex, regex: '(?<!a)b' }",
+      )
+      expect(problems).toEqual([
+        {
+          path: ["variables", 0, "validations", 0],
+          message: `the regex validation of the field "x" has the pattern \`(?<!a)b\`, which can't be checked: ${lookahead}`,
+        },
+      ])
+    })
+
+    it(`refuses a pattern of more than ${MAX_PATTERN_CHARS} characters, quoting only the start of it`, () => {
+      const long = "a".repeat(MAX_PATTERN_CHARS + 1)
+      const { problems } = rulesOf(`regex("${long}")`)
+      expect(problems).toHaveLength(1)
+      expect(problems[0]?.message).toBe(
+        `the regex validation of the field "x" has the pattern \`${"a".repeat(60)}…\`, which can't be checked: it is ${long.length} characters long, more than the ${MAX_PATTERN_CHARS} a pattern may have`,
+      )
     })
   })
 
