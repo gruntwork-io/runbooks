@@ -31,8 +31,8 @@ import {
 /** An icon button's hover that shows on the panel's surface, where the title bar's wouldn't. */
 const HOVER_ON_PANEL = "hover:bg-panel-selected"
 
-/** How far the tablist fades at an edge it has more tabs past. */
-const FADE = "1.5rem"
+/** How far the tablist fades at an edge it has more tabs past, in pixels. */
+const FADE = 24
 
 /**
  * Fades the tablist's edges that have more tabs past them, so a tab cut off
@@ -43,8 +43,22 @@ function fadeEdges(list: HTMLElement) {
   const end = list.scrollLeft < list.scrollWidth - list.clientWidth - 1
   list.style.maskImage =
     start || end
-      ? `linear-gradient(to right, ${start ? "transparent" : "#000"}, #000 ${FADE}, #000 calc(100% - ${FADE}), ${end ? "transparent" : "#000"})`
+      ? `linear-gradient(to right, ${start ? "transparent" : "#000"}, #000 ${FADE}px, #000 calc(100% - ${FADE}px), ${end ? "transparent" : "#000"})`
       : ""
+}
+
+/**
+ * Scrolls the tablist so a tab is in view and clear of the fade on the side
+ * it's scrolled from. At either end the scroll stops short, where there's no
+ * fade. Only the tablist scrolls, not the page.
+ */
+function keepInView(list: HTMLElement, tab: HTMLElement) {
+  // The tablist is the tabs' offset parent.
+  const start = tab.offsetLeft - FADE
+  const end = tab.offsetLeft + tab.offsetWidth + FADE
+  if (start < list.scrollLeft) list.scrollLeft = start
+  else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth
+  fadeEdges(list)
 }
 
 /** An output's change, signed as OpenTofu's "Changes to Outputs" signs it. */
@@ -125,17 +139,11 @@ export function UnitDetail({
   }
 
   // The open tab in view, as it opens and as the unit does, even one the
-  // reader left past the edge. Only the tablist scrolls, not the page.
+  // reader left past the edge.
   useLayoutEffect(() => {
     const list = tablistRef.current
     const open = tab ? tabRefs.current.get(tab) : undefined
-    if (!list || !open) return
-    // The tablist is the tabs' offset parent.
-    const start = open.offsetLeft
-    const end = start + open.offsetWidth
-    if (start < list.scrollLeft) list.scrollLeft = start
-    else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth
-    fadeEdges(list)
+    if (list && open) keepInView(list, open)
   }, [tab])
 
   // The edges' fades, as the tablist scrolls and as its width changes.
@@ -161,7 +169,10 @@ export function UnitDetail({
     if (!next) return
     event.preventDefault()
     openTab(next.key)
-    tabRefs.current.get(next.key)?.focus()
+    // Not the browser's scroll to the focus, which would leave the tab under a fade.
+    const reached = tabRefs.current.get(next.key)
+    reached?.focus({ preventScroll: true })
+    if (reached && tablistRef.current) keepInView(tablistRef.current, reached)
   }
 
   return (
