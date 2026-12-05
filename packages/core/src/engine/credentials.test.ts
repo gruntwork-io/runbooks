@@ -4682,6 +4682,48 @@ describe("changing a ready block's target", () => {
     )
   })
 
+  // A level chosen before sign-in, as a git login's host, is not one a Ready block changes.
+  // Fails if ChangeTarget is offered a level the block chose before it signed in.
+  it("refuses a level chosen before sign-in, naming none it may change", async () => {
+    await withCloud(
+      '<GitLogin id="git" />',
+      {
+        git: () => ({
+          info: GIT_INFO,
+          targets: () => Effect.succeed(HOSTS.slice(0, 1)),
+          signIn: (_method, _fields, { pins }) =>
+            Stream.make(
+              signedIn({
+                principal: "octocat",
+                kind: "user",
+                method: "token",
+                targets: { host: { id: pins.host ?? "", name: pins.host ?? "" } },
+              }),
+            ),
+          env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", {
+            _tag: "SignIn",
+            method: "token",
+            fields: { token: Redacted.make("glpat-SECRET") },
+          })
+          yield* rb.until("git", "Ready")
+          expect(yield* rb.act("git", { _tag: "ChangeTarget", level: "host" })).toEqual({
+            _tag: "NotOffered",
+            field: "level",
+            value: "host",
+            offered: [],
+          })
+          expect((yield* rb.view("git")).actions).toEqual(["credential"])
+        }),
+    )
+    expect(argsOf("git", "targets")).toHaveLength(1)
+  })
+
   it("is not taken before the block is Ready", async () => {
     await withCloud(
       '<CloudLogin id="cloud" />',
