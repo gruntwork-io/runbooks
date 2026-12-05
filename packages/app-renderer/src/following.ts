@@ -52,6 +52,7 @@ import {
   type SettingsStore,
 } from "./settings.ts"
 import {
+  askToForgetTrust,
   askToTrust,
   changeOver,
   makeTrustingStore,
@@ -116,10 +117,13 @@ export interface Following {
    * Asks the engine to trust the session for the hash of what the prompt
    * shows: the runbook the page draws (`DocumentView.hash`), or what the
    * engine said the runbook holds now, after it said it changed since the
-   * page drew it (`changeOver`). It keeps what came of it in `trusting`.
-   * Nothing is asked before the session is read.
+   * page drew it (`changeOver`); with `remember`, until the runbook
+   * changes. It keeps what came of it in `trusting`. Nothing is asked
+   * before the session is read.
    */
-  readonly trust: () => Effect.Effect<void>
+  readonly trust: (remember: boolean) => Effect.Effect<void>
+  /** Asks the engine to forget that the person trusts the runbook until it changes (`askToForgetTrust`). */
+  readonly forgetTrust: () => Effect.Effect<void>
   /**
    * Asks the engine, as the person, to reload `block`'s files at `hash`,
    * the hash of the files its notice shows (`FilesOnDisk.hash`). It keeps
@@ -152,6 +156,7 @@ export const FollowingContext = createContext<Following>({
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
   resolve: () => Effect.succeed(undefined),
   trust: () => Effect.void,
+  forgetTrust: () => Effect.void,
   reload: () => Effect.void,
   hide: () => Effect.void,
   keepWidth: () => Effect.void,
@@ -316,18 +321,20 @@ export function followingOf(
           (said) => said,
         ),
       ),
-    trust: () => {
+    trust: (remember) => {
       const { document } = live.get()
       if (document === undefined) return Effect.void
       const before = trusting.get()
       const asked = {
         shown: document.hash,
         hash: changeOver(before, document)?.hash ?? document.hash,
+        remember,
       }
       return Effect.flatMap(askToTrust(engine, session, asked, before), (next) =>
         Effect.sync(() => trusting.set(next)),
       )
     },
+    forgetTrust: () => askToForgetTrust(engine, session),
     reload: (block, hash) =>
       Effect.suspend(() => {
         const drawn = live.get().document

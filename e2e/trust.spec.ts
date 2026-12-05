@@ -9,9 +9,23 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { expect, expectCleanRunbook, test } from "./fixtures.ts"
+import { expect, expectCleanRunbook, type Launched, test } from "./fixtures.ts"
+import { runInMain } from "./main-process.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
+
+/** File > Reset Session, the application menu's item: a new session, which no saved trust covers. */
+async function resetFromMenu(launched: Launched) {
+  await runInMain(
+    launched.app,
+    ({ Menu }) => {
+      const item = Menu.getApplicationMenu()?.getMenuItemById("reset-session")
+      if (!item) throw new Error("no Reset Session menu item")
+      item.click()
+    },
+    undefined,
+  )
+}
 
 test.describe("the trust prompt", () => {
   test("lists a Command's effects, and once trusted the Command is Ready and offers Run, having run nothing", async ({
@@ -65,6 +79,88 @@ test.describe("the trust prompt", () => {
       .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
       .filter((file) => path.basename(file) === "service.env")
     expect(written).toEqual([])
+  })
+
+  test("trusts a runbook until it changes when asked: a new session opens trusted, and once its script changed the next launch asks again, naming it", async ({
+    launch,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("runbook")
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      '# Deploy\n\n<Command id="deploy" title="Deploy" path="deploy.sh" />\n',
+    )
+    fs.writeFileSync(path.join(folder, "deploy.sh"), "echo deploy\n")
+
+    const first = await launch({ args: [folder] })
+    await expectCleanRunbook(first.page)
+    const prompt = first.page.getByRole("region", { name: "Trust this runbook" })
+    const box = prompt.getByRole("checkbox", { name: "Trust this runbook until it changes" })
+    await expect(box).not.toBeChecked()
+    await box.check()
+    await prompt.getByRole("button", { name: "I trust this runbook" }).click()
+    await expect(prompt).toHaveCount(0)
+
+    // A new session of the runbook as it is: trusted at once, with no prompt.
+    await resetFromMenu(first)
+    const block = first.page.getByRole("region", { name: "<Command> block" })
+    await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
+    await expect(prompt).toHaveCount(0)
+    await first.app.close()
+
+    fs.writeFileSync(path.join(folder, "deploy.sh"), "echo deploy to production\n")
+    const { page } = await launch({ args: [folder] })
+    const asked = page.getByRole("region", { name: "Trust this runbook" })
+    await expect(asked).toContainText(
+      "You chose to trust this runbook until it changed, and it has:",
+    )
+    await expect(
+      asked.getByRole("list", { name: "What changed since you trusted it" }).getByRole("listitem"),
+    ).toHaveText(["deploy.sh changed"])
+    await expect(
+      asked.getByRole("checkbox", { name: "Trust this runbook until it changes" }),
+    ).not.toBeChecked()
+  })
+
+  test("forgets a runbook trusted until it changes from the command palette: the open session stays trusted, and the next launch asks", async ({
+    launch,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("runbook")
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      '# Deploy\n\n<Command id="deploy" title="Deploy" path="deploy.sh" />\n',
+    )
+    fs.writeFileSync(path.join(folder, "deploy.sh"), "echo deploy\n")
+
+    const first = await launch({ args: [folder] })
+    await expectCleanRunbook(first.page)
+    const prompt = first.page.getByRole("region", { name: "Trust this runbook" })
+    await prompt.getByRole("checkbox", { name: "Trust this runbook until it changes" }).check()
+    await prompt.getByRole("button", { name: "I trust this runbook" }).click()
+    await expect(prompt).toHaveCount(0)
+
+    const palette = first.page.getByRole("dialog", { name: "Command Palette" })
+    const forget = palette.getByRole("option", {
+      name: /Forget trust in this runbook and its saved sessions/,
+    })
+    await first.page.keyboard.press("ControlOrMeta+k")
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await forget.click()
+    await expect(palette).toHaveCount(0)
+    // The open session stays trusted, its trust no longer remembered: the palette no longer offers to forget it.
+    const block = first.page.getByRole("region", { name: "<Command> block" })
+    await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
+    await first.page.keyboard.press("ControlOrMeta+k")
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await first.page.keyboard.type("Forget trust")
+    await expect(forget).toHaveCount(0)
+    await first.app.close()
+
+    const { page } = await launch({ args: [folder] })
+    const asked = page.getByRole("region", { name: "Trust this runbook" })
+    await expect(asked.getByRole("button", { name: "I trust this runbook" })).toBeVisible()
+    await expect(asked).not.toContainText("You chose to trust this runbook")
   })
 
   test("is not shown in instruction mode, where nothing runs", async ({ launch }) => {

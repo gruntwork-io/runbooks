@@ -39,7 +39,7 @@ import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { Outcome } from "@runbooks/blocks-core/status"
 import { Target } from "../credential/provider.ts"
-import type { RunbookDocument } from "../document/document.ts"
+import { DocumentHash, type RunbookDocument } from "../document/document.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
@@ -97,6 +97,16 @@ export const SEQUENCE_RESERVE = 2 ** 32
 export const MAX_SESSION_AGE_MILLIS = 90 * 24 * 60 * 60 * 1000
 /** The most sessions kept: beyond them, the least recently used go at the next start. */
 export const MAX_KEPT_SESSIONS = 100
+/**
+ * The runbooks whose trust the store remembers (`rememberTrust`): the one
+ * chosen longest ago is forgotten past it.
+ */
+export const MAX_REMEMBERED_RUNBOOKS = 100
+/**
+ * The most characters of JSON a runbook's remembered hashes may come to: more
+ * is not remembered, and a row that holds more is not read.
+ */
+export const MAX_REMEMBERED_HASHES_CHARS = 1_048_576
 /** The most sessions that go at one start, so a start does bounded work; the rest go at the next. */
 export const MAX_EXPIRED_PER_START = 50
 
@@ -598,6 +608,11 @@ export interface SessionSaver {
   /** Saves that the person trusted the session for `hash`. */
   readonly trust: (hash: ContentHash) => Effect.Effect<void, SessionDatabaseError>
   /**
+   * Saves that the session holds no trust. Each save of its row from now on
+   * holds none, though the database refuse this one.
+   */
+  readonly untrust: Effect.Effect<void, SessionDatabaseError>
+  /**
    * The session reloaded its runbook, whose content hash is now `hash`:
    * each state saved from now on records it.
    */
@@ -690,6 +705,27 @@ export interface SessionStoreShape {
   readonly saved: (
     id: SessionId,
   ) => Effect.Effect<Option.Option<SavedSession>, SessionDatabaseError>
+  /**
+   * The hashes of what `runbook` held when the person chose to trust it
+   * until it changes. None when they chose nothing, or it was forgotten; and
+   * when the database can't say, or holds hashes it can't read, each logged:
+   * what it can't read trusts nothing.
+   */
+  readonly rememberedTrust: (runbook: string) => Effect.Effect<Option.Option<DocumentHash>>
+  /**
+   * Remembers that the person trusts `runbook` while it holds `hash`, in
+   * place of what was remembered of it, and forgets the runbooks chosen
+   * longest ago past `MAX_REMEMBERED_RUNBOOKS`. Whether it remembered: a
+   * refusal, or hashes over `MAX_REMEMBERED_HASHES_CHARS`, is logged and
+   * remembers nothing.
+   */
+  readonly rememberTrust: (runbook: string, hash: DocumentHash) => Effect.Effect<boolean>
+  /**
+   * Forgets the runbook's remembered trust and the trust each of its saved
+   * sessions holds, so the next session that opens on it asks. Fails when
+   * the database refuses, and forgets neither.
+   */
+  readonly forgetTrust: (runbook: string) => Effect.Effect<void, SessionDatabaseError>
 }
 
 /** A session id the engine made: a UUID, so it names a folder and nothing outside it. */
@@ -698,6 +734,9 @@ const decodeSessionId = Schema.decodeUnknownOption(SessionId)
 const sessionIdOf = (id: string): Option.Option<SessionId> =>
   SAVED_ID.test(id) ? decodeSessionId(id) : Option.none()
 const decodeContentHash = Schema.decodeUnknownOption(ContentHash)
+const hashesJson = jsonOf(DocumentHash)
+const encodeHashes = Schema.encodeSync(hashesJson)
+const decodeHashes = Schema.decodeUnknownOption(hashesJson)
 
 /** What the store could not do, and why, as a sentence. */
 export const problemOf = (error: SessionDatabaseError): string =>
@@ -884,6 +923,13 @@ const make = Effect.gen(function* () {
         drop,
         review: (saved) => put(SESSION_STATES, { kind: "review", payload: saved }, {}),
         trust: (hash) => changeRow((saved) => ({ ...saved, trusted: Option.some(hash) })),
+        untrust: rowWrites.withPermit(
+          Effect.suspend(() => {
+            row = { ...row, trusted: Option.none() }
+            // A row not saved yet goes in as it is now, untrusted, with the session's next save.
+            return rowSaved ? db.putSession(row) : Effect.void
+          }),
+        ),
         runbookChanged: (hash) =>
           Effect.sync(() => {
             currentHash = hash
@@ -966,6 +1012,39 @@ const make = Effect.gen(function* () {
         ),
       )
 
+  const rememberedTrust: SessionStoreShape["rememberedTrust"] = (runbook) =>
+    db.rememberedTrust(runbook).pipe(
+      Effect.flatMap((row): Effect.Effect<Option.Option<DocumentHash>> => {
+        if (Option.isNone(row)) return Effect.succeedNone
+        const { hashes } = row.value
+        const hash =
+          hashes.length <= MAX_REMEMBERED_HASHES_CHARS ? decodeHashes(hashes) : Option.none()
+        return Option.isSome(hash)
+          ? Effect.succeed(hash)
+          : Effect.as(
+              Effect.logWarning(
+                `The trust remembered for ${runbook} could not be read, so it trusts nothing: opening the runbook asks again.`,
+              ),
+              Option.none(),
+            )
+      }),
+      Effect.catch((error) => Effect.as(logStoreError(error), Option.none())),
+    )
+
+  const rememberTrust: SessionStoreShape["rememberTrust"] = (runbook, hash) =>
+    Effect.gen(function* () {
+      const hashes = encodeHashes(hash)
+      if (hashes.length > MAX_REMEMBERED_HASHES_CHARS) {
+        yield* Effect.logWarning(
+          `The trust in ${runbook} was not remembered: its hashes' ${hashes.length} characters are over the ${MAX_REMEMBERED_HASHES_CHARS} remembered trust may hold.`,
+        )
+        return false
+      }
+      const at = yield* Clock.currentTimeMillis
+      yield* db.putRememberedTrust({ runbook, hashes, at }, MAX_REMEMBERED_RUNBOOKS)
+      return true
+    }).pipe(Effect.catch((error) => Effect.as(logStoreError(error), false)))
+
   return SessionStore.of({
     latest,
     keep,
@@ -976,6 +1055,9 @@ const make = Effect.gen(function* () {
     find,
     lastLaunched,
     saved,
+    rememberedTrust,
+    rememberTrust,
+    forgetTrust: db.forgetTrust,
   })
 })
 
@@ -1000,6 +1082,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
       drop: () => Effect.void,
       review: () => Effect.void,
       trust: () => Effect.void,
+      untrust: Effect.void,
       runbookChanged: () => Effect.void,
       finish: () => Effect.void,
       close: () => Effect.void,
@@ -1012,4 +1095,8 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
   find: () => Effect.succeedNone,
   lastLaunched: () => Effect.succeedNone,
   saved: () => Effect.succeedNone,
+  rememberedTrust: () => Effect.succeedNone,
+  // Nothing outlives the engine: trust is the session's alone.
+  rememberTrust: () => Effect.succeed(false),
+  forgetTrust: () => Effect.void,
 })

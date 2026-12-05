@@ -293,7 +293,7 @@ describe("openFromUrl", () => {
       }).pipe(Effect.provide(services)),
     )
 
-  it("clones the source's repository and has the runbook it names wait to open, in place of the shown one", async () => {
+  it("clones the source's repository and has the runbook it names wait to open, in place of the shown one, as a remote runbook", async () => {
     const { result, waiting, lines } = await open(
       "git::ssh://git@git.example.com/org/repo.git//runbooks/vpc",
     )
@@ -301,7 +301,7 @@ describe("openFromUrl", () => {
     expect(cloned).toEqual(["ssh://git@git.example.com/org/repo.git"])
     expect(waiting).toHaveLength(1)
     const [launch] = waiting
-    expect(launch).toMatchObject({ startedIn: undefined, inPlace: true })
+    expect(launch).toMatchObject({ startedIn: undefined, inPlace: true, remote: true })
     expect(launch?.argument?.startsWith(path.join(folder, "clones"))).toBe(true)
     expect(launch?.argument?.endsWith(path.join("repo", "runbooks", "vpc", "runbook.mdx"))).toBe(
       true,

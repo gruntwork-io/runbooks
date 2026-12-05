@@ -1,5 +1,5 @@
 /**
- * The thirty-five behaviour changes the rebuild makes on purpose
+ * The thirty-six behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -52,6 +52,7 @@ export type BehaviourChange =
   | "stepCountButton"
   | "dirPickerAfterTrust"
   | "pathNotice"
+  | "trustUntilChanged"
 
 interface Change {
   readonly before: string
@@ -421,6 +422,19 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Every check reads PATH again first, and when it can't, a notice under the block's description says the run used the PATH from before, from the run's start until the block runs again or is reset; the log says so too",
     unpinned:
       "No baseline fixture or old e2e spec makes a read of PATH fail: a fixture's checks find their tools on the PATH the app has. e2e/system.spec.ts tests the notice, with a login shell that fails, and packages/core/src/engine/env.test.ts when the engine posts it and takes it away.",
+  },
+  /**
+   * The trust prompt's checkbox. Today's banner kept "Don't show me this
+   * again" in the window's localStorage, by the runbook's path
+   * (web/src/components/MDXContainer.tsx:161).
+   */
+  trustUntilChanged: {
+    before:
+      "The trust banner's \"Don't show me this again\" stopped asking for the runbook's path, whatever the runbook or its scripts held later",
+    after:
+      '"Trust this runbook until it changes", unchecked each time the prompt shows, trusts each session that opens on the path while the runbook and each file its blocks name hold what they held; any change asks again, and the prompt names what changed. Choices made in an earlier version aren\'t kept',
+    unpinned:
+      "No baseline fixture or old e2e spec checks the banner's \"Don't show me this again\": each trusts its runbook in the session it opens. packages/core/src/engine/rememberedTrust.test.ts tests the new behaviour in the engine, packages/core/src/test-utils/sessionDatabaseContract.ts how the sessions database keeps it, packages/app-renderer/src/trustPrompt.test.tsx the prompt, and e2e/trust.spec.ts drives it.",
   },
 }
 
