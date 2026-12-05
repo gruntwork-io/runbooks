@@ -76,7 +76,7 @@ import {
   type PropValue,
   splitFrontMatter,
 } from "./mdx.ts"
-import { saidPath } from "../domain/boilerplate/said.ts"
+import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { rootReads, templateReferences } from "./templateReferences.ts"
@@ -891,7 +891,7 @@ class Parse {
       location: {
         file: file ?? this.options.file,
         span,
-        ...(block ? { block } : {}),
+        ...(block ? { block: saidBlock(block) } : {}),
         ...(prop !== undefined ? { prop } : {}),
       },
       ...detail,
@@ -920,7 +920,7 @@ class Parse {
       location: {
         file: file ?? this.options.file,
         span,
-        ...(block === undefined ? {} : { block }),
+        ...(block === undefined ? {} : { block: saidBlock(block) }),
         ...(prop === undefined ? {} : { prop }),
       },
       ...(typeof suggestion === "string" ? { suggestion } : {}),
