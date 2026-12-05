@@ -1397,7 +1397,7 @@ describe("the tenant rows of a signed-in block", () => {
       _tag: "SigningInTo",
       identity: IDENTITY,
       source: "env",
-      role: "billing",
+      purpose: { _tag: "Role", role: "billing" },
       url: "https://fake.invalid/device",
       code: "FAKE-CODE",
       waiting: true,
@@ -1406,6 +1406,60 @@ describe("the tenant rows of a signed-in block", () => {
     expect(screen.getByText("Signing in to Fake Fabrikam.")).toBeDefined()
     expect(screen.getByText("FAKE-CODE")).toBeDefined()
     expect(screen.getByText("Waiting for you to finish signing in.")).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
+    await click("Cancel")
+    expect(actions(sent)).toEqual(["Cancel"])
+  })
+})
+
+describe("a choice that names a target to sign in to", () => {
+  const FABRIKAM = { id: "00000000-0000-0000-0000-0000000fab01", name: "Fake Fabrikam" }
+  const CHOOSING = {
+    _tag: "ChoosingTarget",
+    level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+    options: [{ id: "00000000-0000-0000-0000-0000000c0501", name: "Fake Contoso" }, FABRIKAM],
+    chosen: {},
+    identity: IDENTITY,
+    needsSignIn: { ...FABRIKAM, message: "Sign in to Fake Fabrikam to use it." },
+  }
+
+  it("says the tenant needs the person to sign in again, with the provider's words, and sends a sign-in to it", async () => {
+    const sent = drawn(CHOOSING)
+    expect(screen.getByText("Fake Fabrikam needs you to sign in again.")).toBeDefined()
+    expect(screen.getByText("Sign in to Fake Fabrikam to use it.")).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Fake Contoso (00000000-0000-0000-0000-0000000c0501)",
+      `Fake Fabrikam (${FABRIKAM.id})`,
+      "Sign in to Fake Fabrikam",
+      "Cancel",
+    ])
+    await click("Sign in to Fake Fabrikam")
+    expect(sent).toEqual([
+      {
+        _tag: "ActOnCredential",
+        action: { _tag: "SignInTo", level: "tenant", id: FABRIKAM.id },
+      },
+    ])
+  })
+
+  it("draws no sign-in for a choice that names none", () => {
+    const { needsSignIn: _none, ...plain } = CHOOSING
+    drawn(plain)
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.queryByText(/needs you to sign in again/)).toBeNull()
+  })
+
+  it("shows a sign-in to the tenant a choice named as a sign-in is shown, and Cancel", async () => {
+    const sent = drawn({
+      _tag: "SigningInTo",
+      identity: IDENTITY,
+      source: "cli",
+      purpose: { _tag: "Choice", level: "tenant", target: FABRIKAM },
+      code: "FAKE-CODE",
+      waiting: true,
+    })
+    expect(screen.getByText("Signing in to Fake Fabrikam.")).toBeDefined()
+    expect(screen.getByText("FAKE-CODE")).toBeDefined()
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
     await click("Cancel")
     expect(actions(sent)).toEqual(["Cancel"])
