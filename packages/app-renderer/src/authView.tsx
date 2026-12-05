@@ -784,7 +784,14 @@ function Picker({
           >
             <CommandRoot label={`Search ${field.label}`}>
               <CommandInput placeholder={picker.search} value={search} onValueChange={setSearch} />
-              <CommandList label={field.label}>
+              {/*
+                A list for each search. cmdk sorts its rows when the search changes,
+                before the rows that now match are in the page, so a query that
+                brings rows back at once, as a paste does, left the first row the one
+                that was first before. A list drawn afresh registers its rows after
+                the change, and cmdk sorts again and selects the first then.
+              */}
+              <CommandList key={search} label={field.label}>
                 <CommandEmpty>{picker.noMatch}</CommandEmpty>
                 {!emptiable || picked === "" || picker.none === undefined ? null : (
                   <CommandItem value={picker.none} aria-checked={false} onSelect={() => pick("")}>
