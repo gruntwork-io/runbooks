@@ -21,7 +21,8 @@ import {
   Trash2,
 } from "lucide-react"
 import type { AppCommand, EngineClient } from "@runbooks/core/protocol"
-import { catchUnlessInterrupted, defectText, failureLines } from "../defect.ts"
+import { copyToClipboard } from "@runbooks/ui/clipboard"
+import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { Action, CommandGroup, CommandSource } from "../palette/commands.ts"
 import { shortcutOf } from "../palette/shortcut.ts"
 
@@ -92,10 +93,12 @@ export const versionCommands =
       hint: "Copy",
       run: () => {
         Effect.runFork(
-          Effect.tryPromise(() => navigator.clipboard.writeText(version)).pipe(
-            catchUnlessInterrupted((cause) =>
-              Effect.logWarning(`The version was not copied: ${defectText(cause)}`),
-            ),
+          Effect.flatMap(
+            Effect.promise(() => copyToClipboard(version)),
+            (copied) =>
+              copied._tag === "NotCopied"
+                ? Effect.logWarning(`The version was not copied: ${copied.reason}`)
+                : Effect.void,
           ),
         )
       },

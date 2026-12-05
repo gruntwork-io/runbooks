@@ -52,6 +52,8 @@ export class FoundErrors {
   private firstUnlisted: FoundError | undefined
   /** The blocks that an error not kept is in. */
   private readonly unlistedBlocks = new Set<number>()
+  /** The blocks an error was found in, listed or not. */
+  private readonly erroredBlocks = new Set<number>()
   private readonly room: number
   private readonly place: ReturnType<typeof byPlace>
 
@@ -61,6 +63,7 @@ export class FoundErrors {
   }
 
   add(found: FoundError): void {
+    if (found.index !== undefined) this.erroredBlocks.add(found.index)
     // After the kept errors that rank with it or before it.
     let low = 0
     let high = this.kept.length
@@ -79,6 +82,11 @@ export class FoundErrors {
   /** The first error found that has `code`, if it is among those kept. */
   find(code: ConfigErrorCode): FoundError | undefined {
     return this.kept.find((found) => found.code === code)
+  }
+
+  /** Whether an error was found in the block at `index`, listed or not. */
+  hasErrorIn(index: number): boolean {
+    return this.erroredBlocks.has(index)
   }
 
   /** Whether an error found refuses the runbook: one is always kept. */

@@ -9,7 +9,7 @@
  * what a real provider does, so it answers only what a test scripts.
  */
 import path from "node:path"
-import { Effect, Layer, Option, Stream } from "effect"
+import { Deferred, Effect, Layer, Option, Redacted, Stream } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import {
   type CredentialProvider,
@@ -106,4 +106,53 @@ export const testCredentialProviders = (
             )
           : Effect.succeed(recording(block, script(config), calls))
       }),
+  })
+
+/**
+ * A provider for the toy CloudLogin (`TOY_REGISTRY`) whose detection
+ * finds account 111 as Admin once `found` is done, which a CloudLogin
+ * that pins both takes at once, with no one to confirm it. It gives a run
+ * `CLOUD_TOKEN`, `tok-SECRET`.
+ */
+export const cloudFoundOnce =
+  (found: Deferred.Deferred<void>) =>
+  (_config: ProviderConfig): ScriptedProvider => ({
+    info: {
+      methods: [{ name: "sso", label: "SSO", fields: [] }],
+      levels: [
+        { name: "account", label: "Account", chosen: "afterSignIn" },
+        { name: "role", label: "Role", chosen: "afterSignIn" },
+      ],
+      sources: [],
+      requirements: [],
+      names: ["CLOUD_TOKEN"],
+    },
+    detect: () =>
+      Effect.as(
+        Deferred.await(found),
+        Option.some({
+          identity: {
+            principal: "arn:cloud::111:role/Admin",
+            kind: "role",
+            method: "sso",
+            targets: {
+              account: { id: "111", name: "acct-111" },
+              role: { id: "Admin", name: "Admin" },
+            },
+          },
+          source: "env",
+        }),
+      ),
+    env: Effect.succeed({
+      values: [
+        {
+          name: "CLOUD_TOKEN",
+          value: Redacted.make("tok-SECRET"),
+          sensitive: true,
+          to: ["env"],
+          file: false,
+        },
+      ],
+      expiresAt: Option.none(),
+    }),
   })

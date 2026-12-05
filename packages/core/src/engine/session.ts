@@ -66,6 +66,8 @@ import type {
   CredentialRequest,
   FormOutputDecls,
   GitCredentialRef,
+  LookupBadRequest,
+  LookupInput,
   Notice,
   OutputDecls,
   PathOutsideRoot,
@@ -80,6 +82,7 @@ import type {
   ResumedRun,
   TaskError,
   TaskEvent,
+  TaskFold,
   TaskInput,
   TaskLabels,
   TaskReads,
@@ -88,16 +91,23 @@ import type {
 } from "@runbooks/blocks-core/contract"
 import {
   labelsOf,
+  LookupFailed,
   nestedMarkdownKey,
   PropError,
   type PropErrors,
   TaskCancelled,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
-import { type FieldValue, type FormSpec, templateText } from "@runbooks/blocks-core/form"
+import {
+  type Field,
+  type FieldValue,
+  type FormSpec,
+  templateText,
+} from "@runbooks/blocks-core/form"
 import {
   type AnyBlock,
   cosmeticPropsOf,
+  lookupOf,
   markdownPropsOf,
   type Registry,
   shownPropsOf,
@@ -108,7 +118,7 @@ import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/s
 import { CredentialAction, statusOf as credentialStatus } from "../credential/lifecycle.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
-import { type ConfigError, ConfigWarning, MAX_ERRORS } from "../document/configError.ts"
+import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
 import { type FoundError, FoundErrors } from "../document/foundErrors.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
@@ -119,6 +129,7 @@ import {
   type ParseResult,
   type RunbookDocument,
   withError,
+  type WrittenInput,
 } from "../document/document.ts"
 import type { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
@@ -134,9 +145,11 @@ import {
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
+import { said } from "../domain/boilerplate/said.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
+import { blockName } from "../document/graph.ts"
 import {
   namedFileLocation,
   onlyShows,
@@ -147,6 +160,7 @@ import {
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
+import { redactSecrets } from "../domain/vcs/redact.ts"
 import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
 import {
   type ActResult,
@@ -173,6 +187,8 @@ import {
   type LogLine,
   type LogPage,
   LIMITS,
+  LookupRefused,
+  type LookupRefusal,
   type NextRun,
   type NextRunScript,
   type NextRunVersion,
@@ -222,8 +238,8 @@ import {
   readsOthers,
   renderingFieldsOf,
   viewValuesOf,
-  inputIn,
   inputReader,
+  inputsIn,
   makeForm,
   sectionsOf,
   outputsOf,
@@ -425,6 +441,17 @@ export interface Runner {
     props: unknown,
     input: ViewInput,
   ) => Effect.Effect<unknown>
+  /**
+   * Asks a task's lookup (`TaskBlock.lookup`) with the block's services, as
+   * `ask` asks a question. It fails as the lookup does, and dies as its
+   * block does, or as the block throws as it is asked.
+   */
+  readonly lookup: (
+    block: AnyBlock,
+    props: unknown,
+    input: LookupInput,
+    request: Schema.Json,
+  ) => Effect.Effect<Schema.Json, LookupFailed | LookupBadRequest>
 }
 
 /**
@@ -1055,7 +1082,8 @@ interface BlockRead {
  * it names: its form, a form block's or a task's own, and its props as a
  * client is sent them. `fields` gets no services, so this does no I/O, as it
  * happens before trust. A form that cannot be read, a form block output
- * naming a field its form does not have, or props that cannot be sent, is a
+ * naming a field its form does not have, a read of a key of a field that is
+ * no map (`withKeyedReads`), or props that cannot be sent, is a
  * configuration error in its block, which the block's node then holds beside
  * the parser's, so the block is `Misconfigured` like any other. The
  * document lists no more than `MAX_ERRORS` of them with the parser's.
@@ -1101,13 +1129,21 @@ const readBlocks = Effect.fnUntraced(function* (
         return Effect.succeed(readProps(document, node))
     }
   })
+  const formsOf = (reads: ReadonlyArray<BlockRead>) =>
+    new Map(
+      reads.flatMap(({ node, form }) => (Option.isSome(form) ? [[node.index, form.value]] : [])),
+    )
+  // Every block's reads are checked against the forms as read, before any is refused for its own.
+  const forms = formsOf(read)
+  const indices = blockIndicesOf(document)
+  const checked = read.map((blockRead) => withKeyedReads(document, blockRead, forms, indices))
   return {
-    document: { ...document, blocks: withProblems(document, read) },
-    forms: new Map(
-      read.flatMap(({ node, form }) => (Option.isSome(form) ? [[node.index, form.value]] : [])),
-    ),
+    document: { ...document, blocks: withProblems(document, checked) },
+    forms: formsOf(checked),
     props: new Map(
-      read.flatMap(({ node, props }) => (Option.isSome(props) ? [[node.index, props.value]] : [])),
+      checked.flatMap(({ node, props }) =>
+        Option.isSome(props) ? [[node.index, props.value]] : [],
+      ),
     ),
   }
 })
@@ -1160,7 +1196,10 @@ function withOutputFields(
   if (Option.isNone(read.form)) return read
   const fields = read.form.value.map(({ field }) => field.name)
   const named = new Set(fields)
-  const has = fields.length > 0 ? `Its fields: ${fields.join(", ")}.` : "It has no fields."
+  const has =
+    fields.length > 0
+      ? `Its fields: ${fields.map((name) => said(name)).join(", ")}.`
+      : "It has no fields."
   const problems = Object.entries(outputs).flatMap(([output, { field }]) =>
     named.has(field)
       ? []
@@ -1168,13 +1207,104 @@ function withOutputFields(
           openProblem(
             document,
             read.node,
-            `The output "${output}" carries the field "${field}", which the form does not have. ${has}`,
-            { suggestion: () => nearest(field, fields) },
+            `The output "${said(output)}" carries the field "${said(field)}", which the form does not have. ${has}`,
+            {
+              suggestion: () => {
+                const near = nearest(field, fields)
+                return near === undefined ? undefined : said(near)
+              },
+            },
           ),
         ],
   )
   if (problems.length === 0) return read
   return { node: read.node, form: Option.none(), props: Option.none(), problems }
+}
+
+/** The type of a field that is no map, with its article, as a message names it. */
+const KEYLESS_TYPE: Record<Exclude<Field["type"], "map">, string> = {
+  string: "a string",
+  int: "an int",
+  float: "a float",
+  bool: "a bool",
+  list: "a list",
+  enum: "an enum",
+}
+
+/**
+ * A block's read, refused for each input it reads a key of from a field
+ * that is no map, such as `{{ .inputs.region.name }}` of a string field: no
+ * value of that field has keys, so the block would wait for it forever
+ * (`emptyInputsIn`). The field is the one the block reads, as for its
+ * values: of the forms its `inputsId` names, then its own, the last with
+ * the field. One error for each, at the place it is written: an input its
+ * run is given at its prop or its line in a file, one only its view data
+ * reads (`ViewData.templates`) at the block.
+ */
+function withKeyedReads(
+  document: RunbookDocument,
+  read: BlockRead,
+  forms: ReadonlyMap<number, Form>,
+  indices: ReadonlyMap<BlockId, number>,
+): BlockRead {
+  const { node } = read
+  if (node._tag === "Misconfigured" || read.problems.length > 0) return read
+  const given = new Set(node.inputs.map(({ path }) => path))
+  const viewed = (viewDataOf(node.block)?.templates?.(node.props) ?? []).flatMap((text) =>
+    templateReferences(text).flatMap((ref) => (ref._tag === "Input" ? [ref.path] : [])),
+  )
+  const reads: ReadonlyArray<WrittenInput> = [
+    ...node.inputs,
+    ...Array.from(new Set(viewed), (path) => ({ path, span: node.span })).filter(
+      ({ path }) => !given.has(path),
+    ),
+  ]
+  const lastFirst = [...inputsReadBy(node, indices).map(({ index }) => index), node.index].reverse()
+  const problems = reads.flatMap((written) => {
+    const [name = "", ...keys] = written.path.split(".")
+    if (keys.length === 0) return []
+    for (const index of lastFirst) {
+      const field = forms.get(index)?.find((entry) => entry.field.name === name)?.field
+      const form = document.blocks[index]
+      if (field === undefined || form === undefined) continue
+      return field.type === "map" ? [] : [keyedReadProblem(document, node, written, field, form)]
+    }
+    return []
+  })
+  return problems.length === 0
+    ? read
+    : { node, form: Option.none(), props: Option.none(), problems }
+}
+
+/** The problem `withKeyedReads` finds in `written`, which reads a key of `field` of `form`. */
+function keyedReadProblem(
+  document: RunbookDocument,
+  node: ConfiguredNode,
+  written: WrittenInput,
+  field: Exclude<Field, { readonly type: "map" }>,
+  form: BlockNode,
+): FoundError {
+  const { path, prop, span, inFile } = written
+  const where =
+    inFile !== undefined
+      ? `${inFile}, a file ${blockName(node)} names,`
+      : prop === undefined
+        ? blockName(node)
+        : `\`${prop}\` on ${blockName(node)}`
+  // A name is what the author wrote, of any length: each is quoted (`said`), the field's name and its keys apart.
+  const name = said(field.name)
+  const quoted = `${name}.${said(path.slice(field.name.length + 1))}`
+  return openProblem(
+    document,
+    node,
+    `${where} reads {{ .inputs.${quoted} }}, but ${name} is ${KEYLESS_TYPE[field.type]} field of ${blockName(form)}, and only a map field has keys. Read {{ .inputs.${name} }}, or make ${name} a map field.`,
+    {
+      ...(prop === undefined ? {} : { prop }),
+      ...(inFile === undefined
+        ? { span }
+        : { at: { file: inFile, line: span.start.line, column: span.start.column } }),
+    },
+  )
 }
 
 /**
@@ -1243,18 +1373,21 @@ const openProblem = (
     prop,
     suggestion,
     at,
+    span,
   }: {
     readonly prop?: string
     readonly suggestion?: NonNullable<FoundError["suggestion"]>
     /** In a file the block names, rather than at the block: `PropError.at`. */
     readonly at?: PropError["at"]
+    /** In the runbook, at this span rather than the block's. */
+    readonly span?: Span
   } = {},
 ): FoundError => ({
   code: "badProp",
   message,
   location: {
     file: at === undefined ? document.file : namedFileLocation(document.file, at.file),
-    span: at === undefined ? node.span : pointSpan(at.line, at.column),
+    span: at === undefined ? (span ?? node.span) : pointSpan(at.line, at.column),
     block: { tag: node.tag, ...(node.idAsWritten === undefined ? {} : { id: node.idAsWritten }) },
     ...(prop === undefined ? {} : { prop }),
   },
@@ -1295,6 +1428,14 @@ function withProblems(
 interface HeldScriptFile {
   readonly path: RunbookPath
   readonly text: string
+}
+
+/** A task's `folds`, as the document carries them: each once, and none for a block that folds none. */
+function foldsOf(folds: ReadonlyArray<TaskFold> | undefined): {
+  readonly folds?: readonly [TaskFold, ...Array<TaskFold>]
+} {
+  const [first, ...rest] = [...new Set(folds)]
+  return first === undefined ? {} : { folds: [first, ...rest] }
 }
 
 /**
@@ -1531,6 +1672,7 @@ function documentViewOf(
             step: true,
             effects: node.block.effects,
             ...(node.block.finishesSession === true ? { finishesSession: true } : {}),
+            ...foldsOf(node.block.folds),
             ...(node.block.messages === undefined ? {} : { messages: node.block.messages }),
             ...reads,
             ...content,
@@ -2145,6 +2287,18 @@ export interface Session {
   /** The text of the files the block runs as scripts, as the session holds them, from the document it holds now. */
   readonly getScriptFiles: (block: BlockId) => Effect.Effect<ScriptFiles, UnknownBlock>
   /**
+   * Asks the task's lookup (`TaskBlock.lookup`) `request`, for a person
+   * (`Lookup`): refused unless the session is trusted and the block
+   * declares one and has no configuration errors. The block gets the git
+   * credential its `git-credential` prop names, and its answer is bounded
+   * by `LIMITS.maxLookupsInFlight`, `lookupTimeLimitMillis` and
+   * `maxLookupReplyChars`.
+   */
+  readonly lookup: (
+    block: BlockId,
+    request: Schema.Json,
+  ) => Effect.Effect<Schema.Json, UnknownBlock | LookupRefused | LookupFailed>
+  /**
    * Runs a task or submits a form. An agent's also waits until every field
    * it reads is reviewed, and its task's run, while the settings say so, for
    * the person's approval. An agent's is `Forbidden` while agent access is off.
@@ -2619,6 +2773,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
   }
   const lock = yield* Semaphore.make(1)
+  /** The lookups the session answers at once (`LIMITS.maxLookupsInFlight`). */
+  const lookups = yield* Semaphore.make(LIMITS.maxLookupsInFlight)
   /** Wakes `events` and `waitForBlock` readers. Each keeps one pending wake at most. */
   const changed = yield* PubSub.sliding<void>(1)
 
@@ -3130,7 +3286,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * Each input the block's templates read that has no value yet (`inputIn`),
+   * Each input the block's templates read that has no value yet (`inputsIn`),
    * with the form it waits on: of the forms it reads, in order, then its
    * own, the last with the field, as for its values. An input that no form
    * it reads has holds nothing: its run fails, naming it. A form block's
@@ -3140,11 +3296,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const emptyInputsOf = (slot: Slot): ReadonlyArray<Blocker> =>
     slot.node.class === "form"
       ? []
-      : emptyInputsIn([...slot.reads, slot], slot.node.inputs, formReaderOf(slot.node.class))
+      : emptyInputsIn(
+          [...slot.reads, slot],
+          slot.node.inputs.map(({ path }) => path),
+          formReaderOf(slot.node.class),
+        )
 
   /**
    * Each of `inputs` that has no value yet, with the form it waits on: of
-   * the forms `reads` names, the last with the field, as for values.
+   * the forms `reads` names, the last with the field, as for values. Each
+   * form is checked once, the first time an input needs it, however many
+   * inputs there are (`inputsIn`).
    */
   const emptyInputsIn = (
     reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
@@ -3153,13 +3315,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ): ReadonlyArray<Blocker> => {
     const lastFirst = [...reads].reverse().flatMap((read) => {
       const form = formAt(read.index)
-      return form === undefined
-        ? []
-        : [{ block: read.id, form, sources: formSourcesOf(read.index, formAt) }]
+      if (form === undefined) return []
+      const sources = formSourcesOf(read.index, formAt)
+      let inputIn: ReturnType<typeof inputsIn> | undefined
+      return [
+        {
+          block: read.id,
+          inputIn: (input: string) => (inputIn ??= inputsIn(form, sources))(input),
+        },
+      ]
     })
     return inputs.flatMap((input) => {
-      for (const { block, form, sources } of lastFirst) {
-        switch (inputIn(form, input, sources)) {
+      for (const { block, inputIn } of lastFirst) {
+        switch (inputIn(input)) {
           case "absent":
             continue
           case "empty":
@@ -6170,6 +6338,88 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                   }),
                 ),
         })
+      }),
+
+    // Without the lock, as `getBlock`: it reads the machine and changes nothing of the session.
+    lookup: (block, request) =>
+      Effect.gen(function* () {
+        const slot = yield* byId(block)
+        const refuse = (reason: LookupRefusal, message: string) =>
+          new LookupRefused({ block, reason, message })
+        const declared = slot.node.class === "task" ? lookupOf(slot.node.block) : undefined
+        if (declared === undefined)
+          return yield* refuse("noLookup", `${block} has nothing to look up.`)
+        const runnable = Option.getOrUndefined(slot.runnable)
+        if (runnable === undefined)
+          return yield* refuse(
+            "notConfigured",
+            `${block} has configuration errors, so it looks nothing up. Fix them in the runbook.`,
+          )
+        if (trust._tag === "Untrusted")
+          return yield* refuse(
+            "notTrusted",
+            `${block} looks things up only once you trust this runbook.`,
+          )
+        const { runner } = trust
+        const answer = Effect.gen(function* () {
+          const gitCredential = yield* gitCredentialFor(slot).pipe(
+            Effect.mapError((failed) =>
+              refuse(
+                "notSignedIn",
+                `${failed.credential?.block ?? "The sign-in"} can't give its git credential now. Sign in there, then try again.`,
+              ),
+            ),
+          )
+          return yield* runner
+            .lookup(runnable.node.block, runnable.node.props, { gitCredential }, request)
+            .pipe(
+              Effect.catchTag("LookupBadRequest", (bad) =>
+                Effect.fail(refuse("badRequest", `${block} takes no such request: ${bad.message}`)),
+              ),
+              Effect.timeoutOption(LIMITS.lookupTimeLimitMillis),
+              // A fault in the block: its words stay in the log, which a person's screen is not,
+              // and the token the block held is not in them.
+              Effect.catchDefect((defect) =>
+                Effect.logWarning(
+                  `${block} failed to answer a lookup: ${shownReadFailure(
+                    redactSecrets(
+                      defect instanceof Error ? defect.message : String(defect),
+                      Option.match(gitCredential, {
+                        onNone: () => [],
+                        onSome: ({ token }) => [Redacted.value(token)],
+                      }),
+                    ),
+                  )}`,
+                ).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new LookupFailed({
+                        message: `${block} could not answer: it failed unexpectedly. The session's log says why.`,
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            )
+        })
+        const outcome = yield* lookups.withPermitsIfAvailable(1)(answer)
+        if (Option.isNone(outcome))
+          return yield* refuse(
+            "busy",
+            `${block} is answering ${LIMITS.maxLookupsInFlight} lookups already: wait for one.`,
+          )
+        if (Option.isNone(outcome.value))
+          return yield* refuse(
+            "tookTooLong",
+            `${block} took over ${LIMITS.lookupTimeLimitMillis / 1000} seconds to answer, so it was stopped.`,
+          )
+        const reply = outcome.value.value
+        if (JSON.stringify(reply).length > LIMITS.maxLookupReplyChars)
+          return yield* refuse(
+            "tooLarge",
+            `${block}'s answer is over ${LIMITS.maxLookupReplyChars} characters, which the window is not sent.`,
+          )
+        return reply
       }),
 
     reload: (read, files) =>

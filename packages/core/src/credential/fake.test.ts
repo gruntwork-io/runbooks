@@ -577,6 +577,121 @@ describe("the fake credential plugin", () => {
     expect(left.values.map(([name]) => name)).not.toContain("FAKE_DEFAULT_REGION")
   })
 
+  it("takes a choice whose value is empty as one of a field's choices, and refuses a value it does not list", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "gcloud",
+          label: "gcloud Config",
+          fields: [
+            {
+              name: "configuration",
+              label: "Configuration",
+              required: false,
+              secret: false,
+              choices: [
+                { value: "", label: "No configuration" },
+                { value: "default", label: "default" },
+              ],
+            },
+          ],
+          signsInAs: TOKEN,
+        },
+      ],
+    }
+    const kinds = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "gcloud", { configuration: "" })
+          yield* signIn(provider, "gcloud", { configuration: "default" })
+          return yield* kindOf(signIn(provider, "gcloud", { configuration: "other" }))
+        }),
+      { script },
+    )
+    expect(kinds).toBe("invalidParams")
+  })
+
+  it("gives a run a sign-in field under each of the names fieldNames lists for it, as the Google plugin gives a region under three", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "token",
+          label: "Token",
+          fields: [
+            { name: "token", label: "Token", required: true, secret: true },
+            { name: "region", label: "Region", required: false, secret: false },
+          ],
+        },
+      ],
+      fieldNames: { region: ["FAKE_REGION", "FAKE_COMPUTE_REGION", "FAKE_REGION_ALIAS"] },
+    }
+    const run = (fields: Record<string, string>) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const names = (yield* provider.describe).names
+            yield* signIn(provider, "token", fields)
+            const values = yield* revealedEnv(provider)
+            return { names, values: values.map(({ name, value }) => [name, value]) }
+          }),
+        { script },
+      )
+    const given = await run({ token: TOKEN, region: "us-west-2" })
+    expect(given.names).toEqual(
+      expect.arrayContaining(["FAKE_REGION", "FAKE_COMPUTE_REGION", "FAKE_REGION_ALIAS"]),
+    )
+    for (const name of ["FAKE_REGION", "FAKE_COMPUTE_REGION", "FAKE_REGION_ALIAS"])
+      expect(given.values).toContainEqual([name, "us-west-2"])
+    // Present and empty, or left out, gives none of them.
+    for (const fields of [{ token: TOKEN, region: "" }, { token: TOKEN }]) {
+      const none = await run(fields)
+      expect(none.values.map(([name]) => name)).not.toContain("FAKE_REGION")
+      expect(none.values.map(([name]) => name)).not.toContain("FAKE_COMPUTE_REGION")
+    }
+  })
+
+  it("never gives a run a secret sign-in field, though a script names it in fieldNames, and still gives the field beside it", async () => {
+    const NOTE = "note-secret-4411"
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "token",
+          label: "Token",
+          fields: [
+            { name: "token", label: "Token", required: true, secret: true },
+            { name: "note", label: "Note", required: false, secret: true },
+            { name: "region", label: "Region", required: false, secret: false },
+          ],
+        },
+      ],
+      fieldNames: {
+        token: "FAKE_TOKEN_AGAIN",
+        note: "FAKE_NOTE",
+        region: "FAKE_DEFAULT_REGION",
+      },
+    }
+    const values = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN, note: NOTE, region: "us-west-2" })
+          return yield* revealedEnv(provider)
+        }),
+      { script },
+    )
+    // The field beside them is given, as fieldNames says.
+    expect(values).toContainEqual(expect.objectContaining({ name: "FAKE_DEFAULT_REGION" }))
+    // Neither secret is under the names fieldNames gave them, and the token is under its own, kept out of the output.
+    expect(values.map(({ name }) => name)).not.toContain("FAKE_TOKEN_AGAIN")
+    expect(values.map(({ name }) => name)).not.toContain("FAKE_NOTE")
+    const holding = values.filter(({ value }) => value === TOKEN || value === NOTE)
+    expect(holding.map(({ name, sensitive, to }) => [name, sensitive, to])).toEqual([
+      ["FAKE_TOKEN", true, ["env"]],
+    ])
+  })
+
   it("reads the token from the field of its oneOf group that is filled, when tokenField names the group", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,

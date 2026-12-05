@@ -33,7 +33,12 @@ import {
   rateLimitText,
   withTrustReread,
 } from "../vcs/forge-failure.ts"
-import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
+import {
+  type CliHosts,
+  type GitAuthServices,
+  makeGitProvider,
+  type TokenCheck,
+} from "./provider.ts"
 import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
 
 /** The block's steps that try again, after a failure it can't fix itself. */
@@ -144,10 +149,16 @@ export const gitCredentialProvider: Effect.Effect<
       mayAutoSendGlabToken(target, host).pipe(Effect.provide(asProvider(environment))),
     cliHosts: (provider, environment) =>
       (provider === "github"
-        ? detectGhConfigHosts()
-        : Effect.map(detectConfigHosts(), (info) => info.hosts)
+        ? Effect.map(detectGhConfigHosts(), (hosts): CliHosts => ({
+            hosts,
+            defaultHost: Option.none(),
+          }))
+        : Effect.map(detectConfigHosts(), (info): CliHosts => ({
+            hosts: info.hosts,
+            defaultHost: Option.some(info.defaultHost),
+          }))
       ).pipe(
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        Effect.orElseSucceed((): CliHosts => ({ hosts: [], defaultHost: Option.none() })),
         Effect.provide(asProvider(environment)),
       ),
     runbooksGithubToken: false,
@@ -163,7 +174,7 @@ export const faceValueGitCredentialProvider: Effect.Effect<InProcessProvider> = 
     deviceFlow: Option.none(),
     cliToken: () => Effect.succeed(Option.none()),
     glabMaySend: () => Effect.succeed(false),
-    cliHosts: () => Effect.succeed([]),
+    cliHosts: () => Effect.succeed({ hosts: [], defaultHost: Option.none() }),
     runbooksGithubToken: true,
   }),
 )

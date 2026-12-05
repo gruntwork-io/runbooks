@@ -4,7 +4,8 @@
  * written and whether a `hasKey` guard covers it. The parser makes the
  * document's edges from it, and every other reader of a template (the
  * blockers, a Template block's files) uses it too. A script reads no
- * references (`ScriptSource`).
+ * references (`ScriptSource`): `rootReads` finds where one is written, as
+ * an earlier version read it.
  *
  * Only references inside `{{ }}` actions count, not ones in comments or text.
  *
@@ -45,6 +46,51 @@ export interface OutputReference {
 }
 
 export type TemplateReference = InputReference | OutputReference
+
+/**
+ * A `.inputs` or `.outputs` that starts a chain in a template's action, and
+ * what it reads: one input or output, as `templateReferences` reads it, or
+ * the values whole, as `{{ index .inputs "x" }}` and `{{ toJson .inputs }}`
+ * do.
+ */
+export type RootRead =
+  | InputReference
+  | {
+      readonly _tag: "Output"
+      readonly blockAsWritten: string
+      readonly key: string
+      readonly span: Span
+    }
+  | { readonly _tag: "Whole"; readonly root: "inputs" | "outputs"; readonly span: Span }
+
+/**
+ * Every `.inputs` and `.outputs` in `template`'s actions that starts a
+ * chain, in the order written. One that goes on from what is before it, a
+ * name, `.`, `)` or `]`, is another tool's: GitHub's
+ * `${{ github.event.inputs.env }}`, Helm's `{{ .Values.inputs.env }}`. So
+ * is a `{{ inputs.x }}`, with no dot, as Jinja writes one.
+ *
+ * Each is read as it is asked for, so a caller that keeps the first few of
+ * a MiB of them holds only those.
+ */
+export function* rootReads(template: string): Generator<RootRead> {
+  const position = positionsIn(template)
+  for (const action of actionsIn(template)) {
+    const code = blankConstants(action.text)
+    if (code.trimStart().startsWith("/*")) continue
+    for (const root of code.matchAll(ROOT_PATTERN)) {
+      REFERENCE_AT.lastIndex = root.index
+      const [written = root[0], path, block, key] = REFERENCE_AT.exec(code) ?? []
+      const start = action.at + root.index
+      const span = { start: position(start), end: position(start + written.length) }
+      yield path !== undefined
+        ? { _tag: "Input", path, span }
+        : block !== undefined && key !== undefined
+          ? { _tag: "Output", blockAsWritten: block, key, span }
+          : { _tag: "Whole", root: root[1] === "inputs" ? "inputs" : "outputs", span }
+    }
+  }
+}
 
 /**
  * The outputs `references` read, each once, in the order first read, at its
@@ -128,6 +174,10 @@ const toBlockId = Schema.decodeSync(BlockId)
 
 const REFERENCE_PATTERN =
   /\.inputs\.([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)|\.outputs\.([a-zA-Z0-9_-]+)\.(\w+)/g
+/** `REFERENCE_PATTERN` where a root starts, only there. */
+const REFERENCE_AT = new RegExp(REFERENCE_PATTERN.source, "y")
+/** `.inputs` or `.outputs` as a whole name, after nothing that goes on into it (`rootReads`). */
+const ROOT_PATTERN = /(?<![\w.)\]])\.(inputs|outputs)\b/g
 const KEYWORD_PATTERN = /^(if|else|end|with|range|block|define)\b\s*([\s\S]*)$/
 const ELSE_IF_PATTERN = /^if\b\s*([\s\S]*)$/
 const GUARDED_MAP_PATTERN = /^\$?\.outputs\.([a-zA-Z0-9_-]+)$/

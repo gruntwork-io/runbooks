@@ -53,7 +53,7 @@ export interface Progress {
  * content doesn't show, counts in neither, until it shows, but in
  * instruction mode, where nothing hides.
  */
-const countedAmong = (
+export const countedAmong = (
   steps: ReadonlyArray<Step>,
   shown: ReadonlyMap<number, ShownView> | undefined,
   instructionMode: boolean,

@@ -120,4 +120,16 @@ describe("FoundErrors", () => {
     errors.add(found(2, { suggestion: "text" }))
     expect(errors.list().errors.map(({ error }) => error.suggestion)).toEqual([undefined, "text"])
   })
+
+  it("says which blocks an error was found in, whether it lists the error or leaves it out", () => {
+    const errors = new FoundErrors(RUNBOOK, 1)
+    errors.add(found(1, { index: 4 }))
+    errors.add(found(2, { index: 7 }))
+    errors.add(found(3))
+    expect(listed(errors)).toEqual([1])
+    expect(errors.hasErrorIn(4)).toBe(true)
+    // Left out of the list, and still an error in its block.
+    expect(errors.hasErrorIn(7)).toBe(true)
+    expect(errors.hasErrorIn(5)).toBe(false)
+  })
 })

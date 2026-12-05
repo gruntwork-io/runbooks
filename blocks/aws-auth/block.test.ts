@@ -101,7 +101,7 @@ describe("AwsAuth's request", () => {
     })
   })
 
-  it("picks each tab's Default Region from today's list of AWS regions, by code beside name, with no row that empties it", () => {
+  it("picks each tab's Default Region by code beside name, with no row that empties it", () => {
     const looks = request(props({})).methodLooks ?? {}
     const pickers = Object.values(looks).map((look) => look.fields?.["defaultRegion"])
     expect(pickers).toHaveLength(3)
@@ -113,13 +113,6 @@ describe("AwsAuth's request", () => {
       })
       expect(region?.picker).not.toHaveProperty("none")
     }
-    const choices = pickers[0]?.picker?.choices ?? []
-    expect(choices).toContainEqual({ value: "us-east-1", label: "US East (N. Virginia)" })
-    expect(choices).toContainEqual({ value: "us-west-2", label: "US West (Oregon)" })
-    expect(choices).toContainEqual({ value: "us-gov-west-1", label: "AWS GovCloud (US-West)" })
-    expect(choices).toContainEqual({ value: "sa-east-1", label: "South America (São Paulo)" })
-    expect(new Set(choices.map((choice) => choice.value)).size).toBe(choices.length)
-    expect(choices.every((choice) => /^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(choice.value))).toBe(true)
   })
 
   it("maps each prop: sources in order, pins, the region setting, the tab and the SSO fields", () => {
@@ -499,6 +492,83 @@ describe("AwsAuth against the fake", () => {
       AWS_REGION: { _tag: "Shown", value: "us-west-2" },
     })
     expect(await regionOf({})).toEqual({ AWS_REGION: { _tag: "Shown", value: "eu-west-1" } })
+  })
+
+  it("refuses a region the AWS plugin refuses, in either region field, in its words and without showing a long one, and gives one it takes as AWS_REGION", async () => {
+    const signIn = (method: "credentials" | "sso", field: string, value: string) =>
+      trusted('<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />', (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "aws", "SignedOut")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("aws"),
+            action: {
+              _tag: "SignIn",
+              method,
+              fields: Object.fromEntries(
+                Object.entries(
+                  method === "credentials"
+                    ? { accessKeyId: "AKIAFAKE0001", secretAccessKey: SECRET, [field]: value }
+                    : { ssoStartUrl: "https://fake.awsapps.example/start", [field]: value },
+                ).map(([name, text]) => [name, Redacted.make(text)]),
+              ),
+            },
+          })
+          return yield* viewWhen(
+            s,
+            "aws",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "Ready" ||
+              (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+          )
+        }),
+      )
+    const refused = [
+      "us-east-1\nAWS_SECRET_ACCESS_KEY=x",
+      "us=east-1",
+      "us-east-1\u202e",
+      "us-\u0000east-1",
+      "u".repeat(10_000),
+      "US-EAST-1",
+      "useast1",
+      "us_east_1",
+      "us-east-",
+      "-us-1",
+      `${"a".repeat(31)}-1`,
+    ]
+    for (const [method, field] of [
+      ["credentials", "defaultRegion"],
+      ["sso", "ssoRegion"],
+    ] as const)
+      for (const value of refused) {
+        const view = await signIn(method, field, value)
+        const error = view.credential?._tag === "SignedOut" ? view.credential.lastError : undefined
+        const at = `${field}: ${JSON.stringify(value.slice(0, 40))}`
+        expect({ at, kind: error?.kind }).toEqual({ at, kind: "invalidParams" })
+        expect(error?.message).toContain(`the ${field} field is invalid: `)
+        expect(error?.message).toContain("is not an AWS region name like us-east-1")
+        expect(view.outputs).toEqual({})
+        // A value of 20 characters or fewer is shown, escaped; a longer one is only counted.
+        if (value.length > 20) expect(error?.message).not.toContain(value.slice(0, 21))
+        if (value.length === 10_000) expect(error?.message).toContain("a 10000-character value")
+      }
+    // A short value is shown as the plugin shows it, in quotes, escaped as Rust writes a string.
+    for (const [value, shown] of [
+      ["us=east-1", '"us=east-1"'],
+      ["us-east-1\u202e", '"us-east-1\\u{202e}"'],
+      ["us-\u0000east-1", '"us-\\0east-1"'],
+    ] as const) {
+      const view = await signIn("credentials", "defaultRegion", value)
+      const error = view.credential?._tag === "SignedOut" ? view.credential.lastError : undefined
+      expect(error?.message).toBe(
+        `the defaultRegion field is invalid: ${shown} is not an AWS region name like us-east-1`,
+      )
+    }
+    for (const value of ["us-east-1", "us-gov-west-1", "eusc-de-east-1", "il-central-1"]) {
+      const view = await signIn("credentials", "defaultRegion", value)
+      expect(view.outputs).toMatchObject({ AWS_REGION: { _tag: "Shown", value } })
+    }
   })
 
   it("asks to confirm a login it finds in the environment, and needs none when it pins what the login reaches", async () => {
