@@ -347,6 +347,60 @@ describe("ViewPlan", () => {
     expect(header().textContent).not.toMatch(/to import|to move/)
   })
 
+  describe("the header bar of a plan that changes only outputs", () => {
+    const outputsPlan = (extra: PlanDirFile[] = []) =>
+      summarizePlanDir([
+        {
+          relativePath: "live/outputs/tfplan.json",
+          content: {
+            json: {
+              format_version: "1.2",
+              resource_changes: [],
+              output_changes: { endpoint: { actions: ["create"] } },
+            },
+          },
+        },
+        ...extra,
+      ])!
+
+    it("is named No resource changes, as a unit's outputs do change", () => {
+      renderPlan(outputsPlan(), [])
+      expect(totalsBar()).toHaveAccessibleName("No resource changes")
+      expect(header()).toHaveAccessibleName(/^View Plan\s*No resource changes\s*1 unit$/)
+      expect(totalsBar()).not.toHaveAccessibleName("No changes")
+    })
+
+    it("is named No resource changes beside a unit that changes nothing", () => {
+      renderPlan(
+        outputsPlan([
+          { relativePath: "subscriptions/prod/tfplan.json", content: { json: planOf("prod") } },
+        ]),
+        [],
+      )
+      expect(totalsBar()).toHaveAccessibleName("No resource changes")
+    })
+
+    it("is still named No changes when no unit has an output change, as plans that change nothing are", () => {
+      renderPlan(
+        summarizePlanDir([
+          { relativePath: "subscriptions/prod/tfplan.json", content: { json: planOf("prod") } },
+        ])!,
+        [],
+      )
+      expect(totalsBar()).toHaveAccessibleName("No changes")
+    })
+
+    it("is named by its counts, not by that, when a resource changes beside the outputs", () => {
+      renderPlan(
+        outputsPlan([
+          { relativePath: "subscriptions/dev/tfplan.json", content: { json: planOf("dev") } },
+        ]),
+        [],
+      )
+      expect(totalsBar()).toHaveAccessibleName(/^1 to destroy, 1 to change$/)
+    })
+  })
+
   it("names the header bar of a plan that changes nothing No changes, with a stub for each main action", () => {
     renderPlan(
       summarizePlanDir([
@@ -1841,11 +1895,187 @@ describe("ViewPlan", () => {
       for (const name of ["1 to change", "4 to create"]) {
         await user.click(tabOf(detailOf, name))
         expect(within(detailOf).getByRole("navigation")).toHaveTextContent(
-          /…and 3 more\. The log has the full plan\.$/,
+          /3 more changes in this unit aren't listed\. The log has the full plan\.$/,
         )
       }
       await user.click(tabOf(detailOf, "1 output"))
       expect(within(detailOf).getByRole("tabpanel")).not.toHaveTextContent(/more/)
+    })
+
+    it("says it of one change in the singular", async () => {
+      const unit: PlanUnit = {
+        name: "live/many",
+        planned: true,
+        counts: { ...ZERO, add: 2 },
+        resources: [{ address: "a.one", action: "create", attributes: [] }],
+        omittedResources: 1,
+        outputs: [],
+      }
+      const { user } = renderPlan({ totals: unit.counts, units: [unit] }, [])
+      await openUnit(user, "live/many")
+      const list = within(detail("live/many")).getByRole("navigation")
+      expect(list).toHaveTextContent(
+        /1 more change in this unit isn't listed\. The log has the full plan\.$/,
+      )
+      expect(list).not.toHaveTextContent(/aren't|changes in/)
+    })
+
+    describe("a unit with two changes at one address", () => {
+      // As a destroyed deposed object and its replacement's update are.
+      const destroy = (address: string): PlanUnit["resources"][number] => ({
+        address,
+        action: "delete",
+        attributes: [],
+      })
+      const update = (address: string): PlanUnit["resources"][number] => ({
+        address,
+        action: "update",
+        attributes: [{ path: "name", before: '"old"', after: '"new"' }],
+      })
+      const unit: PlanUnit = {
+        name: "live/app",
+        planned: true,
+        counts: { ...ZERO, change: 2, destroy: 2 },
+        // alpha's destroy is ahead of its update in the unit, and beta's behind it.
+        resources: [
+          destroy("aws_instance.alpha"),
+          update("aws_instance.alpha"),
+          update("aws_instance.beta"),
+          destroy("aws_instance.beta"),
+        ],
+        outputs: [],
+      }
+
+      it("shows the change of the tab each is picked in, not the first at the address", async () => {
+        const { user } = renderPlan({ totals: unit.counts, units: [unit] }, [])
+        await openUnit(user, "live/app")
+        const open = detail("live/app")
+        expect(tabNames(open)).toEqual(["2 to destroy", "2 to change"])
+
+        // Each tab opens on its first: alpha's update is the change tab's, not its destroy.
+        expect(tofuLines()[0]).toBe("  # aws_instance.alpha will be destroyed")
+        await user.click(tabOf(open, "2 to change"))
+        expect(tofuLines()[0]).toBe("  # aws_instance.alpha will be updated in-place")
+
+        await user.click(resourceButton(open, /beta/)!)
+        expect(tofuLines()[0]).toBe("  # aws_instance.beta will be updated in-place")
+        await user.click(tabOf(open, "2 to destroy"))
+        await user.click(resourceButton(open, /beta/)!)
+        expect(tofuLines()[0]).toBe("  # aws_instance.beta will be destroyed")
+        await user.click(resourceButton(open, /alpha/)!)
+        expect(tofuLines()[0]).toBe("  # aws_instance.alpha will be destroyed")
+      })
+
+      it("shows the update's attributes under the change tab, and none under the destroy tab", async () => {
+        const { user } = renderPlan({ totals: unit.counts, units: [unit] }, [])
+        await openUnit(user, "live/app")
+        const open = detail("live/app")
+
+        await user.click(tabOf(open, "2 to change"))
+        expect(hasLine(tofuLines(), /~ name = "old" -> "new"/)).toBe(true)
+        await user.click(tabOf(open, "2 to destroy"))
+        expect(hasLine(tofuLines(), /name = /)).toBe(false)
+      })
+    })
+
+    describe("an action the plan counts but the unit lists none of", () => {
+      // Past the 500 resources a unit lists, the most destructive first: here 3 destroys
+      // listed, and 3 creates the plan has and the unit doesn't.
+      const big = (add: number): PlanUnit => ({
+        name: "live/big",
+        planned: true,
+        counts: { ...ZERO, destroy: 3, add },
+        resources: ["a", "b", "c"].map((key) => ({
+          address: `terraform_data.old_${key}`,
+          action: "delete" as const,
+          attributes: [],
+        })),
+        omittedResources: add,
+        outputs: [],
+      })
+
+      it("has a tab for it after the ones that list, which says so", async () => {
+        const unit = big(3)
+        const { user } = renderPlan({ totals: unit.counts, units: [unit] }, [])
+        await openUnit(user, "live/big")
+        const open = detail("live/big")
+
+        expect(tabNames(open)).toEqual(["3 to destroy", "3 to create"])
+        await user.click(tabOf(open, "3 to create"))
+        expect(tabOf(open, "3 to create")).toHaveAttribute("aria-selected", "true")
+        const panel = within(open).getByRole("tabpanel")
+        expect(panel).toHaveTextContent("3 to create aren't listed. The log has the full plan.")
+        // No list to pick from, and no resource of the destroy tab's.
+        expect(within(open).queryByRole("navigation")).toBeNull()
+        expect(open).not.toHaveTextContent(/terraform_data\.old/)
+      })
+
+      it("is the one a click on its segment in the unit's bar opens, not the destroy tab", async () => {
+        const unit = big(3)
+        const { user } = renderPlan({ totals: unit.counts, units: [unit] }, [])
+        expect(segmentsOf("live/big").map((s) => s.getAttribute("aria-label"))).toEqual([
+          "3 to create in live/big",
+          "3 to destroy in live/big",
+        ])
+
+        await user.click(segmentsOf("live/big")[0]!)
+        const open = detail("live/big")
+        expect(tabOf(open, "3 to create")).toHaveAttribute("aria-selected", "true")
+        expect(tabOf(open, "3 to destroy")).toHaveAttribute("aria-selected", "false")
+        expect(open).toHaveTextContent("3 to create aren't listed.")
+      })
+
+      it("says it in the singular of one", async () => {
+        const unit = big(1)
+        const { user } = renderPlan({ totals: unit.counts, units: [unit] }, [])
+        await user.click(segmentsOf("live/big")[0]!)
+        expect(within(detail("live/big")).getByRole("tabpanel")).toHaveTextContent(
+          "1 to create isn't listed. The log has the full plan.",
+        )
+      })
+
+      it("goes back to the list when the destroy tab is picked after it", async () => {
+        const unit = big(3)
+        const { user } = renderPlan({ totals: unit.counts, units: [unit] }, [])
+        await user.click(segmentsOf("live/big")[0]!)
+        const open = detail("live/big")
+        await user.click(tabOf(open, "3 to destroy"))
+        expect(within(open).getByRole("navigation")).toHaveTextContent("old_a")
+        expect(within(open).getByRole("tabpanel")).not.toHaveTextContent(/3 to create/)
+        expect(tofuLines()[0]).toBe("  # terraform_data.old_a will be destroyed")
+      })
+
+      it("happens to a unit past the real 500-resource cap, with its creates left to the log", async () => {
+        const destroys = Array.from({ length: 500 }, (_, i) => ({
+          address: `terraform_data.old[${i}]`,
+          change: { actions: ["delete"], before: { input: i }, after: null },
+        }))
+        const creates = [0, 1, 2].map((i) => ({
+          address: `terraform_data.new_${i}`,
+          change: { actions: ["create"], before: null, after: { input: i } },
+        }))
+        const { user } = renderPlan(
+          summarizePlanDir([
+            {
+              relativePath: "live/big/tfplan.json",
+              content: {
+                json: { format_version: "1.2", resource_changes: [...creates, ...destroys] },
+              },
+            },
+          ])!,
+        )
+        const row = unitRow("live/big")
+        expect(row).toHaveAccessibleName("live/big: Planned, 500 to destroy, 3 to create")
+
+        await user.click(
+          segmentsOf("live/big").find((s) => (s.ariaLabel ?? "").startsWith("3 to create"))!,
+        )
+        const open = detail("live/big")
+        expect(tabNames(open)).toEqual(["500 to destroy", "3 to create"])
+        expect(within(open).getByRole("tabpanel")).toHaveTextContent(
+          "3 to create aren't listed. The log has the full plan.",
+        )
+      })
     })
 
     it("gives the code pane's header only the address and its copy button", async () => {
@@ -2545,7 +2775,9 @@ describe("ViewPlan", () => {
       expect(row).toHaveAccessibleName("live/many: Planned, 503 to create")
       await user.click(row)
       const list = within(detail("live/many")).getByRole("navigation")
-      expect(list).toHaveTextContent("…and 3 more. The log has the full plan.")
+      expect(list).toHaveTextContent(
+        "3 more changes in this unit aren't listed. The log has the full plan.",
+      )
       expect(within(list).getByRole("button", { name: /item\s*× 500/ })).toBeInTheDocument()
     })
 
