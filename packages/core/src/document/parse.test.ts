@@ -1662,6 +1662,18 @@ describe("parseRunbook", () => {
       expect(listed.at(-1)?.message).toBe(more(21))
     })
 
+    it("lists only the first 100 of the errors that refuse a runbook, and counts the rest", () => {
+      const refusing = Array.from({ length: 300 }, (_, index) => `<Runn id="x${index}" />`)
+      const result = parse(refusing.join("\n\n"))
+      expect(result._tag).toBe("Invalid")
+      const listed = configErrors(result)
+      expect(listed).toHaveLength(MAX_ERRORS + 1)
+      expect(listed.slice(0, MAX_ERRORS).map((error) => error.code)).toEqual(
+        Array.from({ length: MAX_ERRORS }, () => "unknownBlock"),
+      )
+      expect(listed.at(-1)?.message).toBe(more(200))
+    })
+
     it("lists each of a few errors, and counts none", () => {
       const listed = configErrors(parse(bad(MAX_ERRORS).join("\n\n")))
       expect(listed).toHaveLength(MAX_ERRORS)
