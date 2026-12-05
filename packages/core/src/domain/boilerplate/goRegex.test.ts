@@ -50,7 +50,7 @@ describe("goRegexRule, matching", () => {
   it("matches what is Go's to match, where JavaScript's differs", () => {
     // `.` matches everything but a newline, a carriage return included
     expect(matches("^.$", "\r")).toBe(true)
-    expect(matches("^.$", " ")).toBe(true)
+    expect(matches("^.$", "\u2028")).toBe(true)
     // `\s` is the ASCII spaces: no non-breaking space, no vertical tab
     expect(matches("^\\s$", "\f")).toBe(true)
     expect(matches("^\\s$", " ")).toBe(false)
