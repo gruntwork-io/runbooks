@@ -2347,10 +2347,17 @@ export function makeCredentials(
    * CheckAgain on a Ready block: reads its values as a run does, so a login
    * the provider lost is found again or the block moves on. It looks in no
    * detection source and keeps the targets chosen; any other failure of the
-   * read leaves the block Ready.
+   * read leaves the block Ready. It has every target of its roles asked
+   * about again (`askAll`), each row keeping its last answer until the new one
+   * comes.
    */
   const checkReady = (credential: Credential) =>
-    Effect.as(Effect.ignore(readEnv(credential)), accepted)
+    Effect.andThen(
+      host.update(() => {
+        credential.askAll = credential.slot.block.reach !== undefined
+      }),
+      Effect.as(Effect.ignore(readEnv(credential)), accepted),
+    )
 
   /**
    * Stops `credential`, which the block no longer is: no call it made
