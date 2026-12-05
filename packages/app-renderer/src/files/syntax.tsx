@@ -207,9 +207,12 @@ export function SyntaxText({
 /**
  * A token as a span with its classes; the text outside every token, no
  * element at all. Giving that text a span too, as react-syntax-highlighter's
- * own renderer does, would take 2.45 times the elements of an HCL file's
- * text, 2.13 times a YAML file's, and the same for minified JSON, where
- * nearly every character is a token.
+ * own renderer does, takes 2.22 times the elements of the HCL files under
+ * testdata/ that fit a card (64 at this commit), and 2.04 times those of
+ * its YAML files (88): the `<span`s react-syntax-highlighter 16.1.2's
+ * PrismLight renders for each file, with no line numbers, over the spans
+ * drawn here, in all. Minified JSON takes the same, where nearly every
+ * character is a token: package.json, minified, 643 spans each.
  */
 const drawn = ([classes, run]: Token, key: number) =>
   classes === "" ? (
