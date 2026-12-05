@@ -57,6 +57,7 @@ import {
   startMarkedWithin,
 } from "@runbooks/core/document/invisible"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
+import { renderTooLarge } from "@runbooks/core/domain/files/renderSize"
 import {
   RENDER_TIME_LIMIT_MILLIS,
   renderTookTooLong,
@@ -347,11 +348,13 @@ const rootOf = (p: TaskProps) =>
 
 /**
  * A run's render: strict, as a preview's, stopped at the command preview's
- * time limit, timed once it has the renderer, and its text whole.
+ * time limit, timed once it has the renderer, and its text kept whole up to
+ * the most a render gives (`LIMITS.maxRenderedBytes`): a longer one is
+ * refused (`renderTooLarge`), by the whole length the renderer reports.
  */
 const RENDER_BOUNDS = {
   timeLimitMillis: RENDER_TIME_LIMIT_MILLIS,
-  maxChars: Number.MAX_SAFE_INTEGER,
+  maxChars: LIMITS.maxRenderedBytes,
 }
 
 /**
@@ -379,7 +382,7 @@ const renderGenerated = Effect.fnUntraced(function* (
       ? new PathOutsideRoot({ root: rootOf(p), path: shown, message })
       : failed(message)
   }
-  const { text } = yield* renderer
+  const { text, length } = yield* renderer
     .renderPreview(templateOf(p), templateVariables(reads.values, reads.outputs), RENDER_BOUNDS)
     .pipe(
       Effect.mapError((error) =>
@@ -388,6 +391,7 @@ const renderGenerated = Effect.fnUntraced(function* (
           : failed(`The template could not be rendered: ${redacted(error.message)}`),
       ),
     )
+  if (length > RENDER_BOUNDS.maxChars) return yield* renderTooLarge(length)
   const to = joinedPath(into, name)
   yield* Effect.andThen(fs.mkdir(parentOf(to), { recursive: true }), fs.writeFile(to, text)).pipe(
     Effect.mapError(() => failed(`Runbooks could not render ${shown}.`)),

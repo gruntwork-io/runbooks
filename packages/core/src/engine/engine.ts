@@ -36,6 +36,7 @@ import { CredentialProviders } from "../credential/provider.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
+import { withinRenderSize } from "../domain/files/renderSize.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { GitClient } from "../services/GitClient.ts"
@@ -595,9 +596,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             // As `start`'s run: the block is one of `registry`'s, and gets a scope of its own.
             const render: Effect.Effect<void, TaskError, ServicesOf<R> | Scope.Scope> =
               block.renderOutput?.(props, reads, into) ?? Effect.void
-            return Effect.scopedWith((scope) =>
-              Effect.provideContext(render, Context.add(services, Scope.Scope, scope)),
-            )
+            // The render's folder is measured as it fills, and a render past the limit is stopped.
+            return withinRenderSize(
+              into,
+              Effect.scopedWith((scope) =>
+                Effect.provideContext(render, Context.add(services, Scope.Scope, scope)),
+              ),
+            ).pipe(Effect.provideContext(fileSystem))
           },
           makeRenderFolder: (parent) =>
             Effect.acquireRelease(

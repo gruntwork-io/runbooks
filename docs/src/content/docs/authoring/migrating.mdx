@@ -425,7 +425,7 @@ See [GitPullRequest](/authoring/blocks/gitpullrequest/).
 
 ### Template and TemplateInline
 
-- `<Template>` writes only when its block runs: **Generate** the first time, then **Update**, which lists the files it would add, change and remove before it writes them. Update removes only a file its last run wrote, where earlier versions removed one silently, and writes nothing over a file the user edited since it listed them. A render past 2 seconds is stopped, and fails the block. Its hooks don't run: do that work in a Command after it.
+- `<Template>` writes only when its block runs: **Generate** the first time, then **Update**, which lists the files it would add, change and remove before it writes them. Update removes only a file its last run wrote, where earlier versions removed one silently, and writes nothing over a file the user edited since it listed them. A render past 2 seconds, or one that gives more than 64 MiB, is stopped, and fails the block. Its hooks don't run: do that work in a Command after it.
 - A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block.
 - Outputs are text: an output holding `{{ }}` isn't rendered as a template.
 - `target="worktree"` needs `repository`.

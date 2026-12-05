@@ -129,7 +129,7 @@ An agent's Update writes the file only as `<Template>`'s does: what you approve,
 
 A template that can't be rendered fails the block with Boilerplate's reason, each value and output the template reads `<redacted>` in it.
 
-A render that takes over 2 seconds is stopped, as the preview's is, and the block fails, saying the render took too long. That holds for Generate, for Update, and for the check of what Update would change.
+A render that takes over 2 seconds is stopped, as the preview's is, and the block fails, saying the render took too long. That holds for Generate, for Update, and for the check of what Update would change. A file of more than 64 MiB fails the block the same way, and its message names the limit and the file's size.
 
 <Aside type="caution">
 The file stays inside its folder:

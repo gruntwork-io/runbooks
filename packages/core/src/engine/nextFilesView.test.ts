@@ -513,27 +513,28 @@ describe("a task's next files", () => {
   })
 
   it("fail a render of more than `maxRenderedBytes` bytes, its run's and its next files', naming the limit and the size", async () => {
+    // The render also gives main.txt, so it is a few bytes more.
     const size = LIMITS.maxRenderedBytes + 1
     const text = (bytes: number) => bytes.toLocaleString("en-US")
+    /** The size a message says the render reached, and the limit it names. */
+    const said = (message: string | undefined) => {
+      const [, reached, limit] =
+        /at least ([\d,]+) bytes, more than the ([\d,]+) bytes/.exec(message ?? "") ?? []
+      return [Number(reached?.replaceAll(",", "")), limit] as const
+    }
     await withEngine(
       [CONFIG, `<Writer id="gen" inputsId={["cfg"]} bytes={${size}} />`].join("\n\n"),
       Effect.gen(function* () {
         const rb = yield* opened()
         yield* rb.start()
-        const failed = yield* rb.wait
-        expect(failed.status).toMatchObject({
-          _tag: "Failed",
-          error: {
-            _tag: "TaskFailed",
-            message: expect.stringContaining(`at least ${text(size)} bytes`),
-          },
-        })
-        expect(failed.status._tag === "Failed" && failed.status.error.message).toContain(
-          `${text(LIMITS.maxRenderedBytes)} bytes`,
-        )
+        const { status } = yield* rb.wait
+        expect(status).toMatchObject({ _tag: "Failed", error: { _tag: "TaskFailed" } })
+        const [reached, limit] = said(status._tag === "Failed" ? status.error.message : undefined)
+        expect(reached).toBeGreaterThanOrEqual(size)
+        expect(limit).toBe(text(LIMITS.maxRenderedBytes))
         expect(yield* rb.exists("main.txt")).toBe(false)
         const shown = yield* eventually(rb.state, (got) => got?._tag === "Failed")
-        expect(shown?._tag === "Failed" && shown.message).toContain(text(size))
+        expect(said(shown?._tag === "Failed" ? shown.message : undefined)[1]).toBe(limit)
       }),
     )
   })
