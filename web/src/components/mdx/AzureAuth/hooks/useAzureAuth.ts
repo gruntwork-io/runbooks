@@ -330,11 +330,12 @@ export function useAzureAuth({
     return true
   })
 
-  // A restored sign-in is published at once, then checked. Its config dir is
-  // gone once Runbooks has quit, which is expected: the block starts over as
-  // a new one would, saying why, and its detection signs in again without
-  // asking when it finds the sign-in the user accepted before. A sign-in that
-  // is still there but refused is an error.
+  // A restored sign-in is published at once, then checked in its config dir,
+  // which is kept with the session. When that dir is gone (a sign-in from
+  // before sessions kept them), the block starts over as a new one would,
+  // saying why, and its detection signs in again without asking when it finds
+  // the sign-in the user accepted before. A sign-in that is still there but
+  // refused is an error.
   const detects = plan.length > 0
   useEffect(() => {
     if (!restoredAtMount) return

@@ -16,7 +16,7 @@ export interface TestSessionPersistence {
   store: SessionStore
   /** The directory that gets one subdirectory per session. */
   dirsRoot: string
-  /** Delete the session directories. */
+  /** Delete the session directories and their credential directories. */
   cleanup(): void
 }
 
@@ -27,11 +27,15 @@ export interface TestSessionPersistence {
 export function installTestSessionPersistence(): TestSessionPersistence {
   // realpath: os.tmpdir() is a symlink on macOS, and session dirs are real paths.
   const dirsRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-sessions-")))
+  const credentialDirsRoot = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-session-credentials-")),
+  )
   const store = Effect.runSync(SessionStore.open(openSqliteDatabase(":memory:")))
   const persistence = new SessionPersistence({
     store,
     manager: sessionManager,
     dirsRoot,
+    credentialDirsRoot,
     cipher: {
       encrypt: (plaintext) => new TextEncoder().encode(plaintext),
       decrypt: (ciphertext) => new TextDecoder().decode(ciphertext),
@@ -51,6 +55,7 @@ export function installTestSessionPersistence(): TestSessionPersistence {
     dirsRoot,
     cleanup: () => {
       fs.rmSync(dirsRoot, { recursive: true, force: true })
+      fs.rmSync(credentialDirsRoot, { recursive: true, force: true })
     },
   }
 }
