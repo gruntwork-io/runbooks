@@ -604,9 +604,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
          * (`LaunchRunbook`'s `remote`): each in a folder main made for that
          * open and removes as it starts and quits, so a file stays remote
          * while the engine runs, and each session on it is
-         * (`SessionSummary`'s `remote`).
+         * (`SessionSummary`'s `remote`). The `MAX_REMOTE_RUNBOOKS` opened
+         * last, in the order they were, the oldest first.
          */
         const remoteRunbooks = new Set<string>()
+        const keepRemote = (file: string) => {
+          // Opened again, it is the latest.
+          remoteRunbooks.delete(file)
+          remoteRunbooks.add(file)
+          for (const oldest of remoteRunbooks) {
+            if (remoteRunbooks.size <= MAX_REMOTE_RUNBOOKS) break
+            remoteRunbooks.delete(oldest)
+          }
+        }
         /**
          * Why a command can't take `session`, whose entry `entry` another
          * holds: SessionBusy while it is opening or being replaced, which
@@ -1228,7 +1238,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const from = Option.fromUndefinedOr(launchedFrom)
             if (file !== undefined) {
               // Before it opens, so its session is remote from the first.
-              if (remote === true) remoteRunbooks.add(file)
+              if (remote === true) keepRemote(file)
               return yield* openRunbook(file, watch, "person", from)
             }
             const nothing = { _tag: "NothingToResume" } as const
