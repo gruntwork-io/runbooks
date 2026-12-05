@@ -1134,7 +1134,7 @@ describe("Inputs regex rules compile within the document's budget", () => {
   })
 })
 
-describe("Inputs regex rules check each value once", () => {
+describe("Inputs regex rules match each value once, and within a budget of work", () => {
   /** The values RE2 is asked to match while `run` goes on, counted. */
   const matching = async <A>(run: (matched: () => number) => Promise<A>): Promise<A> => {
     const test = spyOn(RE2JS.prototype, "test")
@@ -1172,4 +1172,34 @@ describe("Inputs regex rules check each value once", () => {
       ),
     )
   })
+
+  it("refuses to match a value that is too long for the size of its pattern, saying so, where a match would take seconds", async () => {
+    // 7,999 instructions: the most a pattern may be, near enough, and a value of one letter takes
+    // RE2 time in proportion to the product, about 6 s for the 100,000 characters below.
+    const pattern = "[ab]{1,1000}".repeat(4) + "[bc]"
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      "  - name: Account",
+      "    validations:",
+      `      - regex(\`${pattern}\`)`,
+    ])
+    await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        const errorOf = (value: string) =>
+          Effect.gen(function* () {
+            const start = performance.now()
+            yield* s.set("config", { Account: value })
+            const error = (yield* s.errors("config"))["Account"]
+            return { error, millis: performance.now() - start }
+          })
+        // A value the product allows is matched.
+        const short = yield* errorOf(`${"a".repeat(399)}b`)
+        expect(short.error).toBeUndefined()
+        // One too long for it is refused at once, not matched.
+        const long = yield* errorOf("a".repeat(100_000))
+        expect(long.error).toBe(`Account is too long to check against ${pattern}`)
+        expect(long.millis).toBeLessThan(200)
+      }),
+    )
+  }, 60_000)
 })
