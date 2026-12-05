@@ -235,6 +235,12 @@ Each AzureAuth block keeps its own sign-in in its own `AZURE_CONFIG_DIR`, so blo
 <Command id="wl" envFrom={["workload"]} command="az account show" />
 ```
 
+### Changing the tenant or subscription
+
+A signed-in block has **Change tenant** beside **Sign out**, or **Change subscription** when `tenantId` pins the tenant. With both pinned there is nothing to change, and no button. The list shows each tenant or subscription by its name and ID, with the one the block has marked **current**, or **None** marked for a tenant-level sign-in. Choosing another changes the block without signing in again, and after another tenant it asks for a subscription in it, as after signing in. **Cancel** goes back to the sign-in as it was.
+
+While the list is open, the blocks that name the block in `envFrom` wait, as they do when it is signed out. A change waits for a step that uses the sign-in: with one running, the block says so, and changes nothing. An AI agent changes it with [`act_on_block`'s `ChangeTarget`](/commands/mcp/), which waits for your approval.
+
 ### Guest accounts
 
 A guest is a user signed in to a tenant that isn't their home tenant (Microsoft Entra B2B). The block reads the principal from a token for the chosen tenant, so it reports a guest as `AZURE_PRINCIPAL_TYPE=guest`, with the guest's object ID in that tenant.
@@ -379,6 +385,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - `tenantId` fills in each tab's **Tenant ID**, which the user can still change; a sign-in to another tenant is then refused. It was locked.
 - `requiredRoles` can read a form's field or a block's output.
 - The user chooses the tenant, then the subscription, one list at a time, with **None** for no subscription.
+- A signed-in block can change its tenant or subscription without signing in again. See [Changing the tenant or subscription](#changing-the-tenant-or-subscription).
 - A sign-in that lacks a required role asks the user to sign in again. The subscription list didn't close, so another subscription could be chosen. The block no longer explains how a Global Administrator gets User Access Administrator at `/`.
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, is a configuration error when the runbook opens, not an error the block shows when it starts. An empty prefix is one too: write `'env'`.
 - The card doesn't show a guest's home tenant.
