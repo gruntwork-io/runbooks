@@ -674,6 +674,9 @@
   .issues-copy[data-copied] {
     @apply bg-success-muted text-success;
   }
+  .issues-not-copied {
+    @apply text-sm;
+  }
   .issues-details {
     @apply flex items-center gap-2 text-sm;
   }
@@ -1595,7 +1598,10 @@
   .files-path > span:first-of-type {
     @apply min-w-0 truncate;
   }
-  .files-copied {
+  .files-copy > svg[data-copied] {
+    @apply text-success;
+  }
+  .files-not-copied {
     @apply text-xs;
   }
   .files-tree {
@@ -1969,6 +1975,19 @@
   /* text-warning-foreground: 8.12:1 on bg-warning-muted (light) and 10.88:1 (dark), over AA's 4.5. */
   .session-notice[data-tone="warning"] .session-notice-text {
     @apply text-warning-foreground;
+  }
+  /*
+   * Why the launch's runbook did not open (system/launchNotice.tsx), in
+   * today's colors for a runbook that couldn't open: text-destructive is
+   * 4.5:1 or more on bg-destructive-muted (theme.test.ts).
+   */
+  .session-notice[data-tone="error"] {
+    @apply border-destructive/30 bg-destructive-muted;
+  }
+  .session-notice[data-tone="error"] > svg,
+  .session-notice[data-tone="error"] .session-notice-text,
+  .session-notice[data-tone="error"] .session-notice-title {
+    @apply text-destructive;
   }
   /*
    * break-words: a long SHELL path in a reason wraps rather than overflow.
