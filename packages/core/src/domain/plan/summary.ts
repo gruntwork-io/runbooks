@@ -18,6 +18,7 @@
  * and be saved with the session.
  */
 import { Predicate, Schema } from "effect"
+import { cutText } from "../../cut-text.ts"
 
 /** What a plan does to one resource. */
 export const PlanAction = Schema.Literals([
@@ -128,8 +129,10 @@ export const PlanUnit = Schema.Struct({
   resources: Schema.Array(PlanResourceChange),
   /** How many changed resources were left out past MAX_RESOURCES */
   omittedResources: Schema.optionalKey(Count),
-  /** The outputs that change */
+  /** The outputs that change, by name */
   outputs: Schema.Array(PlanOutputChange),
+  /** How many changed outputs were left out past MAX_OUTPUTS */
+  omittedOutputs: Schema.optionalKey(Count),
   /** From the run report, when there is one */
   result: Schema.optionalKey(UnitResult),
   reason: Schema.optionalKey(Schema.String),
@@ -139,14 +142,27 @@ export type PlanUnit = typeof PlanUnit.Type
 
 export const PlanSummary = Schema.Struct({
   units: Schema.Array(PlanUnit),
-  /** Every unit's counts added up */
+  /** Every unit's counts added up, those left out too */
   totals: PlanCounts,
+  /** How many units `fitPlan` left out, from the end, to fit a size */
+  omittedUnits: Schema.optionalKey(Count),
 })
 export type PlanSummary = typeof PlanSummary.Type
 
 const MAX_RESOURCES = 500
 const MAX_ATTRIBUTES = 100
 const MAX_VALUE_CHARS = 300
+/** A unit's outputs listed; the rest are counted. */
+const MAX_OUTPUTS = 500
+/**
+ * Each text a plan or a run report gives that nothing else bounds: a unit's
+ * name, a resource's address, an attribute's path, an output's name, a
+ * reason, a cause. Values are cut to MAX_VALUE_CHARS.
+ */
+const MAX_TEXT_CHARS = 4096
+
+/** `text`, cut to MAX_TEXT_CHARS. */
+const bounded = (text: string): string => cutText(text, MAX_TEXT_CHARS)
 
 /** Counts are built up as a plan is read, then given as `PlanCounts`. */
 type Counting = { -readonly [K in keyof PlanCounts]: number }
@@ -271,7 +287,9 @@ const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/
  * `tags.Name`, `ingress[0].cidr_blocks[1]`. A map key that isn't a plain name
  * is quoted, so a dot in it doesn't read as nesting: `tags["k8s.io/role"]`.
  */
-const formatPath = (path: readonly (string | number)[]): string =>
+const formatPath = (path: readonly (string | number)[]): string => bounded(formatPathWhole(path))
+
+const formatPathWhole = (path: readonly (string | number)[]): string =>
   path
     .map((key, i) =>
       typeof key === "number"
@@ -578,10 +596,11 @@ function resourceChange(
   secrets: readonly string[],
 ): PlanResourceChange | null {
   const change = objectAt(rc, "change")
-  const address = typeof rc["address"] === "string" ? rc["address"] : "(unknown resource)"
+  const whole = typeof rc["address"] === "string" ? rc["address"] : "(unknown resource)"
+  const address = bounded(whole)
   const previousAddress =
-    typeof rc["previous_address"] === "string" && rc["previous_address"] !== address
-      ? rc["previous_address"]
+    typeof rc["previous_address"] === "string" && rc["previous_address"] !== whole
+      ? bounded(rc["previous_address"])
       : undefined
   const importing = isObject(change["importing"])
   const actions = change["actions"]
@@ -613,7 +632,9 @@ function resourceChange(
   // An attribute that forces the replacement comes first.
   attributes.sort((a, b) => Number(!!b.forcesReplacement) - Number(!!a.forcesReplacement))
   const actionReason =
-    typeof rc["action_reason"] === "string" && rc["action_reason"] ? rc["action_reason"] : undefined
+    typeof rc["action_reason"] === "string" && rc["action_reason"]
+      ? bounded(rc["action_reason"])
+      : undefined
   // A replace's actions are in the order OpenTofu takes them.
   const createBeforeDestroy =
     action === "replace" && Array.isArray(actions) && actions[0] === "create"
@@ -697,7 +718,7 @@ export function summarizePlan(name: string, plan: { readonly [key: string]: unkn
 
   const outputs = Object.entries(objectAt(plan, "output_changes"))
     .map(([outputName, oc]) => ({
-      name: outputName,
+      name: bounded(outputName),
       action: isObject(oc) ? actionOf(oc["actions"]) : null,
     }))
     .filter((o): o is { name: string; action: PlanAction } => o.action !== null)
@@ -710,7 +731,8 @@ export function summarizePlan(name: string, plan: { readonly [key: string]: unkn
     counts: countsOf(all),
     resources: all.slice(0, MAX_RESOURCES),
     ...(all.length > MAX_RESOURCES ? { omittedResources: all.length - MAX_RESOURCES } : {}),
-    outputs,
+    outputs: outputs.slice(0, MAX_OUTPUTS),
+    ...(outputs.length > MAX_OUTPUTS ? { omittedOutputs: outputs.length - MAX_OUTPUTS } : {}),
   }
 }
 
@@ -739,10 +761,10 @@ export function parseRunReport(value: unknown): ReportEntry[] | null {
     const { Name, Result, Reason, Cause } = item
     if (typeof Name !== "string" || !isUnitResult(Result)) return null
     entries.push({
-      name: Name,
+      name: bounded(Name),
       result: Result,
-      ...(typeof Reason === "string" && Reason ? { reason: Reason } : {}),
-      ...(typeof Cause === "string" && Cause ? { cause: Cause } : {}),
+      ...(typeof Reason === "string" && Reason ? { reason: bounded(Reason) } : {}),
+      ...(typeof Cause === "string" && Cause ? { cause: bounded(Cause) } : {}),
     })
   }
   return entries
@@ -767,8 +789,7 @@ export interface PlanDirFile {
  */
 export function unitNameOf(relativePath: string): string {
   const slash = relativePath.lastIndexOf("/")
-  if (slash >= 0) return relativePath.slice(0, slash)
-  return relativePath.replace(/\.json$/i, "")
+  return bounded(slash >= 0 ? relativePath.slice(0, slash) : relativePath.replace(/\.json$/i, ""))
 }
 
 /**
@@ -828,5 +849,86 @@ export function summarizePlanDir(files: readonly PlanDirFile[]): PlanSummary | n
   return {
     units: sorted,
     totals: sorted.reduce<PlanCounts>((sum, unit) => addCounts(sum, unit.counts), emptyCounts()),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The size the summary is held at
+// ---------------------------------------------------------------------------
+
+const sizeOf = (value: PlanSummary | PlanUnit): number => JSON.stringify(value).length
+
+/** `unit` with no resource's attributes listed, each counted. */
+function withoutAttributes(unit: PlanUnit): PlanUnit {
+  if (!unit.resources.some((r) => r.attributes.length > 0)) return unit
+  return {
+    ...unit,
+    resources: unit.resources.map((r) =>
+      r.attributes.length === 0
+        ? r
+        : {
+            ...r,
+            attributes: [],
+            omittedAttributes: (r.omittedAttributes ?? 0) + r.attributes.length,
+          },
+    ),
+  }
+}
+
+/** `unit` with no resource or output listed, each counted. */
+function withoutResources(unit: PlanUnit): PlanUnit {
+  if (unit.resources.length === 0 && unit.outputs.length === 0) return unit
+  const resources = (unit.omittedResources ?? 0) + unit.resources.length
+  const outputs = (unit.omittedOutputs ?? 0) + unit.outputs.length
+  return {
+    ...unit,
+    resources: [],
+    ...(resources > 0 ? { omittedResources: resources } : {}),
+    outputs: [],
+    ...(outputs > 0 ? { omittedOutputs: outputs } : {}),
+  }
+}
+
+/**
+ * `summary`, its JSON at most `maxChars` characters long, as a run's view
+ * and its saved run hold it. Past that, it leaves out detail from the last
+ * unit back, least first: each resource's attributes, then the resources
+ * and outputs, then whole units, and counts each where it went
+ * (`omittedAttributes`, `omittedResources`, `omittedOutputs`,
+ * `omittedUnits`). The counts and totals stay whole, so what each unit
+ * changes is still told. With no room for even the totals, it gives them
+ * and no unit.
+ *
+ * Each unit's JSON is measured once, and again only when it is cut: the
+ * summary's size changes by what that unit's does.
+ */
+export function fitPlan(summary: PlanSummary, maxChars: number): PlanSummary {
+  let size = sizeOf(summary)
+  if (size <= maxChars) return summary
+  const units = summary.units.map((unit) => ({ unit, size: sizeOf(unit) }))
+  for (const cut of [withoutAttributes, withoutResources]) {
+    for (let i = units.length - 1; i >= 0 && size > maxChars; i--) {
+      const entry = units[i]
+      if (entry === undefined) continue
+      const unit = cut(entry.unit)
+      if (unit === entry.unit) continue
+      const next = sizeOf(unit)
+      size += next - entry.size
+      units[i] = { unit, size: next }
+    }
+  }
+  if (size <= maxChars) return { ...summary, units: units.map((entry) => entry.unit) }
+
+  // Whole units, from the end: each takes its JSON and a comma with it.
+  const allowance = `,"omittedUnits":${summary.units.length + (summary.omittedUnits ?? 0)}`.length
+  let kept = units.length
+  while (kept > 0 && size + allowance > maxChars) {
+    kept--
+    size -= (units[kept]?.size ?? 0) + (kept > 0 ? 1 : 0)
+  }
+  return {
+    ...summary,
+    units: units.slice(0, kept).map((entry) => entry.unit),
+    omittedUnits: (summary.omittedUnits ?? 0) + summary.units.length - kept,
   }
 }

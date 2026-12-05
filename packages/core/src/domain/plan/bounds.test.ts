@@ -63,12 +63,16 @@ describe("a text the plan or the run report gives", () => {
       plan([
         {
           address: "x.tagged",
-          change: { actions: ["create"], before: null, after: { tags: { [long]: "v" } } },
+          change: {
+            actions: ["create"],
+            before: null,
+            after: { tags: { [`k8s.io/${long}`]: "v" } },
+          },
         },
       ]),
     )
     const path = unit.resources[0]?.attributes[0]?.path ?? ""
-    expect(path.startsWith('tags["aaa')).toBe(true)
+    expect(path.startsWith('tags["k8s.io/aaa')).toBe(true)
     expect(path).toHaveLength(4096)
   })
 

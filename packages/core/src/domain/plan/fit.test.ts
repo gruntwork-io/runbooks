@@ -18,7 +18,7 @@ const planOf = (resources: number, attributes: number) => ({
       actions: ["create"],
       before: null,
       after: Object.fromEntries(
-        Array.from({ length: attributes }, (_, j) => [`a${j}`, "v".repeat(40)]),
+        Array.from({ length: attributes }, (_unused, j) => [`a${j}`, "v".repeat(40)]),
       ),
     },
   })),
@@ -39,11 +39,12 @@ const unitIn = (summary: PlanSummary, name: string): PlanUnit => {
   return unit
 }
 
-/** Whether the cut left out any of `unit`'s attributes, past those the parser left out. */
+const listedAttributes = (unit: PlanUnit): number =>
+  unit.resources.reduce((sum, r) => sum + r.attributes.length, 0)
+
+/** Whether the cut left out any of `unit`'s attributes, with their resources or alone. */
 const attributesCut = (unit: PlanUnit, original: PlanUnit): boolean =>
-  unit.resources.some(
-    (r, i) => r.attributes.length < (original.resources[i]?.attributes.length ?? 0),
-  )
+  listedAttributes(unit) < listedAttributes(original)
 
 const resourcesOrOutputsCut = (unit: PlanUnit, original: PlanUnit): boolean =>
   unit.resources.length < original.resources.length || unit.outputs.length < original.outputs.length
