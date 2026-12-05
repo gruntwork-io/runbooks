@@ -118,7 +118,7 @@ export function referenceGraph(
       const missing =
         reference.source._tag === "Prop"
           ? "no block has that id"
-          : `no block has the id "${reference.targetAsWritten}"`
+          : `no block has the id "${said(reference.targetAsWritten)}"`
       report("missingReference", `${what(reference, from)}, and ${missing}.`, reference.span, {
         ...at(reference, from),
         ...(suggestion !== undefined ? { suggestion } : {}),
@@ -161,10 +161,11 @@ function what(reference: WrittenReference, from: GraphBlock): string {
       : prop === undefined
         ? blockName(from)
         : `\`${prop}\` on ${blockName(from)}`
-  if (source._tag === "Prop") return `${where} names "${targetAsWritten}"`
+  const target = said(targetAsWritten)
+  if (source._tag === "Prop") return `${where} names "${target}"`
   return reference.condition
-    ? `${where} reads ${targetAsWritten}.${source.key}`
-    : `${where} reads {{ .outputs.${targetAsWritten}.${source.key} }}`
+    ? `${where} reads ${target}.${said(source.key)}`
+    : `${where} reads {{ .outputs.${target}.${said(source.key)} }}`
 }
 
 /** `<Run id="deploy">`, or `<Run>` for a block without an id: its id quoted (`said`). */
@@ -239,7 +240,7 @@ function fits(
   const suggestion = nearest(source.key, declared)
   report(
     "undeclaredOutput",
-    `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${source.key}\`. ${
+    `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${said(source.key)}\`. ${
       declared.length > 0 ? `It declares: ${declared.join(", ")}.` : "It declares no outputs."
     }`,
     reference.span,
