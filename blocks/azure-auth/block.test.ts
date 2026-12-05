@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
-import { Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -1053,6 +1053,135 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
     expect(Option.isSome(seen)).toBe(true)
     expect(Option.getOrUndefined(seen)).toEqual({ cancelled: "cancelled", started: "Started" })
+  })
+
+  it("asks only the tenants of the roles a run names when it is asked to run, though others are known", async () => {
+    const script: FakeScript = { ...AZURE_FAKE, reach: { level: "tenant", refused: {} } }
+    const seen = await trusted(
+      NEEDS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* ran(s, "pick")
+          yield* rowsWhen(s, (rows) => rows[1]?.status === "reachable")
+          const before = reaches(s).length
+          yield* ran(s, "own_step")
+          return reaches(s)
+            .slice(before)
+            .map((call) => call.params)
+        }),
+      {},
+      undefined,
+      script,
+    )
+    expect(seen).toEqual([{ level: "tenant", ids: [CONTOSO] }])
+  })
+
+  it("asks the provider one check at a time, however many runs ask about tenants together", async () => {
+    let asking = 0
+    let most = 0
+    const slow = (provider: CredentialProvider): CredentialProvider => ({
+      ...provider,
+      ...(provider.reach === undefined
+        ? {}
+        : {
+            reach: (level: string, ids: ReadonlyArray<string>) =>
+              Effect.sync(() => {
+                most = Math.max(most, ++asking)
+              }).pipe(
+                Effect.andThen(Effect.sleep("40 millis")),
+                Effect.andThen(provider.reach?.(level, ids) ?? Effect.never),
+                Effect.ensuring(Effect.sync(() => void asking--)),
+              ),
+          }),
+    })
+    const script: FakeScript = { ...AZURE_FAKE, reach: { level: "tenant", refused: {} } }
+    const seen = await trusted(
+      NEEDS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* ran(s, "pick")
+          yield* rowsWhen(s, (rows) => rows[1]?.status === "reachable")
+          const before = reaches(s).length
+          yield* Effect.all(
+            [
+              s.client.RunBlock({ session: s.session, block: blockId("own_step") }),
+              s.client.RunBlock({ session: s.session, block: blockId("billing_step") }),
+            ],
+            { concurrency: "unbounded" },
+          )
+          return reaches(s).length - before
+        }),
+      {},
+      undefined,
+      script,
+      slow,
+    )
+    expect(seen).toBe(2)
+    expect(most).toBe(1)
+  })
+
+  it("drops what a check answered for a login the block no longer has", async () => {
+    const answer = Effect.runSync(Deferred.make<void>())
+    let held = false
+    let late = false
+    const stale = (provider: CredentialProvider): CredentialProvider => ({
+      ...provider,
+      ...(provider.reach === undefined
+        ? {}
+        : {
+            reach: (level: string, ids: ReadonlyArray<string>) =>
+              held && !late
+                ? Effect.andThen(
+                    Effect.sync(() => void (late = true)),
+                    Effect.andThen(
+                      Deferred.await(answer),
+                      Effect.succeed(
+                        ids.map((id) => ({ id, status: "needsMfa" as const, message: "Stale." })),
+                      ),
+                    ),
+                  )
+                : (provider.reach?.(level, ids) ?? Effect.never),
+          }),
+    })
+    const seen = await trusted(
+      NEEDS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          held = true
+          const asking = yield* Effect.forkChild(
+            s.client.RunBlock({ session: s.session, block: blockId("own_step") }),
+          )
+          yield* viewWhen(s, "azure", asCredential, () => late)
+          // The login ends, and another takes its place, while the provider has not answered.
+          yield* act(s, "azure", { _tag: "SignOut" })
+          yield* once(s, "azure", "SignedOut")
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          yield* Deferred.succeed(answer, undefined)
+          yield* Fiber.join(asking)
+          yield* Effect.sleep("100 millis")
+          yield* rowsWhen(s, () => true)
+          const events = yield* s.sent()
+          return events.flatMap(({ event }) =>
+            event._tag === "CredentialChanged" && event.state._tag === "Ready"
+              ? (event.state.reach ?? []).flatMap((row) =>
+                  row.role === "landing zone" ? [row.status] : [],
+                )
+              : [],
+          )
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      stale,
+    )
+    // No state ever showed the answer the old login's check gave late.
+    expect(seen).not.toContain("needsMfa")
+    expect(seen.at(-1)).toBe("reachable")
   })
 
   it("keeps each row's last answer while it asks again after a sign-in, so nothing that waits on a row changes until an answer does", async () => {

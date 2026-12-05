@@ -3490,20 +3490,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * Asks the sign-in about the roles `slot` needs as it is asked to run,
-   * whatever it last said, so a login elsewhere that made a tenant refuse
-   * is found before the run starts: the refusal the roles make now, or
-   * none. The row takes the answer, and nothing is run or failed.
+   * Asks the sign-in about the roles `slot` needs as it is asked to run, or
+   * as the person approves a run an agent asked for, whatever it last said,
+   * so a login elsewhere that made a tenant refuse is found before the run
+   * starts. The rows take the answer, and nothing is run or failed: the
+   * block's blockers (`tenantBlockersOf`) are read from them after, in the
+   * lock. It is asked before the lock is taken, and bounded as any provider
+   * call, so a sign-in that does not answer holds no other command; an
+   * answer for a login the block no longer has is dropped (`epoch`). A
+   * block something else already holds, or that is running, is not asked
+   * about.
    */
-  const tenantsChecked = (
-    slot: Slot,
-  ): Effect.Effect<Extract<Refusal, { readonly _tag: "Blocked" }> | undefined> =>
-    Effect.gen(function* () {
+  const recheckTenants = (slot: Slot): Effect.Effect<void> =>
+    Effect.suspend(() => {
       const needed = rolesNeededBy(slot)
-      if (needed === undefined) return undefined
-      yield* credentials.recheck(needed.signIn.index, needed.wanted)
-      const by = tenantBlockersOf(slot)
-      return Arr.isReadonlyArrayNonEmpty(by) ? ({ _tag: "Blocked", by } as const) : undefined
+      if (
+        needed === undefined ||
+        notReady(slot) !== undefined ||
+        statusOf(slot)?._tag === "Running"
+      )
+        return Effect.void
+      return credentials.recheck(needed.signIn.index, needed.wanted)
     })
 
   /** Why the block cannot start now, whoever asks: what blocks it, then its own form. */
@@ -6630,8 +6637,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 new Forbidden({ command: "RunBlock", origin, reason: "personOnlyChoice" }),
               )
             : Effect.void
-        yield* forbidsChoice(yield* byId(block))
+        const named = yield* byId(block)
+        yield* forbidsChoice(named)
         yield* rendersEnd(() => readsRendering(block))
+        yield* recheckTenants(named)
         return yield* lock.withPermit(
           Effect.gen(function* () {
             yield* notClosing
@@ -6664,8 +6673,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               reviewFor(slot, origin) ??
               nextRunChanged(slot, nextRunVersion)
             if (reason !== undefined) return { _tag: "Refused", reason } as const
-            const unreached = yield* tenantsChecked(slot)
-            if (unreached !== undefined) return { _tag: "Refused", reason: unreached } as const
             const asked = runAsked(slot, runnable, answer)
             // `notReady` refuses an untrusted session's block, so this holds the runner.
             if (trust._tag === "Trusted") {
@@ -6860,43 +6867,53 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
+    // The tenants a run needs are asked about again before the lock: an agent's run the person approves
+    // starts as it would if asked for now, and one a tenant now refuses is withdrawn (`holds`).
     resolveApproval: (approval, approve) =>
-      lock.withPermit(
-        Effect.gen(function* () {
-          yield* notClosing
-          const held = approvalsAsked().find(
-            (candidate) => candidate.approval.approval === approval,
-          )
-          if (held === undefined) return yield* new UnknownApproval({ approval })
-          const { slot, asked } = held
-          // Answered and started in one go: an approval cancelled between would start nothing.
-          yield* Effect.uninterruptible(
-            Effect.gen(function* () {
-              yield* update((emit) => {
-                settle(held)
-                emit({ _tag: "ApprovalResolved", approval, approved: approve })
-              })
-              if (!approve) return
-              // The approval held, so the block starts now as it would have then (`holds`).
-              switch (asked._tag) {
-                case "run":
-                  yield* start(slot, asked.runnable, asked.answer?.choice, asked.fails)
-                  return
-                case "act":
-                  if (trust._tag === "Untrusted")
-                    return yield* bugInRunbooks("an approval held in an untrusted session")
-                  // Only an agent's action waits for approval (`asksApproval`).
-                  yield* credentials.act(
-                    slot.index,
-                    asked.action,
-                    trust.runner.openProvider,
-                    "agent",
-                  )
-                  return
-              }
-            }),
-          )
+      Effect.andThen(
+        Effect.suspend(() => {
+          const held = approve
+            ? approvalsAsked().find((candidate) => candidate.approval.approval === approval)
+            : undefined
+          return held?.asked._tag === "run" ? recheckTenants(held.slot) : Effect.void
         }),
+        lock.withPermit(
+          Effect.gen(function* () {
+            yield* notClosing
+            const held = approvalsAsked().find(
+              (candidate) => candidate.approval.approval === approval,
+            )
+            if (held === undefined) return yield* new UnknownApproval({ approval })
+            const { slot, asked } = held
+            // Answered and started in one go: an approval cancelled between would start nothing.
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                yield* update((emit) => {
+                  settle(held)
+                  emit({ _tag: "ApprovalResolved", approval, approved: approve })
+                })
+                if (!approve) return
+                // The approval held, so the block starts now as it would have then (`holds`).
+                switch (asked._tag) {
+                  case "run":
+                    yield* start(slot, asked.runnable, asked.answer?.choice, asked.fails)
+                    return
+                  case "act":
+                    if (trust._tag === "Untrusted")
+                      return yield* bugInRunbooks("an approval held in an untrusted session")
+                    // Only an agent's action waits for approval (`asksApproval`).
+                    yield* credentials.act(
+                      slot.index,
+                      asked.action,
+                      trust.runner.openProvider,
+                      "agent",
+                    )
+                    return
+                }
+              }),
+            )
+          }),
+        ),
       ),
 
     denyApprovals: lock.withPermit(update(denyAll)),
