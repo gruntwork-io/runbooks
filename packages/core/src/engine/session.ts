@@ -142,6 +142,7 @@ import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import { blockName } from "../document/graph.ts"
+import { said } from "../domain/boilerplate/said.ts"
 import {
   namedFileLocation,
   onlyShows,
@@ -1248,11 +1249,13 @@ function keyedReadError(
       : prop === undefined
         ? blockName(node)
         : `\`${prop}\` on ${blockName(node)}`
-  const { name } = field
+  // A name is what the author wrote, of any length: each is quoted (`said`), the field's name and its keys apart.
+  const name = said(field.name)
+  const quoted = `${name}.${said(path.slice(field.name.length + 1))}`
   return openError(
     document,
     node,
-    `${where} reads {{ .inputs.${path} }}, but ${name} is ${KEYLESS_TYPE[field.type]} field of ${blockName(form)}, and only a map field has keys. Read {{ .inputs.${name} }}, or make ${name} a map field.`,
+    `${where} reads {{ .inputs.${quoted} }}, but ${name} is ${KEYLESS_TYPE[field.type]} field of ${blockName(form)}, and only a map field has keys. Read {{ .inputs.${name} }}, or make ${name} a map field.`,
     {
       ...(prop === undefined ? {} : { prop }),
       ...(inFile === undefined
