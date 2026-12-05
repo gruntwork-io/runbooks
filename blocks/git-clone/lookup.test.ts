@@ -385,6 +385,30 @@ describe("GitClone's lookup, for the GitHub browser", () => {
     )
   })
 
+  it("sends the token and the host when a search is typed, for the owners, the repositories and the refs", async () => {
+    await withLookups({ github }, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("ghe")
+        const { host, token } = ACCOUNTS.ghe
+        const owner = { id: 10, kind: "organization", path: "acme" }
+        expect(yield* ask("clone-ghe", { _tag: "Owners", search: "ze" })).toEqual({
+          _tag: "Owners",
+          owners: [{ id: 20, kind: "organization", path: "zeta" }],
+          truncated: false,
+        })
+        yield* ask("clone-ghe", { _tag: "Repositories", owner, search: "inf" })
+        yield* ask("clone-ghe", { _tag: "Refs", path: "acme/infra", search: "v1" })
+        expect(
+          calls.map((sent) => [sent.call, sent.token, sent.host, ...sent.args.slice(0, -1)]),
+        ).toEqual([
+          ["listOrgs", token, host],
+          ["listRepos", token, host, "acme", "inf"],
+          ["listRefs", token, host, "acme", "infra", "v1"],
+        ])
+      }),
+    )
+  })
+
   it("narrows a list by the search it is given, and says when a list was cut to the most it lists", async () => {
     const many: Partial<GitHubClientShape> = {
       ...github,
@@ -717,6 +741,34 @@ describe("GitClone's lookup, for a self-hosted GitLab", () => {
           ["listRefs", TOKEN, HOST],
         ])
         expect(replies.map(wire).join()).not.toContain(TOKEN)
+      }),
+    )
+  })
+
+  it("sends the token and the host when a search is typed, for the owners, the projects and the refs", async () => {
+    await withLookups({ gitlab: instance() }, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("corp")
+        expect(yield* ask("clone-corp", { _tag: "Owners", search: "ac" })).toEqual({
+          _tag: "Owners",
+          owners: [{ id: 2, kind: "group", path: "acme" }],
+          truncated: false,
+        })
+        const projects = yield* ask("clone-corp", {
+          _tag: "Repositories",
+          owner: { id: 2, kind: "group", path: "acme" },
+          search: "vp",
+        })
+        expect(projects).toMatchObject({ _tag: "Repositories" })
+        yield* ask("clone-corp", { _tag: "Refs", path: "acme/vpc", search: "v1" })
+        // The instance refuses a call that lacks its host or its token, and a refusal fails the lookup.
+        expect(
+          calls.map((sent) => [sent.call, sent.token, sent.host, ...sent.args.slice(0, -1)]),
+        ).toEqual([
+          ["listNamespaces", TOKEN, HOST],
+          ["listProjects", TOKEN, HOST, { id: 2, kind: "group" }, "vp"],
+          ["listRefs", TOKEN, HOST, "acme", "vpc", "v1"],
+        ])
       }),
     )
   })
