@@ -322,6 +322,30 @@ describe("the ledger's check of each test it names", () => {
     expect(problemsOf("Check", SPEC, `// Check\n${spec2}`)).toHaveLength(1)
   })
 
+  it("names an e2e test that never names the block, though another test in its spec does", () => {
+    const naming = `  test("draws the Check block", async ({ page }) => {\n    await expect(page.getByText("Check")).toBeVisible()\n  })`
+    // Another test names Check; the one the entry credits, and the describe around it, do not.
+    expect(problemsOf("Check", SPEC, spec(naming, e2eHolds))).toHaveLength(1)
+    // It does when its body names the block, or its folder, or the title of a describe around it.
+    expect(
+      problemsOf("Check", SPEC, spec(e2eHolds.replace('toHaveTitle("x")', 'toHaveTitle("Check")'))),
+    ).toEqual([])
+    expect(
+      problemsOf(
+        "Check",
+        SPEC,
+        spec(e2eHolds.replace('toHaveTitle("x")', 'toHaveTitle(path.join("blocks", "check"))')),
+      ),
+    ).toEqual([])
+    expect(
+      problemsOf(
+        "Check",
+        SPEC,
+        spec(naming, e2eHolds).replace("Finish in the window", "Check in the window"),
+      ),
+    ).toEqual([])
+  })
+
   it("names an e2e file Playwright does not run", () => {
     const problems = problemsOf("Finish", "e2e/fixtures.ts", spec(e2eHolds))
     expect(problems).toHaveLength(1)

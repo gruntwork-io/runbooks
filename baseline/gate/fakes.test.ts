@@ -405,6 +405,29 @@ describe("the fakes gate's test cases", () => {
     )
     expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1 + 1)")
   })
+
+  it("counts a call to expect, expect.poll or an assertion helper as an assertion, unless it is on one literal", () => {
+    const fault = (call: string) => caseFaultOf(`it("holds", () => {\n  ${call}\n})`, "holds")
+    for (const call of [
+      "expect(1 + 1).toBe(2)",
+      "expect(value).toBe(true)",
+      "expect(await read()).toBe(true)",
+      'expect("a".length).toBe(1)',
+      "await expect.poll(read).toBe(2)",
+      "await expectCleanRunbook(page)",
+    ])
+      expect(fault(call), call).toBeUndefined()
+    for (const call of [
+      "expect(true).toBe(true)",
+      "expect(false).toBe(false)",
+      "expect(1).toBe(1)",
+      'expect("a").toBe("a")',
+      "expect(null).toBeNull()",
+      "expectTypeOf(value).toBeString()",
+      "expecting(value)",
+    ])
+      expect(fault(call), call).toContain("asserts nothing")
+  })
 })
 
 describe("the fakes gate's scanner", () => {

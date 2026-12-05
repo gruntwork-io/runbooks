@@ -203,6 +203,7 @@ describe("the e2e specs' verdict", () => {
   await expectRunbook(page, "Walk")
   await expect(a).toBe(1)
   await expect(b).toBe(2)
+  await expect(true).toBe(true)
 })
 `
     const credit = (asserts: string) => ({ file: "e2e/a.spec.ts", test: "waits", asserts })
@@ -217,6 +218,7 @@ describe("the e2e specs' verdict", () => {
       ".toBe(1)",
       'await expectRunbook(page, "Walk")',
       "await expect(a).toBe(1)\nawait expect(b).toBe(2)",
+      "await expect(true).toBe(true)",
     ]
     const map = { "a.spec.ts": { covers: [...holding, ...none].map(credit) } }
     expect(verdictOf(map, () => LONG).stale).toEqual(
