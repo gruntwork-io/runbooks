@@ -49,6 +49,8 @@ Opening a runbook resumes its most recent session, unless you [finished the runb
 
 A notice at the top of the runbook names the session it resumed and says when you last used it. Click **Start new session** in it to [reset the session](#resetting-a-session) instead.
 
+A form comes back with the values you left in it, except for a field you never edited: it starts from the runbook's default as it is now, so a field that defaulted to `v0.6.0` when you last used the session shows `v0.7.1` once the runbook's default moves there. A field you changed keeps your value, and so does one you cleared. A field you set back to its default counts as never edited. A [reload in watch mode](/commands/watch/#what-a-reload-keeps) keeps the values a form holds, edited or not.
+
 The notice also lists what the session couldn't take back, and why:
 
 - The runbook, or a file it names, changed since the session was saved. The blocks whose runbook or files changed start over, and the session waits for you to trust the runbook again.
@@ -139,7 +141,7 @@ If the session you click is being opened right now, as when an agent opens its r
 
 Runbooks adds an entry to the session's history each time you act on a block:
 
-- You change a value in a form, submit the form, or generate its files. The entry has the form's values. Changes to one form that follow each other are one entry, so the history has the form as you left it and not every keystroke. The same goes for a \<DirPicker\> path and the fields of a \<GitPullRequest\> form.
+- You change a value in a form, submit the form, or generate its files. The entry has the form's values, and the names of the fields you never edited. Changes to one form that follow each other are one entry, so the history has the form as you left it and not every keystroke. The same goes for a \<DirPicker\> path and the fields of a \<GitPullRequest\> form.
 - A \<Command\> or \<Check\> script, the final check of a \<Finish\> block, or the check of a \<Prerequisites\> block, starts, and it ends. The entry for the end has the status, the exit code, the outputs, the newest 500 lines of the log, up to 64 KiB of text, and the files the run wrote, changed or removed, as many as fit in 128 KiB. Outputs larger than 512 KiB in total are left out. The resumed block says so, and the blocks that read them wait until it runs again.
 - You click **Finish** on a \<Finish\> block without a final check. The entry is a run that succeeded, with no log.
 - A \<Template\> or \<TemplateInline\> writes its files. The entry has a hash of what it wrote, not the files.
