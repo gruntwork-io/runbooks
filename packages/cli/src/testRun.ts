@@ -68,7 +68,7 @@ import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { secretValues } from "@runbooks/core/domain/vcs/redact"
 import { providerWords } from "@runbooks/core/credential/lifecycle"
-import { markedInvisible } from "@runbooks/core/document/invisible"
+import { markedInvisible, markedKeepingColour } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
@@ -1600,7 +1600,8 @@ const openInProcess =
       // it reads what it missed from the blocks, which a closed session has not.
       const logs = options.verbose
         ? yield* streamLogs(client, session, (block, text) =>
-            options.log(`${loaded.label} ${block} | ${text}`),
+            // A terminal draws these lines: the report's marks, and its colors kept, as for a failed step's log.
+            options.log(`${markedInvisible(loaded.label)} ${block} | ${markedKeepingColour(text)}`),
           )
         : undefined
       yield* Effect.addFinalizer(() =>
