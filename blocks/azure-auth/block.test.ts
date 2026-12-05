@@ -725,6 +725,96 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       { level: "tenant", ids: [FABRIKAM] },
     ])
   })
+
+  /** The block's credential state, as its view has it. */
+  const stateOf = (s: Opened) =>
+    Effect.map(s.view("azure"), (view) => asCredential(view).credential)
+
+  it("signs in to a tenant that wants the person, the block not Ready meanwhile, then checks every tenant again", async () => {
+    const seen = await trusted(ROWS, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* ran(s, "pick")
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+        // Only a tenant it can fix is offered: the landing zone's is reachable, "nobody" is no role.
+        const refused = [
+          yield* act(s, "azure", { _tag: "SignInTo", role: "landing zone" }),
+          yield* act(s, "azure", { _tag: "SignInTo", role: "nobody" }),
+        ]
+        const taken = yield* act(s, "azure", { _tag: "SignInTo", role: "BILLING" })
+        const rows = yield* rowsWhen(s, (all) => all[1]?.status === "reachable")
+        return {
+          refused,
+          taken,
+          rows,
+          state: yield* stateOf(s),
+          calls: s.calls().filter(({ method }) => method === "reach" || method === "signInTo"),
+          sent: yield* s.sent(),
+        }
+      }),
+    )
+    expect(seen.refused).toEqual([
+      { _tag: "NotOffered", field: "role", value: "landing zone", offered: ["billing"] },
+      { _tag: "NotOffered", field: "role", value: "nobody", offered: ["billing"] },
+    ])
+    expect(seen.taken).toEqual({ _tag: "Accepted" })
+    expect(seen.rows?.map(({ role, status }) => [role, status])).toEqual([
+      ["landing zone", "reachable"],
+      ["billing", "reachable"],
+    ])
+    // Signed in to the one tenant, then each tenant asked about again, in one check.
+    expect(seen.calls.map(({ method, params }) => [method, params])).toEqual([
+      ["reach", { level: "tenant", ids: [CONTOSO] }],
+      ["reach", { level: "tenant", ids: [FABRIKAM] }],
+      ["signInTo", { level: "tenant", id: FABRIKAM }],
+      ["reach", { level: "tenant", ids: [CONTOSO, FABRIKAM] }],
+    ])
+    // Not Ready while it signed in, and the tenant it chose is the one it has after.
+    const states = seen.sent.flatMap(({ event }) =>
+      event._tag === "CredentialChanged" ? [event.state] : [],
+    )
+    expect(states.find((state) => state._tag === "SigningInTo")).toMatchObject({
+      role: "billing",
+      identity: { targets: { tenant: { id: CONTOSO } } },
+    })
+    expect(seen.state).toMatchObject({
+      _tag: "Ready",
+      identity: { targets: { tenant: { id: CONTOSO } } },
+    })
+  })
+
+  it("gives up a sign-in to a tenant on Cancel, back to Ready with every row as it was and no check", async () => {
+    const waiting: FakeScript = {
+      ...AZURE_FAKE,
+      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, waits: true },
+    }
+    const seen = await trusted(
+      ROWS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* ran(s, "pick")
+          const before = yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+          const signing = yield* once(s, "azure", "SigningInTo")
+          const cancelled = yield* act(s, "azure", { _tag: "Cancel" })
+          const after = yield* once(s, "azure", "Ready")
+          return { before, signing, cancelled, after, checks: reaches(s).length }
+        }),
+      {},
+      undefined,
+      waiting,
+    )
+    expect(seen.signing.credential).toMatchObject({
+      _tag: "SigningInTo",
+      role: "billing",
+      waiting: true,
+    })
+    expect(seen.cancelled).toEqual({ _tag: "Accepted" })
+    expect(seen.after.credential).toMatchObject({ _tag: "Ready", reach: seen.before })
+    // The two checks before it, and none after.
+    expect(seen.checks).toBe(2)
+  })
 })
 
 describe("AzureAuth's instruction", () => {
@@ -814,6 +904,22 @@ const createSp = defineTask({
     p.exitCode === undefined
       ? Stream.make({ _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET } as const)
       : endWithExitCode(p.exitCode),
+  instruction: () => [],
+})
+
+/** A task that runs until it is cancelled, and takes the sign-in's login while it does. */
+const hold = defineTask({
+  name: "Hold",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({}),
+  run: () => Stream.never,
   instruction: () => [],
 })
 
@@ -1020,7 +1126,14 @@ const trusted = <A>(
       }).pipe(
         Effect.provide(
           serveEngine({
-            registry: { ...REGISTRY, CreateSp: createSp, Probe: probe, Needy: needy, Pick: pick },
+            registry: {
+              ...REGISTRY,
+              CreateSp: createSp,
+              Probe: probe,
+              Needy: needy,
+              Pick: pick,
+              Hold: hold,
+            },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",

@@ -158,6 +158,8 @@ export interface FakeScript {
   readonly reach?: {
     readonly level: string
     readonly refused: { readonly [id: string]: Exclude<ReachStatus, "reachable"> }
+    /** `signInTo` shows its prompts, then waits for the person until it is stopped, as a browser sign-in nobody finishes does. */
+    readonly waits?: true
   }
   /** Errors to answer instead of a result, by method name: any kind, one the app does not know included. */
   readonly refuse?: { readonly [method: string]: PluginRefusal }
@@ -876,7 +878,9 @@ export const withFakeReach = (
                 "A service principal signs in to one tenant, and has no person to sign in again.",
             })
           const method = script.methods.find((candidate) => candidate.name === who.method)
-          return Stream.fromIterable(promptsOf(method)).pipe(
+          const prompts = Stream.fromIterable(promptsOf(method))
+          if (reach.waits === true) return Stream.concat(prompts, Stream.never)
+          return prompts.pipe(
             Stream.concat(
               Stream.fromEffect(
                 Effect.sync((): SignInEvent => {
