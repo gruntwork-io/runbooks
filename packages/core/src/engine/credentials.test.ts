@@ -2706,6 +2706,52 @@ describe("signing in", () => {
     )
   })
 
+  // The line a provider is sent holds each field, and holds at most 1 MiB: a field past it was
+  // blamed on the plugin ("sent a line of more than 1 MiB"). A field is cut off well before.
+  it("fails a sign-in whose field holds more than 32,768 characters before it calls its provider, naming the field and the limit", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make(`SECRET${"s".repeat(40_000)}`),
+          }
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })).toEqual({
+            _tag: "Accepted",
+          })
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state).toMatchObject({ lastError: { kind: "invalidParams" } })
+          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          // The field by the label the form shows, and the most it takes; never the text.
+          expect(message).toContain("Secret key")
+          expect(message).toContain("32,768")
+          expect(message).not.toContain("SECRET")
+        }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
+  it("takes a sign-in's field of exactly 32,768 characters", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make("s".repeat(32_768)),
+          }
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(callsOf("cloud")).toContain("signIn")
+  })
+
   it("refuses an action the block's state does not take, and changes nothing", async () => {
     await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {
