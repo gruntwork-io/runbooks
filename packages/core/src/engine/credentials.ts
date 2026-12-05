@@ -89,10 +89,15 @@
  *   bundle the read changed (`SystemTrust.caBundleFile`) is opened again
  *   with the new one.
  *
- * A provider call runs in a fiber of the session's scope, so closing the
- * session stops it, one at a time for each block. It moves the block only
- * if no action has come since it started; an action stops the block's
- * running call first.
+ * A provider call that moves the block runs in a fiber of the session's
+ * scope, so closing the session stops it, one at a time for each block. It
+ * moves the block only if no action has come since it started; an action
+ * stops the block's running call first. A call an action waits for, such as
+ * a listing, a typed target's check or CheckAgain's read of a Ready block's
+ * login, runs in the action's own fiber with the session's lock given up
+ * (`CredentialHost.unlocked`), so no other command waits for it. The action
+ * takes its answer only if the block is as it was and no run started with
+ * its login meanwhile.
  */
 import type { Duration } from "effect"
 import {
@@ -248,6 +253,17 @@ export interface CredentialHost {
   readonly rereadTrust: Effect.Effect<void>
   /** A resumed session's saved logins, by block. */
   readonly resuming: ReadonlyMap<BlockId, SavedCredential>
+  /**
+   * Runs `work` with the session's lock given up, and takes it back before
+   * it returns: a call that waits on the provider does not hold the other
+   * commands. What the caller read of the block before is read again after
+   * (`movedSince`).
+   */
+  readonly unlocked: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<A, E>
+  /** Each running task that takes the login of the credential block `block` (its env or git credential), in the runbook's order. */
+  readonly usersOf: (block: BlockId) => ReadonlyArray<BlockId>
+  /** Whether the session is closing or closed: nothing a call answered then is taken. */
+  readonly closing: () => boolean
 }
 
 /** A sign-in method's fields as a client sends them: every one redacted. */
@@ -957,7 +973,8 @@ export interface Credentials {
   ) => ActResult | undefined
   /**
    * Takes an action from a client, a caller of `origin`. Holds the session
-   * lock: a sign-out waits for the provider.
+   * lock, but for a call it waits for that `CredentialHost.unlocked` lets
+   * go of: a sign-out waits for the provider with it held.
    */
   readonly act: (
     index: number,
@@ -1814,9 +1831,19 @@ export function makeCredentials(
    */
   const movedSince = (credential: Credential, state: CredentialState): ActResult | undefined => {
     const now = at(credential.slot.index)
-    return now === credential && credential.state === state
+    return now === credential && credential.state === state && !host.closing()
       ? undefined
       : { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" }
+  }
+
+  /**
+   * The runs that use the login of a Ready block whose target is about to
+   * change, as an action's answer: one started while the provider answered,
+   * after the check the session made before the action.
+   */
+  const inUseNow = (credential: Credential): ActResult | undefined => {
+    const using = host.usersOf(credential.slot.id)
+    return Arr.isReadonlyArrayNonEmpty(using) ? { _tag: "InUse", by: using } : undefined
   }
 
   /**
@@ -1946,13 +1973,15 @@ export function makeCredentials(
           chosen = { ...chosen, [level.name]: pick.option }
           continue
         }
-        const named = yield* typedTarget(
-          opened,
-          level,
-          parentOf(opened.info.levels, level, chosen, pins),
-          pick.typed,
-          options.map((candidate) => candidate.id),
-          secretsOf(credential),
+        const named = yield* host.unlocked(
+          typedTarget(
+            opened,
+            level,
+            parentOf(opened.info.levels, level, chosen, pins),
+            pick.typed,
+            options.map((candidate) => candidate.id),
+            secretsOf(credential),
+          ),
         )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return { refused: moved }
@@ -2065,13 +2094,15 @@ export function makeCredentials(
       let option: Target | null
       if ("typed" in choice) {
         const { pins } = requestOf(credential)
-        const checked = yield* typedTarget(
-          opened,
-          state.level,
-          parentOf(opened.info.levels, state.level, state.chosen, pins),
-          choice.typed,
-          state.options.map((candidate) => candidate.id),
-          secretsOf(credential),
+        const checked = yield* host.unlocked(
+          typedTarget(
+            opened,
+            state.level,
+            parentOf(opened.info.levels, state.level, state.chosen, pins),
+            choice.typed,
+            state.options.map((candidate) => candidate.id),
+            secretsOf(credential),
+          ),
         )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
@@ -2161,17 +2192,14 @@ export function makeCredentials(
       const parent = parentOf(levels, level, before, pins)
       const from = readyOf(credential, state)
       if (id !== null && level.typed !== undefined) {
-        const checked = yield* listedOrTyped(
-          opened,
-          level,
-          parent,
-          id,
-          origin,
-          secretsOf(credential),
+        const checked = yield* host.unlocked(
+          listedOrTyped(opened, level, parent, id, origin, secretsOf(credential)),
         )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
         if ("refused" in checked) return checked.refused
+        const using = inUseNow(credential)
+        if (using !== undefined) return using
         yield* stop(credential)
         yield* start(credential, () =>
           accept(
@@ -2244,11 +2272,14 @@ export function makeCredentials(
       const before = targetsBefore(opened.info.levels, level, identity)
       // Listed before the block stops: a provider that cannot list the level leaves it Ready, its
       // values given to runs, as a typed target it cannot check does.
-      const listed = yield* Effect.result(
-        accept(credential, opened, identity, source, before, from),
+      const listed = yield* host.unlocked(
+        Effect.result(accept(credential, opened, identity, source, before, from)),
       )
       const moved = movedSince(credential, state)
       if (moved !== undefined) return moved
+      // A run may have started with the login while the provider listed.
+      const using = inUseNow(credential)
+      if (using !== undefined) return using
       if (Result.isFailure(listed))
         return {
           _tag: "NotOffered",
@@ -2305,7 +2336,7 @@ export function makeCredentials(
    * read leaves the block Ready.
    */
   const checkReady = (credential: Credential) =>
-    Effect.as(Effect.ignore(readEnv(credential)), accepted)
+    Effect.as(Effect.ignore(host.unlocked(readEnv(credential))), accepted)
 
   /**
    * Stops `credential`, which the block no longer is: no call it made
