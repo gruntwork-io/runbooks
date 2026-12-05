@@ -10,6 +10,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { refusedName } from "./cli.ts"
+import { MAX_ERRORS } from "@runbooks/core/document/configError"
 import { EXIT, ValidateReport } from "./contract.ts"
 import { MAX_WALKED_ENTRIES } from "./runbookPaths.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
@@ -54,6 +55,23 @@ describe("runbooks validate", () => {
     expect(run.stdout).toMatch(/^bad\/runbook\.mdx:3:\d+: error badProp: .*`args`/m)
     expect(run.stdout).toMatch(/^ {4}received: text$/m)
     expect(run.stdout).not.toContain("--force")
+  })
+
+  it("lists a runbook's first 100 errors, and says in the report how many more there are", async () => {
+    const blocks = Array.from({ length: MAX_ERRORS + 30 }, (_, i) => `<Run id="b${i}" args="x" />`)
+    runbook("many", blocks.join("\n\n"))
+    const text = await validate(["many"])
+    expect(text.code).toBe(EXIT.failure)
+    expect(text.stdout.match(/ error badProp: /g)).toHaveLength(MAX_ERRORS + 1)
+    expect(text.stdout).toContain("And 30 more errors from here on, not listed one by one.")
+    expect(text.stdout).toContain(`${MAX_ERRORS + 1} errors`)
+    const json = await validate(["many", "--output", "json"])
+    const [report] = decodeReport(json.stdout).runbooks
+    expect(report?.errors).toHaveLength(MAX_ERRORS + 1)
+    expect(report?.errors.at(-1)?.message).toBe(
+      "And 30 more errors from here on, not listed one by one.",
+    )
+    expect(report?.errors.at(-1)?.location.span.start.line).toBe(1 + 2 * MAX_ERRORS)
   })
 
   it("prints no runbook text in a YAML error, as text or as JSON", async () => {
