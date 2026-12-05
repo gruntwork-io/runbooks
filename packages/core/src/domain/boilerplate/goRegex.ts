@@ -120,7 +120,7 @@ function compile(pattern: string, scope: PatternScope | undefined): Result.Resul
       : bound > MAX_DOCUMENT_PROGRAM
         ? // What compiling it would cost is the budget of a whole document, and more: not charged, as not done.
           Result.fail(
-            `it is too large: it would compile to as many as ${bound} instructions, more than the ${MAX_PROGRAM_SIZE} a pattern may (a repeat such as x{1000} is 1,000)`,
+            `it is too large: it could compile to as many as ${bound} instructions, more than the ${MAX_PROGRAM_SIZE} a pattern may (a repeat such as x{1000} is 1,000)`,
           )
         : compileCharging(pattern, scope)
   scope?.compiled.set(pattern, result)
