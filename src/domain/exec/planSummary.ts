@@ -29,7 +29,11 @@ export type PlanAction =
   | "move"
   | "read"
 
-/** One attribute of a resource change. Values are JSON, cut to MAX_VALUE_CHARS. */
+/**
+ * One attribute of a resource change. Values are JSON, cut to MAX_VALUE_CHARS
+ * with … where cut: from the start, or where two long values first differ
+ * past that, to the same window around the difference.
+ */
 export interface PlanAttributeChange {
   /** e.g. `tags.Name`, `ingress[0].cidr_blocks[1]` */
   readonly path: string
@@ -256,9 +260,31 @@ const formatPath = (path: readonly (string | number)[]): string =>
     )
     .join("")
 
-const formatValue = (value: Json): string => {
-  const text = JSON.stringify(value)
-  return text.length > MAX_VALUE_CHARS ? `${text.slice(0, MAX_VALUE_CHARS)}…` : text
+/** How much of a long value a cut keeps ahead of its first difference from the other side. */
+const CUT_LEAD = 60
+
+/** Where two texts first differ, or 0 when there's only one. */
+function firstDifference(a: string | undefined, b: string | undefined): number {
+  if (a === undefined || b === undefined) return 0
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  return i
+}
+
+/**
+ * A value's JSON cut to MAX_VALUE_CHARS, with … where cut. It's cut from the
+ * start, unless the other side first differs from it too far in for that to
+ * show: then it keeps CUT_LEAD characters ahead of the difference and the
+ * rest after it.
+ */
+function cutValue(text: string | undefined, differsAt: number): string | undefined {
+  if (text === undefined || text.length <= MAX_VALUE_CHARS) return text
+  const start =
+    differsAt <= MAX_VALUE_CHARS - CUT_LEAD
+      ? 0
+      : Math.max(0, Math.min(differsAt - CUT_LEAD, text.length - MAX_VALUE_CHARS))
+  const end = start + MAX_VALUE_CHARS
+  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`
 }
 
 /**
@@ -344,16 +370,19 @@ function diffLeaves(
     return
   }
 
-  const beforeText = before === undefined || before === null ? undefined : formatValue(before)
-  const afterText =
-    unknownAfter || after === undefined || after === null ? undefined : formatValue(after)
-  if (!unknownAfter && beforeText === afterText) return
-  if (sensitive && !unknownAfter && JSON.stringify(before) === JSON.stringify(after)) return
+  // Compared whole: two long values can differ only past where they're cut.
+  const beforeJson = before === undefined || before === null ? undefined : JSON.stringify(before)
+  const afterJson =
+    unknownAfter || after === undefined || after === null ? undefined : JSON.stringify(after)
+  if (!unknownAfter && beforeJson === afterJson) return
   // A value the plan doesn't mark can still hold a sensitive one: OpenTofu
   // loses the mark when a resource copies it into another attribute.
-  const holdsSecret = [beforeText, afterText].some(
+  const holdsSecret = [beforeJson, afterJson].some(
     (text) => text !== undefined && masks.secrets.some((secret) => text.includes(secret)),
   )
+  const differsAt = firstDifference(beforeJson, afterJson)
+  const beforeText = cutValue(beforeJson, differsAt)
+  const afterText = cutValue(afterJson, differsAt)
 
   const hidden = sensitive || holdsSecret
   out.push({
@@ -392,7 +421,7 @@ const isNonEmptyContainer = (value: Json | undefined): boolean =>
 /** Shorter values aren't looked for in others: they'd match by chance. */
 const MIN_SECRET_CHARS = 4
 
-/** The scalar values in `value` that `mask` marks, as formatValue would print them, unquoted. */
+/** The scalar values in `value` that `mask` marks, as their JSON writes them, unquoted. */
 function collectMarked(value: unknown, mask: unknown, out: Set<string>): void {
   if (mask === true) {
     const walk = (v: unknown): void => {

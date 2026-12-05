@@ -45,6 +45,7 @@ const ARROW: Token = { text: " -> ", kind: "punct" }
 const FORCES: Token = { text: " # forces replacement", kind: "force" }
 const COMMA: Token = { text: ",", kind: "punct" }
 const CUT_NOTE = "# (value cut at 300 characters)"
+const WINDOW_NOTE = "# (values cut to the 300 characters around the change)"
 
 function line(pad: number, sign: Sign, tokens: Token[]): PlanLine {
   const lead: Token[] = [{ text: " ".repeat(Math.max(0, pad)), kind: "plain" }]
@@ -75,7 +76,10 @@ function scalarTokens(value: null | boolean | number | string): Token[] {
   return [{ text: String(value), kind: "number" }]
 }
 
-/** A value on one line: a scalar as OpenTofu prints it, else its JSON. */
+/**
+ * How a value would print on one line: a scalar as OpenTofu prints it, else
+ * its JSON. A value the summary cut (it ends or starts with …) isn't JSON.
+ */
 function valueTokens(text: string): { tokens: Token[]; cut: boolean } {
   const parsed = parse(text)
   if (!parsed.ok) return { tokens: [{ text, kind: "string" }], cut: true }
@@ -211,6 +215,8 @@ function emitLeaf(
   const before = attribute.before !== undefined ? valueTokens(attribute.before) : null
   const next = attribute.after !== undefined ? valueTokens(attribute.after) : null
   const cut = !!before?.cut || !!next?.cut
+  // A long value that changes far in is cut around the change, so it starts with ….
+  const windowed = !!attribute.before?.startsWith("…") || !!attribute.after?.startsWith("…")
 
   if (inList) {
     // A list element that changes is an old element out and a new one in.
@@ -254,7 +260,7 @@ function emitLeaf(
       ]),
     )
   }
-  if (cut) out.push(comment(pad + 2, CUT_NOTE))
+  if (cut) out.push(comment(pad + 2, windowed ? WINDOW_NOTE : CUT_NOTE))
 }
 
 function emitNode(
