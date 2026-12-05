@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -1974,6 +1974,23 @@ const rowOf = (markup: string) => {
 }
 
 describe("a task's default view", () => {
+  // The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`): Bun's
+  // navigator has none, and keeps the one a test gives it, as user-event replaces jsdom's.
+  beforeEach(() => {
+    let held = ""
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (written: string) => {
+          held = written
+          return Promise.resolve()
+        },
+        readText: () => Promise.resolve(held),
+      },
+      configurable: true,
+    })
+  })
+  afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+
   it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act, as today's", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
@@ -2669,7 +2686,7 @@ describe("a task's default view", () => {
     )
     expect(screen.getByRole("region", { name: "Log output" }).textContent).toBe("ran\n")
     await userEvent.setup().click(screen.getByRole("button", { name: "Copy prompt for LLM" }))
-    expect(await window.navigator.clipboard.readText()).toStartWith(
+    expect(await navigator.clipboard.readText()).toStartWith(
       `Here are the logs for step \`setup\` of the Gruntwork Runbook ${RUNBOOK}:`,
     )
   })
@@ -2905,10 +2922,10 @@ describe("a task's default view", () => {
       screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
     ).toEqual(["Copy value of region", "Copy value of long"])
     await user.click(screen.getByRole("button", { name: "Copy value of long" }))
-    expect(await window.navigator.clipboard.readText()).toBe("x".repeat(120))
+    expect(await navigator.clipboard.readText()).toBe("x".repeat(120))
     // Copy JSON: every output, a hidden one redacted, as today's.
     await user.click(screen.getByRole("button", { name: "Copy JSON" }))
-    expect(JSON.parse(await window.navigator.clipboard.readText())).toEqual({
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
       region: "us-east-1",
       long: "x".repeat(120),
       token: "<redacted>",

@@ -150,6 +150,7 @@ import {
   describeShowCondition,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
@@ -1792,9 +1793,6 @@ const SENSITIVE_MASK = "••••••••"
  */
 const SHOWN_CHARS = 100
 
-/** How long a copy button shows its check mark, as today's. */
-const COPIED_FOR_MS = 2000
-
 /** An output as Copy JSON gives it: a hidden one redacted, as today's. */
 function copiedValue(output: OutputView): string {
   switch (output._tag) {
@@ -1825,29 +1823,16 @@ function Outputs({
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
 }) {
   const [open, setOpen] = useState(true)
-  // What was copied last, while its button shows the check mark: an output's name, or all of them.
-  const [copied, setCopied] = useState<{ readonly what: string | typeof ALL } | undefined>()
-  const [notCopied, setNotCopied] = useState<string>()
-  useEffect(() => {
-    if (copied === undefined) return
-    const timer = setTimeout(() => setCopied(undefined), COPIED_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
+  const { result, copy: copyText } = useCopyToClipboard()
+  // Whose button was clicked last: an output's name, or Copy JSON's. It shows the check mark while the copy is Copied.
+  const [last, setLast] = useState<string | typeof ALL>()
   const named = Object.entries(outputs)
   if (named.length === 0) return null
   const copy = (what: string | typeof ALL, text: string) => {
-    // The window's navigator: in tests, jsdom's (testDom.ts), as Bun has one of its own.
-    window.navigator.clipboard.writeText(text).then(
-      () => {
-        setNotCopied(undefined)
-        setCopied({ what })
-      },
-      (error: unknown) =>
-        setNotCopied(
-          `The clipboard took nothing: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-    )
+    setLast(what)
+    return copyText(text)
   }
+  const copied = result?._tag === "Copied" ? { what: last } : undefined
   const redacted = named.some(([, output]) => output._tag === "Hidden")
   const json = JSON.stringify(
     Object.fromEntries(named.map(([name, output]) => [name, copiedValue(output)])),
@@ -1879,11 +1864,11 @@ function Outputs({
           Copy JSON
         </button>
       </div>
-      {notCopied === undefined ? null : (
+      {result?._tag === "NotCopied" ? (
         <p className="block-outputs-not-copied" role="status">
-          {notCopied}
+          {`The clipboard took nothing: ${result.reason}`}
         </p>
-      )}
+      ) : null}
       <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
         {named.map(([name, output]) => (
           <Fragment key={name}>

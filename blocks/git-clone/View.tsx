@@ -13,13 +13,11 @@
  * below draws the form, the buttons, the log and the outputs.
  */
 import { Check, CheckCircle, Copy, FolderOpen } from "lucide-react"
-import { type ReactNode, useEffect, useState } from "react"
+import type { ReactNode } from "react"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { markedOneLine } from "@runbooks/core/protocol"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { CloneFindings } from "./findings.ts"
-
-/** How long the copy button shows its check mark, as today's. */
-const COPIED_FOR_MS = 2000
 
 export function GitCloneView({
   status,
@@ -51,25 +49,8 @@ function CloneComplete({
   readonly oneLine: (text: string) => ReactNode
 }) {
   const marked = markedOneLine(found.path)
-  const [copied, setCopied] = useState(false)
-  const [notCopied, setNotCopied] = useState<string>()
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), COPIED_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
-  const copy = () => {
-    window.navigator.clipboard.writeText(found.path).then(
-      () => {
-        setNotCopied(undefined)
-        setCopied(true)
-      },
-      (error: unknown) =>
-        setNotCopied(
-          `The clipboard took nothing: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-    )
-  }
+  const { result, copy } = useCopyToClipboard()
+  const copied = result?._tag === "Copied"
   const CopyIcon = copied ? Check : Copy
   return (
     <div
@@ -102,13 +83,15 @@ function CloneComplete({
           type="button"
           aria-label="Copy full path"
           title={copied ? "Copied!" : `Copy full path: ${marked}`}
-          onClick={copy}
+          onClick={() => copy(found.path)}
           className="shrink-0 cursor-pointer rounded p-1 text-success-muted-foreground hover:bg-success/10"
         >
           <CopyIcon aria-hidden="true" className="size-3.5" />
         </button>
       </p>
-      {notCopied === undefined ? null : <p className="m-0 text-xs text-destructive">{notCopied}</p>}
+      {result?._tag === "NotCopied" ? (
+        <p className="m-0 text-xs text-destructive">{`The clipboard took nothing: ${result.reason}`}</p>
+      ) : null}
     </div>
   )
 }

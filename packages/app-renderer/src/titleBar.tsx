@@ -115,7 +115,8 @@ function runbookNameOf(title: string | undefined, file: string): RunbookName | u
 const windowTitleOf = (session: string, runbook: RunbookName | undefined): string =>
   [session, ...(runbook === undefined ? [] : [markedOneLine(runbook.name)]), APP_TITLE].join(" - ")
 
-const NOT_COPIED = failureLines(", so the session directory was not copied")
+/** Why the session's folder can't be copied: the button says it was not copied, then this. */
+const NOT_COPIED = failureLines("")
 
 /** The session's folder, asked of the engine at each copy, or why it can't be copied. */
 const folderOf = (engine: EngineClient, session: SessionId) =>
