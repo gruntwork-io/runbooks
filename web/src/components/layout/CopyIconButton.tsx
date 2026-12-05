@@ -2,7 +2,7 @@ import { useState, type ComponentType } from "react"
 import { Check, type LucideProps } from "lucide-react"
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard"
 import { cn } from "@/lib/utils"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip"
 
 interface CopyIconButtonProps {
   /** What a click copies */
@@ -31,29 +31,27 @@ export function CopyIconButton({
   const { didCopy, copy } = useCopyToClipboard()
   const [isHovered, setIsHovered] = useState(false)
   return (
-    <TooltipProvider delayDuration={400}>
-      <Tooltip open={didCopy || isHovered} onOpenChange={setIsHovered}>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label={label}
-            className={cn(
-              "flex-shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
-              className,
-            )}
-            // The header is the window's drag region; anything clickable in it opts out.
-            style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-            onClick={() => void copy(value)}
-          >
-            {didCopy ? (
-              <Check aria-hidden className="size-3.5 text-success" />
-            ) : (
-              <Icon aria-hidden className="size-3.5" />
-            )}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{didCopy ? copiedLabel : label}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip delayDuration={400} open={didCopy || isHovered} onOpenChange={setIsHovered}>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className={cn(
+            "flex-shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
+            className,
+          )}
+          // The header is the window's drag region; anything clickable in it opts out.
+          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+          onClick={() => void copy(value)}
+        >
+          {didCopy ? (
+            <Check aria-hidden className="size-3.5 text-success" />
+          ) : (
+            <Icon aria-hidden className="size-3.5" />
+          )}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{didCopy ? copiedLabel : label}</TooltipContent>
+    </Tooltip>
   )
 }

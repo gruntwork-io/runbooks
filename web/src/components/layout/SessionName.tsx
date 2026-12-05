@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { Copy, Pencil } from "lucide-react"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip"
 import { useApi } from "@/contexts/ApiContext"
 import { CopyIconButton } from "./CopyIconButton"
 import { cn } from "@/lib/utils"
@@ -30,7 +30,7 @@ const PILL = "rounded-full border px-2 py-0.5 text-xs text-foreground font-mono 
  */
 export function SessionName({ name, isRenaming, onRenamingChange, onRenamed }: SessionNameProps) {
   return (
-    <TooltipProvider delayDuration={400}>
+    <>
       <CopyIconButton
         value={name}
         icon={Copy}
@@ -51,13 +51,13 @@ export function SessionName({ name, isRenaming, onRenamingChange, onRenamed }: S
       ) : (
         <SessionNameLabel name={name} onRename={() => onRenamingChange(true)} />
       )}
-    </TooltipProvider>
+    </>
   )
 }
 
 function SessionNameLabel({ name, onRename }: { name: string; onRename: () => void }) {
   return (
-    <Tooltip>
+    <Tooltip delayDuration={400}>
       <TooltipTrigger asChild>
         <button
           type="button"
