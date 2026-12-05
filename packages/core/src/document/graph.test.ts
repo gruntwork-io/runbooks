@@ -230,7 +230,7 @@ describe("the reference graph", () => {
         [
           "missingCapability",
           8,
-          '`sources` on <CloudLogin id="cloud"> names <Form id="config">, which doesn\'t run. Blocks that do: <Bash>, <Clone>, <Render>, <Run>.',
+          '`sources` on <CloudLogin id="cloud"> names <Form id="config">, which doesn\'t run. Blocks that do: <Bash>, <Clone>, <Render>, <Run>, <Script>.',
         ],
       ])
     })
@@ -284,12 +284,12 @@ describe("the reference graph", () => {
         [
           "missingCapability",
           8,
-          '`dependsOn` on <Run id="deploy"> names <Form id="config">, which doesn\'t run. Blocks that do: <Bash>, <Clone>, <Render>, <Run>.',
+          '`dependsOn` on <Run id="deploy"> names <Form id="config">, which doesn\'t run. Blocks that do: <Bash>, <Clone>, <Render>, <Run>, <Script>.',
         ],
         [
           "missingCapability",
           8,
-          '`envFrom` on <Run id="deploy"> names <Form id="config">, which doesn\'t give environment variables. Blocks that do: <Bash>, <CloudLogin>, <GitHubLogin>, <GitLogin>, <Run>.',
+          '`envFrom` on <Run id="deploy"> names <Form id="config">, which doesn\'t give environment variables. Blocks that do: <Bash>, <CloudLogin>, <GitHubLogin>, <GitLogin>, <Run>, <Script>.',
         ],
         [
           "missingCapability",
@@ -429,7 +429,7 @@ describe("the reference graph", () => {
         [
           "missingCapability",
           10,
-          '`showWhenBlock` on <Run id="rerun"> names <Form id="config">, which doesn\'t run. Blocks that do: <Bash>, <Clone>, <Render>, <Run>.',
+          '`showWhenBlock` on <Run id="rerun"> names <Form id="config">, which doesn\'t run. Blocks that do: <Bash>, <Clone>, <Render>, <Run>, <Script>.',
         ],
         [
           "undeclaredOutput",
