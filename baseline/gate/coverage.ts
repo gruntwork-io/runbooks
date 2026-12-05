@@ -588,6 +588,25 @@ export const emptyRows = (matrix: Matrix): ReadonlyArray<string> =>
     NOT_CLIENTS.some((interaction) => row.get(interaction)?.kind === "covered") ? [] : [tag],
   )
 
+/**
+ * What is wrong with the matrix and what it reads, one line each: a fixture
+ * it couldn't read, a ledger entry that doesn't hold, a block whose row
+ * covers no interaction but a client running it.
+ */
+export function coverageProblems(
+  reg: Registry,
+  found: Found,
+  unread: ReadonlyArray<Unread>,
+  files: TestFiles,
+  ledger: ReadonlyArray<LedgerEntry> = LEDGER,
+): ReadonlyArray<string> {
+  return [
+    ...unread.map(({ folder, why }) => `${folder}: ${why}`),
+    ...ledgerProblems(reg, files, ledger),
+    ...emptyRows(buildMatrix(reg, found, ledger)),
+  ]
+}
+
 const describeEvidence = (evidence: Evidence): string =>
   evidence.kind === "fixture"
     ? `fixture ${evidence.folder} "${evidence.testCase}"`

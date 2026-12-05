@@ -4,6 +4,7 @@ import type { TestCase } from "@runbooks/cli/testFile"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   buildMatrix,
+  coverageProblems,
   emptyRows,
   type Found,
   INTERACTIONS,
@@ -59,6 +60,20 @@ describe("the block coverage matrix", () => {
       `blocks/command/none.test.ts is not there, which the ledger names for "${title}"`,
       `${file}'s "${title}": Commands is no block in the registry`,
     ])
+  })
+})
+
+describe("what the matrix's failure tells its reader", () => {
+  it("tells the author of a block with no covered interaction where to add one", () => {
+    const problems = coverageProblems(
+      { ...registry, Added: registry.Command },
+      found,
+      [],
+      repoFiles,
+    )
+    const line = problems.find((problem) => problem.startsWith("Added"))
+    expect(line).toContain("baseline/gate/coverageLedger.ts")
+    expect(line).toContain("fixture")
   })
 })
 
