@@ -35,6 +35,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 
 ### Also new
 
+- When a session resumes, the outputs of a `<Command>`, `<Check>` or `<Finish>` that read an `<AzureAuth>` or `<GitAuth>` sign-in or a `<GitClone>` repository get the badge **From an earlier run: run again to refresh**, on the block and on its outputs, since Azure, a git host and the repository can change between sessions. A form field whose options or default read them says so under it, and an AI agent sees both as `fromEarlierRun` in `get_block`. Nothing waits for the badge: the outputs are still used. [Docs](https://runbooks.gruntwork.io/authoring/inputs-and-outputs/#outputs-from-an-earlier-run)
 - When a `<Prerequisites>` check can't read PATH again from your login shell, a notice under the block's description says it used the PATH from before, from the run's start until the block runs again or is reset. An agent sees it in `get_block`'s `notices`. [Docs](https://runbooks.gruntwork.io/authoring/blocks/prerequisites/)
 - An AI agent sees what a block read to show you, such as a `<DirPicker>`'s folders or a `<TemplateInline>`'s rendered file, in `get_block`'s `viewData`. Each block's page gives its shape. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
 - An AI agent sees the question a block asks before its run, such as a `<GitClone>`'s about a folder already there, in `get_block`'s `question`, with its choices, and answers it with `run_block`'s `answer`. [Docs](https://runbooks.gruntwork.io/commands/mcp/#a-blocks-question)
