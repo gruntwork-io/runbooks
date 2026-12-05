@@ -647,6 +647,36 @@ describe("FormView", () => {
     expect(engine.sent).toEqual([{ Size: "s\u200Bm" }])
   })
 
+  it("says nothing of what is typed in a sensitive field, which holds a character no one sees, where a field that isn't sensitive does", async () => {
+    const engine = lateEngine([
+      field("Token", "string", { sensitive: true, value: { _tag: "Hidden" } }),
+      field("Name", "string", { value: shown("web") }),
+    ])
+    engine.page()
+    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "s3cr3t\u200Bkey" } })
+    expect(screen.queryAllByRole("note")).toEqual([])
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "web\u202Es" } })
+    expect(screen.getAllByRole("note").map((note) => note.textContent)).toEqual([
+      "This value holds characters no one can see: web[U+202E]s",
+    ])
+  })
+
+  it("names a field's test id, and selects the option its value is, by the field's name and the option as marks, where a name or option holds a character no one sees", () => {
+    const engine = lateEngine([
+      field("so\u202Eurce", "enum", {
+        options: ["clone", "local"],
+        tabs: { icons: {}, label: "Repository source" },
+        value: shown("local"),
+      }),
+      field("Size", "enum", { options: ["s\u200Bm", "xl"], value: shown("s\u200Bm") }),
+    ])
+    engine.page()
+    expect(screen.getByTestId("field-so[U+202E]urce")).toBeDefined()
+    expect((screen.getByRole("combobox", { name: "Size" }) as HTMLSelectElement).value).toBe(
+      "s[U+200B]m",
+    )
+  })
+
   it("draws an enum as tabs when its view asks: a tab per option with its icon, the chosen one selected, no label or Reset over them, named as the view says, and sends the one clicked", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([

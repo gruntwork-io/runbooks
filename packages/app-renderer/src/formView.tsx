@@ -645,7 +645,7 @@ function FormField({
     return (
       <div className="form-field" data-testid={`field-${markedOneLine(field.name)}`} onBlur={leave}>
         <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
-        {field.sensitive ? null : <ValueNote value={value} />}
+        <ValueNote value={value} />
         {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
       </div>
     )
