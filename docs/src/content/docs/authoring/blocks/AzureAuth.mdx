@@ -233,8 +233,9 @@ In [instruction mode](/intro/instruction-mode/), AzureAuth shows a "Sign in to A
 
 ## Security
 
-- Each sign-in lives in a private (`0700`) temporary directory that's deleted when the block signs in again and when the app quits. A restored sign-in is kept when Azure can't be reached to check it.
-- After a restart, the block's directory is gone, so a resumed session can't reuse its sign-in:
+- Each sign-in lives in a private (`0700`) directory kept with the session, apart from the directory its scripts run in. It's deleted when the block signs in again and when the session is deleted.
+- A resumed session checks each block's sign-in again in that directory, with whatever tenants the user signed in to there (MFA included); your `~/.azure` isn't copied again. A sign-in Azure refuses asks the user to sign in again. A restored sign-in is kept when Azure can't be reached to check it.
+- When the block's directory is gone (a sign-in saved by an earlier version of Runbooks), a resumed session can't reuse its sign-in:
   - A sign-in the user accepted from [credential detection](#credential-detection) is detected again. When it's the same principal, and it can still use the saved tenant and subscription, the block signs in with it again without asking, and checks `requiredRoles` again. When anything changed, the block offers the detected sign-in as usual.
   - Otherwise (a browser or device code sign-in, a service principal typed into the block, or nothing detected), the block says Runbooks was restarted and asks the user to sign in again.
   - Blocks with its `azureAuthId` wait until it's signed in again.

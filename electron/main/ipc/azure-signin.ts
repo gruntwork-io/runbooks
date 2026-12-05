@@ -303,7 +303,7 @@ const DETECT_KEY = " detect"
  */
 async function detectCliSignIn(cloud: AzureCloud | undefined) {
   if (!hasUserAzureSignIn()) return undefined
-  const dir = copyUserConfigDir(DETECT_KEY)
+  const dir = copyUserConfigDir(DETECT_KEY, { throwaway: true })
   try {
     const ctx: AzContext = { configDir: dir }
     if (cloud) await runtime.runPromise(setCloud(ctx, cloud))

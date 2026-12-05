@@ -1,4 +1,4 @@
-import { describe, it, expect, spyOn, beforeEach, afterAll } from "bun:test"
+import { describe, it, expect, spyOn, beforeEach, afterEach, afterAll } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -17,7 +17,7 @@ import {
   handleValidateSession,
   resetAzureSignIns,
 } from "./azure-signin.ts"
-import { cleanupAzureConfigDirs } from "./azure-config-dirs.ts"
+import { cleanupAzureConfigDirs, setAzureSessionConfigRoot } from "./azure-config-dirs.ts"
 import { makeRecordingSpawner, type SpawnResponse } from "../../../src/test-utils/TestSpawner.ts"
 import { makeTestEnvironment } from "../../../src/test-utils/TestEnvironment.ts"
 import type { AzureSignInResultIpc } from "../../shared/channels.ts"
@@ -1087,5 +1087,91 @@ describe("changing tenant", () => {
       }),
     ).toMatchObject({ status: "failed" })
     expect(spawner.calls).toHaveLength(0)
+  })
+})
+
+describe("a session's sign-in across a restart", () => {
+  let root: string
+  let userDir: string
+  let previousConfigDir: string | undefined
+
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-azure-restart-")))
+    userDir = path.join(root, "user-azure")
+    fs.mkdirSync(userDir)
+    fs.writeFileSync(path.join(userDir, "azureProfile.json"), '{"user":"alice"}')
+    previousConfigDir = process.env.AZURE_CONFIG_DIR
+    process.env.AZURE_CONFIG_DIR = userDir
+    setAzureSessionConfigRoot(() => path.join(root, "credentials", "session-a"))
+  })
+
+  afterEach(() => {
+    cleanupAzureConfigDirs()
+    setAzureSessionConfigRoot(() => undefined)
+    if (previousConfigDir === undefined) delete process.env.AZURE_CONFIG_DIR
+    else process.env.AZURE_CONFIG_DIR = previousConfigDir
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  /** Runbooks quits and starts again: main forgets every block's sign-in. */
+  const restart = () => {
+    cleanupAzureConfigDirs()
+    resetAzureSignIns()
+  }
+
+  it("resumes the block's own dir as it was, without copying the user's az login again", async () => {
+    const signedIn = authenticated(await handleConfirmDetected({ blockId: "cli", source: "cli" }))
+    expect(path.dirname(signedIn.configDir)).toBe(path.join(root, "credentials", "session-a"))
+    // What `az login --tenant` with MFA wrote into the block's dir.
+    fs.writeFileSync(path.join(signedIn.configDir, "azureProfile.json"), '{"user":"alice+mfa"}')
+
+    restart()
+    // The user's own az login changed in the meantime.
+    fs.writeFileSync(path.join(userDir, "azureProfile.json"), '{"user":"bob"}')
+    const callsBefore = spawner.calls.length
+    const checked = await handleValidateSession({
+      blockId: "cli",
+      configDir: signedIn.configDir,
+      tenantId: GUEST_TENANT,
+    })
+
+    expect(checked).toEqual({ valid: true })
+    expect(fs.readFileSync(path.join(signedIn.configDir, "azureProfile.json"), "utf8")).toBe(
+      '{"user":"alice+mfa"}',
+    )
+    const used = new Set(spawner.calls.slice(callsBefore).map((call) => call.env?.AZURE_CONFIG_DIR))
+    expect([...used]).toEqual([signedIn.configDir])
+    expect(fs.readdirSync(path.join(root, "credentials", "session-a"))).toEqual([
+      path.basename(signedIn.configDir),
+    ])
+  })
+
+  it("changes the tenant of a resumed sign-in without signing in again", async () => {
+    const signedIn = authenticated(await handleConfirmDetected({ blockId: "cli", source: "cli" }))
+    restart()
+
+    const picker = await handleChangeTenant({
+      blockId: "cli",
+      configDir: signedIn.configDir,
+      authType: "cli",
+      tenantId: GUEST_TENANT,
+    })
+
+    expect(picker.status).toBe("select_context")
+    expect(spawner.calls.filter((call) => call.args[0] === "login")).toEqual([])
+  })
+
+  it("says a sign-in whose dir is gone ended", async () => {
+    const signedIn = authenticated(await handleConfirmDetected({ blockId: "cli", source: "cli" }))
+    restart()
+    fs.rmSync(signedIn.configDir, { recursive: true })
+
+    expect(
+      await handleValidateSession({
+        blockId: "cli",
+        configDir: signedIn.configDir,
+        tenantId: GUEST_TENANT,
+      }),
+    ).toMatchObject({ valid: false, ended: true })
   })
 })

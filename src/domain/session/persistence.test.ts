@@ -21,6 +21,7 @@ const LOCAL = { path: "/repo/runbook.mdx", remoteSource: undefined }
 describe("SessionPersistence", () => {
   let root: string
   let dirsRoot: string
+  let credentialDirsRoot: string
   let dbFile: string
   let processEnv: Record<string, string>
   let saveErrors: unknown[]
@@ -34,6 +35,7 @@ describe("SessionPersistence", () => {
     // realpath: os.tmpdir() is a symlink on macOS, and session dirs are real paths.
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-persistence-")))
     dirsRoot = path.join(root, "dirs")
+    credentialDirsRoot = path.join(root, "credentials")
     dbFile = path.join(root, "sessions.db")
     processEnv = { HOME: "/home/me" }
     saveErrors = []
@@ -62,6 +64,7 @@ describe("SessionPersistence", () => {
       store,
       manager,
       dirsRoot,
+      credentialDirsRoot,
       cipher,
       moveToTrash: (dir) => moveToTrash(dir),
       ephemeralFileEnvVars: ["CREDENTIALS_FILE"],
@@ -424,6 +427,24 @@ describe("SessionPersistence", () => {
     const third = startApp()
     await third.open()
     expect((await run(third.manager.getExecContext())).env.CREDENTIALS_FILE).toBe(kept)
+  })
+
+  it("keeps an env var naming a sign-in in the session's credential directory across a restart", async () => {
+    const first = startApp()
+    const session = await first.open()
+    const credentialDir = first.persistence.credentialDir(session.id)
+    expect(path.dirname(credentialDir)).toBe(credentialDirsRoot)
+    const configDir = path.join(credentialDir, "azure-abc")
+    fs.mkdirSync(configDir, { recursive: true })
+    await run(first.manager.appendToEnv({ CREDENTIALS_FILE: configDir }))
+    first.quit()
+
+    const second = startApp()
+    const resumed = await second.open()
+
+    expect(second.persistence.credentialDir(resumed.id)).toBe(credentialDir)
+    expect((await run(second.manager.getExecContext())).env.CREDENTIALS_FILE).toBe(configDir)
+    expect(fs.existsSync(configDir)).toBe(true)
   })
 
   it("falls back to the session directory and drops worktrees that were deleted since", async () => {
@@ -865,6 +886,36 @@ describe("SessionPersistence", () => {
       expect(fs.existsSync(path.join(root, "trash"))).toBe(false)
     })
 
+    it("deletes the session's credential directory outright, not to the trash", async () => {
+      const app = startApp()
+      const old = await app.open()
+      const current = await app.open({ startNew: true })
+      const oldCredentials = app.persistence.credentialDir(old.id)
+      const currentCredentials = app.persistence.credentialDir(current.id)
+      fs.mkdirSync(path.join(oldCredentials, "azure-abc"), { recursive: true })
+      fs.writeFileSync(path.join(oldCredentials, "azure-abc", "msal_token_cache.json"), "tokens")
+      fs.mkdirSync(path.join(currentCredentials, "azure-def"), { recursive: true })
+
+      await run(app.persistence.deleteSession(old.id))
+
+      expect(fs.existsSync(oldCredentials)).toBe(false)
+      expect(fs.existsSync(path.join(root, "trash", old.id, "azure-abc"))).toBe(false)
+      expect(fs.existsSync(path.join(currentCredentials, "azure-def"))).toBe(true)
+    })
+
+    it("keeps the credential directory of a session it can't delete", async () => {
+      const app = startApp()
+      const old = await app.open()
+      await app.open({ startNew: true })
+      const credentials = app.persistence.credentialDir(old.id)
+      fs.mkdirSync(credentials, { recursive: true })
+      moveToTrash = () => Promise.reject(new Error("no trash on this volume"))
+
+      await run(Effect.result(app.persistence.deleteSession(old.id)))
+
+      expect(fs.existsSync(credentials)).toBe(true)
+    })
+
     it("does nothing for a session that does not exist", async () => {
       const app = startApp()
       const open = await app.open()
@@ -872,6 +923,33 @@ describe("SessionPersistence", () => {
       await run(app.persistence.deleteSession("01900000-0000-7000-8000-000000000000"))
 
       expect((await run(app.persistence.listSessions())).map((s) => s.id)).toEqual([open.id])
+    })
+  })
+
+  describe("removeOrphanCredentialDirs", () => {
+    it("deletes the credential directories of sessions that no longer exist, and only those", async () => {
+      const app = startApp()
+      const session = await app.open()
+      const kept = app.persistence.credentialDir(session.id)
+      fs.mkdirSync(path.join(kept, "azure-abc"), { recursive: true })
+      const orphan = path.join(credentialDirsRoot, "01900000-0000-7000-8000-000000000000")
+      fs.mkdirSync(path.join(orphan, "azure-def"), { recursive: true })
+      const notASession = path.join(credentialDirsRoot, "README")
+      fs.writeFileSync(notASession, "x")
+
+      await run(app.persistence.removeOrphanCredentialDirs())
+
+      expect(fs.existsSync(orphan)).toBe(false)
+      expect(fs.existsSync(path.join(kept, "azure-abc"))).toBe(true)
+      expect(fs.existsSync(notASession)).toBe(true)
+    })
+
+    it("does nothing when no session has kept credentials yet", async () => {
+      const app = startApp()
+
+      await run(app.persistence.removeOrphanCredentialDirs())
+
+      expect(fs.existsSync(credentialDirsRoot)).toBe(false)
     })
   })
 
