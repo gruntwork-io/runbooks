@@ -210,13 +210,13 @@ function ResourceList({
       aria-label={`Resources in ${unit.name}`}
       className="border-b border-border pt-1.5 pb-2 @2xl:max-h-[28rem] @2xl:overflow-y-auto @2xl:border-r @2xl:border-b-0"
     >
-      {resourceGroups(unit.resources).map((group) => (
+      {resourceGroups(unit.resources).map((group, groupIndex) => (
         <div key={group.action}>
           <div className="flex items-center gap-2 px-3 pt-2 pb-1 text-xs text-foreground">
             <ActionPill action={group.action}>{ACTION_WORD[group.action]}</ActionPill>
             <span>{group.count}</span>
           </div>
-          {group.items.map((item) => {
+          {group.items.map((item, itemIndex) => {
             if (item.kind === "resource") {
               return (
                 <ResourceButton
@@ -230,7 +230,8 @@ function ResourceList({
             const holdsSelected = item.members.some((m) => m.resource.address === selected)
             const open = runsOpen[item.id] ?? holdsSelected
             const first = item.members[0]?.parts
-            const runId = `${runIds}-${item.id}`
+            // By position: an address can hold a space, as a module key can, and an id can't.
+            const runId = `${runIds}-${groupIndex}-${itemIndex}`
             return (
               <div key={item.id}>
                 <button
