@@ -15,6 +15,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   FieldView,
+  type SessionId,
   type SettingsChange,
   ValidationView,
 } from "@runbooks/core/protocol"
@@ -173,6 +174,37 @@ const HOSTILE_CONFIG_TEXT = [
 const HOSTILE_SYNTAX = "/rb/hostile-syntax.mdx"
 const HOSTILE_SYNTAX_TEXT = `<Run id="bad" a${HOSTILE_CHARACTERS}b="1" />`
 
+/**
+ * A runbook whose author wrote characters that real text holds and no
+ * reader sees: a soft hyphen in a word, the zero-width non-joiner Persian
+ * writes, the joiners of a family emoji, one in a field's name, and one in
+ * an option.
+ */
+const LEGIT = "/rb/legit.mdx"
+const LEGIT_TEXT = [
+  '<Form id="config">',
+  "```yaml",
+  "- name: city",
+  "  type: string",
+  '  default: "Caf\u00ADe"',
+  "- name: persian",
+  "  type: string",
+  '  default: "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"',
+  "- name: family",
+  "  type: string",
+  '  default: "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"',
+  '- name: "na\u200Dme"',
+  "  type: string",
+  "  default: x",
+  "- name: pick",
+  "  type: enum",
+  '  options: { _tag: Listed, values: ["a\u200Db", "plain"] }',
+  "  default: plain",
+  "```",
+  "</Form>",
+  '<Run id="greet" command="greet" outputs={["greeting"]} />',
+].join("\n")
+
 /** A runbook whose one block finishes the session. */
 const FINISHING = "/rb/finishing.mdx"
 
@@ -330,6 +362,7 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
           {
             [RUNBOOK]: RUNBOOK_TEXT,
             [FINISHING]: '<Wrap id="done" />',
+            [LEGIT]: LEGIT_TEXT,
             [GAUGES]: GAUGES_TEXT,
             [HOSTILE]: HOSTILE_TEXT,
             [HOSTILE_SCRIPT]: `echo ${h("script_text")}`,
@@ -1673,6 +1706,169 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
       })
       expect(chosen.structured?.result._tag).toBe("NotOffered")
       expect(unseen(readOf(chosen))).toEqual([])
+    })
+  })
+})
+
+/** The legitimate text each field of LEGIT holds, as the person's window has it. */
+const LEGIT_VALUES = {
+  city: "Caf­e",
+  persian: "می‌خواهم",
+  family: "\u{1F468}‍\u{1F469}‍\u{1F467}",
+} as const
+
+describe("the MCP tools, given a value an agent copied from a result, marks and all", () => {
+  /** What the person's own view holds of each field of `config`: its value, and whether it was reviewed. */
+  const held = (person: Harness["person"], session: SessionId) =>
+    person((client) => client.GetBlock({ session, block: blockId("config") })).then((view) =>
+      Object.fromEntries(
+        (
+          ("fields" in view ? view.fields : []) as ReadonlyArray<{
+            readonly name: string
+            readonly value: { readonly _tag: string; readonly value?: unknown }
+            readonly reviewed: boolean
+          }>
+        ).map((field) => [field.name, { value: field.value.value, reviewed: field.reviewed }]),
+      ),
+    )
+
+  it.each(Object.entries(LEGIT_VALUES))(
+    "refuses %s's default sent back as its mark, naming the character to send, and enters nothing",
+    async (name, real) => {
+      await withTools(AGENTS, async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, LEGIT))
+        const view = (await call(mcp, "get_block", { session, block: "config" })).structured?.result
+        const given = view.fields.find((field: { name: string }) => field.name === name).default
+        expect(given).not.toBe(real)
+        expect(unseen(given)).toEqual([])
+        const sent = await call(mcp, "set_inputs", {
+          session,
+          block: "config",
+          values: { [name]: given },
+        })
+        expect(sent.isError).toBe(true)
+        const [mark] = given.match(/\[U\+[0-9A-F]+\]/u) ?? []
+        const code = mark?.slice(1, -1)
+        expect(sent.text).toContain(`send ${code} itself, not the text ${mark}`)
+        expect(sent.text).toContain(`values.${name}`)
+        // Nothing was entered: the person's view holds the default as it was written, unreviewed.
+        expect((await held(person, session))[name]).toEqual({ value: real, reviewed: false })
+      })
+    },
+  )
+
+  it.each(Object.entries(LEGIT_VALUES))(
+    "takes %s as the character itself, which the person's view holds as it was sent",
+    async (name, real) => {
+      await withTools(AGENTS, async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, LEGIT))
+        const typed = `${real}${real}`
+        const sent = await call(mcp, "set_inputs", {
+          session,
+          block: "config",
+          values: { [name]: typed },
+        })
+        expect(sent.isError).toBe(false)
+        expect(sent.structured?.result.errors).toEqual({})
+        expect((await held(person, session))[name]).toEqual({ value: typed, reviewed: true })
+      })
+    },
+  )
+
+  it("refuses a field's name and an enum's option written as their marks in the same words, and takes the characters themselves", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, LEGIT))
+      const view = (await call(mcp, "get_block", { session, block: "config" })).structured?.result
+      const names = view.fields.map((field: { name: string }) => field.name)
+      const options = view.fields.find((field: { name: string }) => field.name === "pick").options
+      expect(names).toContain("na[U+200D]me")
+      expect(options).toContain("a[U+200D]b")
+      for (const values of [{ "na[U+200D]me": "y" }, { pick: "a[U+200D]b" }]) {
+        const sent = await call(mcp, "set_inputs", { session, block: "config", values })
+        expect(sent.isError).toBe(true)
+        expect(sent.text).toContain("send U+200D itself, not the text [U+200D]")
+      }
+      const real = await call(mcp, "set_inputs", {
+        session,
+        block: "config",
+        values: { na‍me: "y", pick: "a‍b" },
+      })
+      expect(real.isError).toBe(false)
+      expect(real.structured?.result.errors).toEqual({})
+      expect(real.structured?.result.rejected).toEqual({})
+      const entered = await held(person, session)
+      expect(entered["na‍me"]).toEqual({ value: "y", reviewed: true })
+      expect(entered["pick"]).toEqual({ value: "a‍b", reviewed: true })
+    })
+  })
+
+  it("refuses a mark in each place a tool takes text, naming where and quoting no other value", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, LEGIT))
+      const calls: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
+        [
+          "set_inputs",
+          { session, block: "config", values: { city: SECRET_TYPED, family: "x[U+200B ×3]y" } },
+          "values.family",
+        ],
+        [
+          "set_inputs",
+          {
+            session,
+            block: "config",
+            values: {},
+            parts: { city: [{ key: "a", value: "[U+202E]" }] },
+          },
+          "parts.city.0.value",
+        ],
+        [
+          "set_inputs",
+          {
+            session,
+            block: "config",
+            values: {},
+            parts: { city: [{ key: "a[U+202E]", value: "x" }] },
+          },
+          "parts.city.0.key",
+        ],
+        [
+          "run_block",
+          { session, block: "greet", answer: { choice: "use", subject: "a[U+202E]b" } },
+          "answer.subject",
+        ],
+        [
+          "act_on_block",
+          {
+            session,
+            block: "config",
+            action: { _tag: "ChooseTarget", level: "host", id: "[U+202E]x" },
+          },
+          "action.id",
+        ],
+        ["get_block", { session, block: "config[U+202E]" }, "block"],
+      ]
+      for (const [tool, args, where] of calls) {
+        const sent = await call(mcp, tool, args)
+        expect([tool, sent.isError, sent.text.includes(where)]).toEqual([tool, true, true])
+        expect(sent.text).toContain("itself, not the text")
+        expect(sent.text).not.toContain(SECRET_TYPED)
+      }
+      // A counted mark names its count.
+      const counted = await call(mcp, "set_inputs", {
+        session,
+        block: "config",
+        values: { family: "x[U+200B ×3]y" },
+      })
+      expect(counted.text).toContain("send U+200B itself, 3 times, not the text [U+200B ×3]")
+    })
+  })
+
+  it("tells an agent in set_inputs' description and the server's instructions to send the character itself", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const description = tools.find((tool) => tool.name === "set_inputs")?.description ?? ""
+      expect(description).toContain("itself, not the text")
+      expect(mcp.getInstructions()).toContain("itself, not the text")
     })
   })
 })
