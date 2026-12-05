@@ -385,9 +385,12 @@ describe("the common auth view", () => {
     expect(request.action.fields).toEqual({})
   })
 
-  it("draws a choice whose value is empty as the list's row for none, and signs in with the field present and empty only once the person picked it", async () => {
-    const user = userEvent.setup()
-    const gcloud = {
+  describe("a field that lists choices", () => {
+    /** The gcloud Config method, its configuration field listing `choices` as the Google plugin does. */
+    const gcloud = (
+      choices: ReadonlyArray<{ readonly value: string; readonly label: string }>,
+      defaults: Record<string, string> = {},
+    ) => ({
       name: "gcloud",
       label: "gcloud Config",
       fields: [
@@ -396,41 +399,168 @@ describe("the common auth view", () => {
           label: "gcloud configuration",
           required: false,
           secret: false,
-          choices: [
-            { value: "", label: "No configuration" },
-            { value: "default", label: "default" },
-            { value: "prod", label: "prod" },
-          ],
+          choices,
         },
       ],
-      defaults: {},
-    }
-    const sent = drawn({ _tag: "SignedOut", methods: [gcloud] })
-    const select = screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
-    // One row for none, the provider's, not a second one of the form's own.
-    expect(Array.from(select.options, (option) => [option.value, option.textContent])).toEqual([
-      ["", "No configuration"],
-      ["default", "default"],
-      ["prod", "prod"],
-    ])
-    const fieldsOf = (at: number) => {
-      const request = sent[at]
-      if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
-        throw new Error(`sent ${JSON.stringify(sent)}`)
-      return Object.entries(request.action.fields).map(
-        ([name, value]) => [name, Redacted.value(value)] as const,
+      defaults,
+    })
+    /** What an absent field uses, first; then none; then the rest. */
+    const ACTIVE_FIRST = [
+      { value: "dev", label: "dev (active)" },
+      { value: "", label: "No configuration" },
+      { value: "default", label: "default" },
+    ]
+    /** No active configuration that exists: none is first. */
+    const NONE_FIRST = [
+      { value: "", label: "No configuration" },
+      { value: "default", label: "default" },
+      { value: "dev", label: "dev" },
+    ]
+    /** What each sign-in sent in its fields, by name. */
+    const signedIn = (sent: ReadonlyArray<ViewRequest>) =>
+      sent.flatMap((request) =>
+        request._tag === "ActOnCredential" && request.action._tag === "SignIn"
+          ? [
+              Object.fromEntries(
+                Object.entries(request.action.fields).map(
+                  ([name, value]) => [name, Redacted.value(value)] as const,
+                ),
+              ),
+            ]
+          : [],
       )
-    }
-    // Never touched: nothing said.
-    await click("Authenticate")
-    expect(fieldsOf(0)).toEqual([])
-    await user.selectOptions(select, "prod")
-    await click("Authenticate")
-    expect(fieldsOf(1)).toEqual([["configuration", "prod"]])
-    // Picked: present and empty.
-    await user.selectOptions(select, "No configuration")
-    await click("Authenticate")
-    expect(fieldsOf(2)).toEqual([["configuration", ""]])
+    const select = () => screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
+    /** The row the closed select shows. */
+    const closed = () => select().selectedOptions[0]?.textContent
+
+    it("shows the choice an untouched field uses, which is its first, and signs in without the field until the person picks a row", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({ _tag: "SignedOut", methods: [gcloud(ACTIVE_FIRST)] })
+      expect(select().selectedIndex).toBe(0)
+      expect(closed()).toBe("dev (active)")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{}])
+      // Picked: said, the first row too, and the empty one present and empty.
+      await user.selectOptions(select(), "No configuration")
+      expect(closed()).toBe("No configuration")
+      await click("Authenticate")
+      await user.selectOptions(select(), "default")
+      await click("Authenticate")
+      await user.selectOptions(select(), "dev (active)")
+      expect(closed()).toBe("dev (active)")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([
+        {},
+        { configuration: "" },
+        { configuration: "default" },
+        { configuration: "dev" },
+      ])
+    })
+
+    it("signs in with the field present and empty when the provider's row for none is the first, which is what the closed select shows", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({ _tag: "SignedOut", methods: [gcloud(NONE_FIRST)] })
+      // One row for none, the provider's, not a second one of the form's own.
+      expect(Array.from(select().options, (option) => [option.value, option.textContent])).toEqual([
+        ["", "No configuration"],
+        ["default", "default"],
+        ["dev", "dev"],
+      ])
+      expect(select().selectedIndex).toBe(0)
+      expect(closed()).toBe("No configuration")
+      // The row is shown picked and can't be picked again, so it is said as shown.
+      await click("Authenticate")
+      await user.selectOptions(select(), "default")
+      await click("Authenticate")
+      await user.selectOptions(select(), "No configuration")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([
+        { configuration: "" },
+        { configuration: "default" },
+        { configuration: "" },
+      ])
+    })
+
+    it("shows the configuration a block fills in, though the provider does not list it, and signs in with that one", async () => {
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "prod" })],
+      })
+      expect(closed()).toBe("prod")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
+    })
+
+    it("keeps the row of a configuration a block fills in that the provider does not list, once another is picked, so the person can return to it", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "prod" })],
+      })
+      await user.selectOptions(select(), "default")
+      expect(Array.from(select().options, (option) => option.textContent)).toContain("prod")
+      await user.selectOptions(select(), "prod")
+      expect(closed()).toBe("prod")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
+    })
+
+    it("shows the row a block fills in when the provider lists it, and signs in with it", async () => {
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "default" })],
+      })
+      expect(closed()).toBe("default")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "default" }])
+    })
+
+    it("offers None for an optional field whose provider lists no empty choice, and leaves the field out for it", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [
+          gcloud([
+            { value: "default", label: "default" },
+            { value: "dev", label: "dev" },
+          ]),
+        ],
+      })
+      expect(Array.from(select().options, (option) => option.textContent)).toEqual([
+        "None",
+        "default",
+        "dev",
+      ])
+      expect(closed()).toBe("None")
+      await click("Authenticate")
+      await user.selectOptions(select(), "dev")
+      await click("Authenticate")
+      await user.selectOptions(select(), "None")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{}, { configuration: "dev" }, {}])
+    })
+
+    it("signs in with the first choice of a required field, which the select shows, with one choice to pick", async () => {
+      const profile = {
+        name: "profile",
+        label: "Local Profile",
+        fields: [
+          {
+            name: "profile",
+            label: "Profile",
+            required: true,
+            secret: false,
+            choices: [{ value: "dev", label: "dev" }],
+          },
+        ],
+        defaults: {},
+      }
+      const sent = drawn({ _tag: "SignedOut", methods: [profile] })
+      expect(screen.getByLabelText(/^Profile/)).toHaveProperty("value", "dev")
+      expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ profile: "dev" }])
+    })
   })
 
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {

@@ -612,6 +612,60 @@ describe("the fake credential plugin", () => {
     expect(kinds).toBe("invalidParams")
   })
 
+  it("lists a field's choices from what its machine holds, which its script reads from the plugin's environment, and answers the machine's refusal before the field's own checks", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "gcloud",
+          label: "gcloud Config",
+          fields: [
+            {
+              name: "configuration",
+              label: "Configuration",
+              required: false,
+              secret: false,
+              choices: [{ value: "own", label: "The script's own" }],
+            },
+          ],
+          signsInAs: TOKEN,
+        },
+      ],
+      machine: (environment) => ({
+        choices: {
+          gcloud: { configuration: [{ value: environment["HELD"] ?? "", label: "Held" }] },
+        },
+        refuses: (_method, fields) =>
+          fields["configuration"] === "missing"
+            ? { kind: "notSignedIn", message: "The machine has no such configuration." }
+            : undefined,
+      }),
+    }
+    const run = (environment: Record<string, string>, configuration: string) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const choices = (yield* provider.describe).methods[0]?.fields[0]?.choices
+            const refused = yield* Effect.flip(signIn(provider, "gcloud", { configuration }))
+            return { choices, refused }
+          }),
+        { script, environment },
+      )
+    // The machine's choices take the field's place, as the environment gives them.
+    expect((await run({ HELD: "dev" }, "missing")).choices).toEqual([
+      { value: "dev", label: "Held" },
+    ])
+    expect((await run({}, "missing")).choices).toEqual([{ value: "", label: "Held" }])
+    // Its refusal comes before the choices' own, which would answer invalidParams for "missing".
+    const refused = (await run({ HELD: "dev" }, "missing")).refused
+    expect([refused.kind, refused.message]).toEqual([
+      "notSignedIn",
+      "The machine has no such configuration.",
+    ])
+    // A value its machine takes is checked against the machine's choices.
+    expect((await run({ HELD: "dev" }, "own")).refused.kind).toBe("invalidParams")
+  })
+
   it("gives a run a sign-in field under each of the names fieldNames lists for it, as the Google plugin gives a region under three", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,
