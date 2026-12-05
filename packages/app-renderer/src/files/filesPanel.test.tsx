@@ -1705,6 +1705,33 @@ describe("a card's syntax colours", () => {
       expect([path, drawnTokens(path)]).toEqual([path, shell])
   })
 
+  it("colours each of the JSON extensions as JSON: a null, and a colon, which HCL's grammar doesn't give", async () => {
+    // HCL colours `"a"` as a property too, but not the colon or the null.
+    const json = [
+      ["token punctuation", "{"],
+      ["token property", '"a"'],
+      ["token operator", ":"],
+      ["token null keyword", "null"],
+      ["token punctuation", "}"],
+    ]
+    const paths = [
+      "a.json",
+      "a.tfstate",
+      "web.eslintrc",
+      "web.prettierrc",
+      "web.babelrc",
+      "base.tsconfig",
+      "base.jsconfig",
+      "app.package",
+    ]
+    await shown({
+      generated: { folder: FOLDER, files: paths.map((path) => text(path, '{"a": null}\n')) },
+    })
+    await screen.findByTestId("code-file-a.json")
+    await colours()
+    for (const path of paths) expect([path, drawnTokens(path)]).toEqual([path, json])
+  })
+
   it("shows a file in no language it colours as plain text, as one text", async () => {
     const plain = {
       ".gitignore": "dist/\n",
