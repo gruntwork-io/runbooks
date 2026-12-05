@@ -732,11 +732,10 @@ describe("a boilerplate config's form", () => {
     })
 
     it("refuses a pattern Go can't compile, in either form, naming it and why", () => {
-      const lookahead = "Go doesn't support lookahead or lookbehind"
       expect(rulesOf('regex("(?=a)")').problems).toEqual([
         {
           path: ["variables", 0, "validations", 0],
-          message: `the regex validation of the field "x" has the pattern \`(?=a)\`, which can't be checked: ${lookahead}`,
+          message: `the regex validation of the field "x" has the pattern \`(?=a)\`, which can't be checked: invalid or unsupported Perl syntax: \`(?=\``,
         },
       ])
       const { problems } = read(
@@ -745,7 +744,7 @@ describe("a boilerplate config's form", () => {
       expect(problems).toEqual([
         {
           path: ["variables", 0, "validations", 0],
-          message: `the regex validation of the field "x" has the pattern \`(?<!a)b\`, which can't be checked: ${lookahead}`,
+          message: `the regex validation of the field "x" has the pattern \`(?<!a)b\`, which can't be checked: invalid named capture: \`(?<!a)b\``,
         },
       ])
     })

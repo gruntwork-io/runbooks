@@ -1,20 +1,20 @@
 import { describe, expect, it } from "bun:test"
 import { Result } from "effect"
 import { MAX_PATTERN_CHARS } from "@runbooks/blocks-core/form"
-import { compileGoRegex, goRegexRule, MAX_REPEAT } from "./goRegex.ts"
+import { goRegexRule } from "./goRegex.ts"
 
+/** Whether the value matches `pattern`, somewhere in it, as the form checks it. */
 function matches(pattern: string, value: string): boolean {
-  const compiled = compileGoRegex(pattern)
-  if (Result.isFailure(compiled)) throw new Error(compiled.failure)
-  return compiled.success.test(value)
+  return Result.getOrThrow(goRegexRule(pattern)).regexp.test(value)
 }
 
+/** Why `pattern` can't be a rule, or undefined when it can. */
 function problem(pattern: string): string | undefined {
-  const compiled = compileGoRegex(pattern)
-  return Result.isFailure(compiled) ? compiled.failure : undefined
+  const rule = goRegexRule(pattern)
+  return Result.isFailure(rule) ? rule.failure : undefined
 }
 
-describe("compileGoRegex", () => {
+describe("goRegexRule, matching", () => {
   it("checks a typical pattern as Go does, searching the whole value unanchored", () => {
     expect(matches("^[a-z0-9][a-z0-9-]{0,62}$", "my-storage-1")).toBe(true)
     expect(matches("^[a-z0-9][a-z0-9-]{0,62}$", "-leading-dash")).toBe(false)
@@ -24,70 +24,68 @@ describe("compileGoRegex", () => {
   it("matches one character per code point, as Go does per rune", () => {
     expect(matches("^.$", "é")).toBe(true)
     expect(matches("^.$", "😀")).toBe(true)
+    expect(matches("^\\x{1F600}$", "😀")).toBe(true)
   })
 
-  it("takes Go's leading flags", () => {
+  it("takes Go's flags, at the start of the pattern or after it", () => {
     expect(matches("(?i)^abc$", "ABC")).toBe(true)
     expect(matches("(?s)^a.b$", "a\nb")).toBe(true)
     expect(matches("^a.b$", "a\nb")).toBe(false)
     expect(matches("(?m)^b$", "a\nb\nc")).toBe(true)
+    expect(matches("^b$", "a\nb\nc")).toBe(false)
+    expect(matches("^(?i)abc$", "ABC")).toBe(true)
+    expect(matches("^a(?i:b)c$", "aBc")).toBe(true)
+    expect(matches("^a(?i:b)c$", "aBC")).toBe(false)
+    expect(matches("(?i-s)^a.$", "A\n")).toBe(false)
+    expect(matches("(?U)^a+?$", "aaa")).toBe(true)
   })
 
-  it("takes punctuation escapes JavaScript rejects in unicode mode", () => {
+  it("matches what is Go's to match, where JavaScript's differs", () => {
+    // `.` matches everything but a newline, a carriage return included
+    expect(matches("^.$", "\r")).toBe(true)
+    expect(matches("^.$", " ")).toBe(true)
+    // `\s` is the ASCII spaces: no non-breaking space, no vertical tab
+    expect(matches("^\\s$", "\f")).toBe(true)
+    expect(matches("^\\s$", " ")).toBe(false)
+    expect(matches("^\\s$", "\v")).toBe(false)
+    // `\w`, `\d` and `\b` are ASCII
+    expect(matches("^\\w$", "é")).toBe(false)
+    expect(matches("^\\d$", "٣")).toBe(false)
+    // `$` is the end of the text, not before a final newline
+    expect(matches("^ab$", "ab\n")).toBe(false)
+    expect(matches("\\Aab\\z", "ab\n")).toBe(false)
+    expect(matches("\\Aab\\z", "ab")).toBe(true)
+  })
+
+  it("takes Go's spellings of escapes, classes and groups", () => {
+    expect(matches("^\\a$", "\x07")).toBe(true)
+    expect(matches("^\\12$", "\n")).toBe(true)
     expect(matches("^\\d+\\-\\d+$", "12-34")).toBe(true)
     expect(matches("^[\\@\\-]+$", "@-@")).toBe(true)
     expect(matches("^a\\_b\\:c$", "a_b:c")).toBe(true)
-  })
-
-  it("takes Go's spellings of classes, escapes and groups", () => {
     expect(matches("^[[:alpha:]_]+$", "ab_C")).toBe(true)
     expect(matches("^[[:alpha:]_]+$", "ab1")).toBe(false)
     expect(matches("^[]a]+$", "a]a")).toBe(true)
     expect(matches("^\\Qa.b\\E$", "a.b")).toBe(true)
     expect(matches("^\\Qa.b\\E$", "axb")).toBe(false)
-    expect(matches("\\Aab\\z", "ab")).toBe(true)
-    expect(matches("\\Aab\\z", "ab\n")).toBe(false)
     expect(matches("^\\pL+$", "héllo")).toBe(true)
     expect(matches("^\\p{Greek}+$", "αβγ")).toBe(true)
     expect(matches("^\\PL+$", "123")).toBe(true)
+    expect(matches("^\\p{^L}+$", "123")).toBe(true)
     expect(matches("^(?P<word>x)$", "x")).toBe(true)
-    expect(matches("^\\x{1F600}$", "😀")).toBe(true)
+    expect(matches("^(?<word>x)$", "x")).toBe(true)
     expect(matches("^a{$", "a{")).toBe(true)
     expect(matches("^a{2,3}$", "aa")).toBe(true)
     expect(matches("^a{2,}$", "aaaa")).toBe(true)
     expect(matches("^a}$", "a}")).toBe(true)
   })
 
-  it("explains a pattern it can't check instead of throwing", () => {
-    expect(problem("[a-z")).toBeDefined()
-    expect(problem("(?=x)")).toBe("Go doesn't support lookahead or lookbehind")
-    expect(problem("(?<!x)y")).toBe("Go doesn't support lookahead or lookbehind")
-    expect(problem("(\\w)\\1")).toBe("Go doesn't support backreferences such as \\1")
-    expect(problem("(?U)a+")).toBe("the U (ungreedy) flag has no JavaScript equivalent")
-    expect(problem("abc\\")).toBe("trailing backslash at end of expression")
-    expect(problem("\\x{41")).toBe("missing } after \\x{")
-    expect(problem("\\p{L")).toBe("missing } after \\p{")
+  it("matches a value with an unpaired surrogate as a character, as Go matches an invalid byte", () => {
+    expect(matches("^.$", "\ud800")).toBe(true)
+    expect(matches("^a.$", "a\udc00")).toBe(true)
   })
 
-  it("says only what is wrong when the engine refuses a pattern, not the pattern it quotes", () => {
-    const refused = problem(`${"x".repeat(1_000)}[`)
-    expect(refused).toBeDefined()
-    expect(refused!.length).toBeLessThan(200)
-    expect(refused).not.toContain("xxxxxxxxxx")
-  })
-
-  it(`refuses a repeat of more than ${MAX_REPEAT}, as Go does`, () => {
-    expect(matches(`^a{${MAX_REPEAT}}$`, "a".repeat(MAX_REPEAT))).toBe(true)
-    expect(problem(`a{${MAX_REPEAT + 1}}`)).toBe(
-      `the repeat count ${MAX_REPEAT + 1} is more than the ${MAX_REPEAT} Go allows`,
-    )
-    expect(problem(`a{2,${MAX_REPEAT + 1}}`)).toContain(`${MAX_REPEAT + 1}`)
-    expect(problem("a{2,1}")).toBeDefined()
-  })
-})
-
-describe("goRegexRule", () => {
-  it("makes a rule that keeps the pattern as written and matches it as Go does", () => {
+  it("makes a rule that keeps the pattern as written, and its message when it has one", () => {
     const rule = Result.getOrThrow(goRegexRule("(?i)^[[:alpha:]]+$", "Letters."))
     expect([rule.kind, rule.syntax, rule.pattern, rule.message]).toEqual([
       "regex",
@@ -95,23 +93,39 @@ describe("goRegexRule", () => {
       "(?i)^[[:alpha:]]+$",
       "Letters.",
     ])
-    expect("ABC".search(rule.regexp)).toBe(0)
-    expect("a1".search(rule.regexp)).toBe(-1)
     expect(Result.getOrThrow(goRegexRule("a"))).not.toHaveProperty("message")
+  })
+})
+
+describe("goRegexRule, refusing", () => {
+  it("says what is wrong with a pattern Go refuses, in Go's words, instead of throwing", () => {
+    expect(problem("[a-z")).toBe("missing closing ]: `[a-z`")
+    expect(problem("(")).toBe("missing closing ): `(`")
+    expect(problem("(?=x)")).toBe("invalid or unsupported Perl syntax: `(?=`")
+    expect(problem("(?<!x)y")).toBe("invalid named capture: `(?<!x)y`")
+    expect(problem("(\\w)\\1")).toBe("invalid escape sequence: `\\1`")
+    expect(problem("abc\\")).toBe("trailing backslash at end of expression")
+    expect(problem("a{2,1}")).toBe("invalid repeat count: `{2,1}`")
+  })
+
+  it("refuses a repeat of more than 1,000, and nested repeats that multiply to more, as Go does", () => {
+    expect(matches("^a{1000}$", "a".repeat(1_000))).toBe(true)
+    expect(problem("a{1001}")).toBe("invalid repeat count: `{1001}`")
+    expect(problem("a{2,1001}")).toContain("invalid repeat count")
+    expect(problem("(a{1000}){2}")).toContain("invalid repeat count")
+    expect(matches("^(a{10}){100}$", "a".repeat(1_000))).toBe(true)
+  })
+
+  it("says only the start of what is wrong when the pattern it quotes is long", () => {
+    const refused = problem(`${"x".repeat(1_000)}[`)
+    expect(refused).toBeDefined()
+    expect(refused!.length).toBeLessThanOrEqual(200)
   })
 
   it(`refuses a pattern of more than ${MAX_PATTERN_CHARS} characters, naming the limit and its length`, () => {
     expect(Result.isSuccess(goRegexRule("a".repeat(MAX_PATTERN_CHARS)))).toBe(true)
-    const refused = goRegexRule("a".repeat(MAX_PATTERN_CHARS + 1))
-    expect(Result.isFailure(refused) && refused.failure).toBe(
+    expect(problem("a".repeat(MAX_PATTERN_CHARS + 1))).toBe(
       `it is ${MAX_PATTERN_CHARS + 1} characters long, more than the ${MAX_PATTERN_CHARS} a pattern may have`,
-    )
-  })
-
-  it("refuses what the compile refuses, with its reason", () => {
-    const refused = goRegexRule("(?=a)")
-    expect(Result.isFailure(refused) && refused.failure).toBe(
-      "Go doesn't support lookahead or lookbehind",
     )
   })
 })

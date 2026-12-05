@@ -173,7 +173,7 @@ export const applyValidationRule = (value: string, rule: Validation): string | u
         ? undefined
         : failed(lengthMessage(rule.min, rule.max, "character"))
     case "regex":
-      return value.search(rule.regexp) === -1 ? failed(`Must match ${rule.pattern}`) : undefined
+      return rule.regexp.test(value) ? undefined : failed(`Must match ${rule.pattern}`)
     // Required is checked before the rules; a custom rule is never checked.
     case "required":
     case "custom":

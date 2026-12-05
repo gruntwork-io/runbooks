@@ -958,11 +958,11 @@ describe("Inputs length and regex rules", () => {
       ["'length(5, 1)'", "min is more than max"],
       ["'regex(^[a-z]+$)'", "the pattern must be quoted"],
       ['\'regex("a"b")\'', 'the pattern has an unescaped "'],
-      ["'regex(\"(?=a)\")'", "Go doesn't support lookahead or lookbehind"],
-      ["'regex(\"(\\\\w)\\\\1\")'", "Go doesn't support backreferences"],
+      ["'regex(\"(?=a)\")'", "invalid or unsupported Perl syntax"],
+      ["'regex(\"(\\\\w)\\\\1\")'", "invalid escape sequence"],
       ["'regex(\"[a-z\")'", "the pattern `[a-z`"],
-      ["{ type: regex, regex: '(?<!a)b' }", "Go doesn't support lookahead or lookbehind"],
-      ["{ type: regex, regex: 'x{1001}' }", "1000"],
+      ["{ type: regex, regex: '(?<!a)b' }", "invalid named capture"],
+      ["{ type: regex, regex: 'x{1001}' }", "invalid repeat count"],
     ]
     for (const [rule, why] of cases) {
       expect(await refused(rule)).toEqual([

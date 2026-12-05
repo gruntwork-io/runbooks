@@ -179,6 +179,7 @@ describe("Validation", () => {
 
   it("gives a JavaScript regex rule its pattern as written and that pattern compiled with no flags, and takes no arguments for any other kind", () => {
     const rule = Option.getOrThrow(regexRule("^[a-z]+/[a-z]+$", "Two words."))
+    if (rule.syntax !== "javascript") throw new Error(`a ${rule.syntax} rule`)
     expect([
       rule.kind,
       rule.syntax,
@@ -204,6 +205,8 @@ describe("Validation", () => {
     // The text shown is the pattern matched.
     expect(strict(Validation, { ...written, regexp: /^[0-9]+$/ })).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: /^[a-z]+$/i })).not.toBe("decoded")
+    // A JavaScript rule's is a RegExp, not any matcher.
+    expect(strict(Validation, { ...written, regexp: { test: () => true } })).not.toBe("decoded")
     expect(strict(Validation, { kind: "regex" })).not.toBe("decoded")
     // Only its schema makes one, so its RegExp is its pattern's.
     expectTypeOf<{
@@ -218,14 +221,16 @@ describe("Validation", () => {
     expect(strict(Validation, { kind: "custom", args: [1] })).not.toBe("decoded")
   })
 
-  it("gives a Go regex rule the pattern its author wrote and what matches it, with no flag that remembers where a match ended", () => {
+  it("gives a Go regex rule the pattern its author wrote and a matcher for it, made by the core", () => {
     const written = { kind: "regex", syntax: "go", pattern: "(?i)^[[:alpha:]]+$" }
-    // The translation is the core's: this package takes its flags, not its source.
-    expect(strict(Validation, { ...written, regexp: /^[A-Za-z]+$/iu })).toBe("decoded")
-    expect(strict(Validation, { ...written, regexp: /^[A-Za-z]+$/gu })).toContain("flags gu")
-    expect(strict(Validation, { ...written, regexp: /^[A-Za-z]+$/y })).toContain("flags y")
+    // This package takes any matcher: it can't load RE2, which makes the real one.
+    expect(strict(Validation, { ...written, regexp: { test: () => true } })).toBe("decoded")
     expect(strict(Validation, written)).not.toBe("decoded")
-    expect(strict(Validation, { ...written, syntax: "re2", regexp: /x/ })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: "^[a-z]+$" })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: {} })).not.toBe("decoded")
+    expect(
+      strict(Validation, { ...written, syntax: "re2", regexp: { test: () => true } }),
+    ).not.toBe("decoded")
   })
 
   it(`takes a pattern of at most ${MAX_PATTERN_CHARS} characters, in either syntax`, () => {
