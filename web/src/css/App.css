@@ -49,6 +49,7 @@
   --color-panel-success: var(--panel-success);
   --color-panel-destructive: var(--panel-destructive);
   --color-panel-info: var(--panel-info);
+  --color-panel-warning: var(--panel-warning);
   --color-bg-default: var(--bg-default);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -113,6 +114,9 @@
   --panel-success: oklch(0.5 0.15 150);
   --panel-destructive: oklch(0.5 0.19 27);
   --panel-info: oklch(0.5 0.18 255);
+  /* An amber fill on a panel surface, such as View Plan's update: warning
+     falls short of 3:1 on the light surfaces, so this is darker. */
+  --panel-warning: oklch(0.62 0.15 65);
   --bg-default: hsl(48deg, 33.3%, 97.1%); /* Warm cream app background */
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
@@ -170,6 +174,7 @@
   --panel-success: oklch(0.77 0.16 150);
   --panel-destructive: oklch(0.704 0.191 22.216);
   --panel-info: oklch(0.7 0.15 255);
+  --panel-warning: var(--warning);
   --bg-default: oklch(0.18 0 0); /* Dark app background */
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);

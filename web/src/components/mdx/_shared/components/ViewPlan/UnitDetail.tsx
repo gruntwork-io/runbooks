@@ -211,7 +211,7 @@ export function UnitDetail({
                   className={cn(
                     // The focus ring inside the tab, where the tablist's scrolling doesn't cut it off.
                     "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
-                    !selected && "hover:shadow-[inset_0_-2px_0_var(--color-border)]",
+                    !selected && "hover:shadow-[inset_0_-2px_0_var(--border)]",
                   )}
                 >
                   <ActionLabel action={key} text={text} strong={selected} />
@@ -507,7 +507,7 @@ function ResourceButton({
       className={cn(
         "flex w-full cursor-pointer flex-col py-1.5 pr-3 text-left font-mono hover:bg-foreground/5",
         inRun ? "pl-[34px]" : "pl-3.5",
-        selected && "bg-panel-selected shadow-[inset_2px_0_0_var(--color-foreground)]",
+        selected && "bg-panel-selected shadow-[inset_2px_0_0_var(--foreground)]",
       )}
     >
       {inRun ? (

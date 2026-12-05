@@ -48,19 +48,23 @@ const ICON_COLOR: Record<TabKey, string> = {
  * Each action's fill, the one mark of an action wherever the panel shows it:
  * a bar's segment and an open tab's underline. Fills differ by pattern as
  * well as hue: Create is an outline, Update and Destroy are solid, Replace
- * is hatched.
+ * is hatched. Each one's edge is 3:1 or more on the panel in both themes.
+ *
+ * The colors are the themes' own variables, not the --color-* ones: those
+ * are set once, at the root, so in a value of their own they'd keep the
+ * light theme's colors in the dark one.
  */
 export const ACTION_FILL: Record<TabKey, string> = {
-  create: "shadow-[inset_0_0_0_1.5px_var(--color-panel-success)]",
-  update: "bg-warning",
+  create: "shadow-[inset_0_0_0_1.5px_var(--panel-success)]",
+  update: "bg-panel-warning",
   forget:
-    "bg-[repeating-linear-gradient(135deg,var(--color-warning)_0_2px,var(--color-warning-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--color-warning)]",
+    "bg-[repeating-linear-gradient(135deg,var(--panel-warning)_0_2px,var(--warning-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--panel-warning)]",
   replace:
-    "bg-[repeating-linear-gradient(135deg,var(--color-destructive)_0_2px,var(--color-destructive-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--color-destructive)]",
+    "bg-[repeating-linear-gradient(135deg,var(--destructive)_0_2px,var(--destructive-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--destructive)]",
   delete: "bg-destructive",
-  import: "shadow-[inset_0_0_0_1.5px_var(--color-panel-info)]",
+  import: "shadow-[inset_0_0_0_1.5px_var(--panel-info)]",
   move: "bg-info",
-  read: "shadow-[inset_0_0_0_1.5px_var(--color-panel-muted-foreground)]",
+  read: "shadow-[inset_0_0_0_1.5px_var(--panel-muted-foreground)]",
   outputs: "bg-foreground",
 }
 
