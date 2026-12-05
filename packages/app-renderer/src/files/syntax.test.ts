@@ -100,6 +100,10 @@ const LIGHT = tokensOf(":root")
 const DARK = new Map([...LIGHT, ...tokensOf(".dark")])
 /** The surfaces a card's text is drawn on: the panel's, and a changed line's mark. */
 const SURFACES = ["bg-default", "success-muted"]
+const THEMES = [
+  ["light", "html:not(.dark) .files-text .token", LIGHT],
+  ["dark", "html.dark .files-text .token", DARK],
+] as const
 
 describe("a card's syntax colours", () => {
   it("measures contrast as WCAG does", () => {
@@ -108,10 +112,7 @@ describe("a card's syntax colours", () => {
     expect(contrast("#777", "#ffffff")).toBeCloseTo(4.48, 2)
   })
 
-  for (const [name, selector, tokens] of [
-    ["light", "html:not(.dark) .files-text .token", LIGHT],
-    ["dark", "html.dark .files-text .token", DARK],
-  ] as const) {
+  for (const [name, selector, tokens] of THEMES) {
     it(`gives punctuation a colour of its own, ${name}`, () => {
       const punctuation = coloursOf(selector).filter(([rule]) =>
         classesAlone(rule).includes("punctuation"),
@@ -131,6 +132,19 @@ describe("a card's syntax colours", () => {
       expect(low).toEqual([])
     })
   }
+
+  it("draws its lowest at 4.584:1, the dark regex on a changed line's mark, as syntax.css says", () => {
+    const ratios = THEMES.flatMap(([name, selector, tokens]) =>
+      coloursOf(selector).flatMap(([rule, colour]) =>
+        SURFACES.map((surface) => ({
+          at: `${name} ${rule} on ${surface}`,
+          ratio: contrast(colour, tokens.get(surface) ?? ""),
+        })),
+      ),
+    )
+    const lowest = ratios.reduce((low, next) => (next.ratio < low.ratio ? next : low))
+    expect([lowest.at, lowest.ratio.toFixed(3)]).toEqual(["dark .regex on success-muted", "4.584"])
+  })
 
   it("sets a bold token bold and an italic one italic, as Markdown's are", () => {
     const rule = (selector: string) =>

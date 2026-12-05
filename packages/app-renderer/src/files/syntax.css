@@ -7,10 +7,14 @@
  * groups of tokens, keyed off the app's `.dark` class on <html>
  * (system/colorScheme.ts), as github-markdown.css's colours are.
  *
- * A colour under 4.5:1 on the panel or a changed line's mark is its hue
- * at a lightness that reaches 4.6 (syntax.test.ts checks 4.5). Light:
- * comment #7d8b99, string #2f9c0a, operator #a67f59, keyword #1990b8 and
- * regex #e90 are darker; dark: comment #6a9955 and regex #d16969 lighter.
+ * Those themes leave some colours under 4.5:1 on the panel or on a
+ * changed line's mark. Coy's comment #7d8b99, string #2f9c0a, operator
+ * #a67f59, keyword #1990b8 and regex #e90 are 2.1 to 3.5 on the panel;
+ * Dark+'s comment #6a9955 and regex #d16969 are 4.4 and 4.2 on the mark.
+ * Each is replaced here by a colour of nearly its hue, darker in the light
+ * theme and lighter in the dark, that reaches 4.58 on both. The lowest of
+ * all is 4.584, the dark regex on a changed line's mark, which
+ * syntax.test.ts pins; it asks 4.5 of the rest.
  *
  * A token inside another is one span with the classes of both, as is a
  * token and its alias (syntaxTokens.ts); today's highlighter's inline
