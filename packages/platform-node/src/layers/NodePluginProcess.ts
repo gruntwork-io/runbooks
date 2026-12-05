@@ -559,9 +559,13 @@ const start = <K extends string, P, C>(
         Effect.gen(function* () {
           const timeoutMillis = yield* limitOf(method.name)
           const encoded = yield* encode(method, params)
-          // Unbounded in items, so an offer never waits: `held` bounds it in bytes.
+          // Unbounded, so an offer never waits: `deliver` refuses a notification
+          // past `LIMITS.maxStreamItems` (10,000), and `held` bounds the bytes.
+          // A notification keeps its line's bytes; the result, the last item,
+          // has none to give back.
           const items = yield* Queue.unbounded<
-            { readonly item: StreamItem<N, R>; readonly bytes: number },
+            | { readonly _tag: "Notification"; readonly params: N; readonly bytes: number }
+            | { readonly _tag: "Result"; readonly result: R },
             SessionError | Cause.Done
           >()
           let count = 0
@@ -593,26 +597,22 @@ const start = <K extends string, P, C>(
                     raw,
                     `a ${method.notification.method} notification`,
                   )
-                  yield* Queue.offer(items, {
-                    item: { _tag: "Notification", params: notification },
-                    bytes,
-                  })
+                  yield* Queue.offer(items, { _tag: "Notification", params: notification, bytes })
                 }),
             }),
             result: (raw) =>
               decodeOr(method.result, raw, `the result of ${method.name}`).pipe(
                 Effect.tapError((error) => Queue.fail(items, error)),
-                Effect.flatMap((result) =>
-                  Queue.offer(items, { item: { _tag: "Result", result }, bytes: 0 }),
-                ),
+                Effect.flatMap((result) => Queue.offer(items, { _tag: "Result", result })),
                 Effect.andThen(Queue.end(items)),
               ),
             fail: (error) => Effect.asVoid(Queue.fail(items, error)),
           })
           // One item a pull, so `held` drops only as the reader takes each.
-          const take = Effect.map(Queue.take(items), ({ item, bytes }) => {
-            held -= bytes
-            return item
+          const take = Effect.map(Queue.take(items), (taken): StreamItem<N, R> => {
+            if (taken._tag === "Result") return taken
+            held -= taken.bytes
+            return { _tag: "Notification", params: taken.params }
           })
           return Stream.fromEffectRepeat(take).pipe(
             Stream.ensuring(Effect.andThen(Queue.shutdown(items), cancel(id))),
