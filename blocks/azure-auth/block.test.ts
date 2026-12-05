@@ -815,6 +815,25 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     // The two checks before it, and none after.
     expect(seen.checks).toBe(2)
   })
+
+  it("refuses a sign-in to a tenant while a run that uses the login is running", async () => {
+    const seen = await trusted(`${ROWS}\n\n<Hold id="hold" envFrom={["azure"]} />`, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* ran(s, "pick")
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+        yield* s.client.RunBlock({ session: s.session, block: blockId("hold") })
+        yield* viewWhen(s, "hold", asTask, (view) => view.status._tag === "Running")
+        const refused = yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+        yield* s.client.CancelBlock({ session: s.session, block: blockId("hold") })
+        yield* viewWhen(s, "hold", asTask, (view) => view.status._tag !== "Running")
+        const taken = yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+        return { refused, taken }
+      }),
+    )
+    expect(seen.refused).toEqual({ _tag: "InUse", by: [blockId("hold")] })
+    expect(seen.taken).toEqual({ _tag: "Accepted" })
+  })
 })
 
 describe("AzureAuth's instruction", () => {
