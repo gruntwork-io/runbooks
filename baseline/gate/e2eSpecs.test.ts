@@ -394,6 +394,16 @@ test.describe("consoleErrors, unset", () => {
     ).toHaveLength(1)
   })
 
+  it("fails a credit in a spec that focuses a test with only, as focused and not as skipped", () => {
+    const map = { "a.spec.ts": { covers: [finds] } }
+    const focused = SPEC.replace('test("finds the other"', 'test.only("finds the other"')
+    const why = verdictOf(map, () => focused).stale.map((stale) => stale.why)
+    expect(why).toHaveLength(1)
+    expect(why[0]).toContain("focused")
+    expect(why[0]).not.toContain("skipped")
+    expect(why[0]).toContain('line 6: test.only("finds the other"')
+  })
+
   it("fails a credit in a file the scanner can't read", () => {
     const map = { "a.spec.ts": { covers: [finds] } }
     expect(verdictOf(map, () => `${SPEC}})\n`).stale).toEqual([

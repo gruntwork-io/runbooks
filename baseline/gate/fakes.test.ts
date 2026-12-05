@@ -407,6 +407,19 @@ describe("the fakes gate's test cases", () => {
     expect(skipsIn(`${CASE}\nconst a = [].only("x")\nconst b = reportonly("x")`)).toEqual([])
   })
 
+  it("says a test focused with only leaves a case unrun, and not that the case is skipped or marked to fail", () => {
+    const why = caseFaultOf(`${CASE}\nit.only("other", () => {})`, "holds") ?? ""
+    expect(why).toContain("focused")
+    expect(why).not.toContain("skipped")
+    expect(why).toContain('line 4: it.only("other", () => {})')
+    // A skip beside it is still said to be one.
+    const both =
+      caseFaultOf(`describe.skip("a", () => {\n${CASE}\n})\nit.only("other", () => {})`, "holds") ??
+      ""
+    expect(both).toContain("skipped, or marked to fail: line 1: describe.skip(")
+    expect(both).toContain("focused")
+  })
+
   it("says why a case can't be counted on: unreadable, no call, skipped, or asserting nothing", () => {
     expect(caseFaultOf(CASE, "holds")).toBeUndefined()
     expect(caseFaultOf(`const s = "unterminated\n${CASE}`, "holds")).toContain(
