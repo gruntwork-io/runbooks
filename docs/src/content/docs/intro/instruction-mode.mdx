@@ -80,6 +80,14 @@ such as `<bucket>`:
   [sensitive output](/authoring/inputs-and-outputs/#sensitive-outputs) always
   gets a field, even if its step already ran, so the command never shows it.
 
+## Invisible characters in a command
+
+A value filled into a command, such as a file's name from a block's prop, can hold characters that draw as nothing, or that change how the text around them reads. They are the Unicode format characters, such as U+202E, which reverses the text after it, and U+200B, a zero-width space; the default-ignorable ones, such as the Hangul filler U+3164; and the control characters, such as backspace, but not the tab, the line feed or the carriage return.
+
+The command shows each one in its place by its code point, such as `U+202E`, highlighted, and a run of one character once, with how many, such as `U+200B ×2`. Hover a mark to see where it is. Past 1,000 marks the command stops and says so.
+
+Copying a command copies the characters themselves, not the marks, so what you paste is what Runbooks would run. Look for marks before you paste: the characters are in the paste, drawn as nothing, and can change what a terminal reads. Copying part of a command copies that part, and all of a mark you select any of. A selection that runs on past the command into other text copies the marks as text, such as `U+202E`, not the characters.
+
 ## Tracking your progress
 
 Each step has a **Mark as done** checkbox in its top-right corner. Tick it once

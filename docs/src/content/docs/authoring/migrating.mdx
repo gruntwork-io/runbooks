@@ -363,6 +363,7 @@ A `<Command>`, `<Check>` or `<Finish>` with a script shows, above its button, it
 - A script file shows its language and number of lines in each of the three blocks. Earlier versions showed them for a script file of a Command only.
 - A [sensitive](/authoring/blocks/command/#setting-variables-with-env) value shows by its name only. Earlier versions showed its value.
 - An invisible character in a script, such as U+202E, shows by its code point.
+- In [instruction mode](/intro/instruction-mode/#invisible-characters-in-a-command), a command's invisible characters show by their code point too, and copying the command copies the characters themselves. Earlier versions drew them as they were, so one could reorder the text around it.
 - The variables a block named in `envFrom` gives aren't shown, so **Run** runs those as that block last set them.
 - An AI agent's request to run a block shows the run it asks for, and **Approve** runs exactly that.
 
