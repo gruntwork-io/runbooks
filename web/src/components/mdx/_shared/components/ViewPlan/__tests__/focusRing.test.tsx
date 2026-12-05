@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { act, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { ViewPlan } from "../ViewPlan"
 import type { PlanCounts, PlanResourceChange, PlanSummary, PlanUnit } from "@/lib/planSummary"
@@ -13,7 +13,17 @@ import { MODES, TONES, contrast, resolveVar, varsOf } from "./themeColors"
 // Headless Chrome, screenshotting each focused element and reading the pixels
 // across the ring, found 12.55:1 or more on the segments (112 focused, both
 // themes, every tone, plain and selected rows) and 10.56:1 or more on the tabs
-// (144) when this was written.
+// (144) when this was written. The same browser found a tab's label 4px clear
+// of its ring on both sides, and a segment's tooltip arrow 3.75px clear of its
+// ring.
+
+/** The least air, in px, between a focus ring and the label it surrounds. */
+const CLEAR = 2
+/**
+ * How far a tooltip's arrow tip stands out from its trigger before any offset,
+ * in px: its bounding box reached 1.07px past a ring that is 3px out.
+ */
+const ARROW_TIP = 2
 
 const ZERO: PlanCounts = {
   add: 0,
@@ -63,6 +73,15 @@ const variant = (el: Element, pattern: RegExp) =>
   tokens(el)
     .map((token) => token.match(pattern))
     .find((match) => match !== null) ?? null
+
+/** A Tailwind `px-*` class in px: `px-px` is 1, and the others are quarters of a rem step. */
+function paddingOf(el: Element) {
+  const pads = tokens(el).filter((token) => /^p[xlr]-/.test(token))
+  expect(pads, "one px-* class and no pl-* or pr-*").toHaveLength(1)
+  const value = /^px-(px|\d+(?:\.\d+)?)$/.exec(pads[0]!)?.[1]
+  expect(value, pads[0]).toBeDefined()
+  return value === "px" ? 1 : Number(value) * 4
+}
 
 /** What a focus-visible ring is made of, from an element's classes. */
 function ringOf(el: Element) {
@@ -164,6 +183,26 @@ describe("a focused bar segment's ring", () => {
   })
 })
 
+describe("a focused bar segment's tooltip", () => {
+  for (const unitName of ["live/open", "live/plain"]) {
+    it(`stands off the ${unitName === "live/open" ? "selected" : "plain"} row's segment far enough for its arrow to clear the ring`, async () => {
+      await renderTwoUnits()
+      const segment = segmentsOf(unitName)[0]!
+      act(() => segment.focus())
+      await screen.findByRole("tooltip")
+      const wrapper = document.querySelector<HTMLElement>("[data-radix-popper-content-wrapper]")!
+      expect(wrapper.querySelector("[data-side]")?.getAttribute("data-side")).toBe("top")
+      // jsdom has no layout, so every box is empty and the transform is the offset alone, upward.
+      const lift = /translate\(-?[\d.]+px, (-?[\d.]+)px\)/.exec(wrapper.style.transform)?.[1]
+      expect(lift, wrapper.style.transform).toBeDefined()
+      const offset = -Number(lift)
+      const { width, offset: ringOffset } = ringOf(segment)
+      // The arrow's tip against the ring's outer edge: positive is air.
+      expect(offset + ARROW_TIP - (ringOffset! + width!)).toBeGreaterThanOrEqual(1)
+    })
+  }
+})
+
 describe("a focused tab's ring", () => {
   async function tabsOfOpenUnit() {
     await renderTwoUnits()
@@ -180,6 +219,16 @@ describe("a focused tab's ring", () => {
       expect(ring.width).toBe(2)
       // Inside the border box by its own width, where the tablist's scrolling can't cut it off.
       expect(ring.offset).toBe(-2)
+    }
+  })
+
+  it("is kept clear of the label by the tab's own padding", async () => {
+    const { tabs } = await tabsOfOpenUnit()
+    for (const tab of tabs) {
+      // The ring fills the 2px just inside the box, and the label starts at the padding.
+      expect(paddingOf(tab) - ringOf(tab).width!, tab.textContent ?? "").toBeGreaterThanOrEqual(
+        CLEAR,
+      )
     }
   })
 
