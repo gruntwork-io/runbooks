@@ -18,4 +18,24 @@ describe("nearest", () => {
     expect(nearest(sixty, [`${sixty}a`])).toBeUndefined()
     expect(nearest(`${sixty}A`, [`${sixty}a`])).toBeUndefined()
   })
+
+  // Each candidate costs up to 60 x 60 steps, and a form of a MiB holds
+  // 12,000 fields: 100 unknown reads of them took 23 s of CPU.
+  it("reads a bounded part of 12,000 candidates, and suggests none of them", () => {
+    let read = 0
+    function* fields() {
+      for (let at = 0; at < 12_000; at++) {
+        read += 1
+        yield at === 11_999 ? "region" : `field_${at}`
+      }
+    }
+    expect(nearest("regoin", fields())).toBeUndefined()
+    expect(read).toBeLessThanOrEqual(1_000)
+  })
+
+  it("suggests the nearest of 200 candidates, as a form of that many fields has", () => {
+    const fields = Array.from({ length: 200 }, (_, at) => `field_${at}`)
+    expect(nearest("regoin", [...fields, "region"])).toBe("region")
+    expect(nearest("fieldd_7", fields)).toBe("field_7")
+  })
 })
