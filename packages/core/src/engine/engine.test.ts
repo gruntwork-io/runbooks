@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import {
   DateTime,
   Deferred,
@@ -40,6 +40,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import * as showWhenModule from "../domain/boilerplate/showWhen.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
@@ -3770,6 +3771,48 @@ describe("Engine values", () => {
         ])
       }),
     )
+  })
+
+  // A form's check costs about what the form holds, and the status of a block
+  // is read many times as a runbook opens, before anyone has trusted it: a
+  // check for each input a block reads makes that the product of the two.
+  // `showsOf` runs once for each pass of a form's check.
+  it("checks each form once for all the inputs a block reads, not once for each", async () => {
+    const checksFor = async (reads: number) => {
+      const names = Array.from({ length: reads }, (_, n) => `F${n}`)
+      const env = names.map((name) => `${name}: "{{ .inputs.${name} }}"`).join(", ")
+      const runbook = [
+        withFields(
+          '<Form id="config">',
+          names.flatMap((name) => [`- name: ${name}`, "  type: string"]),
+        ),
+        `<Run id="deploy" command="record" inputsId={["config"]} env={{ ${env} }} />`,
+      ].join("\n\n")
+      const checks = spyOn(showWhenModule, "showsOf")
+      try {
+        return await withEngine(
+          runbook,
+          { record: ok },
+          Effect.gen(function* () {
+            const rb = yield* commandsFor(yield* open)
+            yield* rb.trust
+            const status = yield* rb.status("deploy")
+            const waits = status._tag === "Blocked" ? status.by : []
+            return {
+              checks: checks.mock.calls.length,
+              emptyInputs: waits.filter(({ _tag }) => _tag === "EmptyInput").length,
+            }
+          }),
+        )
+      } finally {
+        checks.mockRestore()
+      }
+    }
+    const few = await checksFor(10)
+    const many = await checksFor(100)
+    // Each empty field is still waited for.
+    expect([few.emptyInputs, many.emptyInputs]).toEqual([10, 100])
+    expect(many.checks).toBe(few.checks)
   })
 
   it("waits for each input its env reads in its own form, naming itself", async () => {
