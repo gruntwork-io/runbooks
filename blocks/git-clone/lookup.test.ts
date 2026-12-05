@@ -44,6 +44,7 @@ const ACCOUNTS = {
   gl: { provider: "gitlab", host: "gitlab.com", token: "glpat-fake-token-for-gitlab-3" },
   // A GitLab instance whose host is named like a GitHub one: the provider decides, never the host.
   tricky: { provider: "gitlab", host: "github.example.com", token: "glpat-fake-token-tricky-44" },
+  corp: { provider: "gitlab", host: "gitlab.corp.example", token: "glpat-fake-token-for-corp-66" },
   other: { provider: "bitbucket", host: "bitbucket.org", token: "bb-fake-token-for-other-5" },
 } as const
 type Account = keyof typeof ACCOUNTS
@@ -579,6 +580,75 @@ describe("GitClone's lookup, for the GitLab browser", () => {
             ["listNamespaces", ACCOUNTS.tricky.token, "github.example.com"],
           ])
         }),
+    )
+  })
+})
+
+describe("GitClone's lookup, for a self-hosted GitLab", () => {
+  const { host: HOST, token: TOKEN } = ACCOUNTS.corp
+
+  /**
+   * A GitLab instance at HOST, which answers a request that is addressed to it
+   * and signed with its token as `answer` does, and refuses any other with a
+   * 401, as the real client's request to gitlab.com (the host it is sent to when
+   * given none) would be. The client sends the token as `Authorization: Bearer`.
+   */
+  const instance = (): Partial<GitLabClientShape> => {
+    const refused = Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" }))
+    const answers = <A>(token: string, host: string | undefined, answer: A) =>
+      host === HOST && token === TOKEN ? Effect.succeed(answer) : refused
+    return {
+      listNamespaces: (token, host) =>
+        answers(token, host, [
+          { id: 1, kind: "user" as const, fullPath: "ada" },
+          { id: 2, kind: "group" as const, fullPath: "acme" },
+        ]),
+      listProjects: (token, _namespace, _search, host) =>
+        answers(token, host, {
+          projects: [
+            {
+              id: 7,
+              name: "vpc",
+              pathWithNamespace: "acme/vpc",
+              httpUrlToRepo: `https://${HOST}/acme/vpc.git`,
+              defaultBranch: "main",
+              visibility: "private" as const,
+            },
+          ],
+          truncated: false,
+        }),
+      listRefs: (token, _owner, _repo, _search, host) =>
+        answers(token, host, [
+          { ref: "main", type: "branch" as const },
+          { ref: "v1", type: "tag" as const },
+        ]),
+    }
+  }
+
+  it("lists the owners, then a group's projects, then a project's refs, each sent to the instance's host with its token and no other", async () => {
+    await withLookups({ gitlab: instance() }, ({ ask, calls, signIn, wire }) =>
+      Effect.gen(function* () {
+        yield* signIn("corp")
+        const replies = [
+          yield* ask("clone-corp", { _tag: "Owners" }),
+          yield* ask("clone-corp", {
+            _tag: "Repositories",
+            owner: { id: 2, kind: "group", path: "acme" },
+          }),
+          yield* ask("clone-corp", { _tag: "Refs", path: "acme/vpc" }),
+        ]
+        expect(replies.map((reply) => (reply as { _tag: string })._tag)).toEqual([
+          "Owners",
+          "Repositories",
+          "Refs",
+        ])
+        expect(calls.map(({ call, token, host }) => [call, token, host])).toEqual([
+          ["listNamespaces", TOKEN, HOST],
+          ["listProjects", TOKEN, HOST],
+          ["listRefs", TOKEN, HOST],
+        ])
+        expect(replies.map(wire).join()).not.toContain(TOKEN)
+      }),
     )
   })
 })
