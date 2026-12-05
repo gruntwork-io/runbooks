@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
 import { CARD_TIME_MS, makeColourer, PAGE_TIME_MS, type SyntaxWorker } from "./colourer.ts"
 import type { Token } from "./syntaxTokens.ts"
 
@@ -197,6 +197,12 @@ class StandIn implements SyntaxWorker {
 }
 
 describe("the colourer, with a worker that fails", () => {
+  // Each failure reaches the console (colourerInvariants.test.ts): not this output.
+  beforeEach(() => {
+    spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => mock.restore())
+
   it("leaves every card plain, and starts no other worker, when its worker can't start", async () => {
     const workers: StandIn[] = []
     const colourer = makeColourer(() => {

@@ -129,12 +129,16 @@ export function makeColourer(start: () => SyntaxWorker): Colourer {
     let worker: SyntaxWorker
     try {
       worker = start()
-    } catch {
+    } catch (error) {
+      console.error("The Files cards' syntax worker couldn't be made:", error)
       broken = true
       return undefined
     }
     const fresh: Running = { worker, started: false, startTimer: undefined }
     fresh.startTimer = setTimeout(() => {
+      console.error(
+        `The Files cards' syntax worker said nothing in ${CARD_TIME_MS} ms of starting.`,
+      )
       broken = true
       retire()
       next()
@@ -156,8 +160,10 @@ export function makeColourer(start: () => SyntaxWorker): Colourer {
     })
     worker.addEventListener("error", (event) => {
       if (running !== fresh) return
-      // Said here, by the card's plain text: not the window's error too.
+      // Said here, not by the window's error handler too. The card's plain
+      // text says nothing of why, so the console must.
       event.preventDefault()
+      console.error("The Files cards' syntax worker failed:", event)
       if (!fresh.started) broken = true
       retire()
       answered(undefined)
