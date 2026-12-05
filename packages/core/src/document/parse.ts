@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
-import { Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
+import { Cause, Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
 import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
 import {
@@ -657,7 +657,8 @@ class Parse {
    * The names of `walked`'s form's fields, read as the engine reads them
    * when a session opens (`fields`): none for a block that has no form.
    * Undefined when they can't be known: the block has configuration
-   * errors, or its form can't be read.
+   * errors, or its form can't be read here, as when its `fields` throws or
+   * waits on something.
    */
   private fieldNames(
     walked: Walked,
@@ -668,8 +669,15 @@ class Parse {
     const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
     if (fields === undefined) return new Set()
     // `fields` gets no services and does no I/O, so it runs here as it does when a session opens.
-    const read = Effect.runSyncExit(fields(props, texts.get(index) ?? new Map()))
-    return Exit.isSuccess(read) ? new Set(read.value.fields.map(({ name }) => name)) : undefined
+    const read = Effect.runSyncExit(
+      Effect.suspend(() => fields(props, texts.get(index) ?? new Map())),
+    )
+    if (Exit.isSuccess(read)) return new Set(read.value.fields.map(({ name }) => name))
+    // One that waits is still running: the parse returns now, and nothing reads it later.
+    const defect = Cause.findDefect(read.cause)
+    if (Result.isSuccess(defect) && Cause.isAsyncFiberError(defect.success))
+      defect.success.fiber.interruptUnsafe()
+    return undefined
   }
 
   /**
