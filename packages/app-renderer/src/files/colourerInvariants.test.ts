@@ -91,6 +91,9 @@ async function advance(ms: number) {
 
 // The workers.
 
+/** What a fake worker that fails to start says went wrong. */
+const FAILED_WITH = "Uncaught ReferenceError: document is not defined"
+
 /** How a fake worker starts: at once, after 50 ms, by failing, or never: it says nothing. */
 type Start = "now" | "delay" | "error" | "never"
 
@@ -116,7 +119,7 @@ class FakeWorker implements SyntaxWorker {
   constructor(mode: Start) {
     if (mode === "now") queueMicrotask(() => this.say({ _tag: "Started" }))
     else if (mode === "delay") setTimeout(() => this.say({ _tag: "Started" }), 50)
-    else if (mode === "error") queueMicrotask(() => this.fail())
+    else if (mode === "error") queueMicrotask(() => this.fail(FAILED_WITH))
   }
 
   postMessage(request: ColourRequest) {
@@ -144,9 +147,17 @@ class FakeWorker implements SyntaxWorker {
     for (const listener of this.#message) listener(new MessageEvent("message", { data }))
   }
 
-  /** Sends the colourer an `error` event it may cancel, as a worker that failed does. */
-  fail() {
-    const failure = new MessageEvent("error", { cancelable: true })
+  /**
+   * Sends the colourer an `error` event it may cancel, as a worker that
+   * failed does: with a `message`, as an ErrorEvent has when the script ran
+   * and threw, or without, as a browser sends when a worker's script
+   * doesn't load.
+   */
+  fail(message?: string) {
+    const failure = Object.assign(
+      new MessageEvent("error", { cancelable: true }),
+      message === undefined ? {} : { message },
+    )
     this.failures.push(failure)
     for (const listener of this.#error) listener(failure)
   }
@@ -699,13 +710,22 @@ describe("the colourer, one case at a time", () => {
 })
 
 describe("the colourer, when a worker can't start", () => {
-  it("sends the console the error its worker failed with", async () => {
+  it("sends the console why its worker failed", async () => {
     const { colourer, workers } = colourerOver("error")
     colourer.colour({}, "a\n", "hcl", () => {})
     await flush()
     expect(workers[0]!.failures).toHaveLength(1)
     expect(sentToConsole).toHaveLength(1)
-    expect(sentToConsole[0]).toContain(workers[0]!.failures[0])
+    expect(sentToConsole[0]?.join(" ")).toContain(FAILED_WITH)
+  })
+
+  it("sends the console a line for a worker that failed with no message", async () => {
+    const { colourer, workers } = colourerOver("never")
+    colourer.colour({}, "a\n", "hcl", () => {})
+    await flush()
+    workers[0]!.fail()
+    await flush()
+    expect(sentToConsole).toHaveLength(1)
   })
 
   it("sends the console the error that stopped a worker being made", async () => {
