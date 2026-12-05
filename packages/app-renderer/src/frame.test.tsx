@@ -3329,6 +3329,8 @@ describe("a task's default view", () => {
 
   describe("outputs from an earlier run (BlockView.fromEarlierRun)", () => {
     const WORDS = "From an earlier run: run again to refresh"
+    // What hovering the badge says, as today's has it.
+    const TITLE = "This was restored from an earlier run. What it describes may have changed since."
     const DONE = { _tag: "Done", outcome: "success" }
     const OUTPUTS = { subscription: { _tag: "Shown", value: "sub-old" } }
     const drawn = (fields: Record<string, unknown>) =>
@@ -3341,6 +3343,7 @@ describe("a task's default view", () => {
     it("says so under the block's status and on its outputs' bar, whatever else the block shows", () => {
       const html = drawn({ fromEarlierRun: true })
       expect(times(html, WORDS)).toBe(2)
+      expect(times(html, `title="${TITLE}"`)).toBe(2)
       // Under the status line, in a place of its own.
       expect(html).toMatch(
         /<p class="block-status">Done<\/p><div class="block-earlier-run"><span class="earlier-run-badge"[^>]*>.*?From an earlier run/,
