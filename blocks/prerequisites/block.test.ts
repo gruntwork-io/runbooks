@@ -653,51 +653,6 @@ describe("PATH read again before each check", () => {
     gh: { path: "/opt/homebrew/bin/gh", prints: "gh version 2.40.0" },
   })
 
-  it("waits for a read that started, then looks on the PATH it read, so it finds a tool installed since; and reads again for Check again", async () => {
-    let path = "/usr/bin:/bin"
-    let asks = 0
-    const asked = Deferred.makeUnsafe<void>()
-    const released = Deferred.makeUnsafe<void>()
-    const live: LiveEnvironment = {
-      now: Effect.sync(() => ({ PATH: path })),
-      freshPath: Effect.gen(function* () {
-        asks++
-        yield* Deferred.succeed(asked, undefined)
-        yield* Deferred.await(released)
-        path = "/usr/bin:/bin:/opt/homebrew/bin"
-        return Option.none()
-      }),
-    }
-    const seen = await withSession(
-      block('id="tools" title="Tools"', TOOLS),
-      (s) =>
-        Effect.gen(function* () {
-          yield* s.start("tools")
-          yield* Deferred.await(asked)
-          // Asked, and waiting: bash hasn't looked for a tool yet.
-          const lookedWhileReading = s.computer.spawns.length
-          yield* Deferred.succeed(released, undefined)
-          const first = yield* s.wait("tools")
-          const view = yield* s.block("tools")
-          const again = yield* s.run("tools")
-          return { lookedWhileReading, first, view, again }
-        }),
-      LATER,
-      live,
-    )
-    expect(seen.lookedWhileReading).toBe(0)
-    expect(seen.first).toEqual({ _tag: "Done", outcome: "success" })
-    expect(asTask(seen.view).findings).toEqual({
-      tools: {
-        git: { status: "found", path: "/usr/bin/git" },
-        tofu: { status: "found", path: "/usr/bin/tofu", version: "1.8.2" },
-        gh: { status: "found", path: "/opt/homebrew/bin/gh" },
-      },
-    })
-    expect(seen.again).toEqual({ _tag: "Done", outcome: "success" })
-    expect(asks).toBe(2)
-  })
-
   it("looks on the PATH from before when PATH couldn't be read again, which the engine says under the block and in its log; the tools decide how it ends", async () => {
     const live: LiveEnvironment = {
       now: Effect.succeed({}),
@@ -746,6 +701,51 @@ describe("PATH read again before each check", () => {
     })
     expect(logOf(view)[0]).toEqual(["stdout", "[INFO]  git: found at /usr/bin/git"])
     expect(asTask(view).notices).toBeUndefined()
+  })
+
+  it("waits for a read that started, then looks on the PATH it read, so it finds a tool installed since; and reads again for Check again", async () => {
+    let path = "/usr/bin:/bin"
+    let asks = 0
+    const asked = Deferred.makeUnsafe<void>()
+    const released = Deferred.makeUnsafe<void>()
+    const live: LiveEnvironment = {
+      now: Effect.sync(() => ({ PATH: path })),
+      freshPath: Effect.gen(function* () {
+        asks++
+        yield* Deferred.succeed(asked, undefined)
+        yield* Deferred.await(released)
+        path = "/usr/bin:/bin:/opt/homebrew/bin"
+        return Option.none()
+      }),
+    }
+    const seen = await withSession(
+      block('id="tools" title="Tools"', TOOLS),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("tools")
+          yield* Deferred.await(asked)
+          // Asked, and waiting: bash hasn't looked for a tool yet.
+          const lookedWhileReading = s.computer.spawns.length
+          yield* Deferred.succeed(released, undefined)
+          const first = yield* s.wait("tools")
+          const view = yield* s.block("tools")
+          const again = yield* s.run("tools")
+          return { lookedWhileReading, first, view, again }
+        }),
+      LATER,
+      live,
+    )
+    expect(seen.lookedWhileReading).toBe(0)
+    expect(seen.first).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asTask(seen.view).findings).toEqual({
+      tools: {
+        git: { status: "found", path: "/usr/bin/git" },
+        tofu: { status: "found", path: "/usr/bin/tofu", version: "1.8.2" },
+        gh: { status: "found", path: "/opt/homebrew/bin/gh" },
+      },
+    })
+    expect(seen.again).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asks).toBe(2)
   })
 })
 
