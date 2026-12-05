@@ -16,7 +16,7 @@
  */
 import { Check, CheckCircle, Copy, FolderOpen } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
-import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { type BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
 import { markedOneLine } from "@runbooks/core/protocol"
 import type { CloneFindings } from "./findings.ts"
 
@@ -36,11 +36,12 @@ export function GitCloneView({
   readonly oneLine: (text: string) => ReactNode
   readonly children?: ReactNode
 }) {
-  const done = status?._tag === "Done" && status.outcome === "success"
+  // The frame folds the form on the same question (`TaskBlock.folds`).
+  const found = findingsOfPass(status, findings)
   return (
     <>
       {children}
-      {done && findings !== undefined ? <CloneComplete found={findings} oneLine={oneLine} /> : null}
+      {found === undefined ? null : <CloneComplete found={found} oneLine={oneLine} />}
     </>
   )
 }

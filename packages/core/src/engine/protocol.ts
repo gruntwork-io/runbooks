@@ -72,7 +72,7 @@ export { MarkdownPart } from "../document/tree.ts"
  * it reaches the block contract through this module only.
  */
 export { BlockId } from "@runbooks/blocks-core/contract"
-export { BlockStatus } from "@runbooks/blocks-core/status"
+export { BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
 
 /**

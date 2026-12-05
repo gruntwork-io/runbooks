@@ -152,6 +152,7 @@ import {
   type QuestionView,
   type ShownView,
   describeShowCondition,
+  findingsOfPass,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { ApprovalRequest } from "./approvalRequest.tsx"
@@ -501,9 +502,7 @@ export function BlockFrame({
     block._tag === "Configured" &&
     block.class === "task" &&
     block.folds?.includes("form") === true &&
-    task?.status._tag === "Done" &&
-    task.status.outcome === "success" &&
-    task.findings !== undefined
+    findingsOfPass(task?.status, task?.findings) !== undefined
   const fields =
     withForm?.fields === undefined || formFolded ? null : (
       <FormView
