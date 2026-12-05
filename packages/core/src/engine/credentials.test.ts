@@ -5606,6 +5606,91 @@ describe("changing a ready block's target", () => {
         }),
     )
   })
+
+  describe("while the provider selects the target chosen", () => {
+    const READ_ONLY = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
+
+    /**
+     * A provider whose `select` holds the target at once, as one that has
+     * switched does, and answers when `give` is done; its `env` says which
+     * role it holds in its token.
+     */
+    const switching = (called: Deferred.Deferred<void>, give: Deferred.Deferred<void>) => {
+      let held = "Admin"
+      return changing({
+        select: (targets) =>
+          Effect.sync(() => {
+            held = targets.role ?? ""
+          }).pipe(
+            Effect.andThen(Deferred.succeed(called, undefined)),
+            Effect.andThen(Deferred.await(give)),
+            Effect.as(who(targets.account ?? "", targets.role)),
+          ),
+        env: Effect.sync(() => cloudEnv(`tok-${held}`)),
+      })
+    }
+
+    it("holds the block while the choice is selected, so a step that starts then waits for the login it will have", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: switching(called, give) }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.act("cloud", READ_ONLY)).toEqual({ _tag: "Accepted" })
+          yield* Deferred.await(called)
+          expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+          expect(yield* rb.submit("deploy")).toEqual({
+            _tag: "Refused",
+            reason: WAITING_FOR_CLOUD,
+          })
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+            identity: who("111", "ReadOnly"),
+          })
+          expect(yield* rb.run("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-ReadOnly" })
+        }),
+      )
+      expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "ChoosingTarget", "Ready"])
+    })
+
+    it("holds it for a choice of None as well", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      await withCloud(
+        runbookOf(BLOCK, DEPLOY),
+        {
+          cloud: cloud({
+            info: {
+              ...CLOUD_INFO,
+              levels: [
+                { name: "account", label: "Account", chosen: "afterSignIn" },
+                { name: "role", label: "Role", chosen: "afterSignIn", optional: true },
+              ],
+            },
+            detect: () => found(who("111")),
+            targets: () => Effect.succeed(CHANGEABLE_ROLES),
+            select: (targets) =>
+              Effect.andThen(
+                Deferred.succeed(called, undefined),
+                Effect.as(Deferred.await(give), who(targets.account ?? "", targets.role)),
+              ),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            expect(
+              yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: null }),
+            ).toEqual({ _tag: "Accepted" })
+            yield* Deferred.await(called)
+            expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+            yield* Deferred.succeed(give, undefined)
+            yield* rb.until("cloud", "Ready")
+          }),
+      )
+    })
+  })
 })
 
 describe("Check again after a sign-in failed", () => {
