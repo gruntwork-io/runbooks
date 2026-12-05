@@ -998,6 +998,36 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
     expect(none).toBe("SignedOut")
   })
+
+  it("makes an agent's sign-in to a tenant wait for the person's approval, and signs in once they approve it, with the rows to read first", async () => {
+    const seen = await trusted(NEEDS, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* ran(s, "pick")
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+        const asked = yield* s.agent.ActOnCredential({
+          session: s.session,
+          block: blockId("azure"),
+          action: { _tag: "SignInTo", role: "billing" },
+        })
+        const before = {
+          state: (yield* stateOf(s))?._tag,
+          signIns: s.calls().filter((call) => call.method === "signInTo").length,
+        }
+        if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+        yield* s.client.ResolveApproval({
+          session: s.session,
+          approval: asked.approval,
+          approve: true,
+        })
+        const rows = yield* rowsWhen(s, (all) => all[1]?.status === "reachable")
+        return { asked, before, rows }
+      }),
+    )
+    expect(seen.asked._tag).toBe("AwaitingApproval")
+    expect(seen.before).toEqual({ state: "Ready", signIns: 0 })
+    expect(seen.rows?.[1]?.status).toBe("reachable")
+  })
 })
 
 describe("AzureAuth's instruction", () => {
@@ -1207,6 +1237,8 @@ interface Call {
 
 interface Opened {
   readonly client: EngineClient
+  /** The same session, as an agent drives it. */
+  readonly agent: EngineClient
   readonly session: SessionId
   readonly document: () => Effect.Effect<DocumentView, unknown>
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
@@ -1286,6 +1318,7 @@ const trusted = <A>(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
         const open = yield* client.OpenSession({ path: RUNBOOK })
         if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
         const { session } = open.session
@@ -1293,6 +1326,7 @@ const trusted = <A>(
         const { sequence } = yield* client.GetSession({ session })
         return yield* use({
           client,
+          agent,
           session,
           document: () => client.GetDocument({ session }),
           view: (block) => client.GetBlock({ session, block: blockId(block) }),
@@ -1327,7 +1361,7 @@ const trusted = <A>(
           systemTrust === undefined ? Layer.empty : Layer.succeed(SystemTrust, systemTrust),
         ),
         Effect.provide(providers),
-        Effect.provide(testSettingsStore()),
+        Effect.provide(testSettingsStore({ agentAccess: true })),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
