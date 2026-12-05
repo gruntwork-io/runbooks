@@ -231,6 +231,12 @@
     @apply bg-bg-default text-foreground;
   }
 
+  /* A native select's open list takes its colors from here, not the select:
+     without them it shows the select's text color on the OS's white list. */
+  option {
+    @apply bg-popover text-popover-foreground;
+  }
+
   h1 {
     @apply font-sans text-3xl font-bold mb-1;
   }

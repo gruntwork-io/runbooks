@@ -116,6 +116,15 @@ export function useAzureAuth({
   const [detectionAttempt, setDetectionAttempt] = useState(restoredAtMount ? -1 : 0)
 
   const [signInTenantId, setSignInTenantId] = useState(tenantId ?? "")
+  // The user typed or chose a tenant: detection no longer fills the field.
+  const tenantEditedRef = useRef(false)
+  // The tenants the Azure CLI knows, offered in the sign-in form's tenant field.
+  const [knownTenants, setKnownTenants] = useState<AzureTenant[]>([])
+  // The tenant of a CLI sign-in detection found but couldn't use, e.g. for MFA.
+  const [unusableTenant, setUnusableTenant] = useState<{
+    tenantId: string
+    mfaRequired: boolean
+  } | null>(null)
   const [clientId, setClientId] = useState("")
   const [spTenantId, setSpTenantId] = useState(tenantId ?? "")
   const [clientSecret, setClientSecret] = useState("")
@@ -150,6 +159,23 @@ export function useAzureAuth({
   const signedInDirRef = useRef<{ configDir: string; env: Record<string, string> } | undefined>(
     restoredAtMount,
   )
+  // The same, for rendering: the tenant role rows check tokens in it.
+  const [signedInDir, setSignedInDir] = useState<string | undefined>(restoredAtMount?.configDir)
+  // Changes with every sign-in, so the tenant role rows are all checked again.
+  const [signInVersion, setSignInVersion] = useState(0)
+
+  // The block's outputs are its sign-in's and its tenant roles' together: each
+  // part is kept here, and both are registered whenever one changes.
+  const signInOutputsRef = useRef<OutputValues | undefined>(undefined)
+  const roleOutputsRef = useRef<OutputValues>({})
+  function publishOutputs(values: OutputValues) {
+    signInOutputsRef.current = values
+    registerOutputs(id, { ...values, ...roleOutputsRef.current })
+  }
+  function setRoleOutputs(values: OutputValues) {
+    roleOutputsRef.current = values
+    registerOutputs(id, { ...signInOutputsRef.current, ...values })
+  }
 
   const roles = requiredRoles && requiredRoles.length > 0 ? { requiredRoles } : {}
   const cloudParam = cloud ? { cloud } : {}
@@ -178,8 +204,10 @@ export function useAzureAuth({
 
   function publish(result: Authenticated) {
     const info = infoOf(result)
-    registerOutputs(id, outputsFor(result.env, info))
+    publishOutputs(outputsFor(result.env, info))
     signedInDirRef.current = { configDir: result.configDir, env: result.env }
+    setSignedInDir(result.configDir)
+    setSignInVersion((n) => n + 1)
     setSignInInfo(info)
     setAuthStatus("authenticated")
     setChangingTenant(false)
@@ -220,7 +248,13 @@ export function useAzureAuth({
     const tenant =
       (
         result.tenants.find(
-          (t) => t.tenantId === (current?.tenantId ?? result.principal.tenantId),
+          (t) =>
+            t.tenantId ===
+            (
+              current?.tenantId ??
+              result.defaultTenantId ??
+              result.principal.tenantId
+            ).toLowerCase(),
         ) ?? result.tenants[0]
       )?.tenantId ?? ""
     setSelectedTenantId(tenant)
@@ -296,15 +330,17 @@ export function useAzureAuth({
     return true
   })
 
-  // A restored sign-in is published at once, then checked. Its config dir is
-  // gone once Runbooks has quit, which is expected: the block starts over as
-  // a new one would, saying why, and its detection signs in again without
-  // asking when it finds the sign-in the user accepted before. A sign-in that
-  // is still there but refused is an error.
+  // A restored sign-in is published at once, then checked in its config dir,
+  // which is kept with the session. When that dir is gone (a sign-in from
+  // before sessions kept them), the block starts over as a new one would,
+  // saying why, and its detection signs in again without asking when it finds
+  // the sign-in the user accepted before. A sign-in that is still there but
+  // refused is an error.
   const detects = plan.length > 0
   useEffect(() => {
     if (!restoredAtMount) return
-    registerOutputs(id, outputsFor(restoredAtMount.env, infoOf(restoredAtMount)))
+    signInOutputsRef.current = outputsFor(restoredAtMount.env, infoOf(restoredAtMount))
+    registerOutputs(id, { ...signInOutputsRef.current, ...roleOutputsRef.current })
     const flow = flowRef.current
     void api
       .invoke("azure:validate-session", {
@@ -315,9 +351,11 @@ export function useAzureAuth({
       .then((data) => {
         if (flowRef.current !== flow || data.valid || data.unreachable) return
         flowRef.current++
-        registerOutputs(id, { __AUTHENTICATED: "false" })
+        signInOutputsRef.current = { __AUTHENTICATED: "false" }
+        registerOutputs(id, { ...signInOutputsRef.current, ...roleOutputsRef.current })
         history.record(id, "auth", { status: "signed-out" } satisfies SavedAzureAuth)
         setSignInInfo(null)
+        setSignedInDir(undefined)
         if (!data.ended) {
           return fail(
             `The saved Azure sign-in no longer works (${data.error ?? "it was refused"}). Sign in again.`,
@@ -352,6 +390,16 @@ export function useAzureAuth({
           })
           if (cancelled) return
           if (data.cliMissing) setCliMissing(true)
+          if (step.source === "cli" && data.tenants) {
+            setKnownTenants(data.tenants)
+            // Sign in, by default, to the tenant the CLI is signed in to.
+            if (data.tenantId && !tenantEditedRef.current) setSignInTenantId(data.tenantId)
+            setUnusableTenant(
+              !data.found && data.tenantId
+                ? { tenantId: data.tenantId, mfaRequired: !!data.mfaRequired }
+                : null,
+            )
+          }
           if (data.found && data.source && data.principalName) {
             const found: DetectedAzureCredentials = {
               source: data.source,
@@ -417,6 +465,12 @@ export function useAzureAuth({
   }
 
   function handleRetryDetection() {
+    // From a sign-in that failed or is under way: drop it and check again.
+    if (authStatus !== "authenticated" && !changingTenant) {
+      stopAttempt()
+      setAuthStatus("pending")
+      setErrorMessage(null)
+    }
     setDetected(null)
     setDetectionWarning(null)
     setCliMissing(false)
@@ -610,7 +664,8 @@ export function useAzureAuth({
 
   function handleManualAuth() {
     stopAttempt()
-    registerOutputs(id, { __AUTHENTICATED: "false" })
+    publishOutputs({ __AUTHENTICATED: "false" })
+    setSignedInDir(undefined)
     history.record(id, "auth", { status: "signed-out" } satisfies SavedAzureAuth)
     setAuthStatus("pending")
     setErrorMessage(null)
@@ -629,6 +684,9 @@ export function useAzureAuth({
   }
 
   return {
+    signedInDir,
+    signInVersion,
+    setRoleOutputs,
     authMethod,
     setAuthMethod,
     authStatus,
@@ -645,7 +703,15 @@ export function useAzureAuth({
         ? null
         : signInHint({ invalidDetected: detectionWarning !== null, nothingDetected }),
     signInTenantId,
-    setSignInTenantId,
+    setSignInTenantId: (value: string) => {
+      tenantEditedRef.current = true
+      setSignInTenantId(value)
+    },
+    knownTenants,
+    unusableTenant: unusableTenant && {
+      ...unusableTenant,
+      tenant: knownTenants.find((t) => t.tenantId === unusableTenant.tenantId.toLowerCase()),
+    },
     clientId,
     setClientId,
     spTenantId,

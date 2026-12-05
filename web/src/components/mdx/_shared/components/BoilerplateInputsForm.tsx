@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useContext } from "react"
-import { ChevronDown, ChevronRight, RotateCcw } from "lucide-react"
+import { ChevronDown, ChevronRight, History, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { BoilerplateVariable } from "@/types/boilerplateVariable"
 import type { BoilerplateConfig, Section } from "@/types/boilerplateConfig"
@@ -13,7 +13,7 @@ import { useResolvedTemplateValues } from "../hooks/useResolvedTemplateValues"
 import { useOutputDependencyStatus } from "../hooks/useOutputDependencyStatus"
 import { useOutputOptions, type OutputOptionsStatus } from "../hooks/useOutputOptions"
 import { useEnteredValues } from "../hooks/useEnteredValues"
-import { containsTemplateValue, isTemplateValue } from "../lib/templateValue"
+import { containsTemplateValue, isTemplateValue, outputDependenciesIn } from "../lib/templateValue"
 import { untouchedValue } from "../lib/untouchedValue"
 import {
   describeShowWhen,
@@ -31,7 +31,9 @@ import { BlockLink } from "./BlockLink"
 import { ProgressStep } from "./ProgressStep"
 import type { BlockOutput } from "@/lib/templateUtils"
 import { ErrorReportingContext, issueAnchor } from "@/contexts/ErrorReportingContext.types"
-import { useSensitiveInputNames } from "@/contexts/useRunbook"
+import { useAllOutputs, useSensitiveInputNames } from "@/contexts/useRunbook"
+import { usePageBlocks } from "@/contexts/ComponentIdRegistry"
+import { normalizeBlockId } from "@/lib/utils"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
 import { validateVariableValue } from "../lib/validators"
 import { optionMembershipError } from "../../../../../../src/domain/boilerplate/options"
@@ -164,6 +166,11 @@ interface VariableFieldProps {
   onReset?: (() => void) | undefined
   /** The blocks whose output the field's options come from, while they haven't produced it. */
   optionsWaitingFor?: string[] | undefined
+  /**
+   * The blocks whose outputs the field's options or value come from, where
+   * those outputs are from an earlier run (see BlockOutputs.fromEarlierRun).
+   */
+  earlierRunBlocks?: string[] | undefined
   /** When the field shows, in words (instruction mode states its x-show-when) */
   condition?: string | undefined
 }
@@ -180,6 +187,7 @@ const VariableField: React.FC<VariableFieldProps> = ({
   links,
   onReset,
   optionsWaitingFor,
+  earlierRunBlocks,
   condition,
 }) => {
   const isBooleanType = variable.type === "bool"
@@ -249,6 +257,23 @@ const VariableField: React.FC<VariableFieldProps> = ({
             readOnlyLabel={readOnly}
             links={links}
           />
+        )}
+
+        {earlierRunBlocks && earlierRunBlocks.length > 0 && (
+          <p
+            className={`text-xs text-warning-foreground ${isBooleanType ? "w-full" : ""}`}
+            data-testid={`earlier-run-${variable.name}`}
+          >
+            <History className="inline size-3 mr-1 align-[-2px]" aria-hidden="true" />
+            From an earlier run of{" "}
+            {earlierRunBlocks.map((blockId, i) => (
+              <React.Fragment key={blockId}>
+                {i > 0 && ", "}
+                <BlockLink blockId={blockId} />
+              </React.Fragment>
+            ))}
+            . Run it again to refresh.
+          </p>
         )}
 
         {variable.description && (
@@ -399,6 +424,21 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
       if (error) optionErrors[variable.name] = error
     }
   }
+  // The blocks whose outputs a field's options or value come from, where those
+  // outputs are from an earlier run and may be out of date
+  const allOutputs = useAllOutputs()
+  const { asWritten } = usePageBlocks()
+  const earlierRunBlocks = (variable: BoilerplateVariable): string[] => {
+    const blockIds = [
+      ...(variable.optionsFrom ? [variable.optionsFrom.blockId] : []),
+      ...outputDependenciesIn(formData[variable.name]).map((dep) => dep.blockId),
+    ]
+    const stale = blockIds.filter(
+      (blockId) => allOutputs[normalizeBlockId(blockId)]?.fromEarlierRun === true,
+    )
+    return [...new Set(stale.map(asWritten))]
+  }
+
   const hasOptionProblems =
     Object.keys(optionsWaiting).length > 0 || Object.keys(optionErrors).length > 0
 
@@ -748,6 +788,7 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
           reset: (key) => enteredValues.reset(variable.name, key),
         }}
         optionsWaitingFor={optionsWaiting[variable.name]}
+        earlierRunBlocks={readOnly === "inherited" ? undefined : earlierRunBlocks(variable)}
         onReset={
           readOnly === undefined && changed
             ? () => enteredValues.replace(variable.name, defaultValue(variable))

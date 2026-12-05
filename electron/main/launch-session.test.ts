@@ -21,6 +21,7 @@ describe("launch-session", () => {
       store,
       manager: new SessionManager(),
       dirsRoot: path.join(tmp, "dirs"),
+      credentialDirsRoot: path.join(tmp, "credentials"),
       cipher: { encrypt: () => undefined, decrypt: () => undefined },
       moveToTrash: async () => {},
       ephemeralFileEnvVars: [],

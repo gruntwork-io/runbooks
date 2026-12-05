@@ -42,6 +42,8 @@ const baseExecution = {
   hasGoogleAuthDependency: true,
   unmetAzureAuthDependency: null as { blockId: string } | null,
   hasAzureAuthDependency: true,
+  unmetAzureTenants: [],
+  checkingAzureTenants: false,
   isRendering: false,
   renderError: null,
   status: "pending" as string,

@@ -145,3 +145,17 @@ describe("ViewOutputs without outputs", () => {
     expect(screen.queryByRole("table")).toBeNull()
   })
 })
+
+describe("ViewOutputs from an earlier run", () => {
+  it("says so on its bar, open or closed", () => {
+    render(<ViewOutputs outputs={{ region: "us-west-2" }} fromEarlierRun />)
+    expect(screen.getByTestId("outputs-earlier-run")).toHaveTextContent(
+      "From an earlier run — run again to refresh",
+    )
+  })
+
+  it("says nothing of outputs from this session", () => {
+    render(<ViewOutputs outputs={{ region: "us-west-2" }} autoOpen />)
+    expect(screen.queryByTestId("outputs-earlier-run")).toBeNull()
+  })
+})

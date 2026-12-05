@@ -11,6 +11,7 @@ import { useExecutableRegistry } from "@/hooks/useExecutableRegistry"
 import { useGeneratedFiles } from "@/hooks/useGeneratedFiles"
 import { useGitWorkTree } from "@/contexts/useGitWorkTree"
 import { useLogs } from "@/contexts/useLogs"
+import { usePageBlocks, type BlockComponentType } from "@/contexts/ComponentIdRegistry"
 import { extractInlineInputsId } from "../lib/extractInlineInputsId"
 import { extractTemplateDependenciesFromString } from "@/lib/extractTemplateDependencies"
 import { computeSha256Hash } from "@/lib/hash"
@@ -55,6 +56,15 @@ import {
 } from "../../../../../../src/domain/exec/authEnv.ts"
 import { AZURE_CREDENTIAL_ENV_VARS } from "../../../../../../src/domain/azure/env.ts"
 import {
+  decodeTenantRows,
+  TENANT_BLOCK_TITLE_OUTPUT,
+  TENANT_ROWS_OUTPUT,
+  tenantRoleEnv,
+  unmetTenantRoles,
+  type TenantRow,
+} from "../../../../../../src/domain/azure/tenantRoles.ts"
+import { recheckTenantRoles } from "../../AzureAuth/tenantRecheck"
+import {
   parseBlockEnv,
   sameBlockEnv,
   type BlockEnv,
@@ -76,6 +86,8 @@ interface UseScriptExecutionProps {
   googleAuthId?: string | undefined
   /** Reference to an AzureAuth block by ID. The block's AZURE_CONFIG_DIR, tenant, subscription and service principal vars are passed as environment variables for this execution only. */
   azureAuthId?: string | undefined
+  /** The tenant roles of the azureAuthId block the script needs ready (src/domain/azure/tenantRoles.ts). */
+  azureTenants?: readonly string[] | undefined
   children?: ReactNode
   componentType: ComponentType
   /** Whether to use PTY (pseudo-terminal) for script execution. Defaults to true. Set to false to use pipes instead, which may be needed for scripts that don't work well with PTY. */
@@ -87,6 +99,49 @@ interface UseScriptExecutionProps {
 }
 
 const NO_ENV: BlockEnv = {}
+
+/**
+ * Blocks whose outputs describe Azure or the repository. A script that uses
+ * one of their outputs read that state.
+ */
+const AZURE_OR_REPO_BLOCK_TYPES: ReadonlySet<BlockComponentType> = new Set([
+  "AzureAuth",
+  "GitAuth",
+  "GitHubAuth",
+  "GitLabAuth",
+  "GitClone",
+])
+
+const REPO_FILES_REFERENCE = /\bREPO_FILES\b/
+
+/**
+ * Whether a block's outputs from an earlier session may describe Azure or the
+ * repository as they no longer are: the block signs in to Azure or a git host
+ * through its props, reads the repository through $REPO_FILES, or uses
+ * outputs of an Azure or git block, or outputs already marked from an earlier
+ * run.
+ */
+function readsAzureOrRepo({
+  azureAuthId,
+  gitAuthId,
+  githubAuthId,
+  scriptTexts,
+  outputBlockIds,
+  isAzureOrRepoBlock,
+}: {
+  azureAuthId?: string | undefined
+  gitAuthId?: string | undefined
+  githubAuthId?: string | undefined
+  /** The script and its env templates, as written. */
+  scriptTexts: readonly string[]
+  /** The blocks whose outputs the script or its env use. */
+  outputBlockIds: readonly string[]
+  isAzureOrRepoBlock: (blockId: string) => boolean
+}): boolean {
+  if (azureAuthId || gitAuthId || githubAuthId) return true
+  if (scriptTexts.some((text) => REPO_FILES_REFERENCE.test(text))) return true
+  return outputBlockIds.some(isAzureOrRepoBlock)
+}
 
 /** Information about an unmet auth dependency (AWS or GitHub) */
 export interface UnmetAuthDependency {
@@ -181,7 +236,36 @@ export function buildAzureAuthEnvVars(
   if (!blockOutputs?.values) return undefined
   const envVars = buildAuthEnvVars(blockId, allOutputs, AZURE_AUTH_ENV_VARS) ?? {}
   for (const name of AZURE_CREDENTIAL_ENV_VARS) envVars[name] ??= ""
+  // The tenant ID of each of the block's tenant roles, as AZURE_TENANT_<ROLE>
+  Object.assign(envVars, tenantRoleEnv(azureTenantRows(blockId, allOutputs)))
   return envVars
+}
+
+/** The tenant role rows an AzureAuth block published, or undefined. */
+export function azureTenantRows(
+  blockId: string | undefined,
+  allOutputs: Record<string, { values: OutputValues }>,
+): TenantRow[] | undefined {
+  if (!blockId) return undefined
+  const value = allOutputs[normalizeBlockId(blockId)]?.values?.[TENANT_ROWS_OUTPUT]
+  return typeof value === "string" ? decodeTenantRows(value) : undefined
+}
+
+/**
+ * Why a script that needs `required` tenant roles of AzureAuth block
+ * `blockId` can't run yet, one sentence each; empty when they are all ready.
+ */
+export function checkAzureTenantRoles(
+  blockId: string | undefined,
+  required: readonly string[] | undefined,
+  allOutputs: Record<string, { values: OutputValues }>,
+): string[] {
+  if (!required || required.length === 0) return []
+  if (!blockId) return ["azureTenants needs azureAuthId, the AzureAuth block that declares them"]
+  const values = allOutputs[normalizeBlockId(blockId)]?.values
+  const title = values?.[TENANT_BLOCK_TITLE_OUTPUT]
+  const name = `"${typeof title === "string" && title ? title : blockId}"`
+  return unmetTenantRoles(required, azureTenantRows(blockId, allOutputs), name)
 }
 
 /**
@@ -260,6 +344,10 @@ interface UseScriptExecutionReturn {
 
   unmetAzureAuthDependency: UnmetAuthDependency | null
   hasAzureAuthDependency: boolean
+  /** Why the tenant roles the script needs (azureTenants) aren't ready; empty when they are. */
+  unmetAzureTenants: string[]
+  /** Whether those tenants are being checked again before a run. */
+  checkingAzureTenants: boolean
 
   // Rendering
   isRendering: boolean
@@ -277,6 +365,11 @@ interface UseScriptExecutionReturn {
   // Block outputs (key-value pairs produced by script via $RUNBOOK_OUTPUT).
   // Sensitive ones are Redacted, so ViewOutputs masks them.
   outputs: OutputValues | null
+  /**
+   * The outputs are restored from a run in an earlier session and may be out
+   * of date (see BlockOutputs.fromEarlierRun). Cleared when the block runs.
+   */
+  outputsFromEarlierRun: boolean
 
   // What the plans the script wrote to $RUNBOOK_PLAN_DIR will change
   plan: PlanSummary | null
@@ -309,6 +402,7 @@ export function useScriptExecution({
   gitAuthId,
   googleAuthId,
   azureAuthId,
+  azureTenants,
   children,
   componentType,
   usePty,
@@ -331,10 +425,18 @@ export function useScriptExecution({
   const { registerLogs } = useLogs()
 
   // Get runbook context for registering outputs and getting template context
-  const { registerOutputs, getTemplateContext } = useRunbookContext()
+  const { registerOutputs, markOutputsFromEarlierRun, getTemplateContext } = useRunbookContext()
 
   // Get the session's history, which keeps this block's runs
   const history = useSessionHistory()
+
+  // Whether the block's registered outputs, if any, are the ones restored
+  // from its last run in the history: true until it runs (see
+  // outputsFromEarlierRun)
+  const [hasRestoredOutputs, setHasRestoredOutputs] = useState(true)
+
+  // The kinds of the blocks on the page, by id
+  const { componentTypeOf } = usePageBlocks()
 
   // Callback to handle files captured from command execution
   const handleFilesCaptured = useCallback(
@@ -362,6 +464,7 @@ export function useScriptExecution({
   // no outputs" (an empty entry) apart from "hasn't run yet" (no entry).
   const handleFinished = useCallback(
     (outputValues: OutputValues) => {
+      setHasRestoredOutputs(false)
       registerOutputs(componentId, outputValues)
     },
     [componentId, registerOutputs],
@@ -524,6 +627,11 @@ export function useScriptExecution({
     () => extractTemplateDependenciesFromString(rawScriptContent, ...Object.values(envTemplates)),
     [rawScriptContent, envTemplates],
   )
+  // The blocks whose outputs the script or its env use
+  const allOutputBlockIds = useMemo(
+    () => [...new Set(allDeps.flatMap((dep) => (dep.type === "output" ? [dep.blockId] : [])))],
+    [allDeps],
+  )
   // An output entered by hand isn't waited for
   const neededDeps = useMemo(
     () =>
@@ -648,6 +756,18 @@ export function useScriptExecution({
     [azureAuthId, azureAuthEnvVars, allOutputs],
   )
   const hasAzureAuthDependency = unmetAzureAuthDependency === null
+  const azureTenantsKey = azureTenants ? azureTenants.join("\n") : ""
+  const unmetAzureTenants = useMemo(
+    () =>
+      checkAzureTenantRoles(
+        azureAuthId,
+        azureTenantsKey ? azureTenantsKey.split("\n") : undefined,
+        allOutputs,
+      ),
+    [azureAuthId, azureTenantsKey, allOutputs],
+  )
+  // Set while the tenants the script needs are checked again before it runs
+  const [checkingAzureTenants, setCheckingAzureTenants] = useState(false)
 
   // Whether the script view's render shows a sensitive output as <redacted>
   // (see the render effect below)
@@ -731,6 +851,35 @@ export function useScriptExecution({
       restoredRun?.status === "fail"
     if (ended) registerOutputs(componentId, restoredRun.outputs ?? {})
   }, [restoredRun, componentId, registerOutputs])
+
+  // Restored outputs of a block that read Azure or the repository are marked
+  // as from an earlier run: either may have changed since. The mark stays
+  // until a run of this block registers new outputs (handleFinished), even if
+  // what decided it changes. A block whose script file loads later, or whose
+  // upstream block is marked later, is marked then.
+  const ownOutputs = allOutputs[normalizeBlockId(componentId)]
+  const restoredOutputsReadAzureOrRepo =
+    hasRestoredOutputs &&
+    ownOutputs !== undefined &&
+    Object.keys(ownOutputs.values).length > 0 &&
+    readsAzureOrRepo({
+      azureAuthId,
+      gitAuthId,
+      githubAuthId,
+      scriptTexts: [rawScriptContent, ...Object.values(envTemplates)],
+      outputBlockIds: allOutputBlockIds,
+      isAzureOrRepoBlock: (blockId) => {
+        const type = componentTypeOf(blockId)
+        return (
+          (type !== undefined && AZURE_OR_REPO_BLOCK_TYPES.has(type)) ||
+          allOutputs[normalizeBlockId(blockId)]?.fromEarlierRun === true
+        )
+      },
+    })
+  useEffect(() => {
+    if (restoredOutputsReadAzureOrRepo) markOutputsFromEarlierRun(componentId)
+  }, [restoredOutputsReadAzureOrRepo, componentId, markOutputsFromEarlierRun])
+  const outputsFromEarlierRun = ownOutputs?.fromEarlierRun === true
 
   const handleRunStarted = useCallback(() => {
     history.record(componentId, "run", runStarted())
@@ -993,8 +1142,55 @@ export function useScriptExecution({
       return
     }
 
-    executeScript(executable.id, processedVariables, mergedAuthEnvVars, usePty, timeoutMs)
+    const required = azureTenantsKey ? azureTenantsKey.split("\n") : []
+    const recheck =
+      azureAuthId && required.length > 0 ? recheckTenantRoles(azureAuthId, required) : undefined
+    if (!recheck) {
+      executeScript(executable.id, processedVariables, mergedAuthEnvVars, usePty, timeoutMs)
+      return
+    }
+    // A tenant the script needs may have stopped giving tokens since it was
+    // checked (an expired sign-in, another tenant's sign-in): ask again first.
+    setCheckingAzureTenants(true)
+    void recheck
+      .then((rows) => {
+        if (!isMountedRef.current) return
+        setCheckingAzureTenants(false)
+        const title =
+          allOutputs[normalizeBlockId(azureAuthId!)]?.values?.[TENANT_BLOCK_TITLE_OUTPUT]
+        const reasons = unmetTenantRoles(
+          required,
+          rows,
+          `"${typeof title === "string" && title ? title : azureAuthId}"`,
+        )
+        if (reasons.length > 0) {
+          setRegistryError(
+            createAppError("An Azure tenant this block needs isn't ready", reasons.join(". ")),
+          )
+          return
+        }
+        executeScript(
+          executable.id,
+          processedVariables,
+          { ...mergedAuthEnvVars, ...tenantRoleEnv(rows) },
+          usePty,
+          timeoutMs,
+        )
+      })
+      .catch((err: unknown) => {
+        if (!isMountedRef.current) return
+        setCheckingAzureTenants(false)
+        setRegistryError(
+          createAppError(
+            "Couldn't check the Azure tenants this block needs",
+            err instanceof Error ? err.message : String(err),
+          ),
+        )
+      })
   }, [
+    azureAuthId,
+    azureTenantsKey,
+    allOutputs,
     executeScript,
     componentId,
     getExecutableByComponentId,
@@ -1068,6 +1264,8 @@ export function useScriptExecution({
     hasGoogleAuthDependency,
     unmetAzureAuthDependency,
     hasAzureAuthDependency,
+    unmetAzureTenants,
+    checkingAzureTenants,
 
     // Rendering
     isRendering,
@@ -1083,6 +1281,7 @@ export function useScriptExecution({
 
     // Block outputs
     outputs,
+    outputsFromEarlierRun,
 
     // What the script's plans will change
     plan: execState.plan,

@@ -8,6 +8,10 @@
  * creates one when it has none, or when that session is finished: its runbook
  * was finished in it (a <Finish> block). A session started since the runbook
  * was last finished, and not finished itself, is resumed in its place.
+ *
+ * A session also has a private directory under `credentialDirsRoot`, apart
+ * from the one its scripts work in, where sign-ins that live in files are
+ * kept (Azure CLI config dirs). It is deleted outright with the session.
  */
 import { randomUUIDv7 } from "node:crypto"
 import path from "node:path"
@@ -35,6 +39,9 @@ import type {
 /** The most sessions listSessions returns: the most recently used ones. */
 const MAX_LISTED_SESSIONS = 500
 
+/** A session id, which names its directories: a UUID (version 7 for new sessions). */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /**
  * Encrypts the session env and the payloads of the session's history for the
  * database. The env holds whatever the session's auth blocks and scripts
@@ -53,13 +60,16 @@ export interface SessionPersistenceOptions {
   manager: SessionManager
   /** The directory that has one subdirectory per session. */
   dirsRoot: string
+  /** The directory that has each session's credential directory (credentialDir). */
+  credentialDirsRoot: string
   cipher: SessionCipher
   /** Moves a deleted session's directory to the OS trash, where it can be restored from. */
   moveToTrash: (dir: string) => Promise<void>
   /**
-   * Env vars that name a file the app deletes when it quits (a Google
-   * credential file). A resumed session drops the ones whose file is gone:
-   * Google client libraries fail on a credentials path that doesn't exist.
+   * Env vars that name a file or directory that may be gone when a session
+   * resumes: a Google credential file, which the app deletes when it quits,
+   * or an Azure CLI config dir. A resumed session drops the ones whose path
+   * is gone: client libraries fail on a credentials path that doesn't exist.
    */
   ephemeralFileEnvVars: readonly string[]
   /** Reports a failed save. The session keeps running without it. */
@@ -117,6 +127,33 @@ export class SessionPersistence {
       : this.options.store.latestForLaunchDir(launchDir)
   }
 
+  /**
+   * The directory where session `id` keeps sign-ins that live in files. It
+   * is not created here; whoever writes to it creates it, private to the user.
+   */
+  credentialDir(id: string): string {
+    return path.join(this.options.credentialDirsRoot, id)
+  }
+
+  /**
+   * Delete the credential directories of sessions that no longer exist: a
+   * session deleted while its directory couldn't be removed, or one saved
+   * only in memory in a run whose database couldn't be opened. Only entries
+   * named like a session id are touched.
+   */
+  removeOrphanCredentialDirs() {
+    return Effect.gen({ self: this }, function* () {
+      const fs = yield* FileSystem
+      const root = this.options.credentialDirsRoot
+      if (!(yield* fs.exists(root))) return
+      for (const entry of yield* fs.readdir(root)) {
+        if (!SESSION_ID.test(entry)) continue
+        if ((yield* this.options.store.get(entry)) !== undefined) continue
+        yield* fs.rm(path.join(root, entry), { recursive: true, force: true })
+      }
+    })
+  }
+
   /** The saved session with this id, or undefined when there is none. */
   findSession(id: string) {
     return this.options.store.get(id)
@@ -142,7 +179,9 @@ export class SessionPersistence {
    * Delete a saved session: its row and its history, and move its directory,
    * with the files its blocks wrote and the repositories they cloned, to the
    * trash. A directory that is not the session's own one under `dirsRoot` is
-   * left alone. Deleting a session that does not exist does nothing.
+   * left alone. Its credential directory is deleted, not trashed: when that
+   * fails, removeOrphanCredentialDirs deletes it at the next start. Deleting
+   * a session that does not exist does nothing.
    *
    * Fails with a SessionDeleteError for the current session, whose scripts may
    * be running in that directory, and when the directory can't be moved to
@@ -172,6 +211,9 @@ export class SessionPersistence {
         })
       }
       yield* this.options.store.delete(id)
+      yield* fs
+        .rm(this.credentialDir(saved.id), { recursive: true, force: true })
+        .pipe(Effect.ignore)
     })
   }
 

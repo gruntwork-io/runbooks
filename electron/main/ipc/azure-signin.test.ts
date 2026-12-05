@@ -1,4 +1,4 @@
-import { describe, it, expect, spyOn, beforeEach, afterAll } from "bun:test"
+import { describe, it, expect, spyOn, beforeEach, afterEach, afterAll } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -7,6 +7,7 @@ import { runtime, sessionManager } from "./runtime.ts"
 import {
   handleCancel,
   handleChangeTenant,
+  handleCheckTenants,
   handleConfirmDetected,
   handleDetect,
   handleLoginPoll,
@@ -14,10 +15,12 @@ import {
   handleSelectContext,
   handleServicePrincipal,
   handleTenantLoginStart,
+  handleTenantRoleLoginPoll,
+  handleTenantRoleLoginStart,
   handleValidateSession,
   resetAzureSignIns,
 } from "./azure-signin.ts"
-import { cleanupAzureConfigDirs } from "./azure-config-dirs.ts"
+import { cleanupAzureConfigDirs, setAzureSessionConfigRoot } from "./azure-config-dirs.ts"
 import { makeRecordingSpawner, type SpawnResponse } from "../../../src/test-utils/TestSpawner.ts"
 import { makeTestEnvironment } from "../../../src/test-utils/TestEnvironment.ts"
 import type { AzureSignInResultIpc } from "../../shared/channels.ts"
@@ -47,6 +50,8 @@ interface FakeAz {
   refreshFails?: string
   /** Tenants that give no token until az login --tenant signs in to them. */
   mfaTenants?: string[]
+  /** A token for az's default tenant, with no --tenant, wants MFA. */
+  defaultTenantMfa?: boolean
   /** Tenants that refuse this account outright. */
   refusingTenants?: string[]
   cloudName?: string
@@ -91,6 +96,13 @@ function respond(args: string[]): SpawnResponse {
   if (cmd.startsWith("cloud show")) return out(az.cloudName ?? "AzureCloud")
   if (cmd.startsWith("account get-access-token")) {
     const tenant = tenantArg(args)
+    if (!tenant && az.defaultTenantMfa) {
+      return out(
+        "ERROR: AADSTS50076: Due to a configuration change made by your administrator, or because you moved to a new location, you must use multi-factor authentication to access 'default'.",
+        "stderr",
+        1,
+      )
+    }
     if (tenant && az.mfaTenants?.includes(tenant)) {
       return out(
         `ERROR: AADSTS50076: Due to a configuration change made by your administrator, or because you moved to a new location, you must use multi-factor authentication to access '${tenant}'.`,
@@ -281,6 +293,53 @@ describe("tenant and subscription choice", () => {
       missingRoles: [{ role: "Owner", scope: "/subscriptions/sub-1" }],
     })
     expect(sessionEnv().AZURE_CONFIG_DIR).toBe("/old")
+  })
+})
+
+describe("the tenant a new sign-in is for", () => {
+  async function signIn(tenantId?: string) {
+    const started = await handleLoginStart({
+      blockId: "lz",
+      deviceCode: false,
+      ...(tenantId ? { tenantId } : {}),
+    })
+    const pins = tenantId ? { tenantId } : {}
+    let polled = await handleLoginPoll({ flowId: started.flowId!, ...pins })
+    for (let i = 0; polled.status === "pending" && i < 50; i++) {
+      await Bun.sleep(5)
+      polled = await handleLoginPoll({ flowId: started.flowId!, ...pins })
+    }
+    return polled
+  }
+
+  beforeEach(() => {
+    az.accounts = [
+      { id: "sub-home", name: "Home", tenantId: HOME_TENANT },
+      { id: "sub-1", name: "LZ Testing", tenantId: GUEST_TENANT, isDefault: true },
+      { id: "sub-2", name: "LZ Testing 2", tenantId: GUEST_TENANT },
+    ]
+    az.tenants = [
+      { tenantId: HOME_TENANT, displayName: "Home" },
+      { tenantId: GUEST_TENANT, displayName: "LZ Testing" },
+    ]
+  })
+
+  it("passes the tenant to az login, and the picker shows it selected", async () => {
+    const polled = await signIn(GUEST_TENANT)
+    const login = spawner.calls.find((call) => call.args[0] === "login")!
+    expect(login.args).toEqual(expect.arrayContaining(["--tenant", GUEST_TENANT]))
+    expect(polled).toMatchObject({ status: "select_context", defaultTenantId: GUEST_TENANT })
+  })
+
+  it("selects az's current tenant even when it wants MFA and another tenant gives a token", async () => {
+    az.mfaTenants = [GUEST_TENANT]
+    const polled = await signIn()
+    expect(polled.status).toBe("select_context")
+    if (polled.status !== "select_context") return
+    // The principal comes from the tenant that gave a token...
+    expect(polled.principal.tenantId).not.toBe(GUEST_TENANT)
+    // ...but the picker opens on the tenant az is signed in to.
+    expect(polled.defaultTenantId).toBe(GUEST_TENANT)
   })
 })
 
@@ -539,6 +598,46 @@ describe("detection", () => {
         AZURE_TENANT_ID: GUEST_TENANT,
         ARM_SUBSCRIPTION_ID: "sub-1",
         ARM_USE_CLI: "true",
+      })
+    } finally {
+      if (previous === undefined) delete process.env.AZURE_CONFIG_DIR
+      else process.env.AZURE_CONFIG_DIR = previous
+      fs.rmSync(userDir, { recursive: true, force: true })
+    }
+  })
+
+  it("reports the tenant and the CLI's tenants when the user's az login needs MFA", async () => {
+    az.accounts = [
+      {
+        id: "sub-1",
+        name: "LZ Testing",
+        tenantId: GUEST_TENANT,
+        isDefault: true,
+        tenantDisplayName: "LZ Testing",
+        tenantDefaultDomain: "lztesting.onmicrosoft.com",
+      },
+      { id: "sub-home", name: "Home", tenantId: HOME_TENANT, tenantDisplayName: "Home" },
+    ]
+    az.defaultTenantMfa = true
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), "user-azure-"))
+    fs.writeFileSync(path.join(userDir, "azureProfile.json"), "{}")
+    const previous = process.env.AZURE_CONFIG_DIR
+    process.env.AZURE_CONFIG_DIR = userDir
+    try {
+      const detected = await handleDetect({ sources: ["cli"] })
+      expect(detected).toMatchObject({
+        found: false,
+        error: expect.stringContaining("AADSTS50076"),
+        tenantId: GUEST_TENANT,
+        mfaRequired: true,
+        tenants: [
+          {
+            tenantId: GUEST_TENANT,
+            displayName: "LZ Testing",
+            defaultDomain: "lztesting.onmicrosoft.com",
+          },
+          { tenantId: HOME_TENANT, displayName: "Home" },
+        ],
       })
     } finally {
       if (previous === undefined) delete process.env.AZURE_CONFIG_DIR
@@ -991,5 +1090,232 @@ describe("changing tenant", () => {
       }),
     ).toMatchObject({ status: "failed" })
     expect(spawner.calls).toHaveLength(0)
+  })
+})
+
+describe("a session's sign-in across a restart", () => {
+  let root: string
+  let userDir: string
+  let previousConfigDir: string | undefined
+
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-azure-restart-")))
+    userDir = path.join(root, "user-azure")
+    fs.mkdirSync(userDir)
+    fs.writeFileSync(path.join(userDir, "azureProfile.json"), '{"user":"alice"}')
+    previousConfigDir = process.env.AZURE_CONFIG_DIR
+    process.env.AZURE_CONFIG_DIR = userDir
+    setAzureSessionConfigRoot(() => path.join(root, "credentials", "session-a"))
+  })
+
+  afterEach(() => {
+    cleanupAzureConfigDirs()
+    setAzureSessionConfigRoot(() => undefined)
+    if (previousConfigDir === undefined) delete process.env.AZURE_CONFIG_DIR
+    else process.env.AZURE_CONFIG_DIR = previousConfigDir
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  /** Runbooks quits and starts again: main forgets every block's sign-in. */
+  const restart = () => {
+    cleanupAzureConfigDirs()
+    resetAzureSignIns()
+  }
+
+  it("resumes the block's own dir as it was, without copying the user's az login again", async () => {
+    const signedIn = authenticated(await handleConfirmDetected({ blockId: "cli", source: "cli" }))
+    expect(path.dirname(signedIn.configDir)).toBe(path.join(root, "credentials", "session-a"))
+    // What `az login --tenant` with MFA wrote into the block's dir.
+    fs.writeFileSync(path.join(signedIn.configDir, "azureProfile.json"), '{"user":"alice+mfa"}')
+
+    restart()
+    // The user's own az login changed in the meantime.
+    fs.writeFileSync(path.join(userDir, "azureProfile.json"), '{"user":"bob"}')
+    const callsBefore = spawner.calls.length
+    const checked = await handleValidateSession({
+      blockId: "cli",
+      configDir: signedIn.configDir,
+      tenantId: GUEST_TENANT,
+    })
+
+    expect(checked).toEqual({ valid: true })
+    expect(fs.readFileSync(path.join(signedIn.configDir, "azureProfile.json"), "utf8")).toBe(
+      '{"user":"alice+mfa"}',
+    )
+    const used = new Set(spawner.calls.slice(callsBefore).map((call) => call.env?.AZURE_CONFIG_DIR))
+    expect([...used]).toEqual([signedIn.configDir])
+    expect(fs.readdirSync(path.join(root, "credentials", "session-a"))).toEqual([
+      path.basename(signedIn.configDir),
+    ])
+  })
+
+  it("changes the tenant of a resumed sign-in without signing in again", async () => {
+    const signedIn = authenticated(await handleConfirmDetected({ blockId: "cli", source: "cli" }))
+    restart()
+
+    const picker = await handleChangeTenant({
+      blockId: "cli",
+      configDir: signedIn.configDir,
+      authType: "cli",
+      tenantId: GUEST_TENANT,
+    })
+
+    expect(picker.status).toBe("select_context")
+    expect(spawner.calls.filter((call) => call.args[0] === "login")).toEqual([])
+  })
+
+  it("says a sign-in whose dir is gone ended", async () => {
+    const signedIn = authenticated(await handleConfirmDetected({ blockId: "cli", source: "cli" }))
+    restart()
+    fs.rmSync(signedIn.configDir, { recursive: true })
+
+    expect(
+      await handleValidateSession({
+        blockId: "cli",
+        configDir: signedIn.configDir,
+        tenantId: GUEST_TENANT,
+      }),
+    ).toMatchObject({ valid: false, ended: true })
+  })
+})
+
+describe("tenant roles", () => {
+  const settleRole = async (flowId: string) => {
+    let polled = await handleTenantRoleLoginPoll({ flowId })
+    for (let i = 0; polled.status === "pending" && i < 50; i++) {
+      await Bun.sleep(5)
+      polled = await handleTenantRoleLoginPoll({ flowId })
+    }
+    return polled
+  }
+
+  /** A block signed in with a service principal: a dir of its own, made by main. */
+  const signedInDir = async (blockId: string) =>
+    authenticated(
+      await handleServicePrincipal({
+        blockId,
+        clientId: "a",
+        tenantId: GUEST_TENANT,
+        clientSecret: "x",
+      }),
+    ).configDir
+
+  it("asks for a token per tenant and says what each needs", async () => {
+    const configDir = await signedInDir("roles")
+    az.tenants = [
+      { tenantId: GUEST_TENANT, displayName: "LZ Testing", defaultDomain: "lz.example.com" },
+      { tenantId: HOME_TENANT, displayName: "Billing", defaultDomain: "billing.example.com" },
+    ]
+    az.mfaTenants = [HOME_TENANT]
+    az.refusingTenants = ["0000aaaa-0000-0000-0000-000000000000"]
+
+    const result = await handleCheckTenants({
+      blockId: "roles",
+      configDir,
+      tenantIds: [GUEST_TENANT, HOME_TENANT, "0000aaaa-0000-0000-0000-000000000000"],
+    })
+
+    expect(result.tenants).toEqual([
+      {
+        tenantId: GUEST_TENANT,
+        status: "ready",
+        displayName: "LZ Testing",
+        defaultDomain: "lz.example.com",
+      },
+      {
+        tenantId: HOME_TENANT,
+        status: "needs_mfa",
+        error: expect.stringContaining("AADSTS50076"),
+        displayName: "Billing",
+        defaultDomain: "billing.example.com",
+      },
+      {
+        tenantId: "0000aaaa-0000-0000-0000-000000000000",
+        status: "no_access",
+        error: expect.stringContaining("AADSTS50020"),
+      },
+    ])
+    const tokenCalls = spawner.calls.filter((call) => call.args.includes("get-access-token"))
+    expect(tokenCalls.every((call) => call.env?.AZURE_CONFIG_DIR === configDir)).toBe(true)
+  })
+
+  it("doesn't call a tenant ready because the profile lists it", async () => {
+    const configDir = await signedInDir("listed")
+    az.accounts = [
+      { id: "sub-1", name: "LZ Testing", tenantId: GUEST_TENANT, isDefault: true },
+      { id: "sub-b", name: "Billing", tenantId: HOME_TENANT },
+    ]
+    az.mfaTenants = [HOME_TENANT]
+
+    const result = await handleCheckTenants({
+      blockId: "listed",
+      configDir,
+      tenantIds: [HOME_TENANT],
+    })
+    expect(result.tenants[0]!.status).toBe("needs_mfa")
+  })
+
+  it("says a dir main didn't make has ended, and runs nothing", async () => {
+    expect(
+      await handleCheckTenants({
+        blockId: "x",
+        configDir: "/home/me/.azure",
+        tenantIds: [HOME_TENANT],
+      }),
+    ).toEqual({ ended: true, tenants: [] })
+    expect(spawner.calls).toHaveLength(0)
+  })
+
+  it("signs in to one tenant in the block's dir, then gives the block its own default back", async () => {
+    const configDir = await signedInDir("mfa")
+    az.mfaTenants = [HOME_TENANT]
+    spawner.calls.length = 0
+
+    const started = await handleTenantRoleLoginStart({
+      blockId: "mfa",
+      configDir,
+      tenantId: HOME_TENANT,
+      deviceCode: true,
+      restoreTenantId: GUEST_TENANT,
+      restoreSubscriptionId: "sub-1",
+    })
+    expect(await settleRole(started.flowId!)).toEqual({ status: "done" })
+
+    const args = spawner.calls.map((call) => call.args.join(" "))
+    expect(args).toContainEqual(
+      expect.stringMatching(new RegExp(`^login .*--use-device-code --tenant ${HOME_TENANT}`)),
+    )
+    expect(args).toContain("account list --refresh -o none")
+    expect(args).toContain("account set --subscription sub-1")
+    expect(spawner.calls.every((call) => call.env?.AZURE_CONFIG_DIR === configDir)).toBe(true)
+
+    // The MFA sign-in made the tenant give tokens
+    const checked = await handleCheckTenants({
+      blockId: "mfa",
+      configDir,
+      tenantIds: [HOME_TENANT],
+    })
+    expect(checked.tenants[0]!.status).toBe("ready")
+  })
+
+  it("says why a tenant sign-in failed, and still gives the block its default back", async () => {
+    const configDir = await signedInDir("fails")
+    az.loginFails = "AADSTS50126: Invalid username or password."
+    const started = await handleTenantRoleLoginStart({
+      blockId: "fails",
+      configDir,
+      tenantId: HOME_TENANT,
+      deviceCode: false,
+      restoreTenantId: GUEST_TENANT,
+    })
+    const polled = await settleRole(started.flowId!)
+    expect(polled).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("AADSTS50126"),
+    })
+    expect(fs.existsSync(configDir)).toBe(true)
+    expect(spawner.calls.map((call) => call.args.join(" "))).toContain(
+      "account set --subscription sub-1",
+    )
   })
 })

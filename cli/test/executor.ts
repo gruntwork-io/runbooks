@@ -107,6 +107,16 @@ import {
 import { AUTH_BLOCK_TYPES, PR_BLOCK_TYPES } from "./blockTypes.ts"
 import { AZURE_AUTH_ENV_VARS } from "../../src/domain/exec/authEnv.ts"
 import { AZURE_CLOUDS, isAzureCloud } from "../../src/domain/azure/cloud.ts"
+import {
+  classifyTokenError,
+  parseRequiredRoles,
+  parseTenantRoles,
+  roleEnvVar,
+  tenantRoleEnv,
+  unmetTenantRoles,
+  type TenantRole,
+  type TenantRow,
+} from "../../src/domain/azure/tenantRoles.ts"
 import { unknownBlocksError } from "../../src/runbooks-version.ts"
 import type { ParsedComponent } from "../../src/domain/registry/executable.ts"
 import { errorMessage } from "../../src/errors/message.ts"
@@ -280,6 +290,24 @@ function renderGoTemplate(content: string, vars: Record<string, unknown>): strin
 }
 
 /** A block's props with the templates in their strings, nested ones included, rendered. */
+/**
+ * Props whose templates resolve after the block has run, so the block neither
+ * renders them nor waits for what they read: an AzureAuth block's tenant
+ * roles, whose IDs blocks later in the runbook set.
+ */
+const DEFERRED_PROPS: Readonly<Record<string, readonly string[]>> = { AzureAuth: ["tenants"] }
+
+function splitDeferredProps(block: ParsedComponent): { rendered: Props; deferred: Props } {
+  const names = DEFERRED_PROPS[block.type] ?? []
+  const rendered: Record<string, PropValue> = {}
+  const deferred: Record<string, PropValue> = {}
+  for (const [name, value] of Object.entries(block.props)) {
+    if (names.includes(name)) deferred[name] = value
+    else rendered[name] = value
+  }
+  return { rendered, deferred }
+}
+
 function renderPropTemplates(props: Props, vars: Record<string, unknown>): Props {
   const render = (value: PropValue): PropValue => {
     if (typeof value === "string") {
@@ -371,6 +399,8 @@ export class TestExecutor {
   // `showWhenBlock`. A timeout counts as a failure, as in the app.
   private scriptResults = new Map<string, ScriptResult>()
   private authBlockCredentials = new Map<string, Record<string, string>>()
+  /** The tenant roles each AzureAuth block that ran declares. */
+  private azureTenantRoles = new Map<string, readonly TenantRole[]>()
   // The token each git auth block found, and for which provider, for GitClone
   private gitAuthTokens = new Map<string, { provider: GitProvider; token: string }>()
   private activeWorkTreePath = ""
@@ -672,6 +702,7 @@ export class TestExecutor {
     this.blockStates = new Map()
     this.scriptResults = new Map()
     this.authBlockCredentials = new Map()
+    this.azureTenantRoles = new Map()
     this.gitAuthTokens = new Map()
     this.activeWorkTreePath = ""
   }
@@ -803,6 +834,8 @@ export class TestExecutor {
       }
     }
 
+    reasons.push(...this.azureTenantReasons(block, false))
+
     const unmet = (this.runDeps.get(blockId) ?? []).filter((id) => !this.hasPassed(id))
     if (unmet.length > 0) {
       reasons.push(
@@ -860,7 +893,7 @@ export class TestExecutor {
       else if (Array.isArray(value)) value.forEach(collect)
       else if (typeof value === "object" && value !== null) Object.values(value).forEach(collect)
     }
-    Object.values(block.props).forEach(collect)
+    Object.values(splitDeferredProps(block).rendered).forEach(collect)
 
     for (const [id, entry] of Object.entries(this.registry.getAllExecutables())) {
       if (entry.componentId !== block.id) continue
@@ -1073,6 +1106,20 @@ export class TestExecutor {
       }
     }
 
+    // 4b. Check the Azure tenant roles the block needs (azureTenants): each
+    // one's tenant must be known, and the AzureAuth block's az sign-in must get
+    // a token for it.
+    if (step.expect !== "skip") {
+      const reasons = this.azureTenantReasons(block, true)
+      if (reasons.length > 0) {
+        result.passed = step.expect === "blocked"
+        result.actualStatus = "blocked"
+        result.error = reasons.join("; ")
+        result.duration = Date.now() - start
+        return result
+      }
+    }
+
     // 5. Check `dependsOn`. A block is blocked until every block it names has
     // run and ended in success or warn, as its Run button is in the app.
     if (step.expect !== "skip") {
@@ -1234,9 +1281,13 @@ export class TestExecutor {
     // and shows a sensitive output in them as <redacted>, so they get the
     // same here.
     try {
+      const { rendered, deferred } = splitDeferredProps(block)
       block = {
         ...block,
-        props: renderPropTemplates(block.props, this.buildTemplateVars(block.id, maskOutputs)),
+        props: {
+          ...renderPropTemplates(rendered, this.buildTemplateVars(block.id, maskOutputs)),
+          ...deferred,
+        },
       }
     } catch (e: unknown) {
       result.passed = false
@@ -1468,8 +1519,12 @@ export class TestExecutor {
 
       // The credentials of each auth block the block references, merged in
       // the app's order
-      for (const { authBlockId } of this.getAuthDependencies(foundExec.componentId)) {
+      for (const { authBlockId, prop } of this.getAuthDependencies(foundExec.componentId)) {
         Object.assign(env, this.authBlockCredentials.get(authBlockId))
+        // The tenant ID of each of the AzureAuth block's tenant roles
+        if (prop === "azureAuthId") {
+          Object.assign(env, tenantRoleEnv(this.azureTenantRows(authBlockId)))
+        }
       }
 
       // Then the block's env, as data, as in the app
@@ -2297,6 +2352,16 @@ export class TestExecutor {
       return result
     }
 
+    const tenants = parseTenantRoles(block.props.tenants)
+    if (!tenants.ok) {
+      result.passed = this.matchesExpectedStatus(step.expect, "fail")
+      result.actualStatus = "fail"
+      result.error = tenants.error
+      result.duration = Date.now() - start
+      return result
+    }
+    this.azureTenantRoles.set(block.id, tenants.roles)
+
     const sp =
       this.findAzureServicePrincipal(prefix) ?? (prefix ? this.findAzureServicePrincipal("") : null)
     const cliDir = sp ? null : this.resolveAzureCliDir()
@@ -2379,6 +2444,102 @@ export class TestExecutor {
    * set them. Like the app, it refuses names the block's outputs prop doesn't
    * list.
    */
+  /**
+   * The tenant role rows of AzureAuth block `authBlockId`, as the app shows
+   * them: each role's tenant ID resolved from the outputs and inputs so far
+   * (a role without an id is the block's own tenant). A role whose ID is
+   * known counts as ready here; azureTenantReasons checks its token.
+   */
+  private azureTenantRows(authBlockId: string): TenantRow[] {
+    const creds = this.authBlockCredentials.get(authBlockId) ?? {}
+    const vars = this.buildTemplateVars(authBlockId)
+    return (this.azureTenantRoles.get(authBlockId) ?? []).map((role): TenantRow => {
+      const base = {
+        role: role.role,
+        envVar: roleEnvVar(role.role),
+        ...(role.label ? { label: role.label } : {}),
+      }
+      let tenantId: string
+      if (role.id === undefined) {
+        tenantId = creds["AZURE_TENANT_ID"] ?? ""
+      } else {
+        try {
+          tenantId = renderGoTemplate(role.id, vars).trim()
+        } catch {
+          const pendingOn = [
+            ...new Set(extractOutputDependencies(role.id).map((dep) => dep.blockId)),
+          ]
+          return { ...base, status: "pending", ...(pendingOn.length ? { pendingOn } : {}) }
+        }
+      }
+      if (!tenantId) return { ...base, status: role.optional ? "not_needed" : "pending" }
+      return { ...base, tenantId, status: "ready" }
+    })
+  }
+
+  /** Ask the Azure CLI sign-in in `configDir` for a token for `tenantId`. */
+  private checkAzureToken(
+    configDir: string,
+    tenantId: string,
+  ): Pick<TenantRow, "status" | "error"> {
+    const proc = spawnSync(
+      "az",
+      ["account", "get-access-token", "--tenant", tenantId, "--query", "expiresOn", "-o", "tsv"],
+      {
+        encoding: "utf8",
+        timeout: 60_000,
+        env: {
+          ...this.sessionEnvWithTestEnv(),
+          AZURE_CONFIG_DIR: configDir,
+          AZURE_CORE_ONLY_SHOW_ERRORS: "true",
+          AZURE_CORE_COLLECT_TELEMETRY: "false",
+        },
+      },
+    )
+    if (proc.error) return { status: "error", error: `Couldn't run az: ${proc.error.message}` }
+    if (proc.status === 0) return { status: "ready" }
+    const error =
+      (proc.stderr ?? "")
+        .split("\n")
+        .find((line) => line.startsWith("ERROR:"))
+        ?.replace(/^ERROR:\s*/, "") ?? (proc.stderr ?? "").trim()
+    return { status: classifyTokenError(error), error }
+  }
+
+  /**
+   * Why `block` can't run for the Azure tenant roles it needs (azureTenants),
+   * one sentence each. With `checkTokens`, an Azure CLI sign-in is asked for
+   * a token for each of their tenants; a service principal's aren't checked.
+   */
+  private azureTenantReasons(block: ParsedComponent, checkTokens: boolean): string[] {
+    const required = parseRequiredRoles(block.props.azureTenants)
+    if (!required.ok) return [required.error]
+    if (required.roles.length === 0) return []
+    const authBlockId = stringProp(block.props, "azureAuthId")
+    if (!authBlockId) {
+      return ["azureTenants needs azureAuthId, the AzureAuth block that declares the roles"]
+    }
+    // The AzureAuth block itself not having run is reported as an auth dependency
+    if (!this.azureTenantRoles.has(authBlockId)) return []
+    const rows = this.azureTenantRows(authBlockId)
+    const pending = unmetTenantRoles(required.roles, rows, `"${authBlockId}"`)
+    const creds = this.authBlockCredentials.get(authBlockId) ?? {}
+    if (pending.length > 0 || !checkTokens || creds["AZURE_AUTH_TYPE"] !== "cli") return pending
+    // Ask the az sign-in for a token for each tenant the block needs
+    const checked = rows.map((row): TenantRow => {
+      const needed = required.roles.some((role) => roleEnvVar(role) === row.envVar)
+      if (!needed || row.status !== "ready" || !row.tenantId) return row
+      return {
+        ...row,
+        ...this.checkAzureToken(creds["AZURE_CONFIG_DIR"] ?? "", row.tenantId),
+      }
+    })
+    const errors = checked.flatMap((row) =>
+      row.error ? [`${row.label ?? row.role}: ${row.error}`] : [],
+    )
+    return unmetTenantRoles(required.roles, checked, `"${authBlockId}"`).concat(errors)
+  }
+
   private runIframe(block: ParsedComponent, step: TestStep, start: number): StepResult {
     const result = makeStepResult(`iframe:${block.id}`, step.expect)
     const values = step.set_outputs ?? {}

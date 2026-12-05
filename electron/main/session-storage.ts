@@ -3,6 +3,9 @@
  *
  *   v0/sessions/db/sessions.db   the sessions database (src/domain/session/store.ts)
  *   v0/sessions/dirs/<id>/       each session's own directory
+ *   v0/sessions/credentials/<id>/  each session's sign-ins kept in files (Azure CLI
+ *                                config dirs), apart from the directory its scripts
+ *                                work in, so they are never moved to the trash
  *
  * `v0` versions the layout: a layout that can't be migrated in place gets a
  * new top-level directory.
@@ -13,8 +16,9 @@ import * as path from "node:path"
 import { Effect } from "effect"
 import { SessionPersistence, type SessionCipher } from "../../src/domain/session/persistence.ts"
 import { SessionStore } from "../../src/domain/session/store.ts"
-import { sessionManager } from "./ipc/runtime.ts"
+import { runtime, sessionManager } from "./ipc/runtime.ts"
 import { GOOGLE_CREDENTIAL_FILE_ENV_VARS } from "./ipc/google-session-env.ts"
+import { setAzureSessionConfigRoot } from "./ipc/azure-config-dirs.ts"
 import { openSqliteDatabase } from "../../src/layers/NodeSqlite.ts"
 import { makeLogger } from "./logger.ts"
 
@@ -36,15 +40,20 @@ export function openSessionStorage(userDataDir: string): SessionStorage {
   const root = path.join(userDataDir, "v0", "sessions")
   const dbFile = path.join(root, "db", "sessions.db")
   const dirsRoot = path.join(root, "dirs")
+  const credentialDirsRoot = path.join(root, "credentials")
 
   let store: SessionStore
+  let onDisk = true
   try {
-    // Session directories hold clones and generated files, and the database
-    // names every runbook the user opened: keep both to this user.
+    // Session directories hold clones and generated files, credential
+    // directories hold sign-ins, and the database names every runbook the
+    // user opened: keep them all to this user.
     fs.mkdirSync(path.dirname(dbFile), { recursive: true, mode: 0o700 })
     fs.mkdirSync(dirsRoot, { recursive: true, mode: 0o700 })
+    fs.mkdirSync(credentialDirsRoot, { recursive: true, mode: 0o700 })
     store = Effect.runSync(SessionStore.open(openSqliteDatabase(dbFile)))
   } catch (err) {
+    onDisk = false
     log.error(
       `Can't open the sessions database at ${dbFile}; sessions won't be remembered after this run:`,
       err,
@@ -52,23 +61,37 @@ export function openSessionStorage(userDataDir: string): SessionStorage {
     store = Effect.runSync(SessionStore.open(openSqliteDatabase(":memory:")))
   }
 
+  const persistence = new SessionPersistence({
+    store,
+    manager: sessionManager,
+    dirsRoot,
+    credentialDirsRoot,
+    cipher: safeStorageCipher(),
+    moveToTrash: trash(),
+    ephemeralFileEnvVars: [
+      ...GOOGLE_CREDENTIAL_FILE_ENV_VARS,
+      "AZURE_CONFIG_DIR",
+      "AZURE_EXTENSION_DIR",
+    ],
+    random: () => Math.random(),
+    onSaveError: (err) => {
+      log.error("Failed to save the session:", err)
+    },
+  })
+
+  setAzureSessionConfigRoot(() => {
+    const current = persistence.currentSession()
+    return current && persistence.credentialDir(current.id)
+  })
+  // With the database in memory every session would look deleted.
+  if (onDisk) {
+    runtime.runPromise(persistence.removeOrphanCredentialDirs()).catch((err: unknown) => {
+      log.warn("Failed to remove the credentials of deleted sessions:", err)
+    })
+  }
+
   return {
-    persistence: new SessionPersistence({
-      store,
-      manager: sessionManager,
-      dirsRoot,
-      cipher: safeStorageCipher(),
-      moveToTrash: trash(),
-      ephemeralFileEnvVars: [
-        ...GOOGLE_CREDENTIAL_FILE_ENV_VARS,
-        "AZURE_CONFIG_DIR",
-        "AZURE_EXTENSION_DIR",
-      ],
-      random: () => Math.random(),
-      onSaveError: (err) => {
-        log.error("Failed to save the session:", err)
-      },
-    }),
+    persistence,
     close: () => {
       Effect.runSync(
         store.close().pipe(

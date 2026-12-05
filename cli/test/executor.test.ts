@@ -3237,3 +3237,103 @@ describe("TestExecutor — AzureAuth env", () => {
     expect(out.split(" ").at(-1)).toBe("usgovernment")
   })
 })
+
+describe("TestExecutor — AzureAuth tenant roles", () => {
+  const LZ = "00000000-0000-0000-0000-00000000000a"
+  const BILLING = "00000000-0000-0000-0000-00000000000c"
+  let tmp: string
+  let marker: string
+  let configDir: string
+  let binDir: string
+
+  /** A fake az that gives a token for every tenant but those in `mfa`. */
+  const fakeAz = (mfa: string[] = []) => {
+    fs.writeFileSync(
+      path.join(binDir, "az"),
+      `#!/bin/sh\nfor t in ${mfa.join(" ") || "none"}; do case " $* " in *" --tenant $t "*) echo "ERROR: AADSTS50076: you must use multi-factor authentication to access '$t'." >&2; exit 1;; esac; done\necho 2026-12-04\n`,
+      { mode: 0o755 },
+    )
+  }
+
+  const run = async (steps: { block: string; expect: ExpectedStatus }[]) => {
+    const rb = path.join(tmp, "runbook.mdx")
+    fs.writeFileSync(
+      rb,
+      [
+        "# Vend",
+        "",
+        `<AzureAuth id="azure" tenants={[{ role: "landing zone" }, { role: "billing", id: "{{ .outputs.choose.BillingTenantId }}" }]} />`,
+        "",
+        `<Command id="choose" command='echo "BillingTenantId=${BILLING}" >> "$RUNBOOK_OUTPUT"' />`,
+        "",
+        `<Command id="vend" azureAuthId="azure" azureTenants={["landing zone", "billing"]} command='echo "$AZURE_TENANT_LANDING_ZONE $AZURE_TENANT_BILLING" > "${marker}"' />`,
+        "",
+      ].join("\n"),
+    )
+    const executor = new TestExecutor(rb, tmp, "generated", { timeout: 30_000, verbose: false })
+    await executor.init()
+    return executor.runTest({
+      name: "tenants",
+      env: {
+        AZURE_CONFIG_DIR: configDir,
+        AZURE_CLIENT_ID: "",
+        ARM_CLIENT_ID: "",
+        PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      },
+      steps,
+    })
+  }
+  const explain = (result: Awaited<ReturnType<typeof run>>) =>
+    inspect(result.stepResults.map((step) => [step.block, step.actualStatus, step.error]))
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rb-exec-azure-tenants-"))
+    marker = path.join(tmp, "marker")
+    binDir = path.join(tmp, "bin")
+    fs.mkdirSync(binDir)
+    configDir = path.join(tmp, "azure")
+    fs.mkdirSync(configDir)
+    fs.writeFileSync(
+      path.join(configDir, "azureProfile.json"),
+      JSON.stringify({ subscriptions: [{ id: "sub", tenantId: LZ, name: "LZ", isDefault: true }] }),
+    )
+  })
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it("blocks a block whose tenant isn't known yet, naming the block that sets it", async () => {
+    fakeAz()
+    const result = await run([
+      { block: "azure", expect: "success" },
+      { block: "vend", expect: "blocked" },
+    ])
+    expect(result.status, explain(result)).toBe("passed")
+    expect(result.stepResults[1]!.error).toBe(
+      "The billing tenant isn't known yet: it is set by choose",
+    )
+  })
+
+  it("runs once every tenant gives a token, with each tenant ID in the env", async () => {
+    fakeAz()
+    const result = await run([
+      { block: "azure", expect: "success" },
+      { block: "choose", expect: "success" },
+      { block: "vend", expect: "success" },
+    ])
+    expect(result.status, explain(result)).toBe("passed")
+    expect(fs.readFileSync(marker, "utf8").trim()).toBe(`${LZ} ${BILLING}`)
+  })
+
+  it("blocks a block whose tenant needs MFA, and says which", async () => {
+    fakeAz([BILLING])
+    const result = await run([
+      { block: "azure", expect: "success" },
+      { block: "choose", expect: "success" },
+      { block: "vend", expect: "blocked" },
+    ])
+    expect(result.status, explain(result)).toBe("passed")
+    expect(result.stepResults[2]!.error).toContain(`Sign in to ${BILLING} (billing) in "azure"`)
+    expect(result.stepResults[2]!.error).toContain("AADSTS50076")
+  })
+})

@@ -43,6 +43,12 @@ interface ComponentRegistration {
   element: RefObject<HTMLElement | null> | undefined
 }
 
+/** A block on the page: its id as the runbook writes it, and its kind. */
+interface PageBlock {
+  id: string
+  componentType: BlockComponentType
+}
+
 interface DuplicateInfo {
   /** Whether this is a duplicate (exact same ID or normalized collision) */
   isDuplicate: boolean
@@ -71,7 +77,7 @@ const ComponentIdRegistryContext = createContext<ComponentIdRegistryContextValue
 )
 
 /** Each registered block's id as written, keyed by its normalized id. */
-const BlockIdsContext = createContext<ReadonlyMap<string, string>>(new Map())
+const BlockIdsContext = createContext<ReadonlyMap<string, PageBlock>>(new Map())
 
 /**
  * Provider that tracks all component IDs to detect duplicates.
@@ -165,7 +171,10 @@ export function ComponentIdRegistryProvider({ children }: { children: ReactNode 
   // Separate from `value`, which stays stable, so only the components that
   // name blocks re-render when one registers.
   const blockIds = useMemo(
-    () => new Map(registrations.map((r) => [r.normalizedId, r.id])),
+    () =>
+      new Map(
+        registrations.map((r) => [r.normalizedId, { id: r.id, componentType: r.componentType }]),
+      ),
     [registrations],
   )
 
@@ -189,6 +198,8 @@ interface PageBlocks {
    * register in their effects.
    */
   isOnPage: (templateId: string) => boolean | undefined
+  /** The kind of block on the page with this id, if one has it. */
+  componentTypeOf: (templateId: string) => BlockComponentType | undefined
 }
 
 /** Looks up the blocks on the page by the id a template refers to them by. */
@@ -196,9 +207,10 @@ export function usePageBlocks(): PageBlocks {
   const blockIds = useContext(BlockIdsContext)
   return useMemo(
     () => ({
-      asWritten: (templateId) => blockIds.get(normalizeBlockId(templateId)) ?? templateId,
+      asWritten: (templateId) => blockIds.get(normalizeBlockId(templateId))?.id ?? templateId,
       isOnPage: (templateId) =>
         blockIds.size === 0 ? undefined : blockIds.has(normalizeBlockId(templateId)),
+      componentTypeOf: (templateId) => blockIds.get(normalizeBlockId(templateId))?.componentType,
     }),
     [blockIds],
   )

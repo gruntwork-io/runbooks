@@ -1,6 +1,7 @@
 import { ipcMain } from "electron"
 import {
   handleChangeTenant,
+  handleCheckTenants,
   handleConfirmDetected,
   handleDetect,
   handleCancel,
@@ -9,6 +10,8 @@ import {
   handleSelectContext,
   handleServicePrincipal,
   handleTenantLoginStart,
+  handleTenantRoleLoginPoll,
+  handleTenantRoleLoginStart,
   handleValidateSession,
 } from "./azure-signin.ts"
 import type { IpcChannelMap } from "../../shared/channels.ts"
@@ -41,5 +44,16 @@ export function registerAzureHandlers(): void {
   )
   ipcMain.handle("azure:validate-session", (_event, params: Params<"azure:validate-session">) =>
     handleValidateSession(params),
+  )
+  ipcMain.handle("azure:check-tenants", (_event, params: Params<"azure:check-tenants">) =>
+    handleCheckTenants(params),
+  )
+  ipcMain.handle(
+    "azure:tenant-role-login-start",
+    (_event, params: Params<"azure:tenant-role-login-start">) => handleTenantRoleLoginStart(params),
+  )
+  ipcMain.handle(
+    "azure:tenant-role-login-poll",
+    (_event, params: Params<"azure:tenant-role-login-poll">) => handleTenantRoleLoginPoll(params),
   )
 }

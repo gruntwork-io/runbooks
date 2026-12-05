@@ -571,7 +571,7 @@ If no prefixed credential is found, it falls back to the unprefixed variables, a
 
 ## Testing AzureAuth blocks
 
-For an `<AzureAuth>` block, the test runner looks for a service principal in environment variables, then for an Azure CLI sign-in, and adds what it finds to the test case environment under the names the app writes. It never contacts Azure, so a test shows that the block is wired up and says nothing about whether the sign-in works.
+For an `<AzureAuth>` block, the test runner looks for a service principal in environment variables, then for an Azure CLI sign-in, and adds what it finds to the test case environment under the names the app writes. It doesn't sign in, so a test shows that the block is wired up and says nothing about whether the sign-in works, except for the tenant roles a block needs (below).
 
 - **Service principal:** `ARM_CLIENT_ID`, `ARM_TENANT_ID` and `ARM_CLIENT_SECRET` (or `ARM_CLIENT_CERTIFICATE_PATH`, a PEM file), then the same `AZURE_*` names. With the step's `env_prefix`, the prefixed names are tried first, then the unprefixed ones.
 - **Azure CLI:** a sign-in in `AZURE_CONFIG_DIR`, or in `~/.azure` when that's unset. It sets `AZURE_CONFIG_DIR` and `ARM_USE_CLI=true`. Set `AZURE_CONFIG_DIR` to an empty value to skip it.
@@ -581,6 +581,8 @@ The tenant and subscription come from the service principal's variables, then th
 `ARM_ENVIRONMENT` is set to the block's `cloud`, and left unset without one. A `cloud` other than `public` or `usgovernment` fails the step.
 
 If neither is found, the step is skipped and every block that references it with `azureAuthId` is blocked.
+
+Its [tenant roles](/authoring/blocks/azureauth/#tenant-roles) resolve from the outputs and inputs so far. A block with `azureTenants` is blocked while a role's tenant isn't known; with an Azure CLI sign-in, it's also blocked when `az account get-access-token --tenant` fails for a role's tenant, with the reason (such as MFA). A service principal's tenants aren't checked. The block gets `AZURE_TENANT_<ROLE>` for each role, as in the app.
 
 Unlike the app, the runner doesn't run `az login` or `az cloud set`: it uses an Azure CLI sign-in in place, in whichever cloud it's in, sets no `AZURE_CONFIG_DIR` for a service principal, and doesn't set the `AZURE_PRINCIPAL_*` variables for a CLI sign-in.
 
