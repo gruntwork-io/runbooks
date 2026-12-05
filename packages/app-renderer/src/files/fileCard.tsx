@@ -19,7 +19,7 @@ import {
 } from "@runbooks/core/protocol"
 import { CopyButton } from "./copy.tsx"
 import { summaryText } from "./review.ts"
-import { SyntaxText } from "./syntax.tsx"
+import { type Colour, SyntaxText } from "./syntax.tsx"
 import { sizeText } from "./words.ts"
 
 /** A text's lines, as a card counts them: a last newline ends a line, it starts none. */
@@ -39,7 +39,7 @@ export function FileCard({
   review,
   onDismiss,
   fold,
-  colour = true,
+  colour,
 }: {
   readonly id: string
   readonly file: GeneratedFile | RepositoryFile
@@ -49,8 +49,8 @@ export function FileCard({
   readonly onDismiss?: () => void
   /** Folds it, by its header's chevron: a card without shows its text. */
   readonly fold?: Fold
-  /** Whether it may colour its text: the page's total says (syntax.tsx). */
-  readonly colour?: boolean
+  /** Whether it may colour its text, and for which page (syntax.tsx). */
+  readonly colour: Colour
 }) {
   const { content } = file
   return (
@@ -171,7 +171,7 @@ function NumberedText({
   readonly path: string
   readonly lines: ReviewLines
   readonly cardId: string
-  readonly colour: boolean
+  readonly colour: Colour
 }) {
   const numbers = Array.from({ length: lineCount(text) }, (_, i) => i + 1).join("\n")
   return (
@@ -207,9 +207,7 @@ function NumberedText({
             style={markAt(line, 0)}
           />
         ))}
-        <span className="files-text">
-          <SyntaxText text={text} path={path} colour={colour} />
-        </span>
+        <SyntaxText text={text} path={path} colour={colour} />
       </code>
     </pre>
   )
@@ -224,7 +222,7 @@ function FileText({
   readonly file: GeneratedFile | RepositoryFile
   readonly lines: ReviewLines | undefined
   readonly cardId: string
-  readonly colour: boolean
+  readonly colour: Colour
 }) {
   const { content } = file
   switch (content._tag) {

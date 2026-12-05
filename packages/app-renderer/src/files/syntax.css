@@ -12,11 +12,11 @@
  * comment #7d8b99, string #2f9c0a, operator #a67f59, keyword #1990b8 and
  * regex #e90 are darker; dark: comment #6a9955 and regex #d16969 lighter.
  *
- * The highlighter gives a token inside another one span with the classes
- * of both, as it does a token and its alias, and its inline styles let the
- * last class win. Here, rules of equal weight, the later one wins, so each
- * theme's rules run from the tokens that hold others (a string holds an
- * interpolation) to those inside them (punctuation).
+ * A token inside another is one span with the classes of both, as is a
+ * token and its alias (syntaxTokens.ts); today's highlighter's inline
+ * styles let the last class win. Here, rules of equal weight, the later
+ * one wins, so each theme's rules run from the tokens that hold others (a
+ * string holds an interpolation) to those inside them (punctuation).
  */
 @layer components {
   html:not(.dark) .files-text .token {

@@ -604,13 +604,15 @@ describe("the Files panel's repository", () => {
     )
     expect(mainTf.getAttribute("aria-selected")).toBe("true")
     expect(screen.getByTestId("code-file-main.tf").textContent).toContain("3 lines")
-    // Coloured, as a generated file's card is.
-    expect(
-      Array.from(
-        screen.getByTestId("code-file-main.tf").querySelectorAll(".files-text .token.string"),
-        (token) => token.textContent,
-      ),
-    ).toEqual(['"us-east-1"'])
+    // Coloured, as a generated file's card is, once its worker answers.
+    await waitFor(() =>
+      expect(
+        Array.from(
+          screen.getByTestId("code-file-main.tf").querySelectorAll(".files-text .token.string"),
+          (token) => token.textContent,
+        ),
+      ).toEqual(['"us-east-1"']),
+    )
 
     const modules = screen.getByRole("treeitem", { name: "modules" })
     await userEvent.click(modules)
@@ -1568,6 +1570,13 @@ describe("a card's syntax colours", () => {
   const BUDGET = 32 * 1024
   /** `length` characters of HCL, in its short lines. */
   const hclOf = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
+  /** Until no card waits for its colours: they come from a worker. */
+  const colours = () =>
+    waitFor(
+      () =>
+        expect(document.querySelectorAll('.files-text[data-colour="colouring"]')).toHaveLength(0),
+      { timeout: 5000 },
+    )
   /** The text of each token of `kind` in a file's card, in order. */
   const tokens = (path: string, kind = "token") =>
     Array.from(
@@ -1583,6 +1592,7 @@ describe("a card's syntax colours", () => {
       },
     })
     await screen.findByTestId("code-file-live/terragrunt.hcl")
+    await colours()
     expect(tokens("live/terragrunt.hcl", "comment")).toEqual(["# The VPC module, pinned"])
     expect(tokens("live/terragrunt.hcl", "string")).toEqual([
       '"git::git@github.com:acme/modules.git//vpc?ref=v1.2.0"',
@@ -1648,6 +1658,7 @@ describe("a card's syntax colours", () => {
       },
     })
     await screen.findByTestId("code-file-main.tf")
+    await colours()
     for (const [path, [, kind, want]] of Object.entries(coloured))
       expect([path, tokens(path, kind)]).toEqual([path, [...want]])
   })
@@ -1673,6 +1684,7 @@ describe("a card's syntax colours", () => {
       },
     })
     await screen.findByTestId("code-file-notes.txt")
+    await colours()
     for (const [path, body] of Object.entries(plain)) {
       const shownText = screen.getByTestId(`code-file-${path}`).querySelector(".files-text")
       expect([path, shownText?.childNodes.length, shownText?.textContent]).toEqual([path, 1, body])
@@ -1687,6 +1699,7 @@ describe("a card's syntax colours", () => {
       },
     })
     await screen.findByTestId("code-file-past.tf")
+    await colours()
     expect(tokens("at.tf").length).toBeGreaterThan(0)
     expect(tokens("past.tf")).toEqual([])
   })
@@ -1697,6 +1710,7 @@ describe("a card's syntax colours", () => {
     expect(new TextEncoder().encode(atLimit).length).toBeGreaterThan(MAX_CHARS)
     await shown({ generated: { folder: FOLDER, files: [text("accents.tf", atLimit)] } })
     await screen.findByTestId("code-file-accents.tf")
+    await colours()
     expect(tokens("accents.tf", "comment").length).toBeGreaterThan(0)
   })
 
@@ -1711,6 +1725,7 @@ describe("a card's syntax colours", () => {
       },
     })
     await screen.findByTestId("code-file-past.tf")
+    await colours()
     expect(tokens("at.tf", "comment")).toEqual(["# The VPC module, pinned"])
     expect(tokens("past.tf")).toEqual([])
   })
@@ -1730,6 +1745,7 @@ describe("a card's syntax colours", () => {
       },
     })
     await screen.findByTestId("code-file-6.tf")
+    await colours()
     expect(BUDGET / MAX_CHARS).toBe(4)
     expect([...full, "6.tf"].map((path) => [path, tokens(path).length > 0])).toEqual([
       ["1.tf", true],
@@ -1748,6 +1764,7 @@ describe("a card's syntax colours", () => {
     )
     await shown({ generated: { folder: FOLDER, files: [text("big.tf", big)] } })
     await screen.findByTestId("code-file-big.tf")
+    await colours()
     expect(tokens("big.tf")).toEqual([])
     expect(screen.getByTestId("code-file-big.tf").querySelector(".files-text")?.textContent).toBe(
       big,
@@ -2003,6 +2020,33 @@ describe("colouring a card off the window's thread", () => {
         beat.stop()
       }
     }, 10_000)
+
+  it("shows a file written again as it is now, plain, until its new colours come", async () => {
+    const generated = { folder: FOLDER, files: [text("main.tf", MAIN_TF)] }
+    const { live } = await shown({ generated })
+    await waitFor(() => expect(shownText("main.tf").dataset.colour).toBe("coloured"))
+    // Each way the card shows the file from here: how it stands, and which text.
+    const seen: string[] = []
+    const card = screen.getByTestId("code-file-main.tf")
+    const look = () => {
+      const now = `${shownText("main.tf").dataset.colour}: ${shownText("main.tf").textContent === MAIN_TF ? "as it was" : "as it is"}`
+      if (seen.at(-1) !== now) seen.push(now)
+    }
+    const watching = new MutationObserver(look)
+    watching.observe(card, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    })
+    generated.files = [text("main.tf", TERRAGRUNT)]
+    wrote(live, ["main.tf"])
+    await waitFor(() => expect(seen.at(-1)).toBe("coloured: as it is"))
+    watching.disconnect()
+    expect(seen).toEqual(["colouring: as it is", "coloured: as it is"])
+    expect(shownText("main.tf").textContent).toBe(TERRAGRUNT)
+    expect(shownText("main.tf").querySelector(".token")?.textContent).toBe('"root"')
+  })
 
   it("colours files as runbooks generate them, each within a card's time", async () => {
     const asked = performance.now()

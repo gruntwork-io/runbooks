@@ -463,7 +463,8 @@ function Generated({
   const tree = treeOf(generated.files.map(({ path }) => path))
   const byPath = new Map(generated.files.map((file) => [file.path, file]))
   const order = filesInTreeOrder(tree)
-  // The cards that colour their text, within the page's total (syntax.tsx).
+  // The cards that colour their text, within the page's total, each read
+  // of the files a page (syntax.tsx).
   const coloured = colouredFiles(
     order.flatMap((path) => {
       const content = byPath.get(path)?.content
@@ -572,7 +573,7 @@ function Generated({
               key={path}
               id={cardId(path)}
               file={file}
-              colour={coloured.has(path)}
+              colour={coloured.has(path) ? { page: generated } : "plain"}
               fold={{
                 folded: folded(path),
                 onFold: () => setCards(new Map(cards).set(path, !folded(path))),

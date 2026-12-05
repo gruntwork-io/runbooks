@@ -1,33 +1,18 @@
 /**
  * A Files card's text, coloured by its language as today's cards colour it
- * (CodeFileCollection.tsx, RepositoryFileBrowser.tsx): Prism, through
- * react-syntax-highlighter, with the language from the file's name, as
- * today's reads it (src/domain/workspace/file.ts). Only the languages
- * runbooks generate are bundled; a file in any other shows plain.
+ * (CodeFileCollection.tsx, RepositoryFileBrowser.tsx), with the language
+ * from the file's name, as today's reads it (src/domain/workspace/file.ts).
+ * A file in a language not bundled (syntaxTokens.ts) shows plain.
  *
- * No inline style: a renderer of its own draws each token as a span with
- * Prism's classes, which syntax.css colours, light and dark, and the
- * highlighter's own `<pre>` and `<code>`, and their styles, are left out
- * for the card's (fileCard.tsx). The highlighter's `useInlineStyles` is
- * read only by those two and its own renderer, so it is not set.
+ * The card shows its text plain at once, and asks the colourer
+ * (colourer.ts) for its tokens, which a worker thread finds; once they
+ * come, it draws each token as a span with Prism's classes, which
+ * syntax.css colours, light and dark. No inline style, and no element
+ * inside another.
  */
-import { Fragment, type ReactNode } from "react"
-import type { SyntaxHighlighterProps } from "react-syntax-highlighter"
-import bash from "react-syntax-highlighter/dist/esm/languages/prism/bash"
-import go from "react-syntax-highlighter/dist/esm/languages/prism/go"
-import hcl from "react-syntax-highlighter/dist/esm/languages/prism/hcl"
-import json from "react-syntax-highlighter/dist/esm/languages/prism/json"
-import markdown from "react-syntax-highlighter/dist/esm/languages/prism/markdown"
-import python from "react-syntax-highlighter/dist/esm/languages/prism/python"
-import typescript from "react-syntax-highlighter/dist/esm/languages/prism/typescript"
-import yaml from "react-syntax-highlighter/dist/esm/languages/prism/yaml"
-import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light"
-
-/** Each language a card colours, by Prism's name for it, which picks its grammar. */
-const GRAMMARS = { bash, go, hcl, json, markdown, python, typescript, yaml } as const
-type Language = keyof typeof GRAMMARS
-for (const [name, grammar] of Object.entries(GRAMMARS))
-  SyntaxHighlighter.registerLanguage(name, grammar)
+import { useEffect, useEffectEvent, useState } from "react"
+import { type Colourer, makeColourer } from "./colourer.ts"
+import type { Language, Token } from "./syntaxTokens.ts"
 
 /**
  * The extensions today's names one of those languages for, as it reads them:
@@ -72,49 +57,41 @@ const extensionOf = (path: string): string => {
 }
 
 /*
- * What a card colours. Prism reads all of a text before the card draws, on
- * the window's thread, and some of its grammars take time with the square
- * of a run's length: a run within a line (letters in TypeScript, dashes in
- * HCL or YAML) and, in Markdown, a run of short lines (`[` on each). The
- * time to open a card, in the built window (fold, then click; to the
- * click's commit and its layout), median of 5 runs (3 past a second):
+ * What a card colours, and what bounds the time it takes. Prism reads all
+ * of a text before it gives its tokens, and on some texts its time grows
+ * with about the cube of their length. Within these limits, in the built
+ * window, the time to open a card that coloured on the window's thread
+ * (fold, then click; to the click's commit and its layout), at 8,192
+ * characters:
  *
- *   text                                    8,192   16,384   32,768 chars
- *   Markdown, lines of 64 `[`              123 ms   444 ms  1,788 ms
- *   Markdown, lines of `a<b`                54 ms   188 ms    736 ms
- *   TypeScript, one line of `$`            337 ms
- *   TypeScript, lines of 4,096 `$`         174 ms   319 ms    638 ms
- *   TypeScript, lines of 1,024 `$`          46 ms    84 ms    165 ms
- *   TypeScript, lines of 1,000 `$`          42 ms
- *   YAML, lines of 4,096 `-`               108 ms   207 ms    395 ms
- *   shell, lines of `<<A`                   32 ms    88 ms    290 ms
- *   TypeScript, lines of a backtick         39 ms    76 ms    172 ms
- *   JSON, lines of 64 `[`, a token each     32 ms    59 ms    114 ms
+ *   Markdown, lines of `~*~`                       8,427 ms
+ *   shell, lines of `'` and a backtick             5,547 ms
+ *   shell, lines of 40 `"` and 40 backticks,
+ *   in turn                                        5,089 ms
+ *   TypeScript, lines of 3 backticks and 2 `'`,
+ *   in turn                                        2,027 ms
  *
- * Of 26 shapes in 6 languages in the window, and in Node (the window's
- * V8) 61 units at 5 line widths and 300 random mixes of them in each of
- * the 8, the slowest at 8,192 characters with no line over 1,000 is
- * Markdown's `[`; every other takes under half of it (54 ms or less in
- * the window), and a string, comment, heredoc or template literal left
- * open across short lines in HCL, TypeScript or Markdown 39 ms or less.
- * At 16,384 Markdown's `[` takes 444 ms. So a card colours at
- * most 8,192 characters and no line longer than 1,000; the engine gives a
- * text of up to 512 KB.
+ * So these limits don't bound Prism's time: the colourer's worker does
+ * (colourer.ts), off the window's thread, a second at most a card and
+ * three in all a page. The limits are cheap checks before it.
+ * A card colours at most 8,192 characters, as String.length counts them,
+ * and no line longer than 1,000, so its tokens, which the window's thread
+ * draws, are at most 8,192: 80 ms to draw, for lines of `[` in JSON, a
+ * token each. The engine gives a text of up to 512 KB.
  */
 const MAX_COLOURED_CHARS = 8_192
 const MAX_COLOURED_LINE = 1_000
 
 /**
  * The characters the generated files' cards colour in all, in the panel's
- * order: four cards at the limit; the rest show plain. 25 cards of 8,192
- * characters, drawn at once in the built window (its longest task after
- * the run, the renderer's working set added; median of 3 sessions):
+ * order: four cards at the limit; the rest show plain. It bounds what the
+ * coloured cards cost the window: an element a token. 25 cards of 8,192
+ * characters, drawn at once in the built window, the renderer's working
+ * set added (median of 3 sessions):
  *
  *   25 cards of                every one coloured       within this total
- *   Markdown, lines of `[`     2,667 ms                   487 ms
- *   JSON, lines of `[`           722 ms, 201,650 el,      148 ms, 32,264 el,
- *                                +663 MB                  +159 MB
- *   minified JSON                472 ms, 121,975 el        98 ms, 19,516 el
+ *   JSON, lines of `[`         201,650 el, +663 MB      32,264 el, +159 MB
+ *   minified JSON              121,975 el                19,516 el
  */
 const MAX_COLOURED_IN_ALL = 32_768
 
@@ -158,8 +135,26 @@ export function colouredFiles(
 }
 
 /**
- * `text`, the text of the file at `path`, coloured if the card colours its
- * language and `colour`, the page's total, allows it.
+ * Whether a card may colour its text, and for which page: an object that
+ * stands for what its panel shows, which the time spent on its cards
+ * counts against (`PAGE_TIME_MS`), such as the generated files as the
+ * engine last read them. "plain": the card shows its text plain.
+ */
+export type Colour = { readonly page: object } | "plain"
+
+/** The window's colourer, whose worker starts when a card first asks. */
+let colourer: Colourer | undefined
+const theColourer = () =>
+  (colourer ??= makeColourer(
+    () => new Worker(new URL("./syntaxWorker.ts", import.meta.url), { type: "module" }),
+  ))
+
+/**
+ * `text`, the text of the file at `path`, in its card: plain, then
+ * coloured once the colourer finds its tokens, if the card colours its
+ * language and `colour` allows it. `data-colour` says how it stands:
+ * "colouring" until the tokens come, "coloured" once they did, and
+ * "plain" if they never will; a text the card doesn't colour has none.
  */
 export function SyntaxText({
   text,
@@ -168,46 +163,57 @@ export function SyntaxText({
 }: {
   readonly text: string
   readonly path: string
-  readonly colour: boolean
+  readonly colour: Colour
 }) {
-  const language = colour ? languageOf(text, path) : undefined
-  if (language === undefined) return text
-  return (
-    <SyntaxHighlighter
-      language={language}
-      wrapLines={false}
-      PreTag={Bare}
-      CodeTag={Bare}
-      renderer={tokens}
-    >
-      {text}
-    </SyntaxHighlighter>
+  const language = colour === "plain" ? undefined : languageOf(text, path)
+  const [found, setFound] = useState<
+    | {
+        readonly text: string
+        readonly language: Language
+        readonly tokens: ReadonlyArray<Token> | undefined
+      }
+    | undefined
+  >(undefined)
+  // The page when the card asks: the panel's next read of its files is
+  // another, but the card asks again only for another text.
+  const ask = useEffectEvent((asked: Language, answer: (tokens?: ReadonlyArray<Token>) => void) =>
+    colour === "plain" ? undefined : theColourer().colour(colour.page, text, asked, answer),
   )
-}
-
-/** The highlighter's `<pre>` and `<code>`: their children alone. */
-const Bare = ({ children }: { readonly children?: ReactNode }) => children
-
-type Part = Parameters<NonNullable<SyntaxHighlighterProps["renderer"]>>[0]["rows"][number]
-
-/**
- * The highlighter's tokens: each a span with Prism's classes, and the text
- * outside every token no element at all. The highlighter's own renderer
- * gives that text a span too: 2.45 times the elements of an HCL file's
- * text, 2.13 times a YAML file's, and the same for minified JSON, where
- * nearly every character is a token.
- */
-const tokens = ({ rows }: { readonly rows: ReadonlyArray<Part> }): ReactNode => rows.map(token)
-
-function token(node: Part, key: number): ReactNode {
-  if (node.type === "text") return String(node.value ?? "")
-  const children = (node.children ?? []).map(token)
-  const className = (node.properties?.className ?? []).join(" ")
-  return className === "" ? (
-    <Fragment key={key}>{children}</Fragment>
-  ) : (
-    <span key={key} className={className}>
-      {children}
+  useEffect(() => {
+    if (language === undefined) return undefined
+    return ask(language, (tokens) => setFound({ text, language, tokens }))
+  }, [text, language])
+  const shown = found?.text === text && found.language === language ? found : undefined
+  return (
+    <span
+      className="files-text"
+      data-colour={
+        language === undefined
+          ? undefined
+          : shown === undefined
+            ? "colouring"
+            : shown.tokens === undefined
+              ? "plain"
+              : "coloured"
+      }
+    >
+      {shown?.tokens === undefined ? text : shown.tokens.map(drawn)}
     </span>
   )
 }
+
+/**
+ * A token as a span with its classes; the text outside every token, no
+ * element at all. Giving that text a span too, as react-syntax-highlighter's
+ * own renderer does, would take 2.45 times the elements of an HCL file's
+ * text, 2.13 times a YAML file's, and the same for minified JSON, where
+ * nearly every character is a token.
+ */
+const drawn = ([classes, run]: Token, key: number) =>
+  classes === "" ? (
+    run
+  ) : (
+    <span key={key} className={classes}>
+      {run}
+    </span>
+  )

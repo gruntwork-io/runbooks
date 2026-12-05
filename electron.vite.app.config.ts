@@ -39,6 +39,25 @@ const devServerNonce: Plugin = {
   config: () => ({ html: { cspNonce: DEV_SERVER_NONCE } }),
 }
 
+/**
+ * The syntax worker (packages/app-renderer/src/files/syntaxWorker.ts) runs
+ * where there is no document. refractor decodes entities with
+ * decode-named-character-reference, whose browser build makes an element
+ * as it loads, and so stops the worker: its bundle takes the package's
+ * build for a worker, which decodes from a table.
+ */
+const workerBuilds = (): Plugin => ({
+  name: "runbooks:worker-builds",
+  enforce: "pre",
+  async resolveId(source, importer, options) {
+    if (source !== "decode-named-character-reference") return null
+    const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+    return resolved === null
+      ? null
+      : { ...resolved, id: resolved.id.replace(/index\.dom\.js$/, "index.js") }
+  },
+})
+
 export default defineConfig({
   main: {
     define: { __RUNBOOKS_VERSION__: JSON.stringify(appVersion()) },
@@ -88,6 +107,7 @@ export default defineConfig({
     plugins: [reactWithCompiler(), tailwindcss(), devServerNonce],
     // The palette's version row (packages/app-renderer/src/main.tsx).
     define: { __RUNBOOKS_VERSION__: JSON.stringify(appVersion()) },
+    worker: { plugins: () => [workerBuilds()] },
     build: {
       outDir: path.join(OUT, "renderer"),
       rolldownOptions: {
