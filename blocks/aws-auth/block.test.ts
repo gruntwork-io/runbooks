@@ -79,12 +79,14 @@ describe("AwsAuth's request", () => {
     })
   })
 
-  it("gives each field today's placeholder, and each tab's Default Region today's help", () => {
+  it("gives each field today's placeholder, and each tab's Default Region today's help and its picker", () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const region = {
       defaultRegion: {
+        placeholder: "Select region...",
         help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+        picker: expect.any(Object),
       },
     }
     expect(fieldsOf(request(props({})).methodLooks)).toEqual({

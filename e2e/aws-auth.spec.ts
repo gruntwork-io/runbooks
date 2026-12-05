@@ -87,7 +87,9 @@ test.describe("AwsAuth in the window", () => {
       "Local Profile",
     ])
     await expect(keys.getByRole("tab", { selected: true })).toHaveText("Static Credentials")
-    await expect(keys.getByLabel("Default Region")).toHaveValue("eu-west-1")
+    await expect(keys.getByRole("combobox", { name: /^Default Region/ })).toHaveText(
+      /^eu-west-1\s*Europe \(Ireland\)$/,
+    )
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveAttribute("type", "password")
 
     // The deploy waits for the sign-in.
@@ -233,17 +235,18 @@ test.describe("AwsAuth in the window", () => {
     await trust(page)
     const aws = blockOf(page, "aws")
     const form = blockOf(page, "account")
+    const region = aws.getByRole("combobox", { name: /^Default Region/ })
     await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
-    await expect(aws.getByLabel("Default Region")).toHaveValue("eu-west-1")
+    await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
 
     // Typed but not submitted, the form's values are not yet the block's.
     await form.getByRole("textbox", { name: "Account ID" }).fill("222222222222")
     await form.getByRole("textbox", { name: "Region" }).fill("us-west-2")
-    await expect(aws.getByLabel("Default Region")).toHaveValue("eu-west-1")
+    await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
     await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
     await form.getByRole("button", { name: "Submit" }).click()
     await expect(aws.locator(".block-title")).toHaveText("Sign in to 222222222222")
-    await expect(aws.getByLabel("Default Region")).toHaveValue("us-west-2")
+    await expect(region).toHaveText(/^us-west-2\s*US West \(Oregon\)$/)
 
     // The account it pins is the form's: the sign-in selects it, and the role, without asking.
     await aws.getByRole("tab", { name: "AWS SSO" }).click()
