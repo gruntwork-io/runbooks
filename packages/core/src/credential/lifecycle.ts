@@ -155,7 +155,7 @@ export const CredentialState = Schema.Union([
     nothingFoundHint: Schema.optionalKey(Schema.String),
     /**
      * The levels the sign-in form asks, in order, each with the targets
-     * listed there. A SignIn's `targets` chooses at these levels, and only
+     * listed there. A SignIn's `targets` and `typed` choose at these levels, and only
      * these; the engine asks every other level chosen before sign-in once
      * the sign-in starts. Absent: the form asks none.
      */

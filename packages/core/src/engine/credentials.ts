@@ -1649,15 +1649,19 @@ export function makeCredentials(
   }
 
   /**
-   * What a SignIn's `targets` chooses, before the block moves: at each
-   * level its sign-in form asks (SignedOut's `choices`), a target listed
-   * there, or an id typed at a level that takes one, for the provider to
-   * check; or why one is not offered, as ChooseTarget's choice is
-   * (`offeredChoice`).
+   * What a SignIn chooses before the block moves, at each level its
+   * sign-in form asks (SignedOut's `choices`): in `targets`, a target the
+   * listing holds now, as ChooseTarget's choice is (`offeredChoice`); in
+   * `typed`, text for the provider to check, at a level that takes one.
+   * Or why one is not offered. An id the listing dropped is not offered
+   * and is never read as typed: only what the person typed is.
    */
   const formChoices = (
     credential: Credential,
-    targets: Readonly<Record<string, string>>,
+    action: {
+      readonly targets?: Readonly<Record<string, string>>
+      readonly typed?: Readonly<Record<string, string>>
+    },
     origin: Origin,
   ):
     | { readonly refused: ActResult }
@@ -1670,37 +1674,54 @@ export function makeCredentials(
         >
       } => {
     const asked = credential.choices.map((choice) => choice.level.name)
+    const picked = action.targets ?? {}
+    const typed = action.typed ?? {}
     const picks = []
-    for (const [level, id] of Object.entries(targets)) {
+    for (const [level, id] of Object.entries(picked)) {
       const choice = credential.choices.find((candidate) => candidate.level.name === level)
       if (choice === undefined) return { refused: notOffered("level", level, asked) }
       const offered = choice.options.map((candidate) => candidate.id)
       const option = choice.options.find((candidate) => candidate.id === id)
-      if (option !== undefined) {
-        picks.push({ choice, option })
-        continue
-      }
-      const typed = unlisted(choice.level, id, offered, origin)
-      if ("refused" in typed) return typed
-      picks.push({ choice, typed: typed.typed })
+      if (option === undefined) return { refused: notOffered("id", id, offered) }
+      picks.push({ choice, option })
+    }
+    for (const [level, text] of Object.entries(typed)) {
+      const choice = credential.choices.find((candidate) => candidate.level.name === level)
+      if (choice === undefined || Object.hasOwn(picked, level))
+        return {
+          refused: notOffered(
+            "level",
+            level,
+            asked.filter((name) => !Object.hasOwn(picked, name)),
+          ),
+        }
+      const offered = choice.options.map((candidate) => candidate.id)
+      if (choice.level.typed === undefined)
+        return typedRefused(
+          offered,
+          `${choice.level.label} takes no typed target: choose one the form lists.`,
+        )
+      const checked = unlisted(choice.level, text, offered, origin)
+      if ("refused" in checked) return checked
+      picks.push({ choice, typed: checked.typed })
     }
     return { picks }
   }
 
   /**
-   * The targets a SignIn's `targets` chooses, by level, each typed one as
-   * the provider names it (`typedTarget`); or why one is not offered, or
-   * where the block is now if it moved while the provider checked one.
+   * The targets a SignIn chooses, by level, each typed one as the provider
+   * names it (`typedTarget`); or why one is not offered, or where the block
+   * is now if it moved while the provider checked one.
    */
   const formTargets = (
     credential: Credential,
     opened: Opened,
     state: CredentialState,
-    targets: Readonly<Record<string, string>>,
+    action: Parameters<typeof formChoices>[1],
     origin: Origin,
   ): Effect.Effect<{ readonly refused: ActResult } | { readonly chosen: Chosen }> =>
     Effect.gen(function* () {
-      const checked = formChoices(credential, targets, origin)
+      const checked = formChoices(credential, action, origin)
       if ("refused" in checked) return checked
       const { pins } = requestOf(credential)
       let chosen: Chosen = {}
@@ -1801,7 +1822,7 @@ export function makeCredentials(
       case "SignIn":
         return (
           refused(offeredMethod(opened.value, action.method)) ??
-          refused(formChoices(credential, action.targets ?? {}, origin))
+          refused(formChoices(credential, action, origin))
         )
       case "ChooseTarget":
         // `takes` lets ChooseTarget through in these two states alone.
@@ -2115,13 +2136,7 @@ export function makeCredentials(
             const offered = offeredMethod(provider, action.method)
             if ("refused" in offered) return offered.refused
             const { method } = offered
-            const picked = yield* formTargets(
-              credential,
-              provider,
-              state,
-              action.targets ?? {},
-              origin,
-            )
+            const picked = yield* formTargets(credential, provider, state, action, origin)
             if ("refused" in picked) return picked.refused
             yield* stop(credential)
             yield* host.update((emit) => move(credential, signingIn(method.name), emit))

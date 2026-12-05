@@ -1143,6 +1143,7 @@ describe("the MCP tools", () => {
         expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
       const act = JSON.stringify(tools.find((tool) => tool.name === "act_on_block")?.inputSchema)
       expect(act).toContain('"targets"')
+      expect(act).toContain('"typed"')
     })
   })
 

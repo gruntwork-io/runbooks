@@ -1120,6 +1120,12 @@ describe("GitAuth's host asked in its sign-in form, through the engine and the g
     fields: { [TOKEN_FIELD]: Redacted.make(TOKEN) },
     targets: { host },
   })
+  const signInTyped = (host: string) => ({
+    _tag: "SignIn" as const,
+    method: METHODS.pat,
+    fields: { [TOKEN_FIELD]: Redacted.make(TOKEN) },
+    typed: { host },
+  })
 
   it("lists the hosts glab knows, badged, refuses an Instance URL over http://, and signs in at a listed host with no question after", async () => {
     const checks: Array<readonly [GitProvider, string]> = []
@@ -1137,7 +1143,7 @@ describe("GitAuth's host asked in its sign-in form, through the engine and the g
           const plain = yield* person.ActOnCredential({
             session,
             block,
-            action: signIn("http://gitlab.example.com"),
+            action: signInTyped("http://gitlab.example.com"),
           })
           const checksAfterPlain = checks.length
           const listed = yield* person.ActOnCredential({
