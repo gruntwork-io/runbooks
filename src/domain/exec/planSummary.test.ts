@@ -119,6 +119,57 @@ describe("summarizePlanDir on a Terragrunt run --all plan", () => {
       { name: "identity_id", action: "update" },
     ])
   })
+
+  it("keeps the plan's reason for an action as OpenTofu wrote it", () => {
+    const reasons = (name: string) =>
+      unitNamed(summary.units, name).resources.map((r) => [r.address, r.actionReason])
+    expect(reasons("subscriptions/dev")).toEqual([
+      ["terraform_data.legacy_role_assignment[0]", "delete_because_count_index"],
+      ["terraform_data.role_definition", undefined],
+    ])
+    expect(reasons("subscriptions/staging")).toEqual([
+      ["terraform_data.legacy_role_assignment[0]", "delete_because_count_index"],
+      ["terraform_data.managed_identity", "replace_because_cannot_update"],
+      ["terraform_data.federated_credential", undefined],
+      ["terraform_data.role_definition", undefined],
+    ])
+  })
+
+  it("leaves a replace that destroys first (-/+) without createBeforeDestroy", () => {
+    const identity = unitNamed(summary.units, "subscriptions/staging").resources.find(
+      (r) => r.address === "terraform_data.managed_identity",
+    )!
+    expect(identity.action).toBe("replace")
+    expect(identity).not.toHaveProperty("createBeforeDestroy")
+    for (const unit of summary.units) {
+      for (const resource of unit.resources)
+        expect(resource).not.toHaveProperty("createBeforeDestroy")
+    }
+  })
+
+  it("leaves out the reason of a change the plan gives none, rather than saving it empty", () => {
+    const definition = unitNamed(summary.units, "subscriptions/dev").resources.find(
+      (r) => r.address === "terraform_data.role_definition",
+    )!
+    expect(definition).not.toHaveProperty("actionReason")
+  })
+
+  it("counts the top-level attributes that don't change, as tofu's \"unchanged attributes hidden\" does", () => {
+    const unchanged = (name: string) =>
+      unitNamed(summary.units, name).resources.map((r) => [r.address, r.unchangedAttributes])
+    // Only `id` keeps its value; `triggers_replace` is null on both sides, and
+    // a replace's `id` is only known after apply.
+    expect(unchanged("subscriptions/dev")).toEqual([
+      ["terraform_data.legacy_role_assignment[0]", undefined],
+      ["terraform_data.role_definition", 1],
+    ])
+    expect(unchanged("subscriptions/staging")).toEqual([
+      ["terraform_data.legacy_role_assignment[0]", undefined],
+      ["terraform_data.managed_identity", undefined],
+      ["terraform_data.federated_credential", 1],
+      ["terraform_data.role_definition", 1],
+    ])
+  })
 })
 
 describe("summarizePlan", () => {
@@ -212,6 +263,526 @@ describe("summarizePlan", () => {
       ),
     )
     expect(unit.resources[0]!.attributes).toEqual([{ path: "url", sensitive: true }])
+  })
+
+  it("keeps a reason only when the plan gives one as a string", () => {
+    const unit = summarizePlan(
+      "u",
+      plan([
+        {
+          ...change("a.gone", { actions: ["delete"], before: { id: "1" } }),
+          action_reason: "delete_because_no_resource_config",
+        },
+        { ...change("a.empty", { actions: ["delete"], before: { id: "2" } }), action_reason: "" },
+        { ...change("a.null", { actions: ["delete"], before: { id: "3" } }), action_reason: null },
+        { ...change("a.number", { actions: ["delete"], before: { id: "4" } }), action_reason: 7 },
+      ]),
+    )
+    const byAddress = new Map(unit.resources.map((r) => [r.address, r]))
+    expect(byAddress.get("a.gone")?.actionReason).toBe("delete_because_no_resource_config")
+    for (const address of ["a.empty", "a.null", "a.number"]) {
+      expect(byAddress.get(address)).not.toHaveProperty("actionReason")
+    }
+  })
+
+  it("keeps a replace's order: createBeforeDestroy only when the plan creates first (+/-)", () => {
+    const unit = summarizePlan(
+      "u",
+      plan([
+        change("a.create_first", {
+          actions: ["create", "delete"],
+          before: { id: "1", name: "a" },
+          after: { name: "b" },
+          after_unknown: { id: true },
+          replace_paths: [["name"]],
+        }),
+        change("a.destroy_first", {
+          actions: ["delete", "create"],
+          before: { id: "2", name: "a" },
+          after: { name: "b" },
+          after_unknown: { id: true },
+          replace_paths: [["name"]],
+        }),
+        change("a.created", { actions: ["create"], before: null, after: { name: "c" } }),
+        change("a.updated", { actions: ["update"], before: { name: "a" }, after: { name: "b" } }),
+        change("a.destroyed", { actions: ["delete"], before: { id: "3" }, after: null }),
+      ]),
+    )
+    const byAddress = new Map(unit.resources.map((r) => [r.address, r]))
+    const first = byAddress.get("a.create_first")!
+    expect(first.action).toBe("replace")
+    expect(first.createBeforeDestroy).toBe(true)
+    expect(byAddress.get("a.destroy_first")?.action).toBe("replace")
+    for (const address of ["a.destroy_first", "a.created", "a.updated", "a.destroyed"]) {
+      expect(byAddress.get(address)).not.toHaveProperty("createBeforeDestroy")
+    }
+    // Both orders are one replace each in the counts.
+    expect(unit.counts).toMatchObject({ replace: 2, add: 1, change: 1, destroy: 1 })
+  })
+
+  describe("a value longer than the cut", () => {
+    /** An IAM policy as a JSON string, as aws_iam_policy holds it: 12 statements, ~1.5 KB. */
+    const policy = (effect: string, statement = 10) =>
+      JSON.stringify({
+        Version: "2012-10-17",
+        Statement: Array.from({ length: 12 }, (_, i) => ({
+          Sid: `S${i}`,
+          Effect: i === statement ? effect : "Allow",
+          Action: ["s3:GetObject", "s3:PutObject"],
+          Resource: `arn:aws:s3:::bucket-${i}/*`,
+        })),
+      })
+    const attribute = (before: unknown, after: unknown) => {
+      const unit = summarizePlan(
+        "u",
+        plan([
+          change("aws_iam_policy.p", {
+            actions: ["update"],
+            before: { policy: before, name: "p" },
+            after: { policy: after, name: "p" },
+          }),
+        ]),
+      )
+      return unit.resources[0]?.attributes.find((a) => a.path === "policy")
+    }
+
+    it("keeps a change that is past the first 300 characters", () => {
+      const before = policy("Allow", 6)
+      const after = policy("Deny", 6)
+      expect(JSON.stringify(before).slice(0, 301)).toBe(JSON.stringify(after).slice(0, 301))
+      const changed = attribute(before, after)!
+      expect(changed).toBeDefined()
+      expect(changed.before).not.toBe(changed.after)
+    })
+
+    /** Where each JSON escape (`\"`, `\n`, `\uXXXX`) in a text starts and ends. */
+    function escapes(text: string): [number, number][] {
+      const found: [number, number][] = []
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] !== "\\") continue
+        const end = i + (text[i + 1] === "u" ? 6 : 2)
+        found.push([i, end])
+        i = end - 1
+      }
+      return found
+    }
+    /** Where a shown value sits in the whole JSON: its first and last character's places. */
+    function placeIn(json: string, shown: string): { from: number; to: number } {
+      const body = shown.replace(/^…/, "").replace(/…$/, "")
+      const from = json.indexOf(body)
+      expect(from).toBeGreaterThanOrEqual(0)
+      return { from, to: from + body.length }
+    }
+    const firstDifferenceOf = (a: string, b: string) => {
+      let i = 0
+      while (i < a.length && i < b.length && a[i] === b[i]) i++
+      return i
+    }
+
+    it("cuts both sides from one place, 60 characters ahead of the first change, never inside an escape", () => {
+      const beforeJson = JSON.stringify(policy("Allow", 6))
+      const afterJson = JSON.stringify(policy("Deny", 6))
+      const differsAt = firstDifferenceOf(beforeJson, afterJson)
+      expect(differsAt).toBeGreaterThan(300)
+
+      const changed = attribute(policy("Allow", 6), policy("Deny", 6))!
+      for (const [json, shown] of [
+        [beforeJson, changed.before!],
+        [afterJson, changed.after!],
+      ] as const) {
+        expect(shown.startsWith("…")).toBe(true)
+        expect(shown.endsWith("…")).toBe(true)
+        const { from, to } = placeIn(json, shown)
+        // At most an escape's length back from 60 ahead of the change.
+        expect(from).toBeLessThanOrEqual(differsAt - 60)
+        expect(from).toBeGreaterThan(differsAt - 60 - 6)
+        expect(to - from).toBeLessThanOrEqual(300)
+        expect(to - from).toBeGreaterThan(300 - 6)
+        for (const [start, end] of escapes(json)) {
+          expect(from > start && from < end).toBe(false)
+          expect(to > start && to < end).toBe(false)
+        }
+      }
+      // One place for both, so they line up.
+      expect(placeIn(beforeJson, changed.before!).from).toBe(
+        placeIn(afterJson, changed.after!).from,
+      )
+      expect(changed.before).toContain('\\"Effect\\":\\"Allow')
+      expect(changed.after).toContain('\\"Effect\\":\\"Deny')
+    })
+
+    it("moves a cut edge back to the start of an escape it would split", () => {
+      // The JSON is `"x…x\"y…yAz…z\nw…"`. The window's start, 60 ahead of the
+      // change at 262, falls on the \" escape's quote (202) and moves back to its
+      // backslash (201). Its end, 300 on (501), falls on the \n's n and moves
+      // back to its backslash (500).
+      const value = (letter: string) =>
+        `${"x".repeat(200)}"${"y".repeat(59)}${letter}${"z".repeat(237)}\n${"w".repeat(300)}`
+      const changed = attribute(value("A"), value("B"))!
+      expect(changed.before!.startsWith('…\\"y')).toBe(true)
+      expect(changed.before!.endsWith("z…")).toBe(true)
+      expect(changed.after!.startsWith('…\\"y')).toBe(true)
+      expect(changed.after!.endsWith("z…")).toBe(true)
+    })
+
+    it("keeps a \\u escape whole at a cut edge", () => {
+      // \u0001 is six characters in JSON (499–504). The window runs from 60
+      // ahead of the change at 264 (204) for 300, to 504: inside it.
+      const value = (letter: string) =>
+        `${"x".repeat(263)}${letter}${"z".repeat(234)}\u0001${"w".repeat(300)}`
+      const changed = attribute(value("A"), value("B"))!
+      expect(changed.before!.endsWith("z…")).toBe(true)
+      expect(changed.before).not.toMatch(/\\u?0*…$/)
+    })
+
+    it("cuts from the start when the change is near enough to show there", () => {
+      const changed = attribute(policy("Deny", 0), policy("Allow", 0))!
+      expect(changed.before!.startsWith("…")).toBe(false)
+      expect(changed.before!.endsWith("…")).toBe(true)
+      expect(changed.before!.length).toBeLessThanOrEqual(301)
+      expect(changed.before!.length).toBeGreaterThan(301 - 6)
+      expect(changed.before).toContain('\\"Effect\\":\\"Deny')
+    })
+
+    it("lets a side that ends inside the window end there, without a trailing …", () => {
+      const beforeJson = JSON.stringify(policy("Allow", 11))
+      const afterJson = JSON.stringify(policy("Deny", 11))
+      const changed = attribute(policy("Allow", 11), policy("Deny", 11))!
+      for (const [json, shown] of [
+        [beforeJson, changed.before!],
+        [afterJson, changed.after!],
+      ] as const) {
+        expect(shown.startsWith("…")).toBe(true)
+        expect(shown.endsWith("…")).toBe(false)
+        expect(placeIn(json, shown).to).toBe(json.length)
+        expect(shown.length - 1).toBeLessThan(300)
+      }
+      expect(placeIn(beforeJson, changed.before!).from).toBe(
+        placeIn(afterJson, changed.after!).from,
+      )
+    })
+
+    it("lines up the two sides of an insertion", () => {
+      const head = "x".repeat(500)
+      const tail = "y".repeat(500)
+      const changed = attribute(`${head}${tail}`, `${head}INSERTED-TEXT${tail}`)!
+      // Both from the same place: the same 60 characters ahead of the change.
+      expect(changed.before!.slice(0, 61)).toBe(`…${"x".repeat(60)}`)
+      expect(changed.after!.slice(0, 61)).toBe(`…${"x".repeat(60)}`)
+      expect(changed.after).toContain("INSERTED-TEXT")
+      expect(changed).not.toHaveProperty("changesPastCut")
+    })
+
+    it("cuts nothing when both values are 300 characters or less", () => {
+      const before = `${"x".repeat(280)}a`
+      const after = `${"x".repeat(280)}b`
+      const changed = attribute(before, after)!
+      expect(changed.before).toBe(JSON.stringify(before))
+      expect(changed.after).toBe(JSON.stringify(after))
+      expect(changed).not.toHaveProperty("changesPastCut")
+    })
+
+    it("shows a short side whole when cutting from the start, and from the cut's place when not", () => {
+      // From the start: the short side is whole, the long one cut.
+      const head = attribute(`${"x".repeat(40)}a`, `${"x".repeat(40)}b${"y".repeat(500)}`)!
+      expect(head.before).toBe(JSON.stringify(`${"x".repeat(40)}a`))
+      expect(head.after!.startsWith("…")).toBe(false)
+      expect(head.after!.endsWith("…")).toBe(true)
+
+      // From 60 ahead of a change at 270: the short side starts there too.
+      const shortJson = JSON.stringify(`${"x".repeat(270)}a`)
+      const around = attribute(`${"x".repeat(270)}a`, `${"x".repeat(270)}b${"y".repeat(500)}`)!
+      expect(shortJson.length).toBeLessThanOrEqual(300)
+      expect(around.before).toBe(`…${shortJson.slice(271 - 60)}`)
+      expect(around.after!.startsWith(`…${"x".repeat(60)}b`)).toBe(true)
+      expect(around.after!.endsWith("…")).toBe(true)
+    })
+
+    it("says when the values change again past what the cut shows", () => {
+      const value = (first: string, second: string) =>
+        `${"x".repeat(40)}${first}${"y".repeat(800)}${second}${"z".repeat(100)}`
+      // From the start, with a second change far past it.
+      expect(attribute(value("a", "c"), value("b", "d"))!.changesPastCut).toBe(true)
+      // Only the first change.
+      expect(attribute(value("a", "c"), value("b", "c"))).not.toHaveProperty("changesPastCut")
+
+      const far = (first: string, second: string) =>
+        `${"x".repeat(500)}${first}${"y".repeat(800)}${second}${"z".repeat(100)}`
+      // Around a change far in, with another past the window.
+      const windowed = attribute(far("a", "c"), far("b", "d"))!
+      expect(windowed.before!.startsWith("…")).toBe(true)
+      expect(windowed.changesPastCut).toBe(true)
+      expect(attribute(far("a", "c"), far("b", "c"))).not.toHaveProperty("changesPastCut")
+    })
+
+    it("says nothing of changes past the cut for a value it hides", () => {
+      const before = `${"x".repeat(40)}a${"y".repeat(800)}c`
+      const after = `${"x".repeat(40)}b${"y".repeat(800)}hunter22`
+      const unit = summarizePlan(
+        "u",
+        plan(
+          [
+            change("a.b", {
+              actions: ["update"],
+              before: { data: before },
+              after: { data: after },
+            }),
+          ],
+          {
+            variables: { token: { value: "hunter22" } },
+            configuration: { root_module: { variables: { token: { sensitive: true } } } },
+          },
+        ),
+      )
+      expect(unit.resources[0]!.attributes).toEqual([{ path: "data", sensitive: true }])
+    })
+
+    it("never cuts a character in two, at the start or around a change", () => {
+      /** A lone half of a surrogate pair: what slicing inside an emoji leaves. */
+      const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+      const emoji = "😀".repeat(400)
+      // Cut from the start: the JSON's opening quote puts each pair across 300.
+      const head = attribute(`${emoji}a`, `${emoji}b`.slice(0, 10))!
+      expect(head.before).toBeDefined()
+      expect(head.before).not.toMatch(LONE)
+      // Cut around a change far in, at either end of the window.
+      for (const shift of ["", "x"]) {
+        const around = attribute(`${shift}${emoji}a${emoji}`, `${shift}${emoji}b${emoji}`)!
+        expect(around.before).not.toMatch(LONE)
+        expect(around.after).not.toMatch(LONE)
+        expect(around.before).toContain("a")
+        expect(around.after).toContain("b")
+      }
+    })
+
+    it("leaves out two long values that are the same throughout", () => {
+      expect(attribute(policy("Allow"), policy("Allow"))).toBeUndefined()
+    })
+
+    it("hides a long value with a sensitive variable's value past its first 300 characters", () => {
+      const before = `${"x".repeat(400)}`
+      const after = `${"x".repeat(400)}hunter22`
+      const unit = summarizePlan(
+        "u",
+        plan(
+          [
+            change("a.b", {
+              actions: ["update"],
+              before: { data: before },
+              after: { data: after },
+            }),
+          ],
+          {
+            variables: { token: { value: "hunter22" } },
+            configuration: { root_module: { variables: { token: { sensitive: true } } } },
+          },
+        ),
+      )
+      expect(JSON.stringify(unit)).not.toContain("hunter22")
+      expect(unit.resources[0]!.attributes).toEqual([{ path: "data", sensitive: true }])
+    })
+  })
+
+  describe("an object or list that is null on one side", () => {
+    const attributes = () =>
+      summarizePlan(
+        "u",
+        plan([
+          change("a.b", {
+            actions: ["update"],
+            before: {
+              appears: null,
+              goes: { env: "dev", team: "ops" },
+              emptied: { env: "dev" },
+              list_goes: ["a", "b"],
+            },
+            after: { appears: { env: "dev" }, goes: null, emptied: {}, list_goes: null },
+          }),
+        ]),
+      ).resources[0]!.attributes
+
+    it("marks one that appears from null, ahead of its leaves", () => {
+      const all = attributes()
+      const at = all.findIndex((a) => a.path === "appears")
+      expect(all[at]).toEqual({ path: "appears", nullSide: "before" })
+      expect(all[at + 1]).toEqual({ path: "appears.env", after: '"dev"' })
+    })
+
+    it("marks one that becomes null, object or list, ahead of its leaves", () => {
+      const all = attributes()
+      const goes = all.findIndex((a) => a.path === "goes")
+      expect(all[goes]).toEqual({ path: "goes", nullSide: "after" })
+      expect(all.slice(goes + 1, goes + 3).map((a) => a.path)).toEqual(["goes.env", "goes.team"])
+      expect(all.find((a) => a.path === "list_goes")).toEqual({
+        path: "list_goes",
+        nullSide: "after",
+      })
+    })
+
+    it("doesn't mark one emptied to {}, which is an update of its parts", () => {
+      const all = attributes()
+      expect(all.find((a) => a.path === "emptied")).toBeUndefined()
+      expect(all.find((a) => a.path === "emptied.env")).toEqual({
+        path: "emptied.env",
+        before: '"dev"',
+      })
+    })
+
+    it("doesn't mark a created resource's objects, nor a destroyed one's", () => {
+      const unit = summarizePlan(
+        "u",
+        plan([
+          change("a.created", {
+            actions: ["create"],
+            before: null,
+            after: { tags: { env: "dev" } },
+          }),
+        ]),
+      )
+      expect(unit.resources[0]!.attributes).toEqual([{ path: "tags.env", after: '"dev"' }])
+    })
+
+    it("marks one that forces a replacement as forcing it", () => {
+      const unit = summarizePlan(
+        "u",
+        plan([
+          change("a.b", {
+            actions: ["delete", "create"],
+            before: { config: null },
+            after: { config: { size: 2 } },
+            replace_paths: [["config"]],
+          }),
+        ]),
+      )
+      expect(unit.resources[0]!.attributes[0]).toEqual({
+        path: "config",
+        nullSide: "before",
+        forcesReplacement: true,
+      })
+    })
+  })
+
+  it("quotes a map key that isn't a plain name in an attribute's path", () => {
+    const keys = { env: "dev", "my-key": "x", "k8s.io/role": "a", "1a": "p", 'q"t': "q", "": "e" }
+    const changed = Object.fromEntries(Object.keys(keys).map((k) => [k, `${k}-new`]))
+    const unit = summarizePlan(
+      "u",
+      plan([
+        change("a.b", { actions: ["update"], before: { tags: keys }, after: { tags: changed } }),
+      ]),
+    )
+    expect(unit.resources[0]!.attributes.map((a) => a.path).sort()).toEqual(
+      [
+        "tags.env",
+        "tags.my-key",
+        'tags["k8s.io/role"]',
+        'tags["1a"]',
+        'tags["q\\"t"]',
+        'tags[""]',
+      ].sort(),
+    )
+  })
+
+  it("keeps a plain path as it was", () => {
+    const unit = summarizePlan(
+      "u",
+      plan([
+        change("a.b", {
+          actions: ["update"],
+          before: { ingress: [{ cidr_blocks: ["10.0.0.0/8", "10.1.0.0/16"] }] },
+          after: { ingress: [{ cidr_blocks: ["10.0.0.0/8", "10.2.0.0/16"] }] },
+        }),
+      ]),
+    )
+    expect(unit.resources[0]!.attributes.map((a) => a.path)).toEqual(["ingress[0].cidr_blocks[1]"])
+  })
+
+  describe("unchanged attributes", () => {
+    const only = (rc: Record<string, unknown>) => summarizePlan("u", plan([rc])).resources[0]!
+
+    it("counts a top-level attribute equal on both sides, however deep its value", () => {
+      const r = only(
+        change("a.b", {
+          actions: ["update"],
+          before: { id: "1", tags: { env: "dev", team: ["a", "b"] }, name: "old" },
+          after: { id: "1", tags: { env: "dev", team: ["a", "b"] }, name: "new" },
+        }),
+      )
+      expect(r.unchangedAttributes).toBe(2)
+    })
+
+    it("doesn't count one null on both sides, or one only known after apply", () => {
+      const r = only(
+        change("a.b", {
+          actions: ["update"],
+          before: { id: "1", description: null, arn: "x", name: "old" },
+          after: { id: "1", description: null, arn: "x", name: "new" },
+          after_unknown: { arn: true },
+        }),
+      )
+      expect(r.unchangedAttributes).toBe(1)
+    })
+
+    it("counts a sensitive attribute that keeps its value, without keeping the value", () => {
+      const r = only(
+        change("a.b", {
+          actions: ["update"],
+          before: { password: "hunter22", name: "old" },
+          after: { password: "hunter22", name: "new" },
+          before_sensitive: { password: true },
+          after_sensitive: { password: true },
+        }),
+      )
+      expect(r.unchangedAttributes).toBe(1)
+      expect(JSON.stringify(r)).not.toContain("hunter22")
+    })
+
+    it("is left out when nothing is unchanged, and for a create, a destroy or a forget", () => {
+      const unit = summarizePlan(
+        "u",
+        plan([
+          change("a.changed", { actions: ["update"], before: { name: "a" }, after: { name: "b" } }),
+          change("a.created", { actions: ["create"], before: null, after: { id: "1", name: "a" } }),
+          change("a.destroyed", {
+            actions: ["delete"],
+            before: { id: "1", name: "a" },
+            after: null,
+          }),
+          change("a.forgotten", {
+            actions: ["forget"],
+            before: { id: "1", name: "a" },
+            after: null,
+          }),
+        ]),
+      )
+      for (const r of unit.resources) expect(r).not.toHaveProperty("unchangedAttributes")
+    })
+
+    it("counts a moved resource's attributes, which all keep their values", () => {
+      const r = only({
+        ...change("a.new_name", {
+          actions: ["no-op"],
+          before: { id: "1", name: "a" },
+          after: { id: "1", name: "a" },
+        }),
+        previous_address: "a.old_name",
+      })
+      expect(r.action).toBe("move")
+      expect(r.unchangedAttributes).toBe(2)
+    })
+
+    it("isn't capped by the limit on the changed attributes listed", () => {
+      const keys = Array.from({ length: 150 }, (_, i) => `k${i}`)
+      const same = Object.fromEntries(keys.map((k) => [k, k]))
+      const r = only(
+        change("a.b", {
+          actions: ["update"],
+          before: { ...same, name: "old" },
+          after: { ...same, name: "new" },
+        }),
+      )
+      expect(r.unchangedAttributes).toBe(150)
+    })
   })
 
   it("marks an errored plan", () => {

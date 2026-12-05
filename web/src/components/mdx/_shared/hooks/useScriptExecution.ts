@@ -373,6 +373,12 @@ interface UseScriptExecutionReturn {
 
   // What the plans the script wrote to $RUNBOOK_PLAN_DIR will change
   plan: PlanSummary | null
+  /**
+   * The plan is restored from an earlier run. A plan describes
+   * the infrastructure as it was when it was made, so a restored one is always
+   * out of date. Cleared when the block runs.
+   */
+  planFromEarlierRun: boolean
 
   // Drift detection (script changed on disk since runbook was opened)
   hasScriptDrift: boolean
@@ -1285,6 +1291,9 @@ export function useScriptExecution({
 
     // What the script's plans will change
     plan: execState.plan,
+    // A run replaces the plan, restored or not, so while it is the restored
+    // one it is from the earlier session.
+    planFromEarlierRun: execState.plan !== null && execState.plan === restoredRun?.plan,
 
     // Drift detection
     hasScriptDrift,

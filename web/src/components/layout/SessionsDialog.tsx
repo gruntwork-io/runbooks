@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { CheckCircle2, Loader2, Trash2, X } from "lucide-react"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   Dialog,
   DialogContent,
@@ -187,22 +187,20 @@ export function SessionsDialog({ open, onOpenChange }: SessionsDialogProps) {
                   {displayPath(group.runbook)}
                 </h3>
                 <ul className="mt-1 space-y-1">
-                  <TooltipProvider delayDuration={400}>
-                    {group.sessions.map((session) => (
-                      <SessionRow
-                        key={session.id}
-                        session={session}
-                        busy={busy}
-                        switching={switching?.id === session.id}
-                        confirmingDelete={confirmingDelete === session.id}
-                        deleting={deleting === session.id}
-                        onSwitch={() => void switchTo(session, false)}
-                        onDelete={() => setConfirmingDelete(session.id)}
-                        onConfirmDelete={() => void remove(session)}
-                        onCancelDelete={() => setConfirmingDelete(null)}
-                      />
-                    ))}
-                  </TooltipProvider>
+                  {group.sessions.map((session) => (
+                    <SessionRow
+                      key={session.id}
+                      session={session}
+                      busy={busy}
+                      switching={switching?.id === session.id}
+                      confirmingDelete={confirmingDelete === session.id}
+                      deleting={deleting === session.id}
+                      onSwitch={() => void switchTo(session, false)}
+                      onDelete={() => setConfirmingDelete(session.id)}
+                      onConfirmDelete={() => void remove(session)}
+                      onCancelDelete={() => setConfirmingDelete(null)}
+                    />
+                  ))}
                 </ul>
               </section>
             ))}
@@ -358,7 +356,7 @@ interface IconButtonProps {
 
 function IconButton({ label, tooltip, className, disabled, onClick, children }: IconButtonProps) {
   return (
-    <Tooltip>
+    <Tooltip delayDuration={400}>
       <TooltipTrigger asChild>
         {/* A disabled button gets no pointer events: the span takes the hover. */}
         <span className="inline-flex" tabIndex={disabled ? 0 : -1}>

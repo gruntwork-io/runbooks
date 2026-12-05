@@ -29,7 +29,11 @@ export type PlanAction =
   | "move"
   | "read"
 
-/** One attribute of a resource change. Values are JSON, cut to MAX_VALUE_CHARS. */
+/**
+ * One attribute of a resource change. Values are JSON, cut to MAX_VALUE_CHARS
+ * with … where cut: from the start, or where two long values first differ
+ * past that, both from the same place ahead of the first difference.
+ */
 export interface PlanAttributeChange {
   /** e.g. `tags.Name`, `ingress[0].cidr_blocks[1]` */
   readonly path: string
@@ -37,12 +41,21 @@ export interface PlanAttributeChange {
   readonly before?: string
   /** The value after, absent for a delete, when it was null, or when it's unknown */
   readonly after?: string
+  /** Whether the values differ again past where they're cut */
+  readonly changesPastCut?: boolean
   /** Whether the value is only known after apply */
   readonly unknownAfter?: boolean
   /** Whether the plan marks the value sensitive. Its values are left out. */
   readonly sensitive?: boolean
   /** Whether a change to this attribute is why the resource is replaced */
   readonly forcesReplacement?: boolean
+  /**
+   * Set on an entry of its own for an object or list that is null on one side,
+   * ahead of the entries for its leaves: `before` when it appears from null,
+   * `after` when it becomes null. OpenTofu writes the first as a create and the
+   * second as a delete, `-> null`, where a value emptied to `{}` is an update.
+   */
+  readonly nullSide?: "before" | "after"
 }
 
 export interface PlanResourceChange {
@@ -52,10 +65,29 @@ export interface PlanResourceChange {
   readonly previousAddress?: string
   /** Whether the resource is also imported */
   readonly importing?: boolean
+  /**
+   * Why the plan takes this action, as the plan's `action_reason` gives it,
+   * e.g. `delete_because_count_index` or `replace_because_tainted`
+   */
+  readonly actionReason?: string
+  /**
+   * Whether a replace creates the new object before it destroys the old one,
+   * as `create_before_destroy` does, which the plan writes as `+/-`. Absent,
+   * a replace destroys first: `-/+`.
+   */
+  readonly createBeforeDestroy?: boolean
   /** The attributes that change. A delete lists none. */
   readonly attributes: readonly PlanAttributeChange[]
   /** How many changed attributes were left out past MAX_ATTRIBUTES */
   readonly omittedAttributes?: number
+  /**
+   * How many top-level attributes the change leaves as they were. Only a change
+   * with a value before and after has any: an update, a replace, an import or a
+   * move. OpenTofu's own "(N unchanged attributes hidden)" can be lower, since
+   * it always prints the attributes that identify a resource, such as id, name
+   * and tags. The panel prints none of them.
+   */
+  readonly unchangedAttributes?: number
 }
 
 export interface PlanCounts {
@@ -219,12 +251,101 @@ function maskAt(mask: unknown, path: readonly (string | number)[]): unknown {
   return node
 }
 
-const formatPath = (path: readonly (string | number)[]): string =>
-  path.map((key, i) => (typeof key === "number" ? `[${key}]` : i === 0 ? key : `.${key}`)).join("")
+/** A key that can follow a dot in a path, as an attribute or a plain map key can. */
+const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/
 
-const formatValue = (value: Json): string => {
-  const text = JSON.stringify(value)
-  return text.length > MAX_VALUE_CHARS ? `${text.slice(0, MAX_VALUE_CHARS)}…` : text
+/**
+ * `tags.Name`, `ingress[0].cidr_blocks[1]`. A map key that isn't a plain name
+ * is quoted, so a dot in it doesn't read as nesting: `tags["k8s.io/role"]`.
+ */
+const formatPath = (path: readonly (string | number)[]): string =>
+  path
+    .map((key, i) =>
+      typeof key === "number"
+        ? `[${key}]`
+        : !PLAIN_KEY.test(key)
+          ? `[${JSON.stringify(key)}]`
+          : i === 0
+            ? key
+            : `.${key}`,
+    )
+    .join("")
+
+/** How much of a long value a cut keeps ahead of its first difference from the other side. */
+const CUT_LEAD = 60
+
+/** Where two texts first differ, or 0 when there's only one. */
+function firstDifference(a: string | undefined, b: string | undefined): number {
+  if (a === undefined || b === undefined) return 0
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  return i
+}
+
+/**
+ * Where each text's change ends, past `from`: the texts are the same from
+ * there to the end.
+ */
+function changeEnds(a: string, b: string, from: number): [number, number] {
+  let i = a.length
+  let j = b.length
+  while (i > from && j > from && a[i - 1] === b[j - 1]) {
+    i--
+    j--
+  }
+  return [i, j]
+}
+
+/**
+ * `at`, or the nearest place before it where a cut keeps an escape such as
+ * `\n` or `\u00e9`, and a character outside the BMP, whole.
+ */
+function cutPoint(text: string, at: number): number {
+  if (at >= text.length) return text.length
+  for (let i = text.indexOf("\\"); i !== -1 && i < at;) {
+    const end = i + (text[i + 1] === "u" ? 6 : 2)
+    if (at < end) return i
+    i = text.indexOf("\\", end)
+  }
+  // A low surrogate: its high one is just before it.
+  const code = text.charCodeAt(at)
+  return code >= 0xdc00 && code <= 0xdfff ? at - 1 : at
+}
+
+/** `text` from `start`, MAX_VALUE_CHARS of it at most, with … where it's cut, and where it ends. */
+function cutFrom(text: string, start: number): { text: string; end: number } {
+  if (start === 0 && text.length <= MAX_VALUE_CHARS) return { text, end: text.length }
+  const from = cutPoint(text, start)
+  const to = cutPoint(text, from + MAX_VALUE_CHARS)
+  return {
+    text: `${from > 0 ? "…" : ""}${text.slice(from, to)}${to < text.length ? "…" : ""}`,
+    end: to,
+  }
+}
+
+/**
+ * A value's JSON before and after, cut to MAX_VALUE_CHARS where either is
+ * longer, with … where cut. Both are cut from the start, unless they first
+ * differ too far in for that to show it: then both are cut from the same
+ * place, CUT_LEAD characters ahead of the difference, so they line up.
+ * `changesPastCut` says they differ again past what the cut shows.
+ */
+function cutValues(
+  before: string | undefined,
+  after: string | undefined,
+): { before: string | undefined; after: string | undefined; changesPastCut: boolean } {
+  const longest = Math.max(before?.length ?? 0, after?.length ?? 0)
+  if (longest <= MAX_VALUE_CHARS) return { before, after, changesPastCut: false }
+  const differsAt = firstDifference(before, after)
+  const start = differsAt > MAX_VALUE_CHARS - CUT_LEAD ? differsAt - CUT_LEAD : 0
+  const cutBefore = before === undefined ? undefined : cutFrom(before, start)
+  const cutAfter = after === undefined ? undefined : cutFrom(after, start)
+  let changesPastCut = false
+  if (before !== undefined && after !== undefined && cutBefore && cutAfter) {
+    const [beforeEnd, afterEnd] = changeEnds(before, after, differsAt)
+    changesPastCut = beforeEnd > cutBefore.end || afterEnd > cutAfter.end
+  }
+  return { before: cutBefore?.text, after: cutAfter?.text, changesPastCut }
 }
 
 /**
@@ -271,6 +392,23 @@ function diffLeaves(
         (before === undefined || before === null)))
 
   if (bothContainers || oneSidedContainer) {
+    // An object or list that is null on one side is a create or a delete as a
+    // whole, not an update of its parts.
+    const nullSide =
+      oneSidedContainer && path.length > 0
+        ? before === null
+          ? "before"
+          : after === null
+            ? "after"
+            : undefined
+        : undefined
+    if (nullSide) {
+      out.push({
+        path: formatPath(path),
+        nullSide,
+        ...(forcesReplacement ? { forcesReplacement: true } : {}),
+      })
+    }
     const keys = new Set<string | number>()
     // A value only known after apply is missing from `after`; its key is
     // only in the after_unknown mask.
@@ -310,16 +448,17 @@ function diffLeaves(
     return
   }
 
-  const beforeText = before === undefined || before === null ? undefined : formatValue(before)
-  const afterText =
-    unknownAfter || after === undefined || after === null ? undefined : formatValue(after)
-  if (!unknownAfter && beforeText === afterText) return
-  if (sensitive && !unknownAfter && JSON.stringify(before) === JSON.stringify(after)) return
+  // Compared whole: two long values can differ only past where they're cut.
+  const beforeJson = before === undefined || before === null ? undefined : JSON.stringify(before)
+  const afterJson =
+    unknownAfter || after === undefined || after === null ? undefined : JSON.stringify(after)
+  if (!unknownAfter && beforeJson === afterJson) return
   // A value the plan doesn't mark can still hold a sensitive one: OpenTofu
   // loses the mark when a resource copies it into another attribute.
-  const holdsSecret = [beforeText, afterText].some(
+  const holdsSecret = [beforeJson, afterJson].some(
     (text) => text !== undefined && masks.secrets.some((secret) => text.includes(secret)),
   )
+  const { before: beforeText, after: afterText, changesPastCut } = cutValues(beforeJson, afterJson)
 
   const hidden = sensitive || holdsSecret
   out.push({
@@ -327,9 +466,27 @@ function diffLeaves(
     ...(hidden ? { sensitive: true } : {}),
     ...(!hidden && beforeText !== undefined ? { before: beforeText } : {}),
     ...(!hidden && afterText !== undefined ? { after: afterText } : {}),
+    ...(!hidden && changesPastCut ? { changesPastCut: true } : {}),
     ...(unknownAfter ? { unknownAfter: true } : {}),
     ...(forcesReplacement ? { forcesReplacement: true } : {}),
   })
+}
+
+/**
+ * How many top-level attributes are the same before and after: set on both
+ * sides, equal, and not only known after apply. The panel leaves these out
+ * and says how many.
+ */
+function countUnchanged(before: unknown, after: unknown, afterUnknown: unknown): number {
+  if (!isObject(before) || !isObject(after)) return 0
+  let count = 0
+  for (const [key, value] of Object.entries(before)) {
+    const next = after[key]
+    if (value === null || value === undefined || next === null || next === undefined) continue
+    if (marked(afterUnknown, [key])) continue
+    if (JSON.stringify(value) === JSON.stringify(next)) count++
+  }
+  return count
 }
 
 const isContainer = (value: Json | undefined): boolean =>
@@ -341,7 +498,7 @@ const isNonEmptyContainer = (value: Json | undefined): boolean =>
 /** Shorter values aren't looked for in others: they'd match by chance. */
 const MIN_SECRET_CHARS = 4
 
-/** The scalar values in `value` that `mask` marks, as formatValue would print them, unquoted. */
+/** The scalar values in `value` that `mask` marks, as their JSON writes them, unquoted. */
 function collectMarked(value: unknown, mask: unknown, out: Set<string>): void {
   if (mask === true) {
     const walk = (v: unknown): void => {
@@ -394,7 +551,8 @@ function resourceChange(
       ? rc["previous_address"]
       : undefined
   const importing = isObject(change["importing"])
-  let action = actionOf(change["actions"])
+  const actions = change["actions"]
+  let action = actionOf(actions)
   // A data source read is how OpenTofu refreshes it, not a change.
   if (action === "read") return null
   if (action === null) {
@@ -424,16 +582,29 @@ function resourceChange(
   }
   // An attribute that forces the replacement comes first.
   attributes.sort((a, b) => Number(!!b.forcesReplacement) - Number(!!a.forcesReplacement))
+  const actionReason =
+    typeof rc["action_reason"] === "string" && rc["action_reason"] ? rc["action_reason"] : undefined
+  // A replace's actions are in the order OpenTofu takes them.
+  const createBeforeDestroy =
+    action === "replace" && Array.isArray(actions) && actions[0] === "create"
+  const unchangedAttributes = countUnchanged(
+    change["before"],
+    change["after"],
+    change["after_unknown"],
+  )
 
   return {
     address,
     action,
     ...(previousAddress ? { previousAddress } : {}),
     ...(importing && action !== "import" ? { importing: true } : {}),
+    ...(actionReason ? { actionReason } : {}),
+    ...(createBeforeDestroy ? { createBeforeDestroy: true } : {}),
     attributes: attributes.slice(0, MAX_ATTRIBUTES),
     ...(attributes.length > MAX_ATTRIBUTES
       ? { omittedAttributes: attributes.length - MAX_ATTRIBUTES }
       : {}),
+    ...(unchangedAttributes > 0 ? { unchangedAttributes } : {}),
   }
 }
 

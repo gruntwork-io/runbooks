@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ComponentProps } from "react"
-import { ViewLogs } from "../ViewLogs"
+import { createRef, type ComponentProps } from "react"
+import { ViewLogs, type ViewLogsHandle } from "../ViewLogs"
 import { FindBar } from "@/components/layout/FindBar"
 import { ApiProvider } from "@/contexts/ApiContext"
 import type { LogEntry } from "@/hooks/useApiExec"
@@ -479,5 +479,195 @@ describe("ViewLogs jump buttons", () => {
 
     rerenderLogs({ logs: APPLY, status: "fail" })
     expect(screen.getByRole("button", { name: "Jump to bottom" })).toBeInTheDocument()
+  })
+})
+
+describe("ViewLogs showLinesWith", () => {
+  /** A Terragrunt run --all plan's log: every unit's lines tagged with it, one in color. */
+  const STACK = [
+    "13:01:39.163 INFO   The following units will be run",
+    "13:01:39.222 STDOUT [subscriptions/dev] tofu: Plan: 0 to add, 1 to change, 1 to destroy.",
+    "\u001b[32m13:01:39.223 STDOUT [subscriptions/dev] tofu: Saved the plan to: tfplan.tfplan\u001b[0m",
+    "13:01:39.223 STDOUT [subscriptions/staging] tofu: Plan: 1 to add, 2 to change, 2 to destroy.",
+    "Run Summary  3 units  59ms",
+  ].map(entry)
+
+  function renderStackLogs(props: Props = {}) {
+    const ref = createRef<ViewLogsHandle>()
+    render(<ViewLogs ref={ref} logs={STACK} status="success" blockId="plan-change" {...props} />)
+    const showLinesWith = (text: string) => act(() => ref.current!.showLinesWith(text))
+    return { showLinesWith }
+  }
+
+  const pressed = (name: string) =>
+    screen.getByRole("button", { name }).getAttribute("aria-pressed")
+
+  it("expands the logs when they are collapsed", () => {
+    const { showLinesWith } = renderStackLogs()
+    expect(screen.getByRole("button", { name: "View Logs" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    )
+
+    showLinesWith("[subscriptions/dev]")
+
+    expect(screen.getByRole("button", { name: "View Logs" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
+  })
+
+  it("searches for the text literally, with only the matching lines shown, and focuses the search", () => {
+    const { showLinesWith } = renderStackLogs()
+    showLinesWith("[subscriptions/dev]")
+
+    expect(screen.getByRole("button", { name: "View Logs" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
+    expect(logInput()).toHaveValue("[subscriptions/dev]")
+    expect(logInput()).toHaveFocus()
+    expect(pressed("Use regular expression")).toBe("false")
+    expect(pressed("Match case")).toBe("true")
+    expect(pressed("Show only matching lines")).toBe("true")
+    // The colored line counts: find searches the text as shown.
+    expect(screen.getByText("Showing 2 of 5 lines")).toBeInTheDocument()
+    expect(logStatus()).toHaveTextContent(/of 2/)
+    expect(
+      screen.queryByText(
+        "13:01:39.223 STDOUT [subscriptions/staging] tofu: Plan: 1 to add, 2 to change, 2 to destroy.",
+      ),
+    ).not.toBeInTheDocument()
+    // A regex: the default text matcher squashes the line's double spaces.
+    expect(screen.queryByText(/^Run Summary\s+3 units\s+59ms$/)).not.toBeInTheDocument()
+  })
+
+  it("turns off a regular expression the reader had on, as [ starts a character class", async () => {
+    const user = userEvent.setup()
+    const { showLinesWith } = renderStackLogs({ autoOpen: true })
+    await user.click(screen.getByRole("button", { name: "Search logs" }))
+    await user.click(screen.getByRole("button", { name: "Use regular expression" }))
+    expect(pressed("Use regular expression")).toBe("true")
+
+    showLinesWith("[subscriptions/dev]")
+
+    expect(pressed("Use regular expression")).toBe("false")
+    expect(screen.getByText("Showing 2 of 5 lines")).toBeInTheDocument()
+  })
+
+  it("replaces the search the reader had open", async () => {
+    const user = userEvent.setup()
+    const { showLinesWith } = renderStackLogs({ autoOpen: true })
+    await user.click(screen.getByRole("button", { name: "Search logs" }))
+    await user.type(logInput(), "Run Summary")
+
+    showLinesWith("[subscriptions/staging]")
+
+    expect(logInput()).toHaveValue("[subscriptions/staging]")
+    expect(screen.getByText("Showing 1 of 5 lines")).toBeInTheDocument()
+  })
+
+  it("shows the lines of another unit when called again", () => {
+    const { showLinesWith } = renderStackLogs()
+    showLinesWith("[subscriptions/dev]")
+    showLinesWith("[subscriptions/staging]")
+
+    expect(logInput()).toHaveValue("[subscriptions/staging]")
+    expect(screen.getByText("Showing 1 of 5 lines")).toBeInTheDocument()
+  })
+
+  describe("the reader's own search", () => {
+    /** The reader searches for "plan:" with a regular expression, ignoring case, all lines shown. */
+    async function searchOfTheirOwn() {
+      const user = userEvent.setup()
+      const view = renderStackLogs({ autoOpen: true })
+      await user.click(screen.getByRole("button", { name: "Search logs" }))
+      await user.type(logInput(), "plan:")
+      await user.click(screen.getByRole("button", { name: "Use regular expression" }))
+      expect(options()).toEqual({ regex: "true", matchCase: "false", onlyMatching: "false" })
+      return { user, ...view }
+    }
+    const options = () => ({
+      regex: pressed("Use regular expression"),
+      matchCase: pressed("Match case"),
+      onlyMatching: pressed("Show only matching lines"),
+    })
+    const reopen = (user: ReturnType<typeof userEvent.setup>) =>
+      user.click(screen.getByRole("button", { name: "Search logs" }))
+
+    it("comes back, query and options, when the reader closes Show in logs' search", async () => {
+      const { user, showLinesWith } = await searchOfTheirOwn()
+      showLinesWith("[subscriptions/dev]")
+      expect(logInput()).toHaveValue("[subscriptions/dev]")
+
+      await user.keyboard("{Escape}")
+      await reopen(user)
+      expect(logInput()).toHaveValue("plan:")
+      expect(options()).toEqual({ regex: "true", matchCase: "false", onlyMatching: "false" })
+      expect(logStatus()).toHaveTextContent(/of 2/)
+    })
+
+    it("becomes the reader's, with the options it has, when they edit its query", async () => {
+      const { user, showLinesWith } = await searchOfTheirOwn()
+      showLinesWith("[subscriptions/dev]")
+
+      // An edit keeps Show in logs' options: literal, matching case, only matching lines.
+      await user.type(logInput(), " tofu")
+      expect(logInput()).toHaveValue("[subscriptions/dev] tofu")
+      expect(options()).toEqual({ regex: "false", matchCase: "true", onlyMatching: "true" })
+      expect(screen.getByText("Showing 2 of 5 lines")).toBeInTheDocument()
+
+      // It's the reader's search now: closing keeps it, query and options.
+      await user.keyboard("{Escape}")
+      await reopen(user)
+      expect(logInput()).toHaveValue("[subscriptions/dev] tofu")
+      expect(options()).toEqual({ regex: "false", matchCase: "true", onlyMatching: "true" })
+    })
+
+    it("keeps the filter while the reader retypes the query", async () => {
+      const { user, showLinesWith } = await searchOfTheirOwn()
+      showLinesWith("[subscriptions/dev]")
+      await user.clear(logInput())
+      // Pasted: user.type reads [ as the start of a key's name.
+      await user.paste("[subscriptions/staging]")
+      // Still literal, so [ isn't a character class, and still only the matching lines.
+      expect(options()).toEqual({ regex: "false", matchCase: "true", onlyMatching: "true" })
+      expect(screen.getByText("Showing 1 of 5 lines")).toBeInTheDocument()
+    })
+
+    it("becomes the reader's when they set an option, so closing keeps it", async () => {
+      const { user, showLinesWith } = await searchOfTheirOwn()
+      showLinesWith("[subscriptions/dev]")
+      await user.click(screen.getByRole("button", { name: "Match case" }))
+      expect(options()).toEqual({ regex: "false", matchCase: "false", onlyMatching: "true" })
+
+      await user.keyboard("{Escape}")
+      await reopen(user)
+      expect(logInput()).toHaveValue("[subscriptions/dev]")
+      expect(options()).toEqual({ regex: "false", matchCase: "false", onlyMatching: "true" })
+    })
+
+    it("is the one saved first when Show in logs searches twice", async () => {
+      const { user, showLinesWith } = await searchOfTheirOwn()
+      showLinesWith("[subscriptions/dev]")
+      showLinesWith("[subscriptions/staging]")
+
+      await user.keyboard("{Escape}")
+      await reopen(user)
+      expect(logInput()).toHaveValue("plan:")
+      expect(options()).toEqual({ regex: "true", matchCase: "false", onlyMatching: "false" })
+    })
+
+    it("is an empty search when the reader hadn't searched", async () => {
+      const user = userEvent.setup()
+      const { showLinesWith } = renderStackLogs()
+      showLinesWith("[subscriptions/dev]")
+
+      await user.keyboard("{Escape}")
+      expect(screen.getByText(/^Run Summary\s+3 units\s+59ms$/)).toBeInTheDocument()
+      await reopen(user)
+      expect(logInput()).toHaveValue("")
+      expect(options()).toEqual({ regex: "false", matchCase: "false", onlyMatching: "false" })
+    })
   })
 })

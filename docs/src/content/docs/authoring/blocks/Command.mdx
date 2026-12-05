@@ -637,10 +637,12 @@ fi
 
 When a script plans infrastructure changes with Terragrunt or OpenTofu, it can have the block show what the plan will change. Write each plan as JSON to the directory in `$RUNBOOK_PLAN_DIR`, and the block shows a **View Plan** panel above its logs:
 
-- How many resources each unit adds, changes, destroys and replaces, and those numbers for the whole run
-- Each resource that changes, with destroys and replacements first
-- Each changed attribute, before and after. Click a resource to see them.
-- The units with no changes, on one line
+- The whole run's changes in its header, as a bar: creates are an outline, updates solid amber, replaces hatched and destroys solid red, and each is a short line where there are none. Imports (a blue outline), moves (solid blue) and forgets (hatched amber) join the bar where the plan has them. Hover a part to see its count, such as **2 to destroy in 2 units**. A replace counts once here, where OpenTofu's own log counts it as one add and one destroy.
+- A row for each unit with its result and a bar of what it changes, on one scale for the whole stack. Hover or focus a part of the bar to see its count, and click it to open the unit on that action. Units that change nothing, not even an output, fold into one line. A unit that failed, stopped early or was excluded says why, and so does one whose plan failed where an `ignore` block in its `errors` let the run go on: it shows as failed, naming the block.
+- Click a unit to open it under its row. Its header counts what it changes by action, destroys first, then the outputs it changes, and each count is a tab. A tab lists its resources, with one that's imported or moved as well as changed under both tabs, with many instances of one resource (`role_assignment` × 24) folded into one entry, or its outputs, signed as OpenTofu signs them. Pick a resource to see its change in OpenTofu's plan notation, with `# forces replacement` on what forces a replace and why a resource is destroyed.
+- For a unit that failed, Terragrunt's error. For a unit that stopped early, a link to the unit that failed first.
+- **Show in logs** shows only the unit's lines in **View Logs**. It's there when the logs tag the unit's lines with `[unit]`, as `run --all` does.
+- A plan brought back by a [resumed session](/commands/sessions/#resuming-a-session) is badged **From an earlier run — run again to refresh** in the header, folded or not, since what it plans may have changed. Running the block again clears the badge.
 
 ![A Command block's View Plan panel: the plan for three units, with a destroy and a replacement first, and the attributes each update changes](../../../../assets/screenshots/blocks/command-view-plan.webp)
 
@@ -662,7 +664,7 @@ terragrunt plan -out=tfplan
 terragrunt show -json tfplan > "$RUNBOOK_PLAN_DIR/vpc.json"
 ```
 
-The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one.
+The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one. The panel keeps each value to 300 characters, and says so where it cut one. Where a long value changes past that, it keeps the 300 characters around the first change, and says when it changes again past them.
 
 ## Viewing logs
 

@@ -90,6 +90,12 @@ interface LogFind {
   invalid: boolean
   /** Where the current match is. Null starts the next search where the reader is. */
   anchor: LogPosition | null
+  /**
+   * The reader's own query and options, while Show in logs has put its search
+   * in their place. Closing that search untouched brings them back. Editing
+   * its query or setting an option makes it the reader's, as it stands.
+   */
+  own: Pick<LogFind, "query" | "matchCase" | "regex" | "onlyMatching"> | null
 }
 
 const NO_SEARCH: LogFind = {
@@ -101,6 +107,7 @@ const NO_SEARCH: LogFind = {
   pattern: null,
   invalid: false,
   anchor: null,
+  own: null,
 }
 
 /** What a log view's search shows. */
@@ -124,6 +131,15 @@ interface LogViewHandle {
   focus: () => void
 }
 
+/** What a block asks of its logs. */
+export interface ViewLogsHandle {
+  /**
+   * Show only the lines with `text` in them: expand the logs and search for
+   * it as typed, case and all, with only the matching lines shown.
+   */
+  showLinesWith: (text: string) => void
+}
+
 interface ViewLogsProps {
   logs: LogEntry[]
   status: ExecutionStatus
@@ -131,9 +147,17 @@ interface ViewLogsProps {
   blockId: string
   /** Absolute path to the on-disk log file, when one is available (e.g. desktop runs). */
   logFilePath?: string | null
+  ref?: Ref<ViewLogsHandle>
 }
 
-export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath }: ViewLogsProps) {
+export function ViewLogs({
+  logs,
+  status,
+  autoOpen = false,
+  blockId,
+  logFilePath,
+  ref,
+}: ViewLogsProps) {
   const [showLogs, setShowLogs] = useState(autoOpen)
   // Whether the logs are blown up into a full-screen overlay.
   const [maximized, setMaximized] = useState(false)
@@ -228,10 +252,32 @@ export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath 
     setFocusRequest((n) => n + 1)
   }
 
-  /** Close the search, keeping its query and options for next time. */
+  useImperativeHandle(ref, () => ({
+    showLinesWith: (text: string) => {
+      setShowLogs(true)
+      const { query, matchCase, regex, onlyMatching } = find
+      runSearch({
+        ...find,
+        open: true,
+        query: text,
+        matchCase: true,
+        regex: false,
+        onlyMatching: true,
+        anchor: null,
+        own: find.own ?? { query, matchCase, regex, onlyMatching },
+      })
+      setFocusRequest((n) => n + 1)
+    },
+  }))
+
+  /**
+   * Close the search, keeping its query and options for next time: the
+   * reader's own, where Show in logs had put its search in their place and
+   * they haven't touched it.
+   */
   const closeSearch = (returnFocus: boolean) => {
     if (!find.open) return
-    setFind({ ...find, open: false, anchor: null })
+    setFind({ ...find, ...find.own, open: false, anchor: null, own: null })
     if (returnFocus) activeView()?.focus()
   }
 
@@ -251,10 +297,11 @@ export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath 
 
   const toggleOption = (option: LogSearchOption) => {
     if (option === "onlyMatching") {
-      setFind({ ...find, onlyMatching: !find.onlyMatching })
+      // An option the reader sets makes the search theirs.
+      setFind({ ...find, onlyMatching: !find.onlyMatching, own: null })
       setRevealRequest((n) => n + 1)
     } else {
-      runSearch({ ...find, [option]: !find[option] })
+      runSearch({ ...find, [option]: !find[option], own: null })
     }
   }
 
@@ -376,7 +423,9 @@ export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath 
     invalid: find.invalid,
     count: matches.length,
     current,
-    onQueryChange: (query: string) => runSearch({ ...find, query }),
+    // A query the reader edits is theirs, with the options it has now: swapping
+    // them mid-edit would drop the filter, or read `[unit]` as a regex.
+    onQueryChange: (query: string) => runSearch({ ...find, query, own: null }),
     onToggle: toggleOption,
     onStep: step,
     onClose: () => closeSearch(true),

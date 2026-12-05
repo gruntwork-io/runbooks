@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event"
 import { RunbookProgressProbe, TestWrapper } from "@/test/test-utils"
 import Command from "../Command"
 import { sensitiveOutput, type OutputValues } from "@/lib/outputValues"
+import type { LogEntry } from "@/hooks/useApiExec"
+import type { PlanSummary } from "@/lib/planSummary"
 
 // ---------------------------------------------------------------------------
 // Mock useScriptExecution — controls all script-related state for Command
@@ -40,11 +42,12 @@ const defaultScriptExecution = {
   isRendering: false,
   renderError: null as { message: string; details?: string } | null,
   status: "pending" as string,
-  logs: [],
+  logs: [] as LogEntry[],
   execError: null as { message: string; details?: string } | null,
   execute: vi.fn(),
   cancel: vi.fn(),
   outputs: null as OutputValues | null,
+  plan: null as PlanSummary | null,
   hasScriptDrift: false,
   scriptFileChange: null as {
     registeredContent: string
@@ -635,6 +638,141 @@ describe("Command", () => {
     renderCommand()
     expect(screen.getByRole("button", { name: "Run" })).toBeVisible()
     expect(screen.queryByRole("button", { name: /^(Expand|Collapse) block$/ })).toBeNull()
+  })
+
+  // --- View Plan ---
+
+  describe("with a plan", () => {
+    const counts = { add: 0, change: 1, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 }
+    const unit = (name: string) => ({
+      name,
+      planned: true,
+      counts,
+      resources: [
+        {
+          address: "terraform_data.role_definition",
+          action: "update" as const,
+          attributes: [{ path: "input.name", before: '"a"', after: '"b"' }],
+        },
+      ],
+      outputs: [],
+      result: "succeeded" as const,
+    })
+    const plan = {
+      totals: { ...counts, change: 2 },
+      units: [unit("subscriptions/dev"), unit("subscriptions/staging")],
+    }
+    const logs = [
+      "13:01:39.163 INFO   The following units will be run",
+      "13:01:39.222 STDOUT [subscriptions/dev] tofu: Plan: 0 to add, 1 to change, 0 to destroy.",
+      "13:01:39.223 STDOUT [subscriptions/staging] tofu: Plan: 0 to add, 1 to change, 0 to destroy.",
+    ].map((line) => ({ line, timestamp: "2026-01-01T00:00:00.000Z" }))
+
+    async function openUnit(user: ReturnType<typeof userEvent.setup>, name: string) {
+      const row = () => screen.queryByRole("button", { name: new RegExp(`^${name}: `) })
+      if (!row()) await user.click(screen.getByRole("button", { name: /View Plan/ }))
+      await user.click(row()!)
+      return screen.getByRole("region", { name })
+    }
+
+    it("shows a unit's lines in the logs from its Show in logs, and only those", async () => {
+      mockScriptExecution = { ...defaultScriptExecution, status: "success", logs, plan }
+      const user = userEvent.setup()
+      renderCommand()
+      const unitDetail = await openUnit(user, "subscriptions/dev")
+
+      await user.click(within(unitDetail).getByRole("button", { name: "Show in logs" }))
+
+      expect(screen.getByRole("button", { name: "View Logs" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      )
+      expect(screen.getByRole("textbox", { name: "Find in logs" })).toHaveValue(
+        "[subscriptions/dev]",
+      )
+      expect(screen.getByText("Showing 1 of 3 lines")).toBeInTheDocument()
+      expect(
+        screen.queryByText(
+          "13:01:39.223 STDOUT [subscriptions/staging] tofu: Plan: 0 to add, 1 to change, 0 to destroy.",
+        ),
+      ).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ["success", "success"],
+      ["warn", "warn"],
+      ["fail", "fail"],
+    ])("tints the panels by a %s run", (status, tone) => {
+      mockScriptExecution = { ...defaultScriptExecution, status, logs, plan }
+      renderCommand()
+      const plans = screen.getByTestId("view-plan")
+      expect(plans.closest("[data-panel-tone]")).toHaveAttribute("data-panel-tone", tone)
+    })
+
+    it.each(["success", "warn", "fail"])(
+      "tints View Outputs and View Source Code with View Plan by a %s run",
+      async (status) => {
+        mockScriptExecution = {
+          ...defaultScriptExecution,
+          status,
+          logs,
+          plan,
+          outputs: { region: "us-west-2" },
+        }
+        const user = userEvent.setup()
+        renderCommand({ path: "scripts/test.sh", command: undefined })
+        // The panel's own toggle, after the metadata row's link of the same name.
+        await user.click(screen.getAllByRole("button", { name: "View Source Code" }).at(-1)!)
+
+        // Each panel's body is the tinted surface, inside the toned wrapper.
+        const outputsBody = screen.getByRole("table").parentElement!
+        const code = screen.getByTestId("code-file-scripts/test.sh")
+        const sourceBody = code.parentElement!
+        for (const body of [outputsBody, sourceBody]) {
+          expect(body).toHaveClass("bg-panel")
+          expect(body).not.toHaveClass("bg-muted")
+          expect(body.closest("[data-panel-tone]")).toHaveAttribute("data-panel-tone", status)
+        }
+        // The same wrapper as View Plan's.
+        expect(outputsBody.closest("[data-panel-tone]")).toBe(
+          screen.getByTestId("view-plan").closest("[data-panel-tone]"),
+        )
+        // The source's file header sits on the same surface, its path in the panel's gray.
+        expect(code.firstElementChild).toHaveClass("bg-panel", "text-panel-muted-foreground")
+        expect(code.firstElementChild).not.toHaveClass("bg-muted")
+        expect(code.firstElementChild).not.toHaveClass("text-muted-foreground")
+        expect(
+          within(code.firstElementChild as HTMLElement).getByText("scripts/test.sh"),
+        ).toBeInTheDocument()
+      },
+    )
+
+    it("writes View Outputs' secondary text in the panel's muted color", () => {
+      mockScriptExecution = {
+        ...defaultScriptExecution,
+        status: "success",
+        logs,
+        outputs: { region: "us-west-2" },
+      }
+      renderCommand()
+      const table = screen.getByRole("table")
+      for (const header of within(table).getAllByRole("columnheader")) {
+        expect(header).toHaveClass("text-panel-muted-foreground")
+        expect(header).not.toHaveClass("text-muted-foreground")
+      }
+      expect(within(table).getByText("us-west-2").closest("td")).toHaveClass(
+        "text-panel-muted-foreground",
+      )
+      expect(within(table).getByRole("button", { name: "Copy value of region" })).toHaveClass(
+        "text-panel-muted-foreground",
+      )
+    })
+
+    it.each(["pending", "running"])("leaves the panels untinted while %s", (status) => {
+      mockScriptExecution = { ...defaultScriptExecution, status, logs }
+      const { container } = renderCommand()
+      expect(container.querySelector("[data-panel-tone]")).toBeNull()
+    })
   })
 
   // --- Template resolution ---

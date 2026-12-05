@@ -5,8 +5,9 @@ import { cn } from "@/lib/utils"
 const EARLIER_RUN_TEXT = "From an earlier run — run again to refresh"
 
 /**
- * Marks a block's outputs restored from a run in an earlier session, which
- * may describe Azure or the repository as they no longer are.
+ * Marks a block's outputs, or its plan, restored from an earlier run, which
+ * may describe Azure, the repository or the infrastructure as they no longer
+ * are.
  */
 export function EarlierRunBadge({
   className,
@@ -18,7 +19,7 @@ export function EarlierRunBadge({
   return (
     <span
       data-testid={testId}
-      title="These outputs were restored from a run in an earlier session. What they describe may have changed since."
+      title="This was restored from an earlier run. What it describes may have changed since."
       className={cn(
         "inline-flex items-center gap-1 rounded-sm border border-warning/30 bg-warning-muted px-1.5 py-0.5 text-xs text-warning-foreground",
         className,

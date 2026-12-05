@@ -6,19 +6,33 @@ import { CopyIconButton } from "../CopyIconButton"
 
 const DIR = "/Users/me/Library/Application Support/Runbooks/v0/sessions/dirs/0199a5c2"
 
-function renderButton() {
+function renderButton(className?: string) {
   render(
     <CopyIconButton
       value={DIR}
       icon={FolderOpen}
       label="Copy session directory"
       copiedLabel="Session directory copied"
+      className={className}
     />,
   )
   return screen.getByRole("button", { name: "Copy session directory" })
 }
 
 describe("CopyIconButton", () => {
+  it("looks as it does in the title bar when given no classes", () => {
+    const button = renderButton()
+    expect(button).toHaveClass("hover:bg-accent", "text-muted-foreground", "rounded", "p-1")
+  })
+
+  it("takes the place's hover in place of its own, keeping the rest", () => {
+    const button = renderButton("hover:bg-panel-selected")
+    expect(button).toHaveClass("hover:bg-panel-selected")
+    // Merged, not appended: two hover backgrounds would leave the winner to CSS order.
+    expect(button).not.toHaveClass("hover:bg-accent")
+    expect(button).toHaveClass("text-muted-foreground", "hover:text-foreground", "rounded", "p-1")
+  })
+
   it("says what it copies on hover, without showing the value", async () => {
     const user = userEvent.setup()
     const button = renderButton()

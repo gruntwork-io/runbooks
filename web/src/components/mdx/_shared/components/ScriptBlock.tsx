@@ -18,7 +18,8 @@ import {
 } from "@/components/mdx/_shared"
 import { AutoCollapse, CollapseButton, WhenFolded } from "./AutoCollapse"
 import { DuplicateIdError } from "./DuplicateIdError"
-import { ViewPlan } from "./ViewPlan"
+import type { ViewLogsHandle } from "./ViewLogs"
+import { ViewPlan } from "./ViewPlan/ViewPlan"
 import { EarlierRunBadge } from "./EarlierRunBadge"
 import { EnvVars } from "./EnvVars"
 import { ProgressStep } from "./ProgressStep"
@@ -250,6 +251,7 @@ export function ScriptBlock({
     outputs,
     outputsFromEarlierRun,
     plan,
+    planFromEarlierRun,
     hasScriptDrift,
     scriptFileChange,
     reloadScript,
@@ -347,6 +349,7 @@ export function ScriptBlock({
 
   // Ref for scrolling to ViewSourceCode section
   const viewSourceCodeRef = useRef<HTMLDivElement>(null)
+  const logsRef = useRef<ViewLogsHandle>(null)
 
   // Determine if we should display the command inline
   const displayCommand = useMemo(() => {
@@ -1083,9 +1086,21 @@ export function ScriptBlock({
         {/* Expandable sections inside the main box. Without a script there are
           no logs, outputs or source to show. */}
         {!scriptless && (
-          <div className="mt-4 space-y-2">
-            <ViewPlan plan={plan} />
+          <div
+            className="mt-4 space-y-2"
+            // Tints the panels' surfaces (bg-panel) by how the run ended.
+            data-panel-tone={
+              status === "success" || status === "fail" || status === "warn" ? status : undefined
+            }
+          >
+            <ViewPlan
+              plan={plan}
+              fromEarlierRun={planFromEarlierRun}
+              logs={logs}
+              onShowInLogs={(unit) => logsRef.current?.showLinesWith(`[${unit}]`)}
+            />
             <ViewLogs
+              ref={logsRef}
               logs={logs}
               status={status}
               autoOpen={status === "running"}
