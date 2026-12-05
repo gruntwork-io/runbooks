@@ -3024,6 +3024,18 @@ describe("a task's default view", () => {
       expect(foot?.querySelector(".block-logs")).not.toBeNull()
     })
 
+    // app.css's `.block` draws a block's card, so Tailwind's `block` utility
+    // on a bar's segment would draw it as one: padded, bordered, tinted.
+    it("draws no part of its plan with the frame's `block` class", async () => {
+      drawn()
+      await userEvent.setup().click(screen.getByRole("button", { name: /^live\/app: / }))
+      const plan = document.querySelector('[data-testid="view-plan"]')
+      expect(plan?.querySelectorAll("[role=img] *").length).toBeGreaterThan(0)
+      expect(
+        [...(plan?.querySelectorAll(".block") ?? [])].map((part) => part.getAttribute("class")),
+      ).toEqual([])
+    })
+
     it("shows only a unit's lines in its log, colored ones too, from Show in logs", async () => {
       drawn()
       const user = userEvent.setup()
