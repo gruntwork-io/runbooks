@@ -51,7 +51,8 @@ export const PAGE_TIME_MS = 3_000
 
 /**
  * The least time a page must have left for its next card to get a worker:
- * what a worker needs to start and colour a card, rounded up. The last card
+ * what a worker needs to colour a card, with margin. A worker's start is
+ * timed on its own and charged to neither the card nor the page. The last card
  * a page's time allows is given exactly what is left, and its worker ends a
  * hair either side of that, so a fraction of a millisecond can remain. With
  * no minimum, that got a fourth worker, which could colour nothing in it.

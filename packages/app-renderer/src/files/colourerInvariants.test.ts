@@ -518,15 +518,15 @@ describe("the colourer's page time", () => {
     return workers.flatMap(({ requests }) => requests.map(({ text }) => text))
   }
 
-  it("gives a card a worker when its page has the least time left, and none when it has less", async () => {
+  it("gives a card a worker when its page has 100 ms left, and none when it has less", async () => {
     const spent = PAGE_TIME_MS - 2 * CARD_TIME_MS
-    expect(await askedAfterThirdFolds(spent - MIN_CARD_TIME_MS)).toEqual([
+    expect(await askedAfterThirdFolds(spent - 100)).toEqual([
       "a\n",
       "b\n",
       "c\n",
       "d\n",
     ])
-    expect(await askedAfterThirdFolds(spent - MIN_CARD_TIME_MS + 0.5)).toEqual([
+    expect(await askedAfterThirdFolds(spent - 99.5)).toEqual([
       "a\n",
       "b\n",
       "c\n",
