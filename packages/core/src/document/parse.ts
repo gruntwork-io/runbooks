@@ -354,6 +354,8 @@ class Parse {
   private readonly warnings: ConfigWarning[] = []
   /** The warnings a source did not build, by code (`warnEach`). */
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
+  /** The references of each script file, by its path: the file is the same text for every block that names it. */
+  private readonly scanned = new Map<string, Reads<ScriptReference>>()
   /**
    * How to find a warning's suggestion, for one whose search is costly: it
    * runs only if the document lists the warning (`listed`), so a warning
@@ -764,8 +766,10 @@ class Parse {
 
   /** A warning at each reference in a script file (`scriptReferences`), at its line in the file. */
   private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
-    for (const { path: relative, text } of texts)
-      this.warnEach("referenceInScript", scriptReferences(text), (reference) =>
+    for (const { path: relative, text } of texts) {
+      const reads = this.scanned.get(relative) ?? firstReads(scriptReferences(text))
+      this.scanned.set(relative, reads)
+      this.warnEach("referenceInScript", reads, (reference) =>
         this.warn(
           "referenceInScript",
           referenceInScript(named.where, reference),
@@ -776,30 +780,22 @@ class Parse {
           namedFileLocation(this.options.file, relative),
         ),
       )
+    }
   }
 
   /**
-   * Calls `warnAt` for each of `reads`, one source's warnings in file
-   * order, and counts the rest as `code` (`unbuilt`) when it is past
-   * `MAX_BUILT_PER_SOURCE`: the document lists no more of them than that
-   * (`firstWarnings`), whatever the source holds. `reads` is as lazy as it
-   * can be, so a MiB of references in one script costs a hundred warnings'
-   * memory and the time to read it.
+   * Calls `warnAt` for each of one source's `reads`, in file order, and
+   * counts the others as `code` (`unbuilt`): the document lists no more
+   * than `MAX_BUILT_PER_SOURCE` of a source's warnings (`firstWarnings`),
+   * whatever the source holds.
    */
   private warnEach<Read>(
     code: ConfigWarningCode,
-    reads: Iterable<Read>,
+    { first, more }: Reads<Read>,
     warnAt: (read: Read) => void,
   ): void {
-    let built = 0
-    for (const read of reads) {
-      if (built < MAX_BUILT_PER_SOURCE) {
-        warnAt(read)
-        built += 1
-      } else {
-        this.unbuilt.set(code, (this.unbuilt.get(code) ?? 0) + 1)
-      }
-    }
+    for (const read of first) warnAt(read)
+    if (more > 0) this.unbuilt.set(code, (this.unbuilt.get(code) ?? 0) + more)
   }
 
   /** Every error so far, in file order. `first` is one of them, so there is at least one. */
@@ -1205,7 +1201,7 @@ class Parse {
         // Each once: one place, the prop, holds them all.
         this.warnEach(
           "referenceInScript",
-          typeof value === "string" ? distinctReferences(scriptReferences(value)) : [],
+          firstReads(typeof value === "string" ? distinctReferences(scriptReferences(value)) : []),
           (reference) =>
             this.warn(
               "referenceInScript",
@@ -1882,6 +1878,27 @@ function* scriptReferences(script: string): Generator<ScriptReference> {
       }
     }
   }
+}
+
+/** What a source holds that a warning is built for, and how many more it holds (`firstReads`). */
+interface Reads<Read> {
+  readonly first: ReadonlyArray<Read>
+  readonly more: number
+}
+
+/**
+ * The first `MAX_BUILT_PER_SOURCE` of `reads`, and the number of the rest,
+ * which are read and dropped: a MiB of references in one script costs the
+ * time to read it, and a hundred warnings' memory.
+ */
+function firstReads<Read>(reads: Iterable<Read>): Reads<Read> {
+  const first: Read[] = []
+  let more = 0
+  for (const read of reads) {
+    if (first.length < MAX_BUILT_PER_SOURCE) first.push(read)
+    else more += 1
+  }
+  return { first, more }
 }
 
 /** `references`, each as first written. */
