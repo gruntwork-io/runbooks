@@ -1900,6 +1900,19 @@
     @apply text-warning-foreground;
   }
   /*
+   * Why the launch's runbook did not open (system/launchNotice.tsx), in
+   * today's colors for a runbook that couldn't open: text-destructive is
+   * 4.5:1 or more on bg-destructive-muted (theme.test.ts).
+   */
+  .session-notice[data-tone="error"] {
+    @apply border-destructive/30 bg-destructive-muted;
+  }
+  .session-notice[data-tone="error"] > svg,
+  .session-notice[data-tone="error"] .session-notice-text,
+  .session-notice[data-tone="error"] .session-notice-title {
+    @apply text-destructive;
+  }
+  /*
    * break-words: a long SHELL path in a reason wraps rather than overflow.
    * text-info, as an info Admonition's text on the same surface: 4.63:1 on
    * bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5.
