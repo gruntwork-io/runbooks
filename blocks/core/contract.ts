@@ -1610,6 +1610,42 @@ export interface CredentialRequest {
    * provider's labels alone.
    */
   readonly methodLooks?: { readonly [method: string]: MethodLook }
+  /**
+   * The levels the provider chooses before sign-in that the sign-in form
+   * asks, by level name, each with the block's words for it, as today's
+   * GitAuth asks its host above its tabs. The form asks such a level when
+   * the block doesn't pin it and pins every level before it, under which
+   * its targets are listed; the engine asks every other level once the
+   * person signs in. Never sent to the provider. Absent: the form asks
+   * none.
+   */
+  readonly levelLooks?: { readonly [level: string]: LevelLook }
+  /**
+   * What the person can do instead, in the block's words, after "No
+   * existing credentials found." when detection found no login, as
+   * today's GitAuth's "Sign in below, set GITLAB_TOKEN, or run 'glab auth
+   * login'.". Plain text. Never sent to the provider. Absent: "Sign in
+   * below."
+   */
+  readonly nothingFoundHint?: string
+}
+
+/** How the sign-in form asks a level the provider chooses before sign-in (`CredentialRequest.levelLooks`). */
+export interface LevelLook {
+  /** The picker's label: "GitLab host". */
+  readonly label: string
+  /**
+   * At a level that takes a typed target (the provider's `Level.typed`),
+   * the field the form always shows for one, as today's GitLab Instance
+   * URL. Left blank, the picker's target is the one chosen. Absent: the
+   * picker's typed choice opens a field labelled `label`.
+   */
+  readonly typed?: {
+    readonly label: string
+    readonly placeholder?: string
+    /** Markdown under the field. */
+    readonly help?: string
+  }
 }
 
 /**
@@ -1625,10 +1661,41 @@ export interface MethodLook {
   readonly submit?: string
   /** Disclosures under the button: the question each opens on, and its answer, in markdown. */
   readonly help?: ReadonlyArray<{ readonly question: string; readonly answer: string }>
-  /** By the provider's field name: an example of what to type, and markdown under the field. */
+  /**
+   * By the provider's field name: an example of what to type, markdown
+   * under the field, and a list to pick its value from.
+   */
   readonly fields?: {
-    readonly [field: string]: { readonly placeholder?: string; readonly help?: string }
+    readonly [field: string]: {
+      readonly placeholder?: string
+      readonly help?: string
+      readonly picker?: FieldPicker
+    }
   }
+}
+
+/**
+ * A list the auth view offers in place of a field's text box, as today's
+ * region pickers: a search over values, each beside its name. The field's
+ * `placeholder` is the box's words while it holds nothing. The provider
+ * gets the value picked as if it were typed. A secret field takes none,
+ * and a field the provider lists `choices` for keeps the provider's.
+ */
+export interface FieldPicker {
+  /** The values, in the order shown, each with the name shown beside it. */
+  readonly choices: ReadonlyArray<{ readonly value: string; readonly label: string }>
+  /** The search box's placeholder. */
+  readonly search: string
+  /** What the list says when the search matches none. */
+  readonly noMatch: string
+  /**
+   * The row that empties the field, in these words. It shows while the
+   * field holds a value, even one the method fills in. A sign-in the
+   * person emptied it for gives the provider the field present and empty,
+   * which a provider may read as "none", where a field the person never
+   * touched is the method's default, or left out. Absent: no such row.
+   */
+  readonly none?: string
 }
 
 export type DetectSource =

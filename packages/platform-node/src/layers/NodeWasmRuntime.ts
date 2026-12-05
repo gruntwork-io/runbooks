@@ -21,6 +21,7 @@ import type {
   WasmRuntimeShape,
 } from "@runbooks/core/services/WasmRuntime"
 import { WasmError } from "@runbooks/core/errors"
+import { bugInRunbooks } from "@runbooks/core/errors/bug"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { type BoilerplateWasm, RenderReply, type RenderRequest, WorkerStarted } from "./wasmLoad.ts"
 
@@ -163,8 +164,15 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
           case "Stopped":
             return ended(reply.message)
           default: {
+            // Its text may hold what a template rendered: only its tag is quoted.
             const unhandled: never = reply
-            throw new Error(`Unhandled render reply ${JSON.stringify(unhandled)}`)
+            done()
+            retire(running)
+            return resume(
+              bugInRunbooks(
+                `the render worker sent a ${String((unhandled as { readonly _tag: unknown })._tag)} reply, which has no case here`,
+              ),
+            )
           }
         }
       }

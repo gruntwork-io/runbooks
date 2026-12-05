@@ -14,6 +14,7 @@ import { RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { FileFact } from "../document/files.ts"
 import { fileProblem } from "../document/parse.ts"
+import { saidPath } from "../domain/boilerplate/said.ts"
 import {
   type DiffHunk,
   type DiffLine,
@@ -256,7 +257,13 @@ function changesAt(
     case "NotAFile":
     case "Unreadable":
     case "OverLimit":
-      return [{ _tag: "Unreadable", path: named, reason: `${named}${fileProblem(named, disk)}` }]
+      return [
+        {
+          _tag: "Unreadable",
+          path: named,
+          reason: `${saidPath(named)}${fileProblem(named, disk)}`,
+        },
+      ]
   }
 }
 

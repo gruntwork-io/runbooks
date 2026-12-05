@@ -29,6 +29,7 @@ import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import type { ShownOptions } from "../domain/boilerplate/options.ts"
+import { said } from "../domain/boilerplate/said.ts"
 import { showsOf } from "../domain/boilerplate/showWhen.ts"
 import { validateVariableValue } from "../domain/boilerplate/validators.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
@@ -106,15 +107,15 @@ const needsNoReview = (field: Field): boolean => isLocked(field) || field.setBy 
 
 /** Why `origin` may not put a value in `field`, or undefined when it may. */
 function refusalOf(field: Field, origin: Origin): string | undefined {
-  if (isLocked(field)) return `"${field.name}" is read-only.`
+  if (isLocked(field)) return `"${said(field.name)}" is read-only.`
   if (origin !== "agent") return undefined
   switch (field.setBy) {
     case undefined:
       return undefined
     case "view":
-      return `"${field.name}" is set by the block's view in the window, not by an agent.`
+      return `"${said(field.name)}" is set by the block's view in the window, not by an agent.`
     case "person":
-      return `"${field.name}" is set by the person, in the window, not by an agent.`
+      return `"${said(field.name)}" is set by the person, in the window, not by an agent.`
     default:
       return Function.absurd(field.setBy)
   }
@@ -223,7 +224,7 @@ function sectionsIn(spec: FormSpec): ReadonlyArray<Section> {
 function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyArray<string> {
   return description === undefined
     ? [
-        `The description of the field "${field.name}" is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
+        `The description of the field "${said(field.name)}" is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
       ]
     : []
 }
@@ -706,8 +707,8 @@ export function enter(
         name,
         settable.map((candidate) => candidate.name),
       )
-      const hint = near === undefined ? "" : ` Did you mean "${near}"?`
-      return [[name, `The form has no field "${name}".${hint}`]]
+      const hint = near === undefined ? "" : ` Did you mean "${said(near)}"?`
+      return [[name, `The form has no field "${said(name)}".${hint}`]]
     }
     const refusal = refusalOf(field, origin) ?? tooManyFor(field, sent.get(name)!)
     return refusal === undefined ? [] : [[name, refusal]]
@@ -748,7 +749,7 @@ export function enter(
 function tooManyFor(field: Field, value: FieldValue): string | undefined {
   if (field.sensitive || !isLinked(value)) return undefined
   const many = tooManyParts(value)
-  return many === undefined ? undefined : `"${field.name}" ${many}`
+  return many === undefined ? undefined : `"${said(field.name)}" ${many}`
 }
 
 /**
@@ -804,20 +805,21 @@ function partRefusal(
       name,
       settable.map((candidate) => candidate.name),
     )
-    return `The form has no field "${name}".${near === undefined ? "" : ` Did you mean "${near}"?`}`
+    return `The form has no field "${said(name)}".${near === undefined ? "" : ` Did you mean "${said(near)}"?`}`
   }
   const { field } = entry
   const refusal = refusalOf(field, origin)
   if (refusal !== undefined) return refusal
-  if (field.sensitive) return `"${field.name}" is sensitive: its parts are not shown, nor entered.`
+  if (field.sensitive)
+    return `"${said(field.name)}" is sensitive: its parts are not shown, nor entered.`
   const holds = holdsOf(entry)
-  if (holds === undefined) return `"${field.name}" holds no template to enter a part of.`
+  if (holds === undefined) return `"${said(field.name)}" holds no template to enter a part of.`
   const template = holds === "default" ? field.default! : reveal(entry.value!)
   const keys = new Set(partsIn(shapeOf(template)).map((part) => part.key))
   const missing = sent.find(({ key }) => !keys.has(key))
   return missing === undefined
     ? undefined
-    : `The template "${field.name}" holds has no part "${missing.key}": it has ${keys.size === 0 ? "none" : Array.from(keys, (key) => `"${key}"`).join(", ")}.`
+    : `The template "${said(field.name)}" holds has no part "${said(missing.key)}": it has ${keys.size === 0 ? "none" : Array.from(keys, (key) => `"${said(key)}"`).join(", ")}.`
 }
 
 /**

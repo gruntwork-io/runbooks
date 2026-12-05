@@ -2008,8 +2008,8 @@ export const NotSaved = Schema.Struct({ message: Schema.String })
 export type NotSaved = typeof NotSaved.Type
 
 export const SessionView = Schema.Struct({
-  // Who opened it is the list's to say, not the view's.
-  ...Struct.omit(SessionSummary.fields, ["openedBy"]),
+  // Who opened it, and whether its runbook is remote, are the list's to say, not the view's.
+  ...Struct.omit(SessionSummary.fields, ["openedBy", "remote"]),
   /**
    * The last event this view reflects, for a client to pass `Events` as
    * `after`: it then gets every change after the view and none it holds.

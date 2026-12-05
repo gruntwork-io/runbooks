@@ -269,6 +269,10 @@ describe("a word of a command a person pastes", () => {
       "\u0600",
       "\u06dd",
       "\ufff9",
+      // Blanks no reader tells from a space.
+      "\u2028",
+      "\u2029",
+      "\u2800",
     ])
       expect([c.codePointAt(0), unsafeShellWord(`a${c}b`)]).toEqual([
         c.codePointAt(0),
@@ -299,6 +303,7 @@ describe("a word of a command a person pastes", () => {
     expect(namedWord("a\u3164b\u034Fc\uFE00d", 40)).toBe("a<U+3164>b<U+034F>c<U+FE00>d")
     expect(namedWord("\u202Eevil\u0001", 40)).toBe("<U+202E>evil<U+0001>")
     expect(namedWord("a\u0600b\u06DDc\uFFF9d", 40)).toBe("a<U+0600>b<U+06DD>c<U+FFF9>d")
+    expect(namedWord("a\u2028b\u2029c\u2800d", 40)).toBe("a<U+2028>b<U+2029>c<U+2800>d")
     expect(namedWord("x".repeat(41), 40)).toBe(`${"x".repeat(40)}…`)
   })
 })

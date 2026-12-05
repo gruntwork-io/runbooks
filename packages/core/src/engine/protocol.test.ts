@@ -3152,7 +3152,7 @@ describe("a task's next run, which a window draws before Run", () => {
     // Hangul filler, a joiner and variation selectors too...
     for (const codePoint of [
       0x200b, 0x202e, 0xfeff, 0x2066, 0x2069, 0x00ad, 0x2060, 0x206a, 0xe0041, 0x3164, 0x034f,
-      0xfe00, 0xe0100,
+      0xfe00, 0xe0100, 0x2028, 0x2029, 0x2800,
     ])
       expect(character({ line: 2, column: 4, codePoint })).toEqual({
         line: 2,
@@ -3161,7 +3161,7 @@ describe("a task's next run, which a window draws before Run", () => {
       })
     // ...and what it passes, U+FE0F too, with a letter and code points that are none.
     for (const codePoint of [
-      0x200a, 0x2010, 0x2029, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
+      0x200a, 0x2010, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
     ])
       expect(() => character({ line: 2, column: 4, codePoint })).toThrow(/at \["codePoint"\]/)
     expect(() => character({ line: 0, column: 1, codePoint: 0x200b })).toThrow(/at \["line"\]/)

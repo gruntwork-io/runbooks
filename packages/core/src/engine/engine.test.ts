@@ -2670,6 +2670,37 @@ describe("Engine values", () => {
     )
   })
 
+  it("quotes a form output's names, its form's fields and the one nearest, cut and each control or invisible character named", async () => {
+    const long = `${"x".repeat(200_000)}\\u202E`
+    await withEngine(
+      withFields(
+        `<Publisher id="pick" outputs={{ "O\\u202EUT": "re\\u001bgio", LONG: "${long}" }}>`,
+        ['- name: "re\\egion"', "  type: string", '- name: "zo\\u200Bne"', "  type: string"],
+        "</Publisher>",
+      ),
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        const pick = document.blocks[0]
+        const errors = pick?._tag === "Misconfigured" ? pick.errors : []
+        const fields = "Its fields: re<U+001B>gion, zo<U+200B>ne."
+        expect(errors.map((e) => [e.code, e.message, e.suggestion])).toEqual([
+          [
+            "badProp",
+            `The output "O<U+202E>UT" carries the field "re<U+001B>gio", which the form does not have. ${fields}`,
+            "re<U+001B>gion",
+          ],
+          [
+            "badProp",
+            `The output "LONG" carries the field "${"x".repeat(60)}…", which the form does not have. ${fields}`,
+            undefined,
+          ],
+        ])
+      }),
+    )
+  })
+
   it("opens a runbook whose markdown prop nests deeper than any walk could go, with that prop as text only", async () => {
     // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
     const deep = `${"> ".repeat(60_000)}x`
@@ -4017,6 +4048,48 @@ describe("Engine values", () => {
           yield* rb.set("pick", { path: "" })
           expect(yield* rb.status("pick")).toEqual({ _tag: "NeedsInput", fields: ["path"] })
           expect(yield* rb.outputs).not.toHaveProperty("pick")
+        }),
+      )
+    })
+
+    it("go with Undo Submit until the next Submit: a block that ran with them keeps its run, and every block that reads them waits", async () => {
+      const ship = "ship {{ .outputs.pick.PATH }}"
+      const later = "later {{ .outputs.pick.PATH }}"
+      const runbook = [
+        publisher("pick", '{ PATH: "path" }', [
+          "- name: path",
+          "  type: string",
+          "  required: true",
+        ]),
+        `<Run id="ship" command="${ship}" />`,
+        `<Run id="later" command="${later}" />`,
+      ].join("\n\n")
+      await withEngine(
+        runbook,
+        { [ship]: ok, [later]: ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          yield* rb.set("pick", { path: "dev/region-1" })
+          yield* rb.run("pick")
+          yield* rb.run("ship")
+          yield* rb.wait("ship")
+          const blocked = { _tag: "Blocked", by: [waitingFor("pick")] } as const
+
+          // Undo Submit is the form's reset.
+          yield* rb.reset("pick")
+          expect(yield* rb.status("pick")).toEqual({ _tag: "Idle" })
+          expect(yield* rb.outputs).not.toHaveProperty("pick")
+          expect(((yield* rb.fields("pick")) ?? []).map(({ value }) => value)).toEqual([
+            shown("dev/region-1"),
+          ])
+          expect(yield* rb.status("ship")).toEqual({ _tag: "Done", outcome: "success" })
+          expect(yield* rb.run("ship")).toEqual({ _tag: "Refused", reason: blocked })
+          expect(yield* rb.status("later")).toEqual(blocked)
+
+          expect(yield* rb.run("pick")).toEqual({ _tag: "Submitted" })
+          expect(yield* rb.outputs).toMatchObject({ pick: { PATH: shown("dev/region-1") } })
+          expect(yield* rb.status("later")).toEqual({ _tag: "Idle" })
         }),
       )
     })
