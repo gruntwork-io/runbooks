@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
-import { CARD_TIME_MS, makeColourer, PAGE_TIME_MS, type SyntaxWorker } from "./colourer.ts"
+import { CARD_TIME_MS, makeColourer, type SyntaxWorker } from "./colourer.ts"
 import type { Token } from "./syntaxTokens.ts"
 
 // The colourer over the syntax worker itself, each worker started and
@@ -87,45 +87,24 @@ describe("the colourer", () => {
     expect(workers).toEqual({ started: 2, ended: 1, asked: [SLOW, HCL] })
   })
 
-  it("gives a page's cards a page's time in all, and the rest stay plain, while another page's colour", async () => {
+  it("leaves a page's later cards plain once its slow cards used its time, while another page's colour", async () => {
     const { colourer, workers } = counted()
     const page = {}
     const slow = Array.from({ length: 4 }, () => ask(colourer, page, SLOW, "markdown"))
     const after = ask(colourer, page, HCL)
     const other = ask(colourer, {}, HCL)
     const answers = await Promise.all(slow.map(({ answer }) => answer))
-    expect(PAGE_TIME_MS / CARD_TIME_MS).toBe(3)
     expect(answers.map(({ tokens }) => tokens)).toEqual([
       undefined,
       undefined,
       undefined,
       undefined,
     ])
-    // The fourth asked for no time: the page had none left.
-    expect(answers[3]?.after).toBeLessThan(PAGE_TIME_MS + 500)
     expect((await after.answer).tokens).toBeUndefined()
     expect(runs((await other.answer).tokens)).toBe(HCL)
-    expect(workers.asked).toEqual([SLOW, SLOW, SLOW, HCL])
-    expect(workers.ended).toBe(3)
-  }, 10_000)
-
-  it("gives a card only what its page has left, when that is less than a card's time", async () => {
-    const { colourer, workers } = counted()
-    const page = {}
-    const first = ask(colourer, page, SLOW, "markdown")
-    await new Promise((resolve) => {
-      setTimeout(resolve, CARD_TIME_MS / 2)
-    })
-    // About half a second of the page's time, spent.
-    first.withdraw()
-    const answers = await Promise.all(
-      Array.from({ length: 3 }, () => ask(colourer, page, SLOW, "markdown").answer),
-    )
-    expect(answers.map(({ tokens }) => tokens)).toEqual([undefined, undefined, undefined])
-    const third = (answers[2]?.after ?? 0) - (answers[1]?.after ?? 0)
-    expect(third).toBeGreaterThan(CARD_TIME_MS / 4)
-    expect(third).toBeLessThan((CARD_TIME_MS * 3) / 4)
-    expect(workers.asked).toEqual([SLOW, SLOW, SLOW, SLOW])
+    // The page's time in all is the virtual clock's to say (colourerInvariants.test.ts):
+    // here, only that the card of the page that still had time was the other page's.
+    expect(workers.asked.filter((text) => text === HCL)).toHaveLength(1)
   }, 10_000)
 
   it("drops a card that withdraws while it waits, and ends the worker on one it is on", async () => {

@@ -468,6 +468,26 @@ describe("the colourer's page time", () => {
     ])
   })
 
+  it("gives a card only what its page has left, when that is less than a card's time", async () => {
+    const { colourer } = colourerOver()
+    const page = {}
+    const plainAt: number[] = []
+    const withdraw = colourer.colour(page, "a\n", "hcl", () => {})
+    for (const text of ["b\n", "c\n", "d\n"])
+      colourer.colour(page, text, "hcl", () => plainAt.push(now))
+    await flush()
+    // Half a card's time of the page's, spent.
+    await advance(CARD_TIME_MS / 2)
+    withdraw()
+    await flush()
+    await advance(PAGE_TIME_MS)
+    expect(plainAt).toEqual([
+      CARD_TIME_MS / 2 + CARD_TIME_MS,
+      CARD_TIME_MS / 2 + 2 * CARD_TIME_MS,
+      PAGE_TIME_MS,
+    ])
+  })
+
   /**
    * Asks a page's fourth card after its first two timed out and its third
    * folded `held` ms after its worker took it: the texts the workers were asked.
