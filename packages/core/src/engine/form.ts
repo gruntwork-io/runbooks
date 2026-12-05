@@ -1265,11 +1265,16 @@ export function outputsOf(
 
 /**
  * Whether the form's fields read other blocks, or the boilerplate
- * renderer: a linked default, a template typed in a field, or options from
- * an output. Their views can then change with no change to the form.
+ * renderer: a linked default, a template typed in a field, options from an
+ * output, or a field it inherits from a form its block reads
+ * (`FormSources.inherits`). Their views can then change with no change to
+ * the form.
  */
-export const readsOthers = (form: Form): boolean =>
+export const readsOthers = (form: Form, sources: FormSources): boolean =>
   form.some(
     (entry) =>
-      optionsFromOutput(entry.field) || isLinkedDefault(entry.field) || holdsOf(entry) === "typed",
+      optionsFromOutput(entry.field) ||
+      isLinkedDefault(entry.field) ||
+      holdsOf(entry) === "typed" ||
+      (sources.inherits && sources.field(entry.field.name) !== undefined),
   )

@@ -3766,13 +3766,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * A `FieldsChanged` for each form whose fields read other blocks
    * (`readsOthers`) once what they read moved them: an output published or
-   * withdrawn, or a field of a form it reads.
+   * withdrawn, or a field of a form it reads, which a variable the form
+   * inherits is.
    */
   const linkedFieldChanges = (): ReadonlyArray<EngineEvent> =>
     slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const form = formNowAt(slot.index)
-      if (form === undefined || !readsOthers(form)) return []
-      const fields = fieldViews(form, formSourcesOf(slot.index))
+      const sources = formSourcesOf(slot.index)
+      if (form === undefined || !readsOthers(form, sources)) return []
+      const fields = fieldViews(form, sources)
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.fieldsLogged
       if (before !== undefined && sameFields(before, fields)) return []
