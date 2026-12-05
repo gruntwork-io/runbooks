@@ -390,6 +390,9 @@ const open = Effect.gen(function* () {
     set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       engine.setValues({ ...target(block), values }),
     reset: (block: string) => engine.resetBlock(target(block)),
+    /** Enters a value in place of a part of a field's template, as a person does by replacing a chip (`SetValues.parts`). */
+    enterPart: (block: string, field: string, key: string, value: string) =>
+      engine.setValues({ ...target(block), values: {}, parts: { [field]: [{ key, value }] } }),
     act: (block: string, action: CredentialAction) =>
       engine.actOnCredential({ ...target(block), action }),
     /** The block's credential state once it moves to `tag`. */
@@ -5246,6 +5249,101 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
       expect(
         seen.events.filter(({ event }) => event._tag === "FieldsChanged" && event.block === "pick"),
       ).not.toEqual([])
+    })
+
+    it("drop the block of a chip the person replaced with a value, and keep it for a chip of another field that reads it", async () => {
+      const on = machine(
+        [
+          LOGINS,
+          '<Script id="inspect" envFrom="login" command="urlAndNames" outputs={["url", "names"]} />',
+          [
+            '<Form id="pick">',
+            "```yaml",
+            "- name: url",
+            "  type: string",
+            '  default: "{{ .outputs.inspect.url }}"',
+            "- name: mirror",
+            "  type: string",
+            '  default: "{{ .outputs.inspect.url }}"',
+            "- name: typed",
+            "  type: string",
+            "```",
+            "</Form>",
+          ].join("\n"),
+        ].join("\n\n"),
+      )
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.run("inspect")
+        }),
+        IN_ENVIRONMENT,
+      )
+      const seen = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.set("pick", { typed: "{{ .outputs.inspect.url }}/x" })
+          const before = yield* fieldMarks(rb)
+          yield* rb.enterPart("pick", "url", "outputs.inspect.url", "https://mine")
+          const urlReplaced = yield* fieldMarks(rb)
+          yield* rb.enterPart("pick", "typed", "outputs.inspect.url", "https://mine")
+          return { before, urlReplaced, typedReplaced: yield* fieldMarks(rb) }
+        }),
+        IN_ENVIRONMENT,
+      )
+      const inspect = blockId("inspect")
+      expect(seen.before).toEqual({ url: [inspect], mirror: [inspect], typed: [inspect] })
+      // The replaced chip reads nothing now; the other fields' still read the block's outputs.
+      expect(seen.urlReplaced).toEqual({ url: undefined, mirror: [inspect], typed: [inspect] })
+      expect(seen.typedReplaced).toEqual({ url: undefined, mirror: [inspect], typed: undefined })
+    })
+
+    it("keep a block while another chip of the field still reads it, and name only the blocks whose chips are left", async () => {
+      const on = machine(
+        [
+          LOGINS,
+          '<Script id="inspect" envFrom="login" command="urlAndNames" outputs={["url", "names"]} />',
+          '<Script id="scan" envFrom="login" command="urlAndNames" outputs={["url", "names"]} />',
+          [
+            '<Form id="pick">',
+            "```yaml",
+            "- name: both",
+            "  type: string",
+            '  default: "{{ .outputs.inspect.url }} {{ .outputs.inspect.names }} {{ .outputs.scan.url }}"',
+            "```",
+            "</Form>",
+          ].join("\n"),
+        ].join("\n\n"),
+      )
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.run("inspect")
+          yield* rb.run("scan")
+        }),
+        IN_ENVIRONMENT,
+      )
+      const seen = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.enterPart("pick", "both", "outputs.inspect.url", "https://mine")
+          const oneOfTwo = yield* fieldMarks(rb)
+          yield* rb.enterPart("pick", "both", "outputs.inspect.names", "mine")
+          const bothOfInspect = yield* fieldMarks(rb)
+          yield* rb.enterPart("pick", "both", "outputs.scan.url", "mine")
+          return { oneOfTwo, bothOfInspect, all: yield* fieldMarks(rb) }
+        }),
+        IN_ENVIRONMENT,
+      )
+      const inspect = blockId("inspect")
+      const scan = blockId("scan")
+      expect(seen.oneOfTwo).toEqual({ both: [inspect, scan] })
+      expect(seen.bothOfInspect).toEqual({ both: [scan] })
+      expect(seen.all).toEqual({ both: undefined })
     })
 
     it("name nothing in a session that ran the block itself", async () => {

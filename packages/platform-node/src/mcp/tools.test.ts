@@ -117,11 +117,23 @@ const AGAIN_TEXT = [
   '<Run id="reply" command="reply {{ .outputs.again.greeting }}" />',
 ].join("\n\n")
 
-/** A runbook whose script works in a repository a block cloned, so that a resumed session marks its outputs. */
+/** A runbook whose script works in a repository a block cloned, so that a resumed session marks its outputs, and a form whose fields read them. */
 const EARLIER = "/rb/earlier.mdx"
 const EARLIER_TEXT = [
   '<Clone id="clone" url="https://example.com/acme/repo.git" />',
   '<Script id="scan" repository="clone" command="greet" outputs={["greeting"]} />',
+  [
+    '<Form id="report">',
+    "```yaml",
+    "- name: title",
+    "  type: string",
+    '  default: "{{ .outputs.scan.greeting }}"',
+    "- name: subtitle",
+    "  type: string",
+    '  default: "{{ .outputs.scan.greeting }}, again"',
+    "```",
+    "</Form>",
+  ].join("\n"),
 ].join("\n\n")
 
 /** A runbook whose one block finishes the session. */
@@ -756,6 +768,49 @@ describe("the MCP tools", () => {
         const of = (name: string) => tools.find((tool) => tool.name === name)?.description ?? ""
         expect(of("get_block")).toContain("`fromEarlierRun`")
         expect(of("get_outputs")).toContain("get_block's `fromEarlierRun`")
+      },
+      "window",
+      database,
+    )
+  })
+
+  it("lists in a field's `fromEarlierRun` only the blocks whose outputs a chip of it still reads: one the agent entered a value in place of is dropped", async () => {
+    const database = memorySessionDatabase()
+    await withTools(
+      AGENTS,
+      async ({ person }) => {
+        await person((client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, EARLIER)
+            for (const block of ["clone", "scan"]) {
+              yield* client.RunBlock({ session, block: blockId(block) })
+              yield* client.WaitForBlock({ session, block: blockId(block), timeoutMillis: 10_000 })
+            }
+          }),
+        )
+      },
+      "window",
+      database,
+    )
+    await withTools(
+      AGENTS,
+      async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, EARLIER))
+        const marks = async () => {
+          const { structured } = await call(mcp, "get_block", { session, block: "report" })
+          const listed: Array<Record<string, any>> = structured?.result.fields ?? []
+          return Object.fromEntries(listed.map((field) => [field["name"], field["fromEarlierRun"]]))
+        }
+        expect(await marks()).toEqual({ title: ["scan"], subtitle: ["scan"] })
+        const replaced = await call(mcp, "set_inputs", {
+          session,
+          block: "report",
+          values: {},
+          parts: { title: [{ key: "outputs.scan.greeting", value: "mine" }] },
+        })
+        expect(replaced.structured?.result.rejected).toEqual({})
+        // The field whose chip it replaced reads nothing of the block now; the other field still does.
+        expect(await marks()).toEqual({ title: undefined, subtitle: ["scan"] })
       },
       "window",
       database,
