@@ -138,6 +138,23 @@ const OWN_TENANT_KEYS = ["ID", "NAME"]
 /** The provider's level whose targets the tenant roles name. */
 const TENANT_LEVEL = "tenant"
 
+/** A tenant ID: a GUID. */
+const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
+/** A label of a domain name: letters, digits and hyphens, not starting or ending with one. */
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu
+
+/**
+ * Why `id` is neither a tenant ID nor a domain name (`contoso.onmicrosoft.com`),
+ * which Azure takes for a tenant, as a phrase for after a role's name; none
+ * for either.
+ */
+export const tenantIdProblem = (id: string): string | undefined =>
+  TENANT_GUID.test(id) ||
+  (id.includes(".") && id.split(".").every((label) => DOMAIN_LABEL.test(label)))
+    ? undefined
+    : "is not a tenant ID or a domain name"
+
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
@@ -424,5 +441,11 @@ export const azureAuth = defineCredential({
   request,
   instruction,
   cosmetic: ["title"],
-  reach: { prop: "tenants", level: TENANT_LEVEL, env: TENANT_ENV, roles: (p) => p.tenants ?? [] },
+  reach: {
+    prop: "tenants",
+    level: TENANT_LEVEL,
+    env: TENANT_ENV,
+    roles: (p) => p.tenants ?? [],
+    idProblem: tenantIdProblem,
+  },
 })

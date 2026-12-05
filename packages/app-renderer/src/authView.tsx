@@ -254,7 +254,11 @@ export function AuthView({
     case "SigningInTo":
       return (
         <>
-          <p className="block-status">{`Signing in to ${tenantOfRole(state.reach, state.role)}.`}</p>
+          <p className="block-status">
+            {"Signing in to "}
+            <ScriptText text={tenantOfRole(state.reach, state.role)} oneLine />
+            {"."}
+          </p>
           <Prompt url={state.url} code={state.code} waiting={state.waiting} />
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
@@ -301,7 +305,16 @@ export function AuthView({
     case "Ready": {
       const signInTo = (state.reach ?? []).flatMap((row) =>
         row.id !== undefined && signInFixes(row.status)
-          ? [[`Sign in to ${tenantName(row)}`, { _tag: "SignInTo", role: row.role }] as const]
+          ? [
+              [
+                `Sign in to ${tenantName(row)}`,
+                { _tag: "SignInTo", role: row.role },
+                <>
+                  {"Sign in to "}
+                  <ScriptText text={tenantName(row)} oneLine />
+                </>,
+              ] as const,
+            ]
           : [],
       )
       return (
@@ -414,7 +427,8 @@ function Buttons({
   last,
   current,
 }: {
-  readonly buttons: ReadonlyArray<readonly [string, Action]>
+  /** Each button's label, its action, and what to draw in place of the label's text, such as text with marks in it. */
+  readonly buttons: ReadonlyArray<readonly [string, Action, ReactNode?]>
   readonly send: (action: Action) => void
   readonly lead?: string
   /** A button of the caller's own after them, in the same row. */
@@ -424,7 +438,7 @@ function Buttons({
 }) {
   return (
     <div className="block-actions">
-      {buttons.map(([label, action], index) => (
+      {buttons.map(([label, action, shown], index) => (
         <Button
           key={label}
           type="button"
@@ -435,7 +449,7 @@ function Buttons({
           aria-current={label === current ? "true" : undefined}
           onClick={() => send(action)}
         >
-          {label}
+          {shown ?? label}
           {label === current ? (
             <>
               {" "}
@@ -1109,6 +1123,7 @@ const ROW_STATUS = {
   pending: { words: "Pending", icon: CircleDashed, tone: "text-muted-foreground" },
   notNeeded: { words: "Not needed", icon: MinusCircle, tone: "text-muted-foreground" },
   unchecked: { words: "Checking…", icon: Loader2, tone: "text-info" },
+  invalid: { words: "Bad ID", icon: XCircle, tone: "text-destructive" },
 } satisfies Record<Row["status"], { words: string; icon: typeof CheckCircle2; tone: string }>
 
 /** How a row names its tenant: its name, else its id, else what the role is for. */
@@ -1146,10 +1161,17 @@ function TenantRows({
             />
             <div>
               <p className="auth-tenant-line">
-                <span className="auth-tenant-role">{row.label ?? row.role}</span>
+                <span className="auth-tenant-role">
+                  <ScriptText text={row.label ?? row.role} oneLine />
+                </span>
                 {row.id === undefined ? null : (
                   <span>
-                    {row.name === undefined ? row.id : targetName({ id: row.id, name: row.name })}
+                    <ScriptText
+                      text={
+                        row.name === undefined ? row.id : targetName({ id: row.id, name: row.name })
+                      }
+                      oneLine
+                    />
                   </span>
                 )}
                 <span className={`auth-tenant-status ${tone}`}>

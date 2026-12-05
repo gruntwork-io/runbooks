@@ -1898,6 +1898,36 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  */
 export const MAX_REACH_ROLES = 20
 
+/** The most characters a role's name has: it names a variable and a row. */
+export const MAX_REACH_ROLE_NAME = 64
+
+/** The most characters a role's label or `when` has: a line of a row. */
+export const MAX_REACH_TEXT = 200
+
+/** The most characters a target's id has, as the block gives it to the provider: a tenant ID is 36, a domain name 253 at most. */
+export const MAX_REACH_ID = 256
+
+/**
+ * What is wrong with a target's id before any provider sees it, whatever
+ * the provider: more than `MAX_REACH_ID` characters, or a control
+ * character, in which a flag, a path or a line break could hide. Undefined
+ * when nothing is, as a phrase for after the role's name.
+ */
+export const reachIdIssue = (id: string): string | undefined => {
+  if (id.length > MAX_REACH_ID)
+    return `is ${id.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_ID} an id may have`
+  for (const character of id) {
+    const code = character.codePointAt(0) ?? 0
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029)
+      return `has a control character, U+${code.toString(16).toUpperCase().padStart(4, "0")}, in it`
+  }
+  return undefined
+}
+
+/** `text` for a message about it: its start, quoted, with "…" where it was cut at `max` characters. */
+const excerpt = (text: string, max = 40): string =>
+  `"${text.length <= max ? text : `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`}"`
+
 /**
  * A target a runbook uses by name, as an Azure tenant by what it is for:
  * "landing zone", "billing". A credential block lists them
@@ -1935,9 +1965,14 @@ export const roleEnvName = (env: string, role: string): string => `${env}${roleK
 
 /**
  * What a list of roles gets wrong, each as the issue a schema check
- * reports at the role's own `role`: none that names nothing, none whose key
- * is one `reserved` takes (the variable is the block's own), and none that
- * makes the variable of an earlier one. `at` is the roles' path in the props.
+ * reports at the role's own `role`, `label` or `when`: none that names
+ * nothing or is named past `MAX_REACH_ROLE_NAME`, none whose key is one
+ * `reserved` takes (the variable is the block's own), none that makes the
+ * variable of an earlier one, and no label or `when` past `MAX_REACH_TEXT`.
+ * An id is not checked here: it may read a value, and the props are checked
+ * again once filled, which would fail the whole block for one role's id. It
+ * is checked where it is read (`Reach.idProblem`). `at` is the roles' path
+ * in the props.
  */
 export const reachRoleIssues = (
   roles: ReadonlyArray<ReachRole>,
@@ -1952,26 +1987,46 @@ export const reachRoleIssues = (
   },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey>; readonly issue: string }> => {
   const named = new Map<string, string>()
-  return roles.flatMap(({ role }, index) => {
+  return roles.flatMap(({ role, label, when }, index) => {
     const path = [...at, index, "role"]
+    const long = (field: "label" | "when", text: string | undefined) =>
+      text !== undefined && text.length > MAX_REACH_TEXT
+        ? [
+            {
+              path: [...at, index, field],
+              issue: `the ${field} of the role ${excerpt(role)} is ${text.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_TEXT} a line may have`,
+            },
+          ]
+        : []
+    const rest = [...long("label", label), ...long("when", when)]
+    if (role.length > MAX_REACH_ROLE_NAME)
+      return [
+        {
+          path,
+          issue: `the role ${excerpt(role)} is ${role.length.toLocaleString("en-US")} characters long: a role is named in at most ${MAX_REACH_ROLE_NAME}`,
+        },
+        ...rest,
+      ]
     const key = roleKey(role)
-    if (key === "") return [{ path, issue: "a role is named by letters or digits" }]
+    if (key === "") return [{ path, issue: "a role is named by letters or digits" }, ...rest]
     if (reserved.includes(key))
       return [
         {
           path,
           issue: `the role "${role}" would set ${env}${key}, which the block sets itself: name it something else`,
         },
+        ...rest,
       ]
     const earlier = named.get(key)
     named.set(key, earlier ?? role)
     return earlier === undefined
-      ? []
+      ? rest
       : [
           {
             path,
             issue: `the roles "${earlier}" and "${role}" both set ${env}${key}: give each role its own name`,
           },
+          ...rest,
         ]
   })
 }
@@ -1996,6 +2051,15 @@ export interface Reach<P> {
   /** What each role's variable starts with: `AZURE_TENANT_`. */
   readonly env: string
   readonly roles: (p: P) => ReadonlyArray<ReachRole>
+  /**
+   * Why an id, as a role gives it, is not one the provider takes, as a
+   * phrase for after the role's name ("is not a tenant ID or a domain
+   * name"), or none. The engine asks it, after `reachIdIssue`, of every id
+   * before the provider sees it, written out or read from a value: the
+   * role's row says why, and nothing asks the provider about it. Absent: any
+   * text within `reachIdIssue`.
+   */
+  readonly idProblem?: (id: string) => string | undefined
 }
 
 /**

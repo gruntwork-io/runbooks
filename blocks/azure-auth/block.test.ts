@@ -6,6 +6,7 @@ import {
   defineTask,
   endWithExitCode,
   MAX_REACH_ROLES,
+  reachIdIssue,
   roleEnvName,
 } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -39,7 +40,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
-import { type AzureAuthProps, azureAuth, instruction, request } from "./block.ts"
+import { type AzureAuthProps, azureAuth, instruction, request, tenantIdProblem } from "./block.ts"
 import {
   AZURE_FAKE,
   CI_CLIENT_ID,
@@ -473,6 +474,50 @@ describe("AzureAuth's props, as the parser reports them", () => {
   })
 })
 
+describe("what AzureAuth takes for a tenant's id", () => {
+  it("takes a tenant ID, or a domain name in any case, and nothing else", () => {
+    for (const id of [
+      FABRIKAM,
+      FABRIKAM.toUpperCase(),
+      "contoso.onmicrosoft.com",
+      "Contoso.OnMicrosoft.com",
+      "a-b.c1.example",
+    ])
+      expect(tenantIdProblem(id)).toBeUndefined()
+    for (const id of [
+      "--help",
+      "-x.com",
+      "x-.com",
+      "contoso",
+      "contoso..com",
+      ".contoso.com",
+      "contoso.com.",
+      "contoso.com extra",
+      "../etc/passwd",
+      "a/b.com",
+      `${FABRIKAM}-x`,
+      "00000000-0000-0000-0000-0000000fab0",
+      "\u202econtoso.com",
+      "contoso.com\n",
+      `${"a".repeat(64)}.com`,
+    ])
+      expect(tenantIdProblem(id)).toContain("tenant ID or a domain name")
+  })
+
+  it("takes no id of more than 256 characters or with a control character, whatever the provider takes, and says which", () => {
+    expect(reachIdIssue("x".repeat(256))).toBeUndefined()
+    expect(reachIdIssue("x".repeat(257))).toContain("257 characters")
+    for (const [id, code] of [
+      ["a\u0000b", "U+0000"],
+      ["a\nb", "U+000A"],
+      ["a\u007fb", "U+007F"],
+      ["a\u0085b", "U+0085"],
+      ["a\u2028b", "U+2028"],
+    ] as const)
+      expect(reachIdIssue(id)).toContain(code)
+  })
+})
+
 describe("AzureAuth's tenants", () => {
   const errorsIn = (...blocks: ReadonlyArray<string>) =>
     configErrors(
@@ -523,35 +568,22 @@ describe("AzureAuth's tenants", () => {
     expect(messages).toContain("AZURE_TENANT_LANDING_ZONE")
   })
 
-  it("refuses a role's name, label or when past a line, and an id that is no tenant ID or domain name, each naming its role", () => {
+  it("refuses a role's name, label or when past a line, each naming its role, and takes an id however it is written: the row says when it is no tenant", () => {
     const text = (length: number) => "x".repeat(length)
     const errors = errorsIn(
       `<AzureAuth id="long_role" title="t" tenants={[{ role: "${text(1000)}" }]} />`,
       `<AzureAuth id="long_label" title="t" tenants={[{ role: "billing", label: "${text(1000)}" }]} />`,
       `<AzureAuth id="long_when" title="t" tenants={[{ role: "billing", when: "${text(1000)}" }]} />`,
-      '<AzureAuth id="flag" title="t" tenants={[{ role: "billing", id: "--help" }]} />',
-      '<AzureAuth id="spaced" title="t" tenants={[{ role: "billing", id: "contoso.com x" }]} />',
-      '<AzureAuth id="bare" title="t" tenants={[{ role: "billing", id: "contoso" }]} />',
-      `<AzureAuth id="long_id" title="t" tenants={[{ role: "billing", id: "${text(300)}.com" }]} />`,
-      `<AzureAuth id="fine" title="t" tenants={[{ role: "a", id: "${FABRIKAM}" }, { role: "b", id: "Contoso.OnMicrosoft.com" }, { role: "c", id: "", optional: true }]} />`,
+      `<AzureAuth id="fine" title="t" tenants={[{ role: "a", id: "${FABRIKAM}" }, { role: "b", id: "Contoso.OnMicrosoft.com" }, { role: "c", id: "--help" }, { role: "d", id: "" , optional: true }]} />`,
     )
     expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
       [1, "tenants"],
       [3, "tenants"],
       [5, "tenants"],
-      [7, "tenants"],
-      [9, "tenants"],
-      [11, "tenants"],
-      [13, "tenants"],
     ])
     expect(errors[0]?.message).toContain("64")
     expect(errors[1]?.message).toContain("billing")
     expect(errors[2]?.message).toContain("billing")
-    for (const error of errors.slice(3)) {
-      expect(error.message).toContain("billing")
-    }
-    expect(errors[3]?.message).toContain("tenant ID or a domain name")
-    expect(errors[6]?.message).toContain("256")
     // What the author wrote is not echoed whole.
     expect(errors.every(({ message }) => message.length < 600)).toBe(true)
   })
@@ -1144,8 +1176,9 @@ describe("AzureAuth's tenant rows, against the fake", () => {
         })
         // The provider was asked about the landing zone's tenant alone, and the run's variable for the role is empty.
         expect(seen.asked.every((id) => id === CONTOSO)).toBe(true)
-        expect(JSON.stringify(seen.otherOutputs)).toContain("AZURE_TENANT_BILLING=")
-        expect(JSON.stringify(seen.otherOutputs)).not.toContain(value.slice(0, 20))
+        expect(JSON.stringify(seen.otherOutputs)).toContain(
+          "AZURE_TENANT_BILLING= AZURE_TENANT_LANDING_ZONE=",
+        )
         // No state carries the id: a row is a line, not the text the runbook gave.
         expect(seen.largestState).toBeLessThan(3_000)
       })

@@ -1276,6 +1276,15 @@ export function makeCredentials(
         ...(when === undefined ? {} : { when }),
       }
       if (id._tag === "NotNeeded") return { ...shown, status: "notNeeded" }
+      if (id._tag === "Invalid")
+        return {
+          ...shown,
+          status: "invalid",
+          message: shownWords(
+            `The ID of the role "${role.role}", ${id.quoted}, ${id.problem}.`,
+            secretsOf(credential),
+          ),
+        }
       if (id._tag === "Pending")
         return {
           ...shown,

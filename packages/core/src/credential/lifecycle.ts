@@ -136,13 +136,16 @@ export type MethodView = typeof MethodView.Type
  * Where a role's target stands: what a check last answered (`ReachStatus`),
  * `pending` while the id it reads has no value yet, `notNeeded` for an
  * optional role whose id is empty, `unchecked` before the first answer for
- * the id it has now.
+ * the id it has now, `invalid` for an id that is no target of the level
+ * (the row's message says why, and it has no id): the provider is never
+ * asked about it.
  */
 export const RowStatus = Schema.Literals([
   ...ReachStatus.literals,
   "pending",
   "notNeeded",
   "unchecked",
+  "invalid",
 ])
 export type RowStatus = typeof RowStatus.Type
 
@@ -170,6 +173,7 @@ const ROW_STATUS: {
   pending: { holdsRun: false, signInFixes: false },
   notNeeded: { holdsRun: false, signInFixes: false },
   unchecked: { holdsRun: false, signInFixes: false },
+  invalid: { holdsRun: true, signInFixes: false, why: "whose ID can't be used" },
 }
 
 /** Whether a step that needs a role waits while its row has `status`: the sign-in cannot reach the target. */

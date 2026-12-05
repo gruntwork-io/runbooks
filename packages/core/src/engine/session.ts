@@ -3464,7 +3464,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const { reach } = credential.block
     if (reach === undefined) return []
     const sources = fillSourcesOf(credential.node, signInFormAt)
-    return reach.roles(credential.node.props).map((role) => ({ role, id: roleIdOf(role, sources) }))
+    return reach.roles(credential.node.props).map((role) => ({
+      role,
+      id: roleIdOf(role, sources, reach.idProblem),
+    }))
   }
 
   /**
@@ -3518,6 +3521,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       switch (read.id._tag) {
         case "NotNeeded":
           return []
+        case "Invalid":
+          return [unreachable]
         case "Pending": {
           const waiting = read.id.blocks.flatMap((block): ReadonlyArray<Blocker> => {
             const target = slots.find((candidate) => candidate.id === block)

@@ -442,7 +442,13 @@ describe("what each status of a role's row means", () => {
   const statuses = RowStatus.literals
 
   it("holds a step that needs the role while the sign-in cannot reach the target, and no other", () => {
-    expect(statuses.filter(holdsRun)).toEqual(["needsMfa", "needsSignIn", "noAccess", "unknown"])
+    expect(statuses.filter(holdsRun)).toEqual([
+      "needsMfa",
+      "needsSignIn",
+      "noAccess",
+      "unknown",
+      "invalid",
+    ])
   })
 
   it("offers a sign-in to the target where it wants the person or the check could not tell, and not where it has no access", () => {
