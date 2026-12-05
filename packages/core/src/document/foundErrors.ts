@@ -12,6 +12,7 @@ import {
   MAX_ERRORS,
   refusesRunbook,
 } from "./configError.ts"
+import { said } from "../domain/boilerplate/said.ts"
 
 /** What a `ConfigError` is made of, held until it is known to be listed. */
 export interface FoundError {
@@ -109,7 +110,7 @@ export class FoundErrors {
     const error = new ConfigError({
       code: first.code,
       message: `And ${rest} more ${rest === 1 ? "error" : "errors"} from here on, not listed one by one.`,
-      location: first.location,
+      location: quotedBlock(first.location),
     })
     return { errors, more: { error, blocks } }
   }
@@ -127,8 +128,25 @@ export class FoundErrors {
   }
 }
 
-/** The error `found` is made of, with its suggestion searched for. */
-function build({ index: _index, suggestion, ...found }: FoundError): ConfigError {
+/**
+ * The error `found` is made of, with its suggestion searched for and its
+ * block's id cut as a message cuts it.
+ */
+function build({ index: _index, suggestion, location, ...found }: FoundError): ConfigError {
   const fix = typeof suggestion === "function" ? suggestion() : suggestion
-  return new ConfigError({ ...found, ...(fix === undefined ? {} : { suggestion: fix }) })
+  return new ConfigError({
+    ...found,
+    location: quotedBlock(location),
+    ...(fix === undefined ? {} : { suggestion: fix }),
+  })
+}
+
+/**
+ * `location`, with the id of its block as a message quotes it (`said`): the
+ * author's id may be of any length, and each error lists it.
+ */
+function quotedBlock(location: Location): Location {
+  const { block } = location
+  if (block?.id === undefined) return location
+  return { ...location, block: { ...block, id: said(block.id) } }
 }

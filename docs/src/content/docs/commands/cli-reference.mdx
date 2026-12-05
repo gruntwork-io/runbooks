@@ -232,7 +232,7 @@ Both reports give each runbook's configuration errors and warnings the same way.
 | `_tag` | `ConfigError` or `ConfigWarning`. |
 | `code` | The kind of problem, such as `duplicateId` or `unknownProp`. |
 | `message` | What is wrong, for a person. |
-| `location` | Where it is: the `file`, the `span` from `start` to `end`, each a `line` and a `column` counted from 1, and the `block` (its `tag` and `id`) and `prop` when there is one. |
+| `location` | Where it is: the `file`, the `span` from `start` to `end`, each a `line` and a `column` counted from 1, and the `block` (its `tag` and `id`, which an error cuts at 60 characters with `…` after, as its message does) and `prop` when there is one. |
 | `expected` | What was expected, for an error, such as `a block id`. |
 | `received` | The kind of value that was given, for an error: text, a number, a list, an object, true, false or null. Never the value itself, as a prop may hold a secret. |
 | `suggestion` | The likely fix, such as the nearest block id or prop name. |
