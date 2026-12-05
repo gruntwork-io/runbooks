@@ -707,6 +707,65 @@ describe("Command", () => {
       expect(plans.closest("[data-panel-tone]")).toHaveAttribute("data-panel-tone", tone)
     })
 
+    it.each(["success", "warn", "fail"])(
+      "tints View Outputs and View Source Code with View Plan by a %s run",
+      async (status) => {
+        mockScriptExecution = {
+          ...defaultScriptExecution,
+          status,
+          logs,
+          plan,
+          outputs: { region: "us-west-2" },
+        }
+        const user = userEvent.setup()
+        renderCommand({ path: "scripts/test.sh", command: undefined })
+        // The panel's own toggle, after the metadata row's link of the same name.
+        await user.click(screen.getAllByRole("button", { name: "View Source Code" }).at(-1)!)
+
+        // Each panel's body is the tinted surface, inside the toned wrapper.
+        const outputsBody = screen.getByRole("table").parentElement!
+        const code = screen.getByTestId("code-file-scripts/test.sh")
+        const sourceBody = code.parentElement!
+        for (const body of [outputsBody, sourceBody]) {
+          expect(body).toHaveClass("bg-panel")
+          expect(body).not.toHaveClass("bg-muted")
+          expect(body.closest("[data-panel-tone]")).toHaveAttribute("data-panel-tone", status)
+        }
+        // The same wrapper as View Plan's.
+        expect(outputsBody.closest("[data-panel-tone]")).toBe(
+          screen.getByTestId("view-plan").closest("[data-panel-tone]"),
+        )
+        // The source's file header sits on the same surface, its path in the panel's gray.
+        expect(code.firstElementChild).toHaveClass("bg-panel", "text-panel-muted-foreground")
+        expect(code.firstElementChild).not.toHaveClass("bg-muted")
+        expect(code.firstElementChild).not.toHaveClass("text-muted-foreground")
+        expect(
+          within(code.firstElementChild as HTMLElement).getByText("scripts/test.sh"),
+        ).toBeInTheDocument()
+      },
+    )
+
+    it("writes View Outputs' secondary text in the panel's muted color", () => {
+      mockScriptExecution = {
+        ...defaultScriptExecution,
+        status: "success",
+        logs,
+        outputs: { region: "us-west-2" },
+      }
+      renderCommand()
+      const table = screen.getByRole("table")
+      for (const header of within(table).getAllByRole("columnheader")) {
+        expect(header).toHaveClass("text-panel-muted-foreground")
+        expect(header).not.toHaveClass("text-muted-foreground")
+      }
+      expect(within(table).getByText("us-west-2").closest("td")).toHaveClass(
+        "text-panel-muted-foreground",
+      )
+      expect(within(table).getByRole("button", { name: "Copy value of region" })).toHaveClass(
+        "text-panel-muted-foreground",
+      )
+    })
+
     it.each(["pending", "running"])("leaves the panels untinted while %s", (status) => {
       mockScriptExecution = { ...defaultScriptExecution, status, logs }
       const { container } = renderCommand()
