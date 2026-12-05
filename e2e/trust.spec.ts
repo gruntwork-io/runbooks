@@ -9,6 +9,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { expect, expectCleanRunbook, type Launched, test } from "./fixtures.ts"
 import { runInMain } from "./main-process.ts"
 
@@ -161,6 +162,55 @@ test.describe("the trust prompt", () => {
     const asked = page.getByRole("region", { name: "Trust this runbook" })
     await expect(asked.getByRole("button", { name: "I trust this runbook" })).toBeVisible()
     await expect(asked).not.toContainText("You chose to trust this runbook")
+  })
+
+  test("keeps its button in view when a stored trust names long paths as changed, listing them in a box that scrolls", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("runbook")
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      '# Deploy\n\n<Command id="deploy" title="Deploy" path="deploy.sh" />\n',
+    )
+    fs.writeFileSync(path.join(folder, "deploy.sh"), "echo deploy\n")
+    const first = await launch({ args: [folder] })
+    await expectCleanRunbook(first.page)
+    await first.app.close()
+
+    // A stored trust as long as one may be: 25 files of 1,024 characters, none of which the runbook names now.
+    const db = new DatabaseSync(path.join(userDataDir, "v1", "sessions", "db", "sessions.db"))
+    try {
+      const saved = db.prepare("SELECT runbook FROM sessions").get() as { runbook: string }
+      const hash = (digit: string) => `sha256:${digit.repeat(64)}`
+      const files = Object.fromEntries(
+        Array.from({ length: 25 }, (_, n) => [
+          `${"x".repeat(1_020)}${String(n).padStart(4, "0")}`,
+          hash("1"),
+        ]),
+      )
+      db.prepare("INSERT INTO remembered_trust (runbook, hashes, at) VALUES (?, ?, ?)").run(
+        saved.runbook,
+        JSON.stringify({ runbook: hash("a"), files, combined: hash("c") }),
+        Date.now(),
+      )
+    } finally {
+      db.close()
+    }
+
+    const { page } = await launch({ args: [folder] })
+    const prompt = page.getByRole("region", { name: "Trust this runbook" })
+    const changed = prompt.getByRole("list", { name: "What changed since you trusted it" })
+    await expect(changed.getByRole("listitem")).toHaveCount(21)
+    await expect(changed.getByRole("listitem").last()).toHaveText("and 7 more files")
+    await expect(prompt.getByRole("button", { name: "I trust this runbook" })).toBeInViewport()
+    // The list scrolls within its box, wide paths wrapped, not past it.
+    const box = await changed.evaluate((list) => ({
+      scrolls: list.scrollHeight > list.clientHeight,
+      wide: list.scrollWidth > list.clientWidth,
+    }))
+    expect(box).toEqual({ scrolls: true, wide: false })
   })
 
   test("is not shown in instruction mode, where nothing runs", async ({ launch }) => {
