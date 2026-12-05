@@ -5,6 +5,7 @@ import type { LogEntry } from "@/hooks/useApiExec"
 import { shownText } from "@/lib/logs"
 import type { PlanAction, PlanCounts, PlanSummary, PlanUnit } from "@/lib/planSummary"
 import { cn } from "@/lib/utils"
+import { EarlierRunBadge } from "../EarlierRunBadge"
 import { NoneMark, ResultIcon, SegmentFill } from "./ActionMarks"
 import {
   barPhrases,
@@ -24,6 +25,8 @@ import { UnitDetail } from "./UnitDetail"
 interface ViewPlanProps {
   /** What the plans the script wrote to $RUNBOOK_PLAN_DIR will change */
   plan: PlanSummary | null
+  /** The plan is restored from a run in an earlier session, so what it describes may have changed */
+  fromEarlierRun?: boolean
   /** The run's log, to tell which units have lines in it */
   logs: readonly LogEntry[]
   /** Shows the log's lines for a unit: those with `[unit]` in them */
@@ -71,7 +74,7 @@ const NONE_WIDTH = "mx-0.5 w-1.5"
  * each one's change in plan notation. Units with no changes fold into one
  * line.
  */
-export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
+export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: ViewPlanProps) {
   const [open, setOpen] = useState(true)
   // The open unit: undefined until the reader picks one, null once they close it.
   const [chosen, setChosen] = useState<string | null | undefined>(undefined)
@@ -323,6 +326,10 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
         <span className="text-xs text-panel-muted-foreground">
           {units.length} {units.length === 1 ? "unit" : "units"}
         </span>
+        {/* In the header, so a folded panel says it too. */}
+        {fromEarlierRun && (
+          <EarlierRunBadge className="whitespace-nowrap" data-testid="plan-earlier-run" />
+        )}
       </button>
 
       {open && (

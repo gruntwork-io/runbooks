@@ -251,6 +251,7 @@ export function ScriptBlock({
     outputs,
     outputsFromEarlierRun,
     plan,
+    planFromEarlierRun,
     hasScriptDrift,
     scriptFileChange,
     reloadScript,
@@ -1094,6 +1095,7 @@ export function ScriptBlock({
           >
             <ViewPlan
               plan={plan}
+              fromEarlierRun={planFromEarlierRun}
               logs={logs}
               onShowInLogs={(unit) => logsRef.current?.showLinesWith(`[${unit}]`)}
             />
