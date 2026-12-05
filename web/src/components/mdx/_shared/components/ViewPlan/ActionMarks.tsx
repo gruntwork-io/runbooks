@@ -1,0 +1,117 @@
+import {
+  ArrowRight,
+  ArrowRightFromLine,
+  Ban,
+  CircleCheck,
+  CircleMinus,
+  CirclePause,
+  CircleX,
+  Eye,
+  Import,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Unlink,
+  type LucideIcon,
+} from "lucide-react"
+import { cn } from "@/lib/utils"
+import type { ResultKind, TabKey } from "./planView"
+
+/** Each action's icon, and the outputs', as a unit's tabs show them. */
+const ICON: Record<TabKey, LucideIcon> = {
+  create: Plus,
+  update: Pencil,
+  replace: RefreshCw,
+  delete: Trash2,
+  forget: Unlink,
+  import: Import,
+  move: ArrowRight,
+  read: Eye,
+  outputs: ArrowRightFromLine,
+}
+
+const ICON_COLOR: Record<TabKey, string> = {
+  create: "text-panel-success",
+  update: "text-warning-foreground",
+  forget: "text-warning-foreground",
+  replace: "text-panel-destructive",
+  delete: "text-panel-destructive",
+  import: "text-panel-info",
+  move: "text-panel-info",
+  read: "text-panel-muted-foreground",
+  outputs: "text-panel-muted-foreground",
+}
+
+/**
+ * Each action's fill, the one mark of an action wherever the panel shows it:
+ * a bar's segment and an open tab's underline. Fills differ by pattern as
+ * well as hue: Create is an outline, Update and Destroy are solid, Replace
+ * is hatched.
+ */
+export const ACTION_FILL: Record<TabKey, string> = {
+  create: "shadow-[inset_0_0_0_1.5px_var(--color-panel-success)]",
+  update: "bg-warning",
+  forget:
+    "bg-[repeating-linear-gradient(135deg,var(--color-warning)_0_2px,var(--color-warning-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--color-warning)]",
+  replace:
+    "bg-[repeating-linear-gradient(135deg,var(--color-destructive)_0_2px,var(--color-destructive-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--color-destructive)]",
+  delete: "bg-destructive",
+  import: "shadow-[inset_0_0_0_1.5px_var(--color-panel-info)]",
+  move: "bg-info",
+  read: "shadow-[inset_0_0_0_1.5px_var(--color-panel-muted-foreground)]",
+  outputs: "bg-foreground",
+}
+
+/** A bar segment's fill: as tall as the bar, whatever the height of what holds it. */
+export function SegmentFill({ action }: { action: TabKey }) {
+  return (
+    <span aria-hidden className={cn("block h-2.5 w-full rounded-[1px]", ACTION_FILL[action])} />
+  )
+}
+
+/**
+ * An action's icon and words, such as "24 to create". Strong, the words are
+ * bold. They take their bold width either way, so a tab doesn't grow when
+ * it's picked: a hidden bold copy, with no text of its own for a screen
+ * reader, holds the width.
+ */
+export function ActionLabel({
+  action,
+  text,
+  strong = false,
+}: {
+  action: TabKey
+  text: string
+  strong?: boolean
+}) {
+  const Icon = ICON[action]
+  return (
+    <>
+      <Icon aria-hidden className={cn("size-3 shrink-0", ICON_COLOR[action])} />
+      <span
+        data-text={text}
+        className={cn(
+          "inline-flex flex-col after:invisible after:h-0 after:overflow-hidden after:font-semibold after:content-[attr(data-text)_/_'']",
+          strong && "font-semibold",
+        )}
+      >
+        {text}
+      </span>
+    </>
+  )
+}
+
+const RESULT_ICON: Record<ResultKind, { icon: LucideIcon; className: string }> = {
+  planned: { icon: CircleCheck, className: "text-panel-success" },
+  unchanged: { icon: CircleMinus, className: "text-panel-muted-foreground" },
+  failed: { icon: CircleX, className: "text-panel-destructive" },
+  early: { icon: CirclePause, className: "text-warning-foreground" },
+  excluded: { icon: Ban, className: "text-panel-muted-foreground" },
+}
+
+/** A unit's result as an icon, which differs by shape as well as color. */
+export function ResultIcon({ kind }: { kind: ResultKind }) {
+  const { icon: Icon, className } = RESULT_ICON[kind]
+  return <Icon aria-hidden className={cn("size-3.5 shrink-0", className)} />
+}

@@ -10,7 +10,7 @@ import {
   type PlanUnit,
 } from "@/lib/planSummary"
 
-/** The word for an action, as a pill says it. */
+/** The word for an action, as an output's sign says it to a screen reader. */
 export const ACTION_WORD: Record<PlanAction, string> = {
   create: "Create",
   update: "Update",
@@ -50,24 +50,30 @@ const COUNT_PHRASES: readonly { key: CountKey; action: PlanAction; phrase: strin
 /** Why the panel's replace count differs from the one OpenTofu's log prints. */
 export const REPLACE_HINT = "OpenTofu's own log counts each replace as 1 to add + 1 to destroy"
 
-/** The counts that aren't zero, in words: "2 to destroy", "1 to replace", .... */
-export function countPhrases(counts: PlanCounts): { action: PlanAction; text: string }[] {
+export interface CountPhrase {
+  action: PlanAction
+  count: number
+  /** The count in words: "2 to destroy" */
+  text: string
+}
+
+/** The counts that aren't zero, most destructive first, in words: "2 to destroy", "1 to replace", .... */
+export function countPhrases(counts: PlanCounts): CountPhrase[] {
   return COUNT_PHRASES.filter(({ key }) => counts[key] > 0).map(({ key, action, phrase }) => ({
     action,
+    count: counts[key],
     text: `${counts[key]} ${phrase}`,
   }))
 }
 
-/** The counts the overview has a column for. */
-export type ColumnKey = "add" | "change" | "replace" | "destroy"
+/** The actions a bar has a segment for. */
+const BAR_ACTIONS: ReadonlySet<PlanAction> = new Set(["create", "update", "replace", "delete"])
 
-/** The overview's columns, with the action each counts. */
-export const COUNT_COLUMNS: readonly { key: ColumnKey; action: PlanAction; label: string }[] = [
-  { key: "add", action: "create", label: "Create" },
-  { key: "change", action: "update", label: "Update" },
-  { key: "replace", action: "replace", label: "Replace" },
-  { key: "destroy", action: "delete", label: "Destroy" },
-]
+/** A bar's segments: the counts it shows, least destructive first, so a destroy ends it. */
+export const barPhrases = (counts: PlanCounts): CountPhrase[] =>
+  countPhrases(counts)
+    .filter((p) => BAR_ACTIONS.has(p.action))
+    .reverse()
 
 export type ResultKind = "planned" | "unchanged" | "failed" | "early" | "excluded"
 
@@ -106,7 +112,7 @@ export function unplannedNote(unit: PlanUnit): string {
   }
   if (unit.result === "excluded") return `Left out by an ${unit.reason || "exclude"}, not planned`
   if (unit.result === "failed") return `Plan failed: ${unit.reason || "error"}. Open it to see why.`
-  // A row has a note only where it has no counts, but it can still list an import or a move.
+  // A row has a note only where it has no counts.
   if (unit.errored) {
     return unit.resources.length > 0
       ? "The plan errored partway. Open it to see what it got to."

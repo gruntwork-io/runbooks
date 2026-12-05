@@ -1,10 +1,10 @@
-import { ArrowRightFromLine, ChevronRight, Copy, SquareTerminal } from "lucide-react"
+import { ChevronRight, Copy, SquareTerminal } from "lucide-react"
 import { useId, useRef, useState, type KeyboardEvent, type Ref } from "react"
 import { CopyIconButton } from "@/components/layout/CopyIconButton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import type { PlanAction, PlanResourceChange, PlanUnit } from "@/lib/planSummary"
 import { cn } from "@/lib/utils"
-import { ACTION_ICON, ACTION_TEXT } from "./ActionPill"
+import { ACTION_FILL, ActionLabel } from "./ActionMarks"
 import { Breakable, PlanCode } from "./PlanCode"
 import {
   ACTION_WORD,
@@ -20,19 +20,6 @@ import {
 
 /** An icon button's hover that shows on the panel's surface, where the title bar's wouldn't. */
 const HOVER_ON_PANEL = "hover:bg-panel-selected"
-
-/** The open tab's underline, in its icon's color. The tab's words say what it is. */
-const TAB_UNDERLINE: Record<TabKey, string> = {
-  create: "shadow-[inset_0_-2px_0_var(--color-panel-success)]",
-  update: "shadow-[inset_0_-2px_0_var(--color-warning-foreground)]",
-  forget: "shadow-[inset_0_-2px_0_var(--color-warning-foreground)]",
-  replace: "shadow-[inset_0_-2px_0_var(--color-panel-destructive)]",
-  delete: "shadow-[inset_0_-2px_0_var(--color-panel-destructive)]",
-  import: "shadow-[inset_0_-2px_0_var(--color-panel-info)]",
-  move: "shadow-[inset_0_-2px_0_var(--color-panel-info)]",
-  read: "shadow-[inset_0_-2px_0_var(--color-panel-muted-foreground)]",
-  outputs: "shadow-[inset_0_-2px_0_var(--color-foreground)]",
-}
 
 /** An output's change, signed as OpenTofu's "Changes to Outputs" signs it. */
 function outputSign(action: PlanAction): { sign: string; className: string } {
@@ -147,7 +134,6 @@ export function UnitDetail({
             className="flex min-w-0 flex-1 gap-x-3.5 overflow-x-auto"
           >
             {tabs.map(({ key, text }, index) => {
-              const Icon = key === "outputs" ? ArrowRightFromLine : ACTION_ICON[key]
               const selected = key === tab
               return (
                 <button
@@ -165,20 +151,18 @@ export function UnitDetail({
                   onClick={() => openTab(key)}
                   onKeyDown={(event) => moveFrom(event, index)}
                   className={cn(
-                    "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground",
-                    selected
-                      ? cn("font-semibold", TAB_UNDERLINE[key])
-                      : "hover:shadow-[inset_0_-2px_0_var(--color-border)]",
+                    "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground",
+                    !selected && "hover:shadow-[inset_0_-2px_0_var(--color-border)]",
                   )}
                 >
-                  <Icon
-                    aria-hidden
-                    className={cn(
-                      "size-3",
-                      key === "outputs" ? "text-panel-muted-foreground" : ACTION_TEXT[key],
-                    )}
-                  />
-                  {text}
+                  <ActionLabel action={key} text={text} strong={selected} />
+                  {/* The open tab's underline, in its action's fill. */}
+                  {selected && (
+                    <span
+                      aria-hidden
+                      className={cn("absolute inset-x-0 bottom-0 h-[3px]", ACTION_FILL[key])}
+                    />
+                  )}
                 </button>
               )
             })}
