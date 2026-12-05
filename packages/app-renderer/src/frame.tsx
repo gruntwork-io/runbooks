@@ -155,6 +155,7 @@ import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
 import { approvalOf, instructionOf, runNeedsInputOf, statusOf, viewDataDoesOf } from "./byClass.ts"
+import { EarlierRunBadge } from "./earlierRun.tsx"
 import {
   FollowingContext,
   useBlockView,
@@ -636,6 +637,11 @@ export function BlockFrame({
                 <p className="block-said" role="status">
                   {said}
                 </p>
+              )}
+              {instructed || task?.fromEarlierRun !== true ? null : (
+                <div className="block-earlier-run">
+                  <EarlierRunBadge />
+                </div>
               )}
               {instructed ? (
                 <InstructionBody
@@ -1230,7 +1236,9 @@ function Foot({
           runbook={runbook}
         />
       ) : null}
-      {task === undefined ? null : <Outputs outputs={task.outputs} />}
+      {task === undefined ? null : (
+        <Outputs outputs={task.outputs} fromEarlierRun={task.fromEarlierRun === true} />
+      )}
       {id === undefined
         ? null
         : scriptFiles.map((path) => (
@@ -1817,12 +1825,15 @@ function copiedValue(output: OutputView): string {
  * lines with a long one's whole on hover, with its own copy button, or
  * a mask for a hidden one, whose value the window never gets. A task's
  * latest done run's, also once a rerun after it was cancelled
- * (`BlockView.keptOutputs`).
+ * (`BlockView.keptOutputs`). The bar carries the badge of outputs from an
+ * earlier run (`fromEarlierRun`), as today's does.
  */
 function Outputs({
   outputs,
+  fromEarlierRun = false,
 }: {
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
+  readonly fromEarlierRun?: boolean
 }) {
   const [open, setOpen] = useState(true)
   // What was copied last, while its button shows the check mark: an output's name, or all of them.
@@ -1862,6 +1873,12 @@ function Outputs({
           {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
           <Database aria-hidden="true" />
           View Outputs ({named.length})
+          {fromEarlierRun ? (
+            <>
+              {" "}
+              <EarlierRunBadge />
+            </>
+          ) : null}
         </button>
         <button
           type="button"
