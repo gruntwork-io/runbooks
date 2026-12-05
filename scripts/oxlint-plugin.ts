@@ -83,7 +83,13 @@
  * (`test-utils/`, `integration/`) may die. It can't see a key held in a
  * variable (`Effect[key]`), or a `throw` in code an Effect runs
  * (`Effect.sync`, `Effect.suspend`, a generator), which dies with what was
- * thrown: such code throws `bugInRunbooksError`, by review.
+ * thrown: such code throws `bugInRunbooksError`, by review. `Effect.promise`
+ * is reported too, as a member, an import or a key of `Effect`: its promise
+ * that rejects ends the Effect with a defect carrying the rejection alone, the
+ * OS's own words, which a person reads as the runbook's. A promise that can
+ * reject for a reason the OS, a person or a runbook causes goes through
+ * `Effect.tryPromise` with an error of its own; one Runbooks settles without
+ * rejecting, through `neverRejects` (the same file as `bugInRunbooks`).
  *
  * no-focused-tests: no test or describe is focused with `only`, in bun's,
  * Playwright's or Jest's forms (`it.only(`, `test.describe.serial.only(`).
@@ -847,6 +853,8 @@ const DEFECTS: ReadonlySet<string> = new Set([
   "orDie",
   "orDieWith",
 ])
+/** The member of `Effect` that ends it with a defect when its promise rejects. */
+const PROMISE = "promise"
 /** The name of a member or key: as written, or, computed, the string it is. A variable's is unknown. */
 const keyName = (key: Node | undefined, computed: boolean | undefined): string | undefined =>
   computed === true ? plainText(key) : nameOf(key)
@@ -861,6 +869,8 @@ const dieOutsideBugInRunbooks = {
     docs: { description: "The core and the layers die only through bugInRunbooks" },
     messages: {
       die: "{{name}} ends the Effect with a defect, which a person reads as an unexpected error. In the core and the layers a defect is a bug in Runbooks: die through bugInRunbooks ({{owner}}), whose message says so. A failure a runbook, a person or the OS can cause goes in the Effect's error channel instead.",
+      promise:
+        "Effect.promise ends the Effect with a defect when its promise rejects, carrying the rejection alone, which a person reads as an unexpected error. A promise that can reject for a reason the OS, a person or a runbook causes goes through Effect.tryPromise, with an error of its own in the error channel. One that Runbooks settles without rejecting goes through neverRejects ({{owner}}), whose message says a rejection is a bug in Runbooks.",
     },
     schema: ROOT_OPTION,
   },
@@ -873,13 +883,34 @@ const dieOutsideBugInRunbooks = {
       if (node !== undefined && name !== undefined && DEFECTS.has(name))
         context.report({ node, messageId: "die", data: { name, owner: BUG_OWNER } })
     }
+    /** `Effect.promise`, wherever it is named: the member, the import or the key. */
+    const promise = (node: Node | undefined) => {
+      if (node !== undefined)
+        context.report({ node, messageId: "promise", data: { owner: BUG_OWNER } })
+    }
+    const isEffect = (node: Node | null | undefined) =>
+      node?.type === "Identifier" && node.name === "Effect"
     return {
-      MemberExpression: (node: Node) =>
-        report(node.property, keyName(node.property, node.computed)),
+      MemberExpression: (node: Node) => {
+        report(node.property, keyName(node.property, node.computed))
+        if (isEffect(node.object) && keyName(node.property, node.computed) === PROMISE)
+          promise(node.property)
+      },
       ImportSpecifier: (node: Node) => report(node.imported, nameOf(node.imported)),
+      ImportDeclaration: (node: Node) => {
+        if (node.source?.value !== "effect" && node.source?.value !== "effect/Effect") return
+        for (const specifier of node.specifiers ?? [])
+          if (specifier.type === "ImportSpecifier" && nameOf(specifier.imported) === PROMISE)
+            promise(specifier.imported)
+      },
       ObjectPattern: (node: Node) => {
         for (const property of node.properties ?? [])
           report(property.key, keyName(property.key, property.computed))
+      },
+      VariableDeclarator: (node: Node) => {
+        if (node.id?.type !== "ObjectPattern" || !isEffect(node.init)) return
+        for (const property of node.id.properties ?? [])
+          if (keyName(property.key, property.computed) === PROMISE) promise(property.key)
       },
     }
   },
