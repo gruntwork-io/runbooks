@@ -111,6 +111,13 @@ export const MethodView = Schema.Struct({
 export type MethodView = typeof MethodView.Type
 
 /**
+ * The most targets a sign-in form lists at one level. A provider that
+ * lists more has the rest counted in `LevelChoice.optionsMore`, and the
+ * person types one of them where the level takes a typed target.
+ */
+export const MAX_FORM_TARGETS = 100
+
+/**
  * A level the sign-in form asks (`CredentialRequest.levelLooks`): the
  * provider's level, the block's words for it, its markdown parsed, and
  * the targets the provider listed there at the block's last detection.
@@ -127,7 +134,9 @@ export const LevelChoice = Schema.Struct({
       }),
     ),
   }),
-  options: Schema.Array(Target),
+  options: Schema.Array(Target).check(Schema.isMaxLength(MAX_FORM_TARGETS)),
+  /** How many targets the provider listed that `options` leaves out, present only when it left some. */
+  optionsMore: Schema.optionalKey(LeftOut),
 })
 export type LevelChoice = typeof LevelChoice.Type
 

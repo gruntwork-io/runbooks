@@ -21,8 +21,9 @@ import {
 } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 
-/** The most places one target says it was found in (`Target.foundIn`). */
+/** The most places one target says it was found in (`Target.foundIn`), and the longest name of one. */
 const MAX_FOUND_IN = 10
+const MAX_FOUND_IN_CHARS = 32
 
 export const Target = Schema.Struct({
   id: Schema.String,
@@ -33,7 +34,11 @@ export const Target = Schema.Struct({
    * the environment (`env`). An in-process provider's alone: the plugin
    * protocol has none. Absent: the provider says nothing of where.
    */
-  foundIn: Schema.optionalKey(Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_FOUND_IN))),
+  foundIn: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(MAX_FOUND_IN_CHARS))).check(
+      Schema.isMaxLength(MAX_FOUND_IN),
+    ),
+  ),
   /**
    * The target the provider starts a form on when the person has picked
    * none, as today's host picker starts on the host the environment
