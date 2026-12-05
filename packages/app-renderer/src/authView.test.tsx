@@ -693,6 +693,50 @@ describe("the common auth view", () => {
     expect(labels).toEqual(["Key JSON", "Key file", "Project ID (optional)", "Account*"])
   })
 
+  it("marks a picker optional only while the person can empty it: not when its method fills it with a default", () => {
+    const pick = { placeholder: "Select region...", picker: PICKER }
+    const region = {
+      name: "defaultRegion",
+      label: "Default Region",
+      required: false,
+      secret: false,
+    }
+    const zone = { name: "zone", label: "Zone", required: false, secret: false }
+    drawn({
+      _tag: "SignedOut",
+      methods: [
+        {
+          name: "keys",
+          label: "Keys",
+          fields: [region, zone],
+          // A text field with a default can still be emptied, and stays optional.
+          defaults: { defaultRegion: "eu-west-1", zone: "eu-west-1a" },
+          look: { help: [], fields: { defaultRegion: pick } },
+        },
+      ],
+    })
+    expect(Array.from(document.querySelectorAll("label"), (label) => label.textContent)).toEqual([
+      "Default Region",
+      "Zone (optional)",
+    ])
+    cleanup()
+    drawn({
+      _tag: "SignedOut",
+      methods: [
+        {
+          name: "keys",
+          label: "Keys",
+          fields: [region],
+          defaults: {},
+          look: { help: [], fields: { defaultRegion: pick } },
+        },
+      ],
+    })
+    expect(Array.from(document.querySelectorAll("label"), (label) => label.textContent)).toEqual([
+      "Default Region (optional)",
+    ])
+  })
+
   it("names each field of a oneOf group by its label", () => {
     const servicePrincipal = {
       name: "service_principal",
