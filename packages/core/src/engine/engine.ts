@@ -39,6 +39,7 @@ import {
   viewDataOf,
 } from "@runbooks/blocks-core/registry"
 import { CredentialProviders } from "../credential/provider.ts"
+import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
@@ -589,7 +590,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               LookupFailed | LookupBadRequest,
               ServicesOf<R>
             > = Effect.suspend(
-              () => lookupOf(block)?.answer(props, input, request) ?? Effect.die("no lookup"),
+              () =>
+                lookupOf(block)?.answer(props, input, request) ??
+                bugInRunbooks(`a lookup was asked of ${block.name}, which declares none`),
             )
             return Effect.provideContext(answered, services)
           },
