@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { useState, useSyncExternalStore } from "react"
-import { type BlockView, FieldView, ValueLine } from "@runbooks/core/protocol"
+import { BlockId, type BlockView, FieldView, ValueLine } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import { installDom } from "./testDom.ts"
 
@@ -167,6 +167,41 @@ describe("FormView", () => {
     expect(org.textContent).toContain("The org that holds the repos.")
     expect(org.textContent).toContain("GitHub Org Name is required.")
     expect(screen.getByTestId("field-ProjectName").textContent).toBe("Project Name")
+  })
+
+  it("says under a field that what its options or default read is from an earlier run, linking each block, and says nothing under a field that reads none", () => {
+    lateEngine(
+      [
+        field("subscription", "enum", {
+          options: ["sub-old"],
+          fromEarlierRun: [Schema.decodeSync(BlockId)("read_landing_zone")],
+        }),
+        field("tags", "string", {
+          fromEarlierRun: [
+            Schema.decodeSync(BlockId)("read_landing_zone"),
+            Schema.decodeSync(BlockId)("read_owner"),
+          ],
+        }),
+        field("plain", "string"),
+      ],
+      [],
+      new Set(["read_landing_zone"]),
+    ).page()
+    const hint = (name: string) =>
+      screen.getByTestId(`field-${name}`).querySelector(".form-earlier-run")?.textContent
+    expect(hint("subscription")).toBe(
+      "From an earlier run of read_landing_zone. Run it again to refresh.",
+    )
+    // A block the page draws no frame for is named, not linked.
+    expect(hint("tags")).toBe(
+      "From an earlier run of read_landing_zone, read_owner. Run it again to refresh.",
+    )
+    expect(hint("plain")).toBeUndefined()
+    expect(
+      inside(screen.getByTestId("field-tags"))
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["read_landing_zone"])
   })
 
   it("marks a field's control invalid while the field has an error, for today's red border, and a valid one not", () => {
