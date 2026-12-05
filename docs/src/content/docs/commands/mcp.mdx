@@ -58,7 +58,7 @@ An answer is to the question about its `subject`. If the block doesn't ask about
 
 ## Files you changed
 
-A block that writes files, such as [Template](/authoring/blocks/template/#generate-and-update), writes over a file you changed only once you have seen the change. An agent's Update of one waits until the block has checked what it would change. With `confirmAgentRuns` on, the block shows the changes for you to approve, and approving writes them, or nothing if a file changed after the agent asked. With it off, `run_block` answers `Refused` with `OutputChanged`, which names no file, when a file the Update would write over is not as the block's last run wrote it, and nothing is written. Click **Update** in the window to write over your change. Without the app, an agent's Update writes over no change of yours.
+A block that writes files, such as [Template](/authoring/blocks/template/#generate-and-update), writes over a file you changed only once you have seen the change. An agent's Update of one is refused `NextFilesChanged`, and writes nothing, while the block is checking what it would change or its check failed: `wait_for_block` waits out a check, and the agent runs the Update again. With `confirmAgentRuns` on, the block shows the changes for you to approve, and approving writes them, or nothing if a file changed after the agent asked. With it off, `run_block` answers `Refused` with `OutputChanged`, which names no file, when a file the Update would write over is not as the block's last run wrote it, and nothing is written. Click **Update** in the window to write over your change. Without the app, an agent's Update writes over no change of yours.
 
 ## Connect Claude Code
 

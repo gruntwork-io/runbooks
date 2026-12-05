@@ -516,6 +516,17 @@ describe("the MCP tools", () => {
     expect(run).toMatch(
       /`ahead: true`[^]*only as your own explicit answer to any question the block may ask/,
     )
+    // An Update refused for a change a person made: where no window is open the agent can only put the files back, and beside it the person can Update there.
+    expect(run).toContain("OutputChanged means nothing was written")
+    expect(run).toMatch(/No window is open for the person to Update in: put the files back/)
+    expect(window.of("run_block")).toContain("OutputChanged means nothing was written")
+    expect(window.of("run_block")).toMatch(/they can Update in the window/)
+    expect(window.of("run_block")).not.toMatch(/put the files back/)
+    // The two refusals of an Update while the block shows none rendered: it is still checking, or the check failed.
+    for (const said of [headless, window])
+      expect(said.of("run_block")).toMatch(
+        /While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged/,
+      )
     // Headless, a credential action awaits no approval.
     expect(headless.of("act_on_block")).not.toMatch(/may await/i)
     // Beside the window, the person may answer the block's question there: the agent waits.

@@ -114,7 +114,7 @@ const QUESTION_ANSWER =
  * where the engine is with them.
  */
 const UPDATE =
-  "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`. OutputChanged means nothing was written: a file it would write over or remove changed since the block last wrote it, or the block didn't write it."
+  "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`, which a `Failed` one is only after something it reads changes. OutputChanged means nothing was written: a file it would write over or remove changed since the block last wrote it, or the block didn't write it."
 
 /** What the tools say of who answers what a call asks, where they are served. */
 const WORDS: {
