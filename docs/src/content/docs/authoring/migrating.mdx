@@ -60,7 +60,7 @@ A hit in an Inputs block's `boilerplate.yml` is expected: a form still fills in 
 | [Scripts declare their outputs](#scripts-declare-their-outputs) | An error on the block that reads an undeclared output |
 | [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. Nothing for `$REPO_FILES` |
 | [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
-| [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | Nothing: `runbooks test` and the app report it |
+| [A key of a field that isn't a map is an error](#a-key-of-a-field-that-isnt-a-map-is-an-error) | Nothing: the app reports it when it opens the runbook, and `runbooks test` when a step runs the block |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
 | [A script runs as written](#a-script-runs-as-written) | Nothing |
 | [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
@@ -177,7 +177,7 @@ Earlier versions waited forever for a block that read `{{ .inputs.region.name }}
 `env` on <Command id="deploy"> reads {{ .inputs.region.name }}, but region is a string field of <Inputs id="config">, and only a map field has keys. Read {{ .inputs.region }}, or make region a map field.
 ```
 
-`runbooks validate` doesn't report it, as it reads no form's fields: open the runbook, or run its [runbook test](/authoring/testing/). To update, read the field itself, `{{ .inputs.region }}`, or make it a `map`.
+`runbooks validate` doesn't report it, as it reads no form's fields. The app reports it when it opens the runbook, and a [runbook test](/authoring/testing/) reports it in the step that runs the block, so a test with no step for the block passes. When several places read the same key, the error names the first. To update, read the field itself, `{{ .inputs.region }}`, or make it a `map`.
 
 ## `envFrom` replaces the `*AuthId` props
 
