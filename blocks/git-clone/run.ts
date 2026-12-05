@@ -104,7 +104,8 @@ export const OUTPUTS = {
 } as const
 
 type OutputKey = keyof typeof OUTPUTS
-type Event = TaskEvent<OutputKey, CloneFindings>
+export type CloneEvent = TaskEvent<OutputKey, CloneFindings>
+type Event = CloneEvent
 type GitEnv = Record<string, string | undefined>
 
 /** The GitLab host a `GITLAB_TOKEN` is for when `GITLAB_HOST` doesn't say. */

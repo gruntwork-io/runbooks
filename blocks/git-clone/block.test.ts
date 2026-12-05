@@ -33,7 +33,12 @@ import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentia
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
-import { gitClientOver, makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
+import {
+  gitClientOver,
+  makeTestBoilerplate,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { gitClone } from "./block.ts"
@@ -171,7 +176,13 @@ const fromWorking = (folder: string) => folder.replace(/^\/work\/[^/]+\/?/, "")
  * `files`.
  */
 const withGitClient = (files: FileSystemShape, spawner: Layer.Layer<ProcessSpawner>) => {
-  const both = Layer.merge(Layer.succeed(FileSystem, files), spawner)
+  // The forges' clients are the lookup's, which these tests ask nothing of (lookup.test.ts).
+  const both = Layer.mergeAll(
+    Layer.succeed(FileSystem, files),
+    spawner,
+    makeTestGitHubClient(),
+    makeTestGitLabClient(),
+  )
   return Layer.provideMerge(
     gitClientOver(spawner, { files: Layer.succeed(FileSystem, files) }),
     both,
