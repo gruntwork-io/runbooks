@@ -505,6 +505,7 @@ export function BlockFrame({
         sections={withForm.sections ?? []}
         sequence={withForm.sequence}
         enter={enter}
+        pick={following.pickPath}
         runbook={runbook}
         session={session}
         onPage={onPage}

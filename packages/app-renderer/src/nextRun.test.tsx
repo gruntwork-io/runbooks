@@ -111,6 +111,7 @@ const following = (
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     ...rest,
   }
 }

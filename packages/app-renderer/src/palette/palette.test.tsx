@@ -694,6 +694,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
   }
   const session = Schema.decodeUnknownSync(SessionSummary)({
     session: "s-1",

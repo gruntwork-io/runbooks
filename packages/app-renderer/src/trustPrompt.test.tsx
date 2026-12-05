@@ -158,6 +158,7 @@ const pageOf = (
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
   }
   const document = Schema.decodeUnknownSync(DocumentView)({
     hash: HASH,

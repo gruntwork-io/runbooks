@@ -549,6 +549,7 @@ const followingViews = (...views: BlockView[]): Following => {
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
   }
 }
 
@@ -3811,6 +3812,7 @@ describe("a block's frame, following the engine", () => {
           reload: () => Effect.void,
           hide: () => Effect.void,
           keepWidth: () => Effect.void,
+          pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
         },
         placed({ id: "greet" }),
       )

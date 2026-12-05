@@ -157,6 +157,7 @@ async function page(shown: DocumentView = DOCUMENT) {
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
   }
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)

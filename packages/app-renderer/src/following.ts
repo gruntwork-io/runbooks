@@ -6,8 +6,9 @@
  * (`reload.ts`), the script files of each block whose source view is open
  * (`scriptFiles.ts`), and a way to ask the engine to act on a block, enter a
  * form's values, answer what an agent asked of a block, trust the session,
- * reload a block's files, keep a key hidden in a runbook (`hidden.ts`), or
- * keep the runbook's width.
+ * reload a block's files, keep a key hidden in a runbook (`hidden.ts`),
+ * keep the runbook's width, or show the OS's dialog for a form's Browse…
+ * (`pickPath.ts`).
  * The app provides it (`app.tsx`).
  * With none, as a page rendered on its own, no block has a view, no trust
  * or setting is read, and nothing is asked.
@@ -37,6 +38,7 @@ import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
+import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
   makeScriptFilesStore,
@@ -144,6 +146,12 @@ export interface Following {
    * answers with in `settings`, and is done once the engine answered.
    */
   readonly keepWidth: (width: Settings["runbookWidth"]) => Effect.Effect<void>
+  /**
+   * Shows the person the OS's dialog to pick the path a field takes as
+   * `browse` says, and gives the text the field gets of it, that they
+   * cancelled, or why no path came (`pickPath.ts`).
+   */
+  readonly pickPath: (browse: PathBrowse) => Effect.Effect<Picked>
 }
 
 export const FollowingContext = createContext<Following>({
@@ -160,6 +168,7 @@ export const FollowingContext = createContext<Following>({
   reload: () => Effect.void,
   hide: () => Effect.void,
   keepWidth: () => Effect.void,
+  pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
 })
 
 /** The view of `block` the engine sent last, if it sent one. */
@@ -346,6 +355,7 @@ export function followingOf(
     hide: (runbook, key) => hidesInTurn.withPermit(askToHide(engine, settingsNow, runbook, key)),
     keepWidth: (width) =>
       widthsInTurn.withPermit(askToChange(engine, settingsNow, { runbookWidth: width })),
+    pickPath: (browse) => pickPath(engine, session, browse),
     start: () => {
       const stopReading = scriptFiles.start()
       const fiber = Effect.runFork(

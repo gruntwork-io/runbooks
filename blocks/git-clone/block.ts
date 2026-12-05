@@ -301,6 +301,8 @@ const formOf = (p: GitCloneProps): FormSpec => ({
         section: SETTINGS,
         setBy: "person",
         placeholder: "/path/to/your/repo",
+        // Today's Browse…: any folder on this machine, whole.
+        browse: { kind: "folder" },
         ...onlyFor("clone"),
       },
     ),
@@ -312,6 +314,8 @@ const formOf = (p: GitCloneProps): FormSpec => ({
         required: true,
         placeholder: "path/to/your/repo",
         validations: NOT_ABSOLUTE,
+        // Today's Browse…, from the working folder: a folder picked in it is entered relative to it.
+        browse: { kind: "folder", relativeTo: "working" },
         ...onlyFor("local"),
       },
     ),

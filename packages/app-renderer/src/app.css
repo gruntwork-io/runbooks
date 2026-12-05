@@ -1308,6 +1308,13 @@
   .form-check {
     @apply flex items-center gap-2;
   }
+  /* Today's Browse… (GitClone's LocalRepoForm.tsx): the box, then the button, in one row. */
+  .form-browse {
+    @apply flex items-center gap-2;
+  }
+  .form-browse > :first-child {
+    @apply min-w-0 flex-1;
+  }
   .form-check input[type="checkbox"] {
     @apply size-4 rounded border-input text-primary;
   }

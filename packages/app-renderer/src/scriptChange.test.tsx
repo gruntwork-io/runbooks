@@ -143,6 +143,7 @@ const pageOf = (
     reload: onReload,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
   }
   return (
     <FollowingContext value={following}>

@@ -95,6 +95,7 @@ const followingWith = (live: Live): Following => {
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
   }
 }
 
@@ -333,6 +334,7 @@ describe("the runbook page", () => {
             reload: () => Effect.void,
             hide: () => Effect.void,
             keepWidth: () => Effect.void,
+            pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
           }}
         >
           <Runbook session={session} document={document({})} />

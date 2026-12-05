@@ -93,6 +93,14 @@ export { describeShowCondition } from "../document/showCondition.ts"
  */
 export { fieldLabel } from "./label.ts"
 
+/**
+ * A path's place in a folder, as the window shows it in the session's
+ * working folder (`session/<label>`) and a form's Browse… enters a path
+ * picked there: the core's rule, which a GitClone's summary labels its
+ * clone with too.
+ */
+export { labelInside } from "../relative-path.ts"
+
 /** The icons a task's picture, a sign-in method's tab and a field's tabs name, which the window maps to lucide's. */
 export type { IconName } from "@runbooks/blocks-core/form"
 

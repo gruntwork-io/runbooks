@@ -126,6 +126,7 @@ describe("the runbook's sections", () => {
       reload: () => Effect.void,
       hide: () => Effect.void,
       keepWidth: () => Effect.void,
+      pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     }
     const Content: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
       <section>{children}</section>
