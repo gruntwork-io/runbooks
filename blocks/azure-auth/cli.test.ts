@@ -84,3 +84,36 @@ describe("runbooks test, on a runbook that lists tenants", () => {
     expect(out).toContain("sign in to it")
   })
 })
+
+describe("runbooks test, on a runbook whose sign-in is a service principal", () => {
+  // A service principal has no user to sign in again, so its tenants are not checked, as today's runner left them.
+  const FABRIKAM = "00000000-0000-0000-0000-0000000fab01"
+  const RUNBOOK = [
+    '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="00000000-0000-0000-0000-0000000c0501" subscriptionId="00000000-0000-0000-0000-00000000a001" tenants={[{ role: "landing zone" }, { role: "billing", id: "' +
+      FABRIKAM +
+      '" }]} />',
+    `<Command id="billing_step" envFrom={["azure"]} azureTenants={["billing"]} command='test "$AZURE_TENANT_BILLING" = ${FABRIKAM}' />`,
+  ].join("\n\n")
+  const TEST_FILE = `version: 1
+settings:
+  timeout: 1m
+tests:
+  - name: service principal
+    env:
+      ARM_CLIENT_SECRET: fake-azure-secret-0001
+    steps:
+      - block: azure
+        expect: success
+      - block: billing_step
+        expect: success
+`
+
+  it("runs a step for a tenant the service principal can't reach, which a user's login would be blocked for", () => {
+    const { code, out } = runbooksTest("service-principal", {
+      "runbook.mdx": RUNBOOK,
+      "runbook_test.yml": TEST_FILE,
+    })
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+  })
+})
