@@ -509,6 +509,18 @@ function MethodForm({
   const ready =
     method.fields.every((field) => !field.required || holds(field)) &&
     (method.oneOf ?? []).every((group) => group.some((name) => holds(fieldNamed(name))))
+  /**
+   * Whether the person emptied the field with a choice of its own: a
+   * picker's row that empties it. It signs in present and empty, which says
+   * "none", where a field left out says nothing and a blank text box is
+   * left out.
+   */
+  const emptied = (field: Method["fields"][number]): boolean =>
+    !field.secret &&
+    typed?.get(field.name) === "" &&
+    method.look !== undefined &&
+    Object.hasOwn(method.look.fields, field.name) &&
+    method.look.fields[field.name]?.picker !== undefined
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     // Entries, not assignment: a provider may name a field `__proto__`.
@@ -516,7 +528,8 @@ function MethodForm({
     for (const field of method.fields) {
       const control = event.currentTarget.elements.namedItem(field.name)
       if (control === null || !("value" in control)) continue
-      if (control.value !== "") fields.push([field.name, Redacted.make(control.value)])
+      if (control.value !== "" || emptied(field))
+        fields.push([field.name, Redacted.make(control.value)])
     }
     setSecrets(new Set())
     // The page keeps no secret once it is sent, and shows none typed after.
