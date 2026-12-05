@@ -602,6 +602,46 @@ describe("a task's azureTenants, checked against the AzureAuth in its envFrom", 
     expect(errors[0]?.suggestion).toBe("billing")
     expect(errors[1]?.message).toContain("lists no tenants")
   })
+
+  it("checks what tenants reads, and no loop comes of a role's id reading a step that uses the sign-in", () => {
+    const errors = errorsIn(
+      '<AzureAuth id="azure" title="t" tenants={[{ role: "billing", id: "{{ .outputs.later.Id }}" }, { role: "other", id: "{{ .outputs.nobody.Id }}" }]} />',
+      '<Run id="later" envFrom={["azure"]} outputs={["Id"]} />',
+    )
+    expect(errors.map(({ code, prop }) => [code, prop])).toEqual([["missingReference", "tenants"]])
+  })
+})
+
+describe("AzureAuth's tenants against the fake", () => {
+  it("is only shown, as its title is: what a role's id reads neither holds up a sign-in nor starts one over", async () => {
+    const seen = await trusted(
+      [
+        '<AzureAuth id="azure" title="t" detectCredentials={false} tenants={[{ role: "billing", id: "{{ .outputs.probe.TENANT }}", optional: true }]} />',
+        '<Probe id="probe" envFrom={["azure"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const signedOut = yield* once(s, "azure", "SignedOut")
+          yield* signInWithSecret(s, "azure")
+          yield* choose(s, "azure", "subscription", MANAGEMENT)
+          yield* once(s, "azure", "Ready")
+          const probe = yield* ran(s, "probe")
+          const after = asCredential(yield* s.view("azure"))
+          return {
+            signedOut,
+            probe,
+            after,
+            configures: s.calls().filter((call) => call.method === "configure").length,
+          }
+        }),
+    )
+    // Idle, waiting for the person: not Blocked on the probe its tenants read.
+    expect(seen.signedOut.status).toEqual({ _tag: "Idle" })
+    expect(seen.probe.status._tag).toBe("Done")
+    // The probe's output moved what tenants reads, and the sign-in was not started over.
+    expect(seen.after.credential?._tag).toBe("Ready")
+    expect(seen.configures).toBe(1)
+  })
 })
 
 describe("AzureAuth's instruction", () => {
