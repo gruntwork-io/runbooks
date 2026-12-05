@@ -28,13 +28,12 @@
  * block-name-outside-its-folder: no file in the packages names a block
  * outside the block's folder and its lines in the registry files, so adding
  * or removing a block touches one folder and those lines. The blocks are the
- * tags in `blocks/index.ts` and the frozen baseline's blocks
- * (`baseline/props.json`), which the rebuild carries. Code names a block
- * when a string is its tag or holds `<Tag`, or a key, JSX element or export
- * is named for it. Comments and prose are not checked: "Check" and "Template"
- * are words too. blocks/index.ts, blocks/views.ts, blocks/fakes.ts and
- * blocks/inProcess.ts hold one line per block, view, fake or in-process
- * provider, and nothing else (`LINES`).
+ * tags in `blocks/index.ts`: a tag it doesn't have is no block. Code names a
+ * block when a string is its tag or holds `<Tag`, or a key, JSX element or
+ * export is named for it. Comments and prose are not checked: "Check" and
+ * "Template" are words too. blocks/index.ts, blocks/views.ts,
+ * blocks/fakes.ts and blocks/inProcess.ts hold one line per block, view,
+ * fake or in-process provider, and nothing else (`LINES`).
  *
  * plugin-binary-outside-owner: no file in the packages but the transport
  * owner names a plugin binary, so nothing else can start one. A binary is
@@ -99,8 +98,6 @@ const REGISTRY = "blocks/index.ts"
 const VIEWS = "blocks/views.ts"
 /** The files a block adds its lines to. */
 const REGISTRY_FILES: ReadonlySet<string> = new Set([REGISTRY, VIEWS])
-/** The blocks the frozen baseline holds, by tag. */
-const BASELINE_BLOCKS = "baseline/props.json"
 
 /**
  * One registry line, `export { command as Command } from "./command/block.ts"`.
@@ -349,31 +346,26 @@ const noNodeInBlockTs = {
   },
 }
 
-/** Each block's tag, with the folder its registry line names, or none while it has no line. */
+/** Each block's tag, with the folder its registry line names. */
 interface Blocks {
-  readonly folders: ReadonlyMap<string, string | undefined>
+  readonly folders: ReadonlyMap<string, string>
   /** `<Tag`, for any tag, where it ends. */
   readonly tagInText: RegExp | undefined
 }
 
 const blocksByRoot = new Map<string, Blocks>()
 
-/** The blocks under `root`: the registry's tags, then the baseline's. Read once per root. */
+/** The blocks under `root`: the registry's tags. Read once per root. */
 function blocksOf(root: string): Blocks {
   const known = blocksByRoot.get(root)
   if (known !== undefined) return known
-  const folders = new Map<string, string | undefined>()
+  const folders = new Map<string, string>()
   const registry = path.join(root, REGISTRY)
   if (existsSync(registry)) {
     for (const line of readFileSync(registry, "utf8").split("\n")) {
       const [, , tag, folder] = REGISTRY_LINE.exec(line) ?? []
       if (tag !== undefined && folder !== undefined) folders.set(tag, folder)
     }
-  }
-  const baseline = path.join(root, BASELINE_BLOCKS)
-  if (existsSync(baseline)) {
-    const tags = Object.keys(JSON.parse(readFileSync(baseline, "utf8")) as Record<string, unknown>)
-    for (const tag of tags) if (!folders.has(tag)) folders.set(tag, undefined)
   }
   const tags = [...folders.keys()]
   const blocks: Blocks = {
@@ -393,8 +385,6 @@ const blockNameOutsideItsFolder = {
     messages: {
       named:
         "{{tag}} is the block in blocks/{{folder}}/. Only that folder and its lines in blocks/index.ts and blocks/views.ts may name it: elsewhere, ask the registry, or key on a class or capability.",
-      unregistered:
-        "{{tag}} is a block the rebuild carries ({{baseline}}). Only its folder and its registry lines may name it: elsewhere, ask the registry, or key on a class or capability.",
       notALine: "{{file}} holds {{holds}}, and nothing else.",
     },
     schema: ROOT_OPTION,
@@ -415,13 +405,9 @@ const blockNameOutsideItsFolder = {
       return REGISTRY_FILES.has(file) && line.includes(`"./${folder}/`)
     }
     const report = (tag: string, node: Node) => {
-      if (allowed(tag, node)) return
       const folder = folders.get(tag)
-      context.report(
-        folder === undefined
-          ? { node, messageId: "unregistered", data: { tag, baseline: BASELINE_BLOCKS } }
-          : { node, messageId: "named", data: { tag, folder } },
-      )
+      if (folder !== undefined && !allowed(tag, node))
+        context.report({ node, messageId: "named", data: { tag, folder } })
     }
     /** A key, element or export name that is a tag. */
     const name = (node: Node | undefined) => {

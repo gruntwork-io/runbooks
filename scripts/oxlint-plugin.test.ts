@@ -263,14 +263,13 @@ describe("no-node-in-block-ts", () => {
 })
 
 describe("block-name-outside-its-folder", () => {
-  /** Command and GitHubAuth (an alias) are registered; Check is only in the baseline. */
+  /** Command and GitHubAuth (an alias) are registered; Check is not. */
   const tree = {
     "blocks/index.ts": [
       "/** The registry. */",
       'export { command as Command } from "./command/block.ts"',
       'export { gitHubAuth as GitHubAuth } from "./git-auth/block.ts"',
     ].join("\n"),
-    "baseline/props.json": JSON.stringify({ Check: [], Command: [] }),
   }
 
   it("reports code that names a block: its tag as a string, `<Tag` in text, a key, an element", () => {
@@ -281,8 +280,6 @@ describe("block-name-outside-its-folder", () => {
         "export const b = 'run <Command id=\"x\" /> first'",
         "export const c = { Command: 1 }",
         "export type D = { GitHubAuth: string }",
-        'export const e = "Check"',
-        "export const f = `<Check>`",
         'export { a as GitHubAuth } from "./x.ts"',
       ].join("\n"),
       "packages/core/src/engine.test.ts": "export const g = '<Command id=\"a\" />'\n",
@@ -291,16 +288,25 @@ describe("block-name-outside-its-folder", () => {
     expect(brief(found)).toEqual([
       "block-name-outside-its-folder packages/app-renderer/src/Frame.tsx:1",
       "block-name-outside-its-folder packages/core/src/engine.test.ts:1",
-      ...[1, 2, 3, 4, 5, 6, 7].map(
+      ...[1, 2, 3, 4, 5].map(
         (line) => `block-name-outside-its-folder packages/core/src/engine.ts:${line}`,
       ),
     ])
     expect(found[2]?.message).toBe(
       "Command is the block in blocks/command/. Only that folder and its lines in blocks/index.ts and blocks/views.ts may name it: elsewhere, ask the registry, or key on a class or capability.",
     )
-    expect(found[6]?.message).toBe(
-      "Check is a block the rebuild carries (baseline/props.json). Only its folder and its registry lines may name it: elsewhere, ask the registry, or key on a class or capability.",
-    )
+  })
+
+  it("takes only the registry's tags for blocks: a tag the frozen baseline holds and the registry doesn't is none", () => {
+    const found = lint({
+      ...tree,
+      "baseline/props.json": JSON.stringify({ Check: [], Command: [] }),
+      "packages/core/src/engine.ts": [
+        'export const e = "Check"',
+        "export const f = `<Check>`",
+      ].join("\n"),
+    })
+    expect(found).toEqual([])
   })
 
   it("leaves comments, prose, imported names, and files outside the packages alone", () => {
@@ -322,7 +328,8 @@ describe("block-name-outside-its-folder", () => {
   it("lets a block's folder and its registry lines name it, and nothing else", () => {
     const found = lint({
       ...tree,
-      "blocks/command/block.ts": 'export const name = "Command"\nexport const sibling = "Check"\n',
+      "blocks/command/block.ts":
+        'export const name = "Command"\nexport const sibling = "GitHubAuth"\n',
       "blocks/git-auth/block.ts": 'export const name = "GitHubAuth"\n',
       "blocks/views.ts": [
         'export { CommandView as Command } from "./command/View.tsx"',
