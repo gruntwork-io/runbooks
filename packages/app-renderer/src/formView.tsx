@@ -161,6 +161,9 @@ function settled(
   return next.size === drafts.size ? drafts : next
 }
 
+/** The row of a block's buttons (`frame.tsx`): Submit, Run, Reset. */
+const BLOCK_ACTIONS = ".block-actions"
+
 /** A form's section, as a form block's view or a task's own form gives it. */
 type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 
@@ -587,10 +590,15 @@ function FormField({
   const labelId = `${id}-label`
   // As a name or a tooltip says the label: no mark can be drawn there.
   const named = markedOneLine(fieldLabel(field.name))
-  // Focus moving within the field, as from its box to its Reset, doesn't leave it.
   const leave = (event: FocusEvent<HTMLDivElement>) => {
-    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
-      onLeave()
+    const to = event.relatedTarget
+    // Focus moving within the field, as from its box to its Reset, doesn't leave it.
+    if (to instanceof Node && event.currentTarget.contains(to)) return
+    // Nor does a button of the block's row, pressed by the pointer: the press shows every field's
+    // error itself, and showing this one's as the button goes down would move the button before
+    // it comes up, and the click would be lost.
+    if (to instanceof Element && to.matches(":active") && to.closest(BLOCK_ACTIONS) !== null) return
+    onLeave()
   }
   const label = (
     <label htmlFor={id} id={labelId} className="form-label">

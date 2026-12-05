@@ -144,6 +144,23 @@ test.describe("Inputs in the window", () => {
     )
   })
 
+  test("rules: a field's error shows once the keyboard leaves it for Submit, as for any other control", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("rules")] })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const account = page.locator("#runbook-block-account")
+    await account.getByRole("textbox", { name: "Storage Account" }).fill("ab")
+    await expect(account.locator(".form-error")).toHaveCount(0)
+    // Focus, not a press: only a press by the pointer holds the error back.
+    await account.getByRole("button", { name: "Submit" }).focus()
+    await expect(account.getByTestId("field-StorageAccount").locator(".form-error")).toHaveText(
+      "Must be 3 to 24 characters long",
+    )
+    await expect(account.getByRole("alert")).toHaveCount(0)
+  })
+
   test("end-to-end: every keystroke typed fast is kept, and a reader gets all of it", async ({
     launch,
   }) => {
