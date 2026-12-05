@@ -3939,6 +3939,20 @@ export class ChangeSettings extends Rpc.make("ChangeSettings", {
 }).annotate(Rpc.ParseOptions, { onExcessProperty: "error", errors: "all" }) {}
 
 /**
+ * Person only. Keeps `key` hidden in the runbook `session` has open, as a
+ * note's "Don't show me this again" asks: merged into the settings the
+ * engine holds, so of two windows hiding at once neither undoes the
+ * other. Past the most `hiddenInRunbooks` or the settings file keeps, the
+ * runbooks hidden in longest ago are forgotten, never this hide.
+ * `SettingsNotSaved` says why a hide was not kept.
+ */
+export class HideInRunbook extends Rpc.make("HideInRunbook", {
+  payload: { session: SessionId, key: HiddenKey },
+  success: ChangeSettingsResult,
+  error: Schema.Union([Forbidden, UnknownSession, SettingsNotSaved]),
+}) {}
+
+/**
  * The settings now, then again after each change. A reader that falls
  * behind gets the latest, not each one. Ends when the engine stops.
  */
@@ -4250,6 +4264,7 @@ export const EngineProtocol = RpcGroup.make(
   ResolveApproval,
   GetSettings,
   ChangeSettings,
+  HideInRunbook,
   WatchSettings,
   WatchAgentListener,
   WatchLoginPath,
@@ -4305,6 +4320,7 @@ export const PERSON_ONLY = [
   "GetRepositoryFile",
   "ResolveApproval",
   "ChangeSettings",
+  "HideInRunbook",
   "SendWindowCommand",
   "WatchWindowCommands",
   "SendAppCommand",

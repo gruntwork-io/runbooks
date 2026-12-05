@@ -142,6 +142,14 @@ const handlers = EngineProtocol.toLayer(
       ResolveApproval: engine.resolveApproval,
       GetSettings: () => settings.get,
       ChangeSettings: ({ changes }) => settings.change(changes),
+      HideInRunbook: ({ session, key }) =>
+        Effect.gen(function* () {
+          const { origin } = yield* Caller
+          if (origin !== "person")
+            return yield* new Forbidden({ command: "HideInRunbook", origin, reason: "personOnly" })
+          const { path } = yield* engine.getSession({ session })
+          return yield* settings.hide(path, key)
+        }),
       WatchSettings: () => settings.watch,
       // Person only: the store says what agents do, which is the person's to watch.
       WatchAgentListener: () =>
