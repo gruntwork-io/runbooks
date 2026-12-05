@@ -4652,6 +4652,46 @@ describe("Check again after a sign-in failed", () => {
   })
 })
 
+describe("Check again on a Ready block", () => {
+  it("checks the login is still there and stays Ready with the target it has, looking in no source again", async () => {
+    await withCloud('<CloudLogin id="cloud" account="111" />', { cloud: ready }, (rb) =>
+      Effect.gen(function* () {
+        const before = yield* rb.until("cloud", "Ready")
+        const made = callsOf("cloud").length
+        expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+        expect((yield* credentialOf(rb, "cloud")).credential).toEqual(before)
+        expect(callsOf("cloud").slice(made)).toEqual(["env"])
+      }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+  })
+
+  it("signs the block out when the login is gone, as a run that read its values would", async () => {
+    let envs = 0
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      {
+        cloud: cloud({
+          detect: () => (envs === 0 ? found(who("111")) : Effect.succeed(Option.none())),
+          env: Effect.suspend(() =>
+            ++envs === 1
+              ? Effect.succeed(cloudEnv("tok-SECRET"))
+              : Effect.fail(credentialError("notSignedIn", "The login ended.")),
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+            lastError: { kind: "notSignedIn" },
+          })
+        }),
+    )
+  })
+})
+
 describe("signing out", () => {
   // useAwsAuth.sso.test.ts
   it("withdraws the block's published credentials", async () => {
