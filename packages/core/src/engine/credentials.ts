@@ -74,6 +74,9 @@
  *   settings hold then, and keeps them while it is open: a change to
  *   either reopens nothing. CheckAgain opens it again if they have
  *   changed, as it does from Unavailable.
+ * - CheckAgain on a Ready block reads its login's values as a run does and
+ *   keeps the block as it is: a login the provider lost is found again, or
+ *   signs the block out. It looks in no source.
  * - CheckAgain reads the system's trust store again first, where the entry
  *   point reads it (`CredentialHost.rereadTrust`), in the call it starts,
  *   then compares the CA bundle: a CA certificate installed there since the
@@ -525,8 +528,9 @@ function typedTextIssue(level: Level, text: string): string | undefined {
 /**
  * The states that take each action. An action's fields are checked after,
  * against what the state offers. CheckAgain also needs detection sources,
- * except from Unavailable, where it opens the provider again. It opens it
- * again from any state that takes it when the CA bundle or proxy changed.
+ * except from Unavailable, where it opens the provider again, and from
+ * Ready, which looks in no source. It opens the provider again from any
+ * other state that takes it when the CA bundle or proxy changed.
  */
 const TAKEN_IN: {
   readonly [A in CredentialAction["_tag"]]: ReadonlyArray<CredentialStateTag>
@@ -537,7 +541,7 @@ const TAKEN_IN: {
   Cancel: ["Confirming", "SigningIn", "ChoosingTarget"],
   ChooseTarget: ["ChoosingTarget", "Ready"],
   ChangeTarget: ["Ready"],
-  CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable"],
+  CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable", "Ready"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
 
@@ -549,7 +553,12 @@ function takes(
   request: CredentialRequest,
 ) {
   if (!TAKEN_IN[action].includes(state._tag)) return false
-  return action !== "CheckAgain" || state._tag === "Unavailable" || request.detect.length > 0
+  return (
+    action !== "CheckAgain" ||
+    state._tag === "Unavailable" ||
+    state._tag === "Ready" ||
+    request.detect.length > 0
+  )
 }
 
 /**
@@ -1954,6 +1963,15 @@ export function makeCredentials(
     })
 
   /**
+   * CheckAgain on a Ready block: reads its values as a run does, so a login
+   * the provider lost is found again or the block moves on. It looks in no
+   * detection source and keeps the targets chosen; any other failure of the
+   * read leaves the block Ready.
+   */
+  const checkReady = (credential: Credential) =>
+    Effect.as(Effect.ignore(readEnv(credential)), accepted)
+
+  /**
    * Stops `credential`, which the block no longer is: no call it made
    * records a move from now on, a run's handle to it finds it signed out,
    * and its outputs go. Its Ready login is kept for the block's first
@@ -1982,6 +2000,53 @@ export function makeCredentials(
     new CredentialError({
       kind: "notSignedIn",
       message: `${credential.slot.id} is no longer signed in.`,
+    })
+
+  /**
+   * Reads the values a run gets from a Ready block, as a run does: the provider's `env`,
+   * where a login it lost is found again or the block moves on, and one near its expiry is Expired.
+   */
+  const readEnv = (credential: Credential) =>
+    Effect.suspend(() => {
+      const { state, opened, turn } = credential
+      if (state?._tag !== "Ready" || Option.isNone(opened))
+        return Effect.fail(noLongerReady(credential))
+      // A run's failure quotes the provider's words (env.ts, `credentialFailed`): as the state does.
+      return Effect.gen(function* () {
+        const env = yield* bounded(opened.value.provider.env).pipe(
+          Effect.catchIf(
+            (error) => error.kind === "notSignedIn" || error.kind === "expired",
+            (lost) => loginLost(credential, opened.value, state, turn, lost),
+          ),
+        )
+        const now = yield* Clock.currentTimeMillis
+        const given = yield* host.update((emit) => {
+          const current = credential.state
+          // Signed out, or moved on, while the provider answered.
+          if (credential.turn !== turn || current?._tag !== "Ready") return "gone" as const
+          const expiry = expiryOf(current.identity, env)
+          if (isExpiring(expiry, now)) {
+            move(
+              credential,
+              { _tag: "Expired", identity: withExpiry(current.identity, expiry) },
+              emit,
+            )
+            return "expiring" as const
+          }
+          const identity = withExpiry(current.identity, expiry)
+          if (sameExpiry(identity, current.identity)) host.store.set(credential.slot.id, env)
+          else move(credential, { _tag: "Ready", identity, source: current.source, env }, emit)
+          return "given" as const
+        })
+        switch (given) {
+          case "gone":
+            return yield* noLongerReady(credential)
+          case "expiring":
+            return yield* expiringError(credential.slot.id)
+          case "given":
+            return env
+        }
+      }).pipe(Effect.mapError((error) => shownError(error, secretsOf(credential))))
     })
 
   return {
@@ -2029,7 +2094,10 @@ export function makeCredentials(
         const credential = at(index)
         const refused = refusalOf(credential, action, origin)
         if (refused !== undefined) return refused
-        if (action._tag === "CheckAgain") return yield* checkAgain(credential, open)
+        if (action._tag === "CheckAgain")
+          return credential.state?._tag === "Ready"
+            ? yield* checkReady(credential)
+            : yield* checkAgain(credential, open)
         const { state, opened } = credential
         // `refusalOf` takes no other action in a block with no state. Every state but
         // Unavailable was reached with the provider open, and Unavailable takes CheckAgain alone.
@@ -2126,52 +2194,7 @@ export function makeCredentials(
         )
       }),
 
-    handle: (index) => {
-      const credential = at(index)
-      return {
-        env: Effect.suspend(() => {
-          const { state, opened, turn } = credential
-          if (state?._tag !== "Ready" || Option.isNone(opened))
-            return Effect.fail(noLongerReady(credential))
-          // A run's failure quotes the provider's words (env.ts, `credentialFailed`): as the state does.
-          return Effect.gen(function* () {
-            const env = yield* bounded(opened.value.provider.env).pipe(
-              Effect.catchIf(
-                (error) => error.kind === "notSignedIn" || error.kind === "expired",
-                (lost) => loginLost(credential, opened.value, state, turn, lost),
-              ),
-            )
-            const now = yield* Clock.currentTimeMillis
-            const given = yield* host.update((emit) => {
-              const current = credential.state
-              // Signed out, or moved on, while the provider answered.
-              if (credential.turn !== turn || current?._tag !== "Ready") return "gone" as const
-              const expiry = expiryOf(current.identity, env)
-              if (isExpiring(expiry, now)) {
-                move(
-                  credential,
-                  { _tag: "Expired", identity: withExpiry(current.identity, expiry) },
-                  emit,
-                )
-                return "expiring" as const
-              }
-              const identity = withExpiry(current.identity, expiry)
-              if (sameExpiry(identity, current.identity)) host.store.set(credential.slot.id, env)
-              else move(credential, { _tag: "Ready", identity, source: current.source, env }, emit)
-              return "given" as const
-            })
-            switch (given) {
-              case "gone":
-                return yield* noLongerReady(credential)
-              case "expiring":
-                return yield* expiringError(credential.slot.id)
-              case "given":
-                return env
-            }
-          }).pipe(Effect.mapError((error) => shownError(error, secretsOf(credential))))
-        }),
-      }
-    },
+    handle: (index) => ({ env: readEnv(at(index)) }),
 
     reload: (next, kept) => {
       const before = new Map(Array.from(credentials.values(), (c) => [c.slot.id, c] as const))

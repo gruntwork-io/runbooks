@@ -566,10 +566,9 @@ describe("detecting a credential", () => {
         yield* (yield* SettingsStore).change({ proxy: "http://proxy.corp:3128" })
         expect(yield* rb.run("deploy")).toEqual(done)
         expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
-        expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({
-          _tag: "NotAllowed",
-          state: "Ready",
-        })
+        // Checking a Ready block's login again reads it through the provider it has open.
+        expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+        expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
       }),
     )
     expect(argsOf("cloud", "open")).toHaveLength(1)
