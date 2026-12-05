@@ -1451,6 +1451,21 @@ describe("parseRunbook", () => {
       expect(messages[0]).toContain(`env={{ ${"k".repeat(60)}…: `)
     })
 
+    // A name cut at 60 characters ends in `…`, which no variable or template holds: an entry with one would not paste.
+    it("shows the `env` entry to copy only when no name in it is cut", () => {
+      const long = "n".repeat(100)
+      const result = withScripts(
+        `<Sh id="b" command='echo {{ .inputs.${long} }} {{ .outputs.a.${long} }} {{ .outputs.${long}.k }} {{ .inputs.short }}' />`,
+      )
+      const messages = warningsOf(result).map(({ message }) => message)
+      expect(messages).toHaveLength(4)
+      for (const message of messages.slice(0, 3)) {
+        expect(message).toContain("Pass the value in `env`")
+        expect(message).not.toContain("env={{")
+      }
+      expect(messages[3]).toContain('env={{ short: "{{ .inputs.short }}" }}')
+    })
+
     it("counts the references in scripts past the warnings it lists", () => {
       const references = Array.from(
         { length: MAX_WARNINGS + 2 },
