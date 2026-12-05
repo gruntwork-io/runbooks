@@ -1077,6 +1077,35 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.state).toBe("Ready")
     expect(seen.signIns).toBe(0)
   })
+
+  it("asks every tenant again on Check again, each row keeping its last answer until the new one comes", async () => {
+    const seen = await trusted(NEEDS, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* ran(s, "pick")
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+        const before = reaches(s).length
+        const result = yield* act(s, "azure", { _tag: "CheckAgain" })
+        yield* viewWhen(s, "azure", asCredential, () => reaches(s).length > before)
+        const rows = yield* rowsWhen(s, (all) => all[1]?.status === "needsMfa")
+        const events = yield* s.sent()
+        const statuses = events.flatMap(({ event }) =>
+          event._tag === "CredentialChanged" && event.state._tag === "Ready"
+            ? [(event.state.reach ?? []).map((row) => row.status)]
+            : [],
+        )
+        return { result, rows, asked: reaches(s).slice(before), statuses }
+      }),
+    )
+    expect(seen.result).toEqual({ _tag: "Accepted" })
+    expect(seen.asked.map((call) => call.params)).toEqual([
+      { level: "tenant", ids: [CONTOSO, FABRIKAM] },
+    ])
+    expect(seen.rows?.[1]?.status).toBe("needsMfa")
+    // From billing's first answer on, no row was unchecked.
+    const first = seen.statuses.findIndex((rows) => rows[1] === "needsMfa")
+    expect(seen.statuses.slice(first).flat()).not.toContain("unchecked")
+  })
 })
 
 describe("AzureAuth's instruction", () => {
