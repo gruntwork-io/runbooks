@@ -1928,7 +1928,9 @@ export function makeCredentials(
    * Lists the targets at the level `name` of a Ready block, and waits for
    * the person to choose: the block is ChoosingTarget with the targets
    * before the level kept and the one it has there marked. Nothing is
-   * selected until one is chosen; the Ready it was is kept for Cancel.
+   * selected until one is chosen; the Ready it was is kept for Cancel. A
+   * level the provider cannot list is NotOffered, with its words, and the
+   * block stays Ready.
    */
   const changeLevel = (credential: Credential, opened: Opened, state: Ready, name: string) =>
     Effect.gen(function* () {
@@ -1940,8 +1942,24 @@ export function makeCredentials(
         return yield* Effect.die(new Error(`${credential.slot.id} is Ready and holds no values.`))
       const { identity, source } = state
       const before = targetsBefore(opened.info.levels, level, identity)
+      // Listed before the block stops: a provider that cannot list the level leaves it Ready, its
+      // values given to runs, as a typed target it cannot check does.
+      const listed = yield* Effect.result(
+        accept(credential, opened, identity, source, before, from),
+      )
+      const moved = movedSince(credential, state)
+      if (moved !== undefined) return moved
+      if (Result.isFailure(listed))
+        return {
+          _tag: "NotOffered",
+          field: "level",
+          value: name,
+          offered: [],
+          message: refusedWords(listed.failure.message, secretsOf(credential)),
+        } satisfies ActResult
       yield* stop(credential)
-      yield* start(credential, () => accept(credential, opened, identity, source, before, from))
+      const next = listed.success
+      yield* host.update((emit) => move(credential, next, emit))
       return accepted
     })
 

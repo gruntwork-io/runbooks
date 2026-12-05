@@ -2457,8 +2457,9 @@ export const ActResult = Schema.Union([
     offered: Schema.Array(Schema.String),
     /**
      * Why an `id` typed at a level that takes one (`typed`) is not offered:
-     * the provider's own words, or what the text breaks. Absent for any
-     * other refusal.
+     * the provider's own words, or what the text breaks; or why a level's
+     * targets could not be listed for a ChangeTarget, in the provider's
+     * words. Absent for any other refusal.
      */
     message: Schema.optionalKey(Schema.String),
   }),
