@@ -437,8 +437,8 @@ Only an `<Inputs>` block's `boilerplate.yml` can use this form. Boilerplate itse
 The form checks these rules as you type and shows the one a value breaks on the field, with a message such as "Must be 1 to 64 characters long" or "Must match ^[a-z][a-z0-9-]+$". Generate and Submit stay blocked until the value passes. [`runbooks test`](/authoring/testing/) checks the values it sets the same way.
 
 - `length(min, max)` counts bytes, as Boilerplate does, so a character such as `é` counts as two. On a `list` it counts the items, and on a `map` the entries. A bound of `0` sets no limit.
-- `regex(...)` takes the pattern in double quotes, where `\"` is a quote and `\\` a backslash and other backslashes are kept, so `\d` works as written. In backticks, as in ``regex(`^"[a-z]+"$`)``, the pattern is taken as is. The pattern uses Go's syntax and matches anywhere in the value, so add `^` and `$` to match all of it.
-- A malformed rule, such as `length(5, 1)`, or a pattern Go can't compile, such as one with a lookahead, is reported as an error in the block.
+- `regex(...)` takes the pattern in double quotes, where `\"` is a quote and `\\` a backslash and other backslashes are kept, so `\d` works as written. In backticks, as in ``regex(`^"[a-z]+"$`)``, the pattern is taken as is. The pattern uses Go's syntax and matches anywhere in the value, so add `^` and `$` to match all of it. It is checked as Go checks it, so `\s` is an ASCII space and `.` matches everything but a newline. Matching takes time in proportion to the value, so no pattern, however it is written, can make the form hang.
+- A malformed rule, such as `length(5, 1)`, or a pattern Go can't compile, such as one with a lookahead, is reported as an error in the block, in Go's words. So is a pattern too large to check: a repeat counts once for each repetition, so `x{1000}` counts about 1,000, and a pattern may count up to 8,192.
 
 In an `<Inputs>` block, the object form can give either rule its own message:
 
@@ -461,7 +461,7 @@ The object form also takes the rule's name as its `type`, with the arguments bes
         max: 40
 ```
 
-A `length` needs both `min` and `max`, finite numbers with `min` at most `max`, and counts as `length(min, max)` does. A `regex` pattern uses Go's syntax too, and matches anywhere in the value unless it is anchored with `^` and `$`: a pattern written for JavaScript, such as one with a lookahead, is a [configuration error](/authoring/blocks/inputs/#configuration-errors). Either written another way is one too, and so is a pattern of more than 4,096 characters.
+A `length` needs both `min` and `max`, finite numbers with `min` at most `max`, and counts as `length(min, max)` does. A `regex` pattern uses Go's syntax too, and matches anywhere in the value unless it is anchored with `^` and `$`: a pattern written for JavaScript, such as one with a lookahead, is a [configuration error](/authoring/blocks/inputs/#configuration-errors). Either written another way is one too, and so is a pattern of more than 4,096 characters, or one too large to check, as above.
 
 ## Template syntax
 
