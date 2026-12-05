@@ -84,6 +84,13 @@
  * variable (`Effect[key]`), or a `throw` in code an Effect runs
  * (`Effect.sync`, `Effect.suspend`, a generator), which dies with what was
  * thrown: such code throws `bugInRunbooksError`, by review.
+ *
+ * no-focused-tests: no test or describe is focused with `only`, in bun's,
+ * Playwright's or Jest's forms (`it.only(`, `test.describe.serial.only(`).
+ * A focused test runs alone and the rest of the run is reported as not
+ * run, in a green run. Oxlint's own rule reads only the names a test
+ * framework's module exports, and takes `it` from "bun:test" for no
+ * test's. A key held in a variable (`test[key]`) can't be read.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
@@ -869,6 +876,34 @@ const dieOutsideBugInRunbooks = {
   },
 }
 
+/** What a test file declares tests with: `test`, `it` and `describe`, whose members (`test.describe.serial`) do too. */
+const TEST_DECLARERS: ReadonlySet<string> = new Set(["test", "it", "describe"])
+
+/** Whether `node` is a test declarer or a member of one: `test`, `test.describe`, `test.describe.serial`. */
+const declaresTests = (node: Node | undefined): boolean =>
+  node?.type === "Identifier"
+    ? TEST_DECLARERS.has(node.name ?? "")
+    : node?.type === "MemberExpression" && declaresTests(node.object)
+
+const noFocusedTests = {
+  meta: {
+    type: "problem",
+    docs: { description: "No test or describe is focused with only" },
+    messages: {
+      only: "A test focused with `only` runs alone, and the rest of the run is reported as not run, in a green run. Remove `only`: to run one test while working, name it with `--grep`, `-t` or the test file.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    return {
+      MemberExpression: (node: Node) => {
+        if (keyName(node.property, node.computed) === "only" && declaresTests(node.object))
+          context.report({ node, messageId: "only" })
+      },
+    }
+  },
+}
+
 /** Reports each statement in `file` that is not one of its lines. `export {}` keeps an empty one a module. */
 function registryLines(
   program: Node,
@@ -901,5 +936,6 @@ export default {
     "no-import-meta-in-core-or-blocks": noImportMetaInCoreOrBlocks,
     "no-test-import-in-core-or-blocks": noTestImportInCoreOrBlocks,
     "die-outside-bug-in-runbooks": dieOutsideBugInRunbooks,
+    "no-focused-tests": noFocusedTests,
   },
 }
