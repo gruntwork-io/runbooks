@@ -2144,6 +2144,64 @@ describe("parseRunbook", () => {
       )
       expect(doc.warnings).toEqual([])
     })
+
+    it("warns once for a field one variable reads twice, and suggests the field a map key is read from", () => {
+      const doc = parsed(
+        [
+          form("config", "region"),
+          '<Run id="a" command="ls" inputsId="config" env={{ A: "{{ .inputs.regoin }}-{{ .inputs.regoin }}", T: "{{ .inputs.regoin.env }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings.map(({ code, suggestion }) => [code, suggestion])).toEqual([
+        ["unknownField", "region"],
+        ["unknownField", "region"],
+      ])
+      expect(doc.warnings[0]?.message).toContain("`A`")
+      expect(doc.warnings[1]?.message).toContain("`T`")
+    })
+
+    // A run reads the first block with an id; a later one with the same id is an error.
+    it("reads the first of two forms that share an id, as a run does", () => {
+      const result = parse(
+        [
+          form("config", "region"),
+          form("config", "bucket"),
+          '<Run id="a" command="ls" inputsId="config" env={{ B: "{{ .inputs.bucket }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(configErrors(result).map(({ code }) => code)).toEqual(["duplicateId"])
+      expect(
+        (result._tag === "Parsed" ? result.document.warnings : []).map(({ code, message }) => [
+          code,
+          message.includes("`bucket`"),
+        ]),
+      ).toEqual([["unknownField", true]])
+    })
+
+    // There the author changes it, though the block starts lines above.
+    it("warns at the `env` prop", () => {
+      const doc = parsed(
+        [
+          form("config", "region"),
+          '<Run id="a" command="ls" inputsId="config"\n  env={{ R: "{{ .inputs.regoin }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(
+        doc.warnings.map(({ location: { span } }) => [span.start.line, span.start.column]),
+      ).toEqual([[9, 3]])
+    })
+
+    it("counts the `env` values that read a field no form has past the warnings it lists", () => {
+      const reads = Array.from(
+        { length: MAX_WARNINGS + 2 },
+        (_, index) => `V${index}: "{{ .inputs.a${index} }}"`,
+      )
+      const doc = parsed(`<Run id="a" command="ls" env={{ ${reads.join(", ")} }} />`)
+      expect(doc.warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(doc.warnings.at(-1)?.message).toBe(
+        "And 2 more `env` values that read a field no form has from here on, not listed one by one.",
+      )
+    })
   })
 })
 
