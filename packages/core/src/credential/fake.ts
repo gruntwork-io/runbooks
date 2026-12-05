@@ -131,12 +131,13 @@ export interface FakeScript {
    */
   readonly settings?: { readonly [setting: string]: ReadonlyArray<string> }
   /**
-   * By the name of a sign-in field that is not secret: the name `env`
-   * gives what the sign-in held in it, as the AWS plugin gives a run its
-   * Default Region as AWS_REGION. A sign-in that left the field out gives
-   * nothing under it.
+   * By the name of a sign-in field that is not secret: the name or names
+   * `env` gives what the sign-in held in it, as the AWS plugin gives a run
+   * its Default Region as AWS_REGION and the Google plugin gives its as
+   * three. A sign-in that left the field out, or gave it empty, gives
+   * nothing under them.
    */
-  readonly fieldNames?: { readonly [field: string]: string }
+  readonly fieldNames?: { readonly [field: string]: string | ReadonlyArray<string> }
   /**
    * By the name of a sign-in field: what the real plugin checks of its
    * value, as the words of the refusal for a value it refuses, none for a
@@ -274,7 +275,7 @@ export const fakeNames = (
     ...Object.keys(script.settings ?? {}),
     ...(script.file === true ? ["credentialsFile"] : []),
   ].flatMap((part) => fakeName(script, part) ?? []),
-  ...Object.values(script.fieldNames ?? {}),
+  ...Object.values(script.fieldNames ?? {}).flat(),
 ]
 
 /** The file `env` names, in the state directory. */
@@ -660,8 +661,8 @@ export const fakeCredentialPlugin =
               values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
           }
           for (const [field, value] of state.fields) {
-            const name = script.fieldNames?.[field]
-            if (name !== undefined)
+            const named = script.fieldNames?.[field] ?? []
+            for (const name of typeof named === "string" ? [named] : named)
               values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
           }
           const fileName = fakeName(script, "credentialsFile")
