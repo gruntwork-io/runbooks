@@ -474,7 +474,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    */
   inheritedVariable: {
     before:
-      "A runbook test's input for a Template variable that a form its inputsId names has too is taken, and the Template renders the form's value",
+      "A runbook test's input for a Template variable that a form its inputsId names has too is taken, and the Template renders the test's input",
     after:
       'The input fails the test, naming the variable: "Env" is read-only: its value comes from a form the block reads (`inputsId`). Set it on the form it comes from',
     unpinned:

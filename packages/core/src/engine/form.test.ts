@@ -1116,7 +1116,7 @@ describe("a task's own field that a form its block reads has", () => {
     inherits: true,
   })
 
-  it("is that form's value, read-only, with no default, error, options wait or review of its own", () => {
+  it("is that form's value, read-only, with no default, error or options wait of its own, and counts as reviewed", () => {
     const sources = reading({ env: "prod", tier: "gold" })
     expect(given(form(), sources)).toMatchObject({ env: "prod", tier: "gold" })
     expect(
