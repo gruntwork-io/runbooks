@@ -2113,6 +2113,7 @@ export function makeCredentials(
           else
             credential.answers.set(roleKey(row.role), {
               id: row.id,
+              ...(row.name === undefined ? {} : { name: row.name }),
               status: row.status,
               message: `Signing in to it did not finish: ${shownWords(finished.failure.message, secretsOf(credential))}`,
             })
