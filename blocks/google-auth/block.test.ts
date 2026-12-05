@@ -91,9 +91,10 @@ describe("GoogleAuth's request", () => {
           placeholder: "my-project-123456",
           help: "Leave blank to use the key's own `project_id`.",
         },
+        defaultRegion: expect.any(Object),
       },
-      oauth: undefined,
-      gcloud: undefined,
+      oauth: { defaultRegion: expect.any(Object) },
+      gcloud: { defaultRegion: expect.any(Object) },
     })
     const [guide, ...more] = looks?.["service_account"]?.help ?? []
     expect([guide?.question, more]).toEqual(["How do I get a key?", []])
@@ -172,9 +173,9 @@ describe("GoogleAuth's request", () => {
     expect(asked.settings).toEqual({ defaultRegion: "europe-west1", defaultZone: "europe-west1-b" })
     expect(asked.defaultMethod).toEqual(Option.some("gcloud"))
     expect(asked.methodDefaults).toEqual({
-      service_account: { project: "fake-project-prod" },
-      oauth: { clientFile: "~/client_secret.json" },
-      gcloud: { configuration: "production" },
+      service_account: { project: "fake-project-prod", defaultRegion: "europe-west1" },
+      oauth: { clientFile: "~/client_secret.json", defaultRegion: "europe-west1" },
+      gcloud: { configuration: "production", defaultRegion: "europe-west1" },
     })
   })
 
