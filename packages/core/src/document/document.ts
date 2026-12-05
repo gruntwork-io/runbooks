@@ -289,9 +289,10 @@ export interface NodeFields {
    * The inputs its run is given that its templates read
    * (`{{ .inputs.<path> }}`), each once, in the order written: a field's
    * name, or a map field's name and key (`tags.env`). They come from its own
-   * props and `env`, not from a script (`ScriptSource`), and not from a
-   * `title`, a `description` or a prop its block only shows (`ShownProps`),
-   * which are shown, not given to the run.
+   * props and `env`, then the files it names, such as a Template's, not from
+   * a script (`ScriptSource`), and not from a `title`, a `description` or a
+   * prop its block only shows (`ShownProps`), which are shown, not given to
+   * the run.
    */
   readonly inputs: ReadonlyArray<string>
   /**

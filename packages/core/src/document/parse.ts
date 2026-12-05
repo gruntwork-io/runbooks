@@ -638,15 +638,24 @@ class Parse {
     })
   }
 
-  /** Each `{{ .outputs.<id>.<key> }}` in the files a block names, at its line in the file. */
+  /**
+   * Each `{{ .outputs.<id>.<key> }}` in the files a block names, at its line
+   * in the file, and each `{{ .inputs.<path> }}`, which joins the inputs its
+   * run is given (`NodeFields.inputs`) after its props'.
+   */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
+    const walked = this.blocks[named.index]
+    const inputs = new Set(walked?.inputs)
     for (const { path: relative, text } of texts) {
       const inFile = {
         path: relative,
         location: namedFileLocation(this.options.file, relative),
       }
       for (const reference of templateReferences(text)) {
-        if (reference._tag !== "Output") continue
+        if (reference._tag === "Input") {
+          inputs.add(reference.path)
+          continue
+        }
         this.references.push({
           from: named.index,
           ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -658,6 +667,7 @@ class Parse {
         })
       }
     }
+    if (walked !== undefined) this.blocks[named.index] = { ...walked, inputs: [...inputs] }
   }
 
   /** Every error so far, in file order. `first` is one of them, so there is at least one. */
