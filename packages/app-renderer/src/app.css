@@ -776,6 +776,17 @@
     cursor: pointer;
   }
 
+  /* The badge of outputs from an earlier run (earlierRunBadge.tsx), as today's EarlierRunBadge.tsx: on a block under its status, and on its outputs' bar. */
+  .earlier-run-badge {
+    @apply inline-flex items-center gap-1 rounded-sm border border-warning/30 bg-warning-muted px-1.5 py-0.5 text-xs text-warning-foreground;
+  }
+  .earlier-run-badge > svg {
+    @apply size-3;
+  }
+  .block-earlier-run {
+    @apply mb-3;
+  }
+
   /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
   /* A task's outputs (frame.tsx's Outputs), as today's View Outputs: a bordered box, a bar that folds them, then the table. */
   .block-outputs-box {
@@ -1316,6 +1327,17 @@
   }
   .block .form-error {
     @apply m-0 text-sm text-destructive;
+  }
+  /* A field whose options or default read outputs from an earlier run says so, as today's does (earlierRun.tsx). */
+  .block .form-earlier-run {
+    @apply m-0 text-xs text-warning-foreground;
+  }
+  .form-earlier-run > svg {
+    @apply mr-1 inline size-3 align-[-2px];
+  }
+  /* The runbook's prose gives a link no background (github-markdown.css), as today's chip has one. */
+  .block .form-earlier-run a.block-link {
+    @apply bg-warning-muted;
   }
   /* A provider's message under the card's own sentence (authView.tsx), as plain text, its line breaks kept. */
   .block .auth-provider-words {
