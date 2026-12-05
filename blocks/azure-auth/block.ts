@@ -351,6 +351,7 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
     methodLooks: LOOKS,
+    offersChange: true,
   }
 }
 

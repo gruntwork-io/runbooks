@@ -2060,6 +2060,14 @@ function approvedAction(
     : undefined
 }
 
+/**
+ * Whether `action` taken in `state` moves what a Ready block's login
+ * selects: a ChangeTarget, or a ChooseTarget of a Ready block's. A first
+ * choice, before the block is Ready, does not.
+ */
+const movesReadyTarget = (action: CredentialAction, state: CredentialState | undefined): boolean =>
+  state?._tag === "Ready" && (action._tag === "ChangeTarget" || action._tag === "ChooseTarget")
+
 export interface Session {
   readonly id: SessionId
   /** What the person calls the session now (`SessionSummary.name`). */
@@ -4775,14 +4783,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * and would start now as it would have then. A task's: the same run, the
    * same values read, the same env and outputs from the blocks it takes
    * them from, and nothing keeping it from starting. A credential block's:
-   * the same state, which took the action when it was asked.
+   * the same state, which took the action when it was asked, and for a
+   * change of a Ready block's target no run that uses the login running
+   * (`InUse`).
    */
   const holds = ({ slot, asked }: Pending): boolean => {
     switch (asked._tag) {
       case "run":
         return runHolds(slot, asked)
       case "act":
-        return credentials.stateOf(slot.index) === asked.state
+        return (
+          credentials.stateOf(slot.index) === asked.state &&
+          (!movesReadyTarget(asked.action, asked.state) || usersRunning(slot).length === 0)
+        )
     }
   }
 
@@ -6574,7 +6587,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const untaken = credentials.refusal(slot.index, action, origin)
           if (untaken !== undefined) return untaken
           // A Ready block's target is not changed under a run that uses its login.
-          if (action._tag === "SignInTo") {
+          if (
+            movesReadyTarget(action, credentials.stateOf(slot.index)) ||
+            action._tag === "SignInTo"
+          ) {
             const using = usersRunning(slot)
             if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using } as const
           }

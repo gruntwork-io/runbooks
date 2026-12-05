@@ -15,6 +15,11 @@
  * the engine last sent: a block's props fill from forms, so a form's Submit
  * may send another.
  *
+ * A Ready block whose state names a level to change (`Ready.change`) has a
+ * button beside Sign out, "Change tenant", which sends ChangeTarget for it.
+ * The picker that follows marks the target the block has (`current`), and
+ * its Cancel goes back to the signed-in block.
+ *
  * At a level that takes a typed target (`Level.typed`), its label is the
  * last choice: it opens a field, labelled with the level, to type one the
  * engine does not list, as a self-hosted instance's host. What the engine
@@ -220,7 +225,21 @@ export function AuthView({
           <p className="block-status">Signed in.</p>
           <IdentityCard identity={state.identity} />
           {state.reach === undefined ? null : <TenantRows rows={state.reach} onPage={onPage} />}
-          <Buttons buttons={[...signInTo, ["Sign out", { _tag: "SignOut" }]]} send={send} />
+          <Buttons
+            buttons={[
+              ...signInTo,
+              ...(state.change === undefined
+                ? []
+                : [
+                    [
+                      `Change ${inSentence(state.change.label)}`,
+                      { _tag: "ChangeTarget", level: state.change.level },
+                    ] as const,
+                  ]),
+              ["Sign out", { _tag: "SignOut" }],
+            ]}
+            send={send}
+          />
         </>
       )
     }
@@ -306,12 +325,15 @@ function Buttons({
   send,
   lead,
   last,
+  current,
 }: {
   readonly buttons: ReadonlyArray<readonly [string, Action]>
   readonly send: (action: Action) => void
   readonly lead?: string
   /** A button of the caller's own after them, in the same row. */
   readonly last?: ReactNode
+  /** The label of the button that is what the block has now: marked as the current one. */
+  readonly current?: string | undefined
 }) {
   return (
     <div className="block-actions">
@@ -323,9 +345,16 @@ function Buttons({
           {...(index === 0 && lead !== undefined
             ? { variant: "default", className: lead }
             : { variant: "outline" })}
+          aria-current={label === current ? "true" : undefined}
           onClick={() => send(action)}
         >
           {label}
+          {label === current ? (
+            <>
+              {" "}
+              <span className="auth-current">current</span>
+            </>
+          ) : null}
         </Button>
       ))}
       {last}
@@ -354,6 +383,12 @@ function Targets({
   const [typing, setTyping] = useState(false)
   const [refused, setRefused] = useState<string>()
   const { level } = state
+  // What the block has at this level now, when the person is changing it: its option, or None.
+  const held =
+    state.current === undefined || state.current === null
+      ? undefined
+      : state.options.find((target) => target.id === state.current)
+  const current = state.current === null ? "None" : held && targetName(held)
   const choose = (target: string | null): Action => ({
     _tag: "ChooseTarget",
     level: level.name,
@@ -382,6 +417,7 @@ function Targets({
           ...(level.optional === true ? [["None", choose(null)] as const] : []),
         ]}
         send={send}
+        current={current}
         last={
           level.typed === undefined ? null : (
             <Button
@@ -928,6 +964,10 @@ const labelOf = (method: Method, name: string) =>
 
 const targetName = (target: { readonly id: string; readonly name: string }) =>
   target.name === target.id ? target.id : `${target.name} (${target.id})`
+
+/** A level's label inside a sentence: its first letter lower case, unless it starts an acronym ("AWS account"). */
+const inSentence = (label: string) =>
+  /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)
 
 /**
  * A provider's words, which may hold text the runbook gave it, drawn as

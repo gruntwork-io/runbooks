@@ -823,6 +823,54 @@ describe("AwsAuth against the fake", () => {
   })
 })
 
+describe("AwsAuth's levels and ChangeTarget", () => {
+  // ChangeTarget is the credential engine's action: AwsAuth's account and role, chosen after
+  // sign-in, take it, though its window draws no button for it.
+  // Fails if the engine takes a Ready AwsAuth's ChangeTarget with Cancel signing it out, or if
+  // AwsAuth's Ready names a level to change.
+  it("takes ChangeTarget on a Ready block at its account and its role, Cancel going back to it, and names no level for a button", async () => {
+    const seen = await trusted(
+      '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} ssoStartUrl="https://example.awsapps.com/start" />',
+      (s) =>
+        Effect.gen(function* () {
+          const act = (action: Parameters<EngineClient["ActOnCredential"]>[0]["action"]) =>
+            s.client.ActOnCredential({ session: s.session, block: blockId("aws"), action })
+          yield* once(s, "aws", "SignedOut")
+          yield* act({
+            _tag: "SignIn",
+            method: "sso",
+            fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
+          })
+          yield* once(s, "aws", "ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "account", id: "222222222222" })
+          yield* once(s, "aws", "ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+          const before = yield* once(s, "aws", "Ready")
+          yield* act({ _tag: "ChangeTarget", level: "account" })
+          const accounts = yield* once(s, "aws", "ChoosingTarget")
+          yield* act({ _tag: "Cancel" })
+          const cancelled = yield* once(s, "aws", "Ready")
+          yield* act({ _tag: "ChangeTarget", level: "role" })
+          const roles = yield* once(s, "aws", "ChoosingTarget")
+          yield* act({ _tag: "ChooseTarget", level: "role", id: "Admin" })
+          const after = yield* once(s, "aws", "Ready")
+          return { before, accounts, cancelled, roles, after }
+        }),
+    )
+    expect(seen.before.credential).not.toHaveProperty("change")
+    expect(seen.accounts.credential).toMatchObject({
+      level: { name: "account" },
+      options: [{ id: "111111111111" }, { id: "222222222222" }],
+      current: "222222222222",
+    })
+    expect(seen.cancelled.credential).toEqual(seen.before.credential)
+    expect(seen.roles.credential).toMatchObject({ level: { name: "role" }, current: "Admin" })
+    expect(seen.after.credential).toMatchObject({
+      identity: { targets: { account: { id: "222222222222" }, role: { id: "Admin" } } },
+    })
+  })
+})
+
 describe("AwsAuth across a reload", () => {
   const written = (title: string, account: string) =>
     `<AwsAuth title="${title}" id="aws" detectCredentials={false} ssoAccountId="${account}" ssoRoleName="Admin" />`

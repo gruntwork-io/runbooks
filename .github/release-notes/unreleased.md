@@ -35,6 +35,7 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 
 ### Also new
 
+- A signed-in `<AzureAuth>` has **Change tenant** beside **Sign out**, or **Change subscription** when the block pins the tenant. It lists the targets by name and ID, with the current one marked, and **Cancel** goes back to the sign-in as it was. The blocks that use the sign-in wait while you choose, and a change waits for a running step. An AI agent changes it with `act_on_block`'s `ChangeTarget`. [Docs](https://runbooks.gruntwork.io/authoring/blocks/azureauth/#changing-the-tenant-or-subscription)
 - When a `<Prerequisites>` check can't read PATH again from your login shell, a notice under the block's description says it used the PATH from before, from the run's start until the block runs again or is reset. An agent sees it in `get_block`'s `notices`. [Docs](https://runbooks.gruntwork.io/authoring/blocks/prerequisites/)
 - An AI agent sees what a block read to show you, such as a `<DirPicker>`'s folders or a `<TemplateInline>`'s rendered file, in `get_block`'s `viewData`. Each block's page gives its shape. [Docs](https://runbooks.gruntwork.io/commands/mcp/)
 - An AI agent sees the question a block asks before its run, such as a `<GitClone>`'s about a folder already there, in `get_block`'s `question`, with its choices, and answers it with `run_block`'s `answer`. [Docs](https://runbooks.gruntwork.io/commands/mcp/#a-blocks-question)

@@ -612,6 +612,8 @@ const cloudLogin = defineCredential({
     note: Schema.optionalKey(Schema.String),
     /** Draws its methods with `CLOUD_LOOKS`. */
     looks: Schema.optionalKey(Schema.Boolean),
+    /** Asks its view for a button to change a Ready block's first level it does not pin. */
+    offersChange: Schema.optionalKey(Schema.Boolean),
   }),
   children: { kind: "none" },
   references: {
@@ -654,6 +656,7 @@ const cloudLogin = defineCredential({
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
     ...(p.looks === true ? { methodLooks: CLOUD_LOOKS } : {}),
+    ...(p.offersChange === true ? { offersChange: true } : {}),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],

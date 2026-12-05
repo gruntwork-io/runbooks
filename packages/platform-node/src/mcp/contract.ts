@@ -90,6 +90,10 @@ const RUNS: ToolHints = {
 const TYPED_TARGET =
   "At a ChoosingTarget `level` with `typed`, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's is NotOffered."
 
+/** What ChangeTarget does to a Ready block, and when it is refused. */
+const CHANGE_TARGET =
+  "ChangeTarget at a `level` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as `current`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with `InUse` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block."
+
 /** What a signed-in block's rows are, and the action that fixes one. */
 const TENANT_ROWS =
   "A Ready block that lists roles (`reach`, as AzureAuth's `tenants`) has a row for each: its tenant, and whether the sign-in reaches it. SignInTo takes a role of a row that needs a sign-in or MFA: the block signs in to that tenant, the person finishes it in their browser, and every row is checked again. It is refused (InUse) while a run that uses the login is running."
@@ -260,7 +264,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     ActOnCredential: {
       name: "act_on_block",
       title: "Act on a sign-in block",
-      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${CHANGE_TARGET} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     ReadEvents: {

@@ -245,6 +245,117 @@ test.describe("AzureAuth in the window", () => {
     )
   })
 
+  test("change: a signed-in block offers Change tenant, or Change subscription when it pins the tenant; the list marks what the block has, Cancel goes back, and the blocks that use the sign-in wait while it is open", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    await trust(page)
+
+    // cli pins nothing: Change tenant, then the subscriptions in the tenant it chooses.
+    const cli = blockOf(page, "cli")
+    await cli.getByRole("button", { name: "Sign in with browser" }).click()
+    await cli
+      .getByRole("group", { name: "Choose the Tenant" })
+      .getByRole("button", { name: named("Fake Contoso", CONTOSO) })
+      .click()
+    await cli
+      .getByRole("group", { name: "Choose the Subscription" })
+      .getByRole("button", { name: named("Fake Workload", WORKLOAD) })
+      .click()
+    await expect(cli.getByText("Signed in.")).toBeVisible()
+    await expect(cli.locator(".block-actions").getByRole("button")).toHaveText([
+      "Change tenant",
+      "Sign out",
+    ])
+    const signedIn = [
+      "signed in as",
+      "fake-user@contoso.example",
+      "tenant",
+      named("Fake Contoso", CONTOSO),
+      "subscription",
+      named("Fake Workload", WORKLOAD),
+    ]
+    await expect(cardOf(page, "cli")).toHaveText(signedIn)
+
+    await cli.getByRole("button", { name: "Change tenant" }).click()
+    const tenants = cli.getByRole("group", { name: "Choose the Tenant" })
+    await expect(tenants.getByRole("button")).toHaveText([
+      `${named("Fake Contoso", CONTOSO)} current`,
+      named("Fake Fabrikam", FABRIKAM),
+    ])
+    await expect(tenants.getByRole("button", { name: /Fake Contoso/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    )
+    // The block is still signed in as it was while it is asked, and Cancel goes back to it.
+    await expect(cardOf(page, "cli")).toHaveText(signedIn)
+    await cli.getByRole("button", { name: "Cancel" }).click()
+    await expect(cli.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "cli")).toHaveText(signedIn)
+
+    await cli.getByRole("button", { name: "Change tenant" }).click()
+    await tenants.getByRole("button", { name: named("Fake Fabrikam", FABRIKAM) }).click()
+    // Only the subscriptions in the tenant it changed to, none marked: the one it had is in the tenant it left.
+    const subscriptions = cli.getByRole("group", { name: "Choose the Subscription" })
+    await expect(subscriptions.getByRole("button")).toHaveText([
+      named("Fake Fabrikam Production", FABRIKAM_PROD),
+      "None",
+    ])
+    await subscriptions.getByRole("button", { name: /Fake Fabrikam Production/ }).click()
+    await expect(cli.getByText("Signed in.")).toBeVisible()
+    await expect(cardOf(page, "cli")).toHaveText([
+      "signed in as",
+      "fake-user@contoso.example",
+      "tenant",
+      named("Fake Fabrikam", FABRIKAM),
+      "subscription",
+      named("Fake Fabrikam Production", FABRIKAM_PROD),
+    ])
+
+    // sp pins the tenant: Change subscription. deploy takes sp's sign-in, so it waits while the list is open.
+    const sp = blockOf(page, "sp")
+    const deploy = blockOf(page, "deploy")
+    await sp.getByLabel(/^Client ID/).fill(CLIENT_ID)
+    await sp.getByLabel(/^Client Secret/).fill(SECRET)
+    await sp.getByRole("button", { name: "Sign in" }).click()
+    await sp
+      .getByRole("group", { name: "Choose the Subscription" })
+      .getByRole("button", { name: named("Fake Management", MANAGEMENT) })
+      .click()
+    await expect(sp.getByText("Signed in.")).toBeVisible()
+    await expect(sp.locator(".block-actions").getByRole("button")).toHaveText([
+      "Change subscription",
+      "Sign out",
+    ])
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeEnabled()
+
+    await sp.getByRole("button", { name: "Change subscription" }).click()
+    const choices = sp.getByRole("group", { name: "Choose the Subscription" })
+    await expect(choices.getByRole("button")).toHaveText([
+      `${named("Fake Management", MANAGEMENT)} current`,
+      named("Fake Workload", WORKLOAD),
+      "None",
+    ])
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
+    await sp.getByRole("button", { name: "Cancel" }).click()
+    await expect(sp.getByText("Signed in.")).toBeVisible()
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeEnabled()
+
+    await sp.getByRole("button", { name: "Change subscription" }).click()
+    await choices.getByRole("button", { name: named("Fake Workload", WORKLOAD) }).click()
+    await expect(cardOf(page, "sp")).toHaveText([
+      "signed in as",
+      CLIENT_ID,
+      "tenant",
+      named("Fake Contoso", CONTOSO),
+      "subscription",
+      named("Fake Workload", WORKLOAD),
+    ])
+    await deploy.getByRole("button", { name: "Run" }).click()
+    await expect(deploy).toHaveAttribute("data-status", "Done")
+    await expect(deploy).toHaveAttribute("data-outcome", "success")
+  })
+
   test("detect: a login found in the az login waits to be confirmed, unless the block pins its tenant and subscription; one without a required role is gone past; a block source is waited for", async ({
     launch,
   }) => {

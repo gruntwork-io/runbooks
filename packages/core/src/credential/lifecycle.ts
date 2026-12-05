@@ -215,6 +215,12 @@ export const CredentialState = Schema.Union([
     /** Levels chosen so far, by level name: null where an optional level has none. */
     chosen: Schema.Record(Schema.String, Schema.NullOr(Target)),
     identity: Schema.optionalKey(Identity),
+    /**
+     * Set while the person changes a Ready block's target: the id of the
+     * target the block has at this level now, null when it has none there,
+     * which the view marks. Absent while choosing for the first time.
+     */
+    current: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   Schema.TaggedStruct("RequirementNotMet", {
     /**
@@ -238,6 +244,14 @@ export const CredentialState = Schema.Union([
     source: Schema.String,
     /** Each role the block lists (`Reach`), in its order. Absent for a block that lists none, and before the first look at them. */
     reach: Schema.optionalKey(Schema.Array(ReachRow)),
+
+    /**
+     * The level the view offers a button to change: the first level after
+     * sign-in that the block does not pin. Present only for a block whose
+     * request asks for it (`CredentialRequest.offersChange`); the engine
+     * takes ChangeTarget at any such level either way.
+     */
+    change: Schema.optionalKey(Schema.Struct({ level: Schema.String, label: Schema.String })),
   }),
   /**
    * The person signs in to one more target the block lists a role for (the
@@ -278,6 +292,12 @@ export const CredentialAction = Schema.Union([
   Schema.TaggedStruct("Cancel", {}),
   /** A null `id` chooses no target, at an optional level only. */
   Schema.TaggedStruct("ChooseTarget", { level: Schema.String, id: Schema.NullOr(Schema.String) }),
+  /**
+   * Choose another target at `level` for a Ready block: the block lists the
+   * level's targets and waits for the choice, which Cancel gives up, back to
+   * the Ready it was.
+   */
+  Schema.TaggedStruct("ChangeTarget", { level: Schema.String }),
   /** Look in the detection sources again. */
   Schema.TaggedStruct("CheckAgain", {}),
   /** Sign in to the target of one role of a Ready block (`ReachRow`) that the sign-in cannot reach yet. */
