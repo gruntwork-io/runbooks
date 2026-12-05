@@ -583,6 +583,17 @@ describe("planLines", () => {
     expect(lines).toContain("# (3 more changed attributes: see the log)")
   })
 
+  it("says it of one changed attribute in the singular", () => {
+    const lines = squashed({
+      address: "a.b",
+      action: "update",
+      attributes: [{ path: "name", before: '"a"', after: '"b"' }],
+      omittedAttributes: 1,
+    })
+    expect(lines).toContain("# (1 more changed attribute: see the log)")
+    expect(lines.some((line) => /changed attributes/.test(line))).toBe(false)
+  })
+
   it("hangs a wrapped line under its text, past the indent and the sign", () => {
     for (const line of planLines(resource("staging", "terraform_data.managed_identity"))) {
       const joined = line.tokens.map((token) => token.text).join("")
