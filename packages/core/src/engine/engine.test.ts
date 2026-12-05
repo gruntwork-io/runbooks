@@ -3773,6 +3773,35 @@ describe("Engine values", () => {
     )
   })
 
+  it("quotes at most 60 characters of each name a key of a field that isn't a map is refused with", async () => {
+    // The runbook may hold 256 KiB, so 30,000 characters each is the most that fits here.
+    const [form, run, field, key] = ["f", "r", "n", "k"].map((letter) => letter.repeat(30_000))
+    const runbook = [
+      withFields(`<Form id="${form}">`, [`- name: ${field}`, "  type: string"]),
+      `<Run id="${run}" command="record" inputsId={["${form}"]} env={{ V: "{{ .inputs.${field}.${key} }}" }} />`,
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const block = (yield* rb.document).blocks[1]
+        const errors = block?._tag === "Misconfigured" ? block.errors : []
+        expect(errors.map((e) => e.code)).toEqual(["badProp"])
+        const message = errors[0]?.message ?? ""
+        expect(message.length).toBeLessThan(1_000)
+        // Each is cut where the reader still tells it from another, and marked as cut.
+        const cut = (letter: string) => `${letter.repeat(60)}…`
+        expect(message).toContain(`{{ .inputs.${cut("n")}.${cut("k")} }}`)
+        expect(message).toContain(`${cut("n")} is a string field of <Form id="${cut("f")}">`)
+        expect(message).toContain(`<Run id="${cut("r")}">`)
+        expect(message).toContain(
+          `Read {{ .inputs.${cut("n")} }}, or make ${cut("n")} a map field.`,
+        )
+      }),
+    )
+  })
+
   // A form's check costs about what the form holds, and the status of a block
   // is read many times as a runbook opens, before anyone has trusted it: a
   // check for each input a block reads makes that the product of the two.
