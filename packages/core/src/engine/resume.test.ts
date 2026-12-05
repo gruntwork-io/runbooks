@@ -5013,6 +5013,30 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
     expect(seen.fails.fromEarlierRun).toBeUndefined()
   })
 
+  it("leaves a cancelled rerun of a run this session made unmarked: the outputs it keeps are this session's", async () => {
+    laterRuns.deployThenHang = 0
+    const on = machine(
+      [
+        LOGINS,
+        '<Script id="hangs" envFrom="login" command="deployThenHang" outputs={["url", "secretToken"]} />',
+      ].join("\n\n"),
+    )
+    const kept = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* signedInTo("login")
+        yield* rb.run("hangs")
+        yield* rb.start("hangs")
+        yield* engine.cancelBlock({ session: rb.view.session, block: blockId("hangs") })
+        return yield* rb.task("hangs")
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(kept.keptOutputs).toBe(true)
+    expect(kept.fromEarlierRun).toBeUndefined()
+  })
+
   it("leaves a block reset after the session resumed unmarked: a reset withdraws the outputs and the run", async () => {
     const on = machine([LOGINS, READS_LOGIN].join("\n\n"))
     await start(
