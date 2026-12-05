@@ -27,6 +27,9 @@ import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "admonition", "testdata", name))
 
+/** How long a confirmed note waits and fades (blocks/admonition/View.tsx: 250 and 1000), and half a second more. */
+const AFTER_FADE_MS = 250 + 1000 + 500
+
 /** The note of the block with id `id`. */
 const noteOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`).getByRole("note")
 
@@ -233,6 +236,12 @@ test.describe("Admonition in the window", () => {
     )
     await expect(welcome).toContainText("This is your first time running this runbook.")
     await expect(welcome).not.toHaveClass(/\bopacity-0\b/)
+    // A confirmed note that is hidden waits a quarter of a second, fades for a
+    // second and is gone. This one is still there once all of that is over.
+    await page.waitForTimeout(AFTER_FADE_MS)
+    await expect(welcome).toBeVisible()
+    await expect(welcome).not.toHaveClass(/\bopacity-0\b/)
+    await expect(welcome.getByRole("status")).toBeVisible()
     expect(fs.readFileSync(file, "utf8")).toBe(newer)
   })
 
