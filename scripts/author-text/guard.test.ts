@@ -20,7 +20,7 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { installDom } from "@runbooks/ui/test-dom"
-import { type HostileDocument, hostileDocuments, INVISIBLE, RUNBOOK } from "./hostile.ts"
+import { blocksIn, type HostileDocument, hostileDocuments, INVISIBLE, RUNBOOK } from "./hostile.ts"
 
 // Every block of the registry, opened in the window with a runbook that
 // hides characters in each text the block takes (hostile.ts), through the
@@ -36,7 +36,9 @@ const { act, cleanup, fireEvent, render } = await import("@testing-library/react
 const { userEvent } = await import("@testing-library/user-event")
 const { createElement } = await import("react")
 
-const documents = await hostileDocuments(registry)
+const { documents, unusable } = await hostileDocuments(registry)
+/** The blocks the guard opened, each by name, in the order it did. */
+const opened: string[] = []
 
 /** How long the page may take to settle, and how long it must hold still to have. */
 const SETTLE_MILLIS = 8_000
@@ -285,8 +287,13 @@ describe("a runbook that hides characters in its own prose", () => {
 })
 
 describe("a runbook that hides characters in every text a block takes", () => {
-  it("has a block to open for each block in the registry that has a fixture", () => {
-    expect(documents.map(({ block }) => block.name).length).toBeGreaterThan(15)
+  it("has a document to open for each block in the registry, each fixture of which parses", () => {
+    expect(unusable).toEqual([])
+    expect(documents.map(({ block }) => block.name).sort()).toEqual(
+      blocksIn(registry)
+        .map(({ name }) => name)
+        .sort(),
+    )
     for (const { block, labels } of documents)
       expect({ block: block.name, hostile: labels.length > 0 }).toEqual({
         block: block.name,
@@ -297,6 +304,7 @@ describe("a runbook that hides characters in every text a block takes", () => {
   it.each(documents.map((document) => ({ ...document, name: document.block.name })))(
     "draws none of $name's texts with a character a reader doesn't see as it is",
     async (document) => {
+      opened.push(document.block.name)
       const { raw, shown } = await drawnInBothModes(document)
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
@@ -311,4 +319,14 @@ describe("a runbook that hides characters in every text a block takes", () => {
     },
     60_000,
   )
+})
+
+describe("the guard", () => {
+  it("opened each block in the registry, by name, and only those", () => {
+    expect([...opened].sort()).toEqual(
+      blocksIn(registry)
+        .map(({ name }) => name)
+        .sort(),
+    )
+  })
 })

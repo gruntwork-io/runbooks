@@ -186,17 +186,28 @@ const applied = (source: string, edits: ReadonlyArray<Edit>): string =>
     .sort((a, b) => b.edit.from - a.edit.from || b.order - a.order)
     .reduce((text, { edit }) => text.slice(0, edit.from) + edit.text + text.slice(edit.to), source)
 
+/** What `hostileDocuments` made: a document for each block it could, and why it could for the others. */
+interface HostileDocuments {
+  readonly documents: ReadonlyArray<HostileDocument>
+  /** Each block with no fixture to make hostile, and each fixture of a block that doesn't open, with why. */
+  readonly unusable: ReadonlyArray<string>
+}
+
 /**
  * The most hostile fixture of each block in `registry`: the one whose
- * runbook takes the most of the texts above.
+ * runbook takes the most of the texts above. A block with no fixture, and a
+ * fixture with no runbook or one that doesn't parse, are `unusable`, not
+ * skipped: the guard says what it didn't open.
  */
-export async function hostileDocuments(
-  registry: Registry,
-): Promise<ReadonlyArray<HostileDocument>> {
+export async function hostileDocuments(registry: Registry): Promise<HostileDocuments> {
   const documents: HostileDocument[] = []
+  const unusable: string[] = []
   for (const block of blocksIn(registry)) {
     const testdata = folderOf(block)
-    if (!existsSync(testdata)) continue
+    if (!existsSync(testdata)) {
+      unusable.push(`${block.name}: no testdata folder`)
+      continue
+    }
     let best: HostileDocument | undefined
     for (const fixture of readdirSync(testdata).sort()) {
       const folder = path.join(testdata, fixture)
@@ -210,9 +221,15 @@ export async function hostileDocuments(
         .filter((name) => statSync(path.join(folder, name)).isDirectory())
         .map((name) => path.posix.join("/rb", name.split(path.sep).join("/")))
       const source = files[RUNBOOK]
-      if (source === undefined) continue
+      if (source === undefined) {
+        unusable.push(`${block.name} ${fixture}: no runbook.mdx`)
+        continue
+      }
       const base = await load(registry, files, folders)
-      if (base._tag !== "Parsed") continue
+      if (base._tag !== "Parsed") {
+        unusable.push(`${block.name} ${fixture}: doesn't parse (${base._tag})`)
+        continue
+      }
       // The codes of the errors and of the warnings: a prop the block doesn't take is only a warning.
       const codes = (result: Awaited<ReturnType<typeof load>>) =>
         [
@@ -249,7 +266,8 @@ export async function hostileDocuments(
           labels,
         }
     }
-    if (best !== undefined) documents.push(best)
+    if (best === undefined) unusable.push(`${block.name}: no fixture opens`)
+    else documents.push(best)
   }
-  return documents
+  return { documents, unusable }
 }
