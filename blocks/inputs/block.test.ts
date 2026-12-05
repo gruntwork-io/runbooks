@@ -1121,12 +1121,12 @@ describe("Inputs regex rules compile within the document's budget", () => {
     ].join("\n\n")
     const file = ["variables:", ...field("F", patterns[8]!)].join("\n")
     const blocks = await withSession(runbook, (s) => Effect.succeed(s.blocks), { "vars.yml": file })
-    const errorsOf = (id: string) =>
+    const messagesOf = (id: string) =>
       blocks.flatMap((block) =>
         block._tag === "Misconfigured" && block.id === id ? block.errors.map((e) => e.message) : [],
       )
-    expect(errorsOf("inline")).toEqual([])
-    expect(errorsOf("filed")).toEqual([expect.stringContaining(`${MAX_DOCUMENT_PROGRAM}`)])
+    expect(messagesOf("inline")).toEqual([])
+    expect(messagesOf("filed")).toEqual([expect.stringContaining(`${MAX_DOCUMENT_PROGRAM}`)])
   })
 
   it("refuses a pattern that would take a document over its budget, naming the field and the budget, and compiles none after it", async () => {
