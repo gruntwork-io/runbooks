@@ -93,7 +93,7 @@ export function ProgressCount({ progress }: { readonly progress: RunbookProgress
                 commands?.published.get().navigation?.showHidden ?? (() => false),
                 event.currentTarget.ownerDocument,
                 next.id,
-                false,
+                "never",
               )
             }}
           >
