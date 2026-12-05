@@ -192,13 +192,11 @@ export function RunbookTitle({
           text={folderOf(engine, session.session)}
         />
         {progress.total === 0 ? null : (
-          <>
-            <div className="title-bar-steps">
-              <ProgressCount progress={progress} />
-            </div>
-            <StepPlace progress={progress} />
-          </>
+          <div className="title-bar-steps">
+            <ProgressCount progress={progress} />
+          </div>
         )}
+        <StepPlace progress={progress} />
       </div>
       {progress.total === 0 ? null : <ProgressBar progress={progress} />}
     </>

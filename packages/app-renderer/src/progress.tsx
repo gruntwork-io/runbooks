@@ -6,8 +6,8 @@
  * steps, and when one is done, is `step.ts`'s, as Contents counts them per
  * page. A runbook with no steps shows neither. While a step is left, the
  * count is a button that goes to the next one not done. After a jump in the
- * runbook (`jumps.ts`), it tells a screen reader where the person is among
- * the steps (`StepPlace`).
+ * runbook (`jumps.ts`), the title bar tells a screen reader where the
+ * person is among the steps (`StepPlace`).
  */
 import {
   Tooltip,
@@ -19,7 +19,7 @@ import {
 import { CircleCheck } from "lucide-react"
 import { useContext, useEffect, useState } from "react"
 import type { DocumentView } from "@runbooks/core/protocol"
-import { Announced } from "./announced.tsx"
+import { type Said, StatusRegion } from "./announced.tsx"
 import { frameId, goToBlock } from "./blockLink.tsx"
 import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
 import { onJumped } from "./jumps.ts"
@@ -136,27 +136,25 @@ export function stepPlaceOf(landed: Element, counted: ReadonlyArray<string>): st
 }
 
 /**
- * What the count says after a jump (`onJumped`): where it landed among the
- * steps counted (`stepPlaceOf`), in a polite status region (`Announced`),
- * drawn again for each jump, so a jump to the same place says it again.
- * Only a screen reader has it. It is drawn beside the count, not in it, as
- * the count shows only from 1250px up and a hidden region says nothing.
+ * What the title bar says to a screen reader after a jump (`onJumped`):
+ * where it landed among the steps counted (`stepPlaceOf`), in its one
+ * status region (`StatusRegion`), which a jump to the same place empties
+ * and fills again, so it says it again. A jump when no step counts says
+ * nothing. The region is drawn beside the count, not in it, as the count
+ * shows only from 1250px up and a hidden region says nothing.
  */
 export function StepPlace({ progress }: { readonly progress: RunbookProgress }) {
-  const [said, setSaid] = useState<{ readonly jump: number; readonly place: string }>()
+  const [said, setSaid] = useState<Said>()
   // A jump is placed among the steps as they are counted when it lands.
   const counted = progress.counted.map(({ id }) => id).join("\n")
   useEffect(
     () =>
-      onJumped((landed) =>
-        setSaid((last) => ({
-          jump: (last?.jump ?? 0) + 1,
-          place: stepPlaceOf(landed, counted === "" ? [] : counted.split("\n")),
-        })),
-      ),
+      onJumped((landed) => {
+        if (counted !== "") setSaid({ words: stepPlaceOf(landed, counted.split("\n")) })
+      }),
     [counted],
   )
-  return said === undefined ? null : <Announced key={said.jump}>{said.place}</Announced>
+  return <StatusRegion said={said} />
 }
 
 /** The bar along the bottom edge of the title bar, which places it. */
