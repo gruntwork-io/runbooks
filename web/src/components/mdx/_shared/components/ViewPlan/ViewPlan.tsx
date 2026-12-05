@@ -148,31 +148,37 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
             onClick={() => setChosen(isOpen ? null : unit.name)}
             className={cn(
               ROW_GRID,
-              "h-9 w-full cursor-pointer text-left text-[13px]",
+              // A row with a bar is as tall as the bar's segments. One with a
+              // note grows with it.
+              counted ? "h-9" : "min-h-9 py-1.5",
+              "w-full cursor-pointer text-left text-[13px]",
               isOpen ? "bg-panel-selected" : "group-hover/row:bg-foreground/5",
             )}
           >
             <span className="flex min-w-0 font-mono text-xs whitespace-pre">
               {/* Not truncate: its nowrap would drop the space before the leaf.
-              Cut from the left, so the part next to the leaf stays, and two
-              leaves of one name ("eastus / identity", "westus2 / identity")
-              still differ. */}
+              The parent is cut from the left, so the part next to the leaf
+              stays, and two leaves of one name ("eastus / identity",
+              "westus2 / identity") still differ. The leaf and its " / " give
+              up nothing until the parent is gone, then are cut at the end. */}
               {parent && (
-                <>
-                  <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground [direction:rtl]">
-                    <bdi>{parent}</bdi>
-                  </span>
-                  <span className="shrink-0 text-panel-muted-foreground"> / </span>
-                </>
+                <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground [direction:rtl]">
+                  <bdi>{parent}</bdi>
+                </span>
               )}
-              <span className="shrink-0 font-semibold text-foreground">{crumb.leaf}</span>
+              <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
+                {parent && <span className="text-panel-muted-foreground"> / </span>}
+                <span className="font-semibold text-foreground">{crumb.leaf}</span>
+              </span>
             </span>
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
               <ResultIcon kind={result.kind} />
               <span className="min-w-0 truncate">{result.text}</span>
             </span>
             {!counted && (
-              <span className="col-[3/-1] truncate text-xs text-foreground">{note}</span>
+              <span className="col-[3/-1] line-clamp-2 text-xs whitespace-normal text-foreground [overflow-wrap:anywhere]">
+                {note}
+              </span>
             )}
           </button>
           {counted && (
