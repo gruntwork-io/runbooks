@@ -266,11 +266,13 @@ describe("the common auth view", () => {
 
   it("draws a field with a picker as today's region picker: its value beside its name, a search over both, a check by the one picked, and signs in with it", async () => {
     const user = userEvent.setup()
+    // As AwsAuth's: the method fills the field, and the picker has no row that empties it.
+    const { none: _none, ...withoutNone } = PICKER
     const regions = {
       ...CREDENTIALS,
       look: {
         help: [],
-        fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+        fields: { defaultRegion: { placeholder: "Select region...", picker: withoutNone } },
       },
     }
     const sent = drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
@@ -289,7 +291,7 @@ describe("the common auth view", () => {
       screen
         .getAllByRole("option")
         .map((option) => [option.textContent, option.getAttribute("aria-checked")])
-    // The method has a default, which an empty field signs in with: no row empties it.
+    // The picker has no row that empties it.
     expect(options()).toEqual([
       ["us-east-1US East (N. Virginia)", "false"],
       ["us-west-2US West (Oregon)", "false"],

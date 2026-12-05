@@ -573,10 +573,11 @@ function MethodForm({
             optional={
               !field.required &&
               !(method.oneOf ?? []).some((group) => group.includes(field.name)) &&
-              (look?.picker === undefined || fallback === undefined)
+              (look?.picker === undefined ||
+                fallback === undefined ||
+                look.picker.none !== undefined)
             }
             value={shown(field)}
-            emptiable={fallback === undefined}
             look={look}
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
@@ -623,7 +624,6 @@ function Field({
   field,
   optional,
   value,
-  emptiable,
   look,
   keep,
 }: {
@@ -632,8 +632,6 @@ function Field({
   /** Whether the method signs in without it: not required, and in no `oneOf` group. */
   readonly optional: boolean
   readonly value: string | undefined
-  /** Whether a sign-in with it empty leaves it out: the method has no default for it. */
-  readonly emptiable: boolean
   /** Its placeholder and the line of help under it, as its block gives them. */
   readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
   /** Keeps what the person typed or picked; of a secret field, the caller keeps only whether it holds a value. */
@@ -695,7 +693,6 @@ function Field({
           picker={look.picker}
           value={value}
           placeholder={look.placeholder}
-          emptiable={emptiable}
           describedBy={helpId}
           keep={keep}
         />
@@ -722,9 +719,11 @@ function Field({
  * RegionPicker.tsx): a box showing the value picked, beside its name when
  * the picker lists it, or the field's placeholder while it holds none. It
  * opens a search over the values and their names, with a check by the one
- * picked. Once a value is picked, a method with no default for the field
- * also offers the picker's row that empties it. The value picked goes into
- * the sign-in through an input of the field's name, as a typed one does.
+ * picked. Once a value is picked, a picker whose look has a row that empties
+ * it offers it, whatever the method fills in: a sign-in then holds the field
+ * present and empty, which a provider may read as "none". The value picked
+ * goes into the sign-in through an input of the field's name, as a typed one
+ * does.
  *
  * The popover is not modal, as the form's choices' (formView.tsx's
  * ChoicesControl): a modal one locks the page's scroll with a `<style>`
@@ -736,7 +735,6 @@ function Picker({
   picker,
   value,
   placeholder,
-  emptiable,
   describedBy,
   keep,
 }: {
@@ -745,7 +743,6 @@ function Picker({
   readonly picker: NonNullable<NonNullable<Method["look"]>["fields"][string]["picker"]>
   readonly value: string | undefined
   readonly placeholder: string | undefined
-  readonly emptiable: boolean
   readonly describedBy: string | undefined
   readonly keep: (text: string) => void
 }) {
@@ -806,7 +803,7 @@ function Picker({
               */}
               <CommandList key={search} label={field.label}>
                 <CommandEmpty>{picker.noMatch}</CommandEmpty>
-                {!emptiable || picked === "" || picker.none === undefined ? null : (
+                {picked === "" || picker.none === undefined ? null : (
                   <CommandItem value={picker.none} aria-checked={false} onSelect={() => pick("")}>
                     <CheckIcon aria-hidden="true" className="auth-picker-check" />
                     <span className="auth-picker-none">{picker.none}</span>
