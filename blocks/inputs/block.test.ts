@@ -1,6 +1,7 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { RE2JS } from "re2js"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, MAX_PATTERN_CHARS, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -1057,4 +1058,77 @@ describe("Inputs regex rules on a value built to backtrack", () => {
       expect(found).toBe(error)
     }, 60_000)
   }
+})
+
+describe("Inputs regex rules compile within the document's budget", () => {
+  /** The RE2 compiles `run` makes, counted. */
+  const compiling = async <A>(run: (compiles: () => number) => Promise<A>): Promise<A> => {
+    const compile = spyOn(RE2JS, "compile")
+    try {
+      return await run(() => compile.mock.calls.length)
+    } finally {
+      compile.mockRestore()
+    }
+  }
+
+  const field = (name: string, pattern: string) => [
+    `  - name: ${name}`,
+    "    validations:",
+    `      - regex(\`${pattern}\`)`,
+  ]
+
+  it("compiles each distinct pattern once as the document opens, whichever block reads it, and none as values are typed", async () => {
+    const runbook = [
+      fenced('<Inputs id="inline">', [
+        "variables:",
+        ...field("A", "^[a-z]+$"),
+        ...field("B", "^[0-9]+$"),
+        ...field("C", "^[a-z]+$"),
+      ]),
+      '<Inputs id="filed" path="vars.yml" />',
+    ].join("\n\n")
+    const file = ["variables:", ...field("D", "^[a-z]+$"), ...field("E", "^[A-Z]+$")].join("\n")
+    await compiling((compiles) =>
+      withSession(
+        runbook,
+        (s) =>
+          Effect.gen(function* () {
+            // ^[a-z]+$, ^[0-9]+$ and ^[A-Z]+$
+            expect(compiles()).toBe(3)
+            for (const value of ["a", "1", "b"]) {
+              yield* s.set("inline", { A: value })
+              yield* s.errors("inline")
+            }
+            expect(compiles()).toBe(3)
+          }),
+        { "vars.yml": file },
+      ),
+    )
+  })
+
+  it("refuses a pattern that would take a document over its budget, naming the field and the budget, and compiles none after it", async () => {
+    // Each of these is about 8,000 instructions: eight fit in 65,536, the ninth doesn't.
+    const patterns = Array.from({ length: 11 }, (_, i) =>
+      `${String.fromCharCode(97 + i)}{1000}`.repeat(8),
+    )
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      ...patterns.flatMap((pattern, i) => field(`F${i}`, pattern)),
+    ])
+    const { found, compiled } = await compiling((compiles) =>
+      withSession(runbook, (s) =>
+        Effect.succeed({
+          found: s.blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
+          compiled: compiles(),
+        }),
+      ),
+    )
+    // The ninth is compiled to learn its size; the tenth and eleventh are not.
+    expect(compiled).toBe(9)
+    expect(found.map(({ code }) => code)).toEqual(["badChildren", "badChildren", "badChildren"])
+    found.forEach(({ message }, i) => {
+      expect(message).toContain(`the field "F${8 + i}"`)
+      expect(message).toContain("65536")
+    })
+  })
 })
