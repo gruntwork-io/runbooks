@@ -994,24 +994,34 @@ export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<str
  * that waits, holds the block already, as the form's own check
  * (`isReadable`), and a field its `showWhen` hides is not asked for: it
  * gives its default.
+ *
+ * The form is checked once for every input asked of the function it
+ * returns, as `inputReader` does: a check costs about what the form holds,
+ * and a block may read as many inputs as the form has fields.
  */
-export function inputIn(
+export function inputsIn(
   form: Form,
-  input: string,
   sources: FormSources,
-): "absent" | "empty" | "ready" {
-  const [name, ...keys] = input.split(".")
-  const checked = check(form, sources).find(({ field }) => field.name === name)
-  if (checked === undefined) return "absent"
-  const { asked, error, field, gives } = checked
-  if (!asked || error !== undefined || gives._tag !== "Ready") return "ready"
-  const value = valueAt(gives.value === undefined ? emptyOf(field) : reveal(gives.value), keys)
-  return isEmptyInput(field, keys, value) ? "empty" : "ready"
+): (input: string) => "absent" | "empty" | "ready" {
+  const checked = checkedByName(form, sources)
+  return (input) => {
+    const [name, ...keys] = input.split(".")
+    const found = checked.get(name ?? "")
+    if (found === undefined) return "absent"
+    const { asked, error, field, gives } = found
+    if (!asked || error !== undefined || gives._tag !== "Ready") return "ready"
+    const value = valueAt(gives.value === undefined ? emptyOf(field) : reveal(gives.value), keys)
+    return isEmptyInput(field, keys, value) ? "empty" : "ready"
+  }
 }
+
+/** Each field of `form`, checked, by its name. */
+const checkedByName = (form: Form, sources: FormSources): ReadonlyMap<string, Checked> =>
+  new Map(check(form, sources).map((entry) => [entry.field.name, entry]))
 
 /**
  * Whether `value`, what a field asked for with no error gives at `keys`,
- * leaves a block that reads it waiting (`inputIn`): nothing, or `""`
+ * leaves a block that reads it waiting (`inputsIn`): nothing, or `""`
  * where the field has no default, or at a map's key.
  */
 const isEmptyInput = (
@@ -1028,7 +1038,7 @@ const isEmptyInput = (
  *
  * - `Waiting` while the run cannot start for it: its linked default waits
  *   for a block, or the field is asked for and has an error, or gives
- *   nothing a block may read (`inputIn`'s `empty`).
+ *   nothing a block may read (`inputsIn`'s `empty`).
  * - `Missing` where the value has no `keys` a run reads: a hidden field's
  *   default without them. The run fails, naming the reference.
  * - `Value` otherwise.
@@ -1046,7 +1056,7 @@ export function inputReader(
   form: Form,
   sources: FormSources,
 ): (path: readonly [string, ...Array<string>]) => InputRead | undefined {
-  const checked = new Map(check(form, sources).map((entry) => [entry.field.name, entry]))
+  const checked = checkedByName(form, sources)
   return ([name, ...keys]) => {
     const found = checked.get(name)
     if (found === undefined) return undefined
@@ -1124,6 +1134,7 @@ function typedView<Common extends Omit<FieldView, "type">>(
         type: field.type,
         ...(field.multiline && { multiline: field.multiline }),
         ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+        ...(field.browse === undefined ? {} : { browse: field.browse }),
       }
     case "int":
     case "float":

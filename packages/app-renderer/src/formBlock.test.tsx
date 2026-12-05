@@ -6,6 +6,7 @@ import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
@@ -95,6 +96,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     act: (_, request) => Effect.sync(() => (asked.push(request), undefined)),
     enter: (_, values) =>
       Effect.sync(() => {
@@ -108,6 +110,8 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   render(
     <FollowingContext value={following}>

@@ -205,7 +205,7 @@ A [`<Prerequisites>`](/authoring/blocks/prerequisites/) block publishes where it
 
 ### Seeing a block's outputs
 
-Once a block that gives outputs is done, **View Outputs** under its log says how many it gave and lists them: each name, its value, and a button that copies the value. Clicking the bar folds the list, and clicking it again opens it. **Copy JSON**, beside it, copies every output as one JSON object. A sign-in block lists its outputs the same way, under the block.
+Once a block that gives outputs is done, **View Outputs** under its log says how many it gave and lists them under a **Name** and **Value** heading: each name, its value, and a button that copies the value. A path in the session's working folder shows from `session`, as `session/infra`, with the whole path on hover, and the button copies the whole path. Clicking the bar folds the list, and clicking it again opens it. A [GitClone](/authoring/blocks/gitclone/)'s list starts folded. **Copy JSON**, beside it, copies every output as one JSON object. A sign-in block lists its outputs the same way, under the block.
 
 A [sensitive output](#sensitive-outputs) shows `••••••••` in place of its value, with no copy button, and a screen reader reads it as "Sensitive value hidden". **Copy JSON** gives it as `<redacted>`.
 

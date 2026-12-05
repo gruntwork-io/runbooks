@@ -160,7 +160,7 @@ describe("the reference graph", () => {
       [2, 0, { _tag: "Prop", prop: "keysFrom", capability: "run" }],
       [2, 0, { _tag: "Output", key: "path", guarded: false }],
     ])
-    expect(doc.blocks[2]?.inputs).toEqual(["region"])
+    expect(doc.blocks[2]?.inputs.map(({ path }) => path)).toEqual(["region"])
     expect(doc.warnings).toEqual([])
   })
 
