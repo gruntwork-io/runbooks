@@ -225,12 +225,19 @@ export const CredentialAction = Schema.Union([
     fields: Schema.Record(Schema.String, Schema.Redacted(Schema.String)),
     /**
      * The target id chosen at each level SignedOut's `choices` asks, by
-     * level name, as ChooseTarget chooses one: one listed, or at a level
-     * that takes a typed target, one the person typed, which the provider
-     * checks before the sign-in starts. A level it leaves out is asked
-     * after, as ChoosingTarget.
+     * level name, from the targets listed there at the block's last
+     * detection: an id the listing lacks is refused, as after a Check
+     * again that dropped it. A level it leaves out is asked after, as
+     * ChoosingTarget.
      */
     targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    /**
+     * The text typed at a level SignedOut's `choices` asks that takes a
+     * typed target (`Level.typed`), by level name, which the provider
+     * checks before the sign-in starts. A level is in `targets` or here,
+     * never both.
+     */
+    typed: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   }),
   Schema.TaggedStruct("Cancel", {}),
   /** A null `id` chooses no target, at an optional level only. */
