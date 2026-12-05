@@ -631,6 +631,22 @@ describe("FormView", () => {
     expect(size.value).toBe("m")
   })
 
+  it("draws a field's invisible characters as marks in a note under it, and an enum's options' values as marks, sending the option as it is written", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("Name", "string", { value: shown("web\u202Es") }),
+      field("Plain", "string", { value: shown("webs") }),
+      field("Size", "enum", { options: ["s\u200Bm", "xl"], value: shown("xl") }),
+    ])
+    engine.page()
+    const notes = screen.getAllByRole("note").map((note) => note.textContent)
+    expect(notes).toEqual(["This value holds characters no one can see: web[U+202E]s"])
+    const size = screen.getByRole("combobox", { name: "Size" }) as HTMLSelectElement
+    expect([...size.options].map((option) => option.value)).toEqual(["s[U+200B]m", "xl"])
+    await user.selectOptions(size, "s[U+200B]m")
+    expect(engine.sent).toEqual([{ Size: "s\u200Bm" }])
+  })
+
   it("draws an enum as tabs when its view asks: a tab per option with its icon, the chosen one selected, no label or Reset over them, named as the view says, and sends the one clicked", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([

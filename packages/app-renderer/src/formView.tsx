@@ -65,6 +65,7 @@ import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateV
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
+import { ValueNote } from "./valueNote.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
 export type FieldValue = NonNullable<FieldView["default"]>
@@ -644,6 +645,7 @@ function FormField({
     return (
       <div className="form-field" data-testid={`field-${markedOneLine(field.name)}`} onBlur={leave}>
         <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
+        {field.sensitive ? null : <ValueNote value={value} />}
         {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
       </div>
     )
@@ -667,6 +669,8 @@ function FormField({
           {control}
         </>
       )}
+      {/* A secret is not said again where anyone can read it. */}
+      {field.sensitive ? null : <ValueNote value={value} />}
       {description === null || tip !== null ? null : (
         <div className="form-description">{description}</div>
       )}
@@ -958,13 +962,16 @@ function SecretControl({ id, field, onChange }: ControlProps) {
 function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">>) {
   const options = field.options ?? []
   const current = textOf(value)
+  // An option's value is its text with each character a reader doesn't see as its mark, and the option the person picked is found by it.
+  const picked = (shown: string) =>
+    options.find((option) => markedOneLine(option) === shown) ?? shown
   return (
     <select
       id={id}
-      value={current}
+      value={markedOneLine(current)}
       disabled={isReadOnly(field)}
       aria-invalid={field.error !== undefined}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => onChange(picked(event.target.value))}
     >
       {current === "" && (value === undefined || !options.includes("")) ? (
         <option value="" disabled>
@@ -972,12 +979,12 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
         </option>
       ) : null}
       {current !== "" && !options.includes(current) ? (
-        <option value={current} disabled>
+        <option value={markedOneLine(current)} disabled>
           {markedOneLine(current)}
         </option>
       ) : null}
       {options.map((option) => (
-        <option key={option} value={option}>
+        <option key={option} value={markedOneLine(option)}>
           {markedOneLine(field.optionLabels?.[option] ?? option)}
         </option>
       ))}

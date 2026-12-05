@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect"
 import * as registry from "@runbooks/blocks"
 import * as fakeScripts from "@runbooks/blocks/fakes"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
-import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient } from "@runbooks/core/protocol"
@@ -41,12 +41,26 @@ const documents = await hostileDocuments(registry)
 const SETTLE_MILLIS = 8_000
 const STILL_MILLIS = 400
 
+/**
+ * Whether the box `element` has a note near it that says `text`, which
+ * holds characters a reader doesn't see, by their marks: a box draws no
+ * mark, so its field says what it holds in a `data-value-note` beside it.
+ */
+function notedNear(element: Element, text: string): boolean {
+  const said = markedOneLine(text)
+  for (let near = element.parentElement; near !== null; near = near.parentElement)
+    for (const note of near.querySelectorAll("[data-value-note]"))
+      if ((note.textContent ?? "").includes(said)) return true
+  return false
+}
+
 /** Each place in `box` that holds a character a reader doesn't see: its kind, where, and the label before it. */
 function rawIn(box: Element, labels: ReadonlyArray<string>): ReadonlyArray<string> {
   const found = new Set<string>()
-  const scan = (kind: string, where: string, text: string) => {
+  const scan = (kind: string, where: string, text: string, element?: Element) => {
     const characters = new RegExp(INVISIBLE_CHARACTER.source, "gu")
     for (const match of text.matchAll(characters)) {
+      if (element !== undefined && notedNear(element, text)) break
       const before = text.slice(0, match.index)
       const label = labels.find((each) => before.endsWith(each))
       found.add(`${kind} in ${where}: ${label ?? JSON.stringify(before.slice(-30))}`)
@@ -54,14 +68,24 @@ function rawIn(box: Element, labels: ReadonlyArray<string>): ReadonlyArray<strin
     }
   }
   const walker = globalThis.document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
-    scan("text", `<${node.parentElement?.tagName.toLowerCase()}>`, node.textContent ?? "")
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const parent = node.parentElement
+    // A text box's own text is its value, which its note says.
+    const own = parent instanceof HTMLTextAreaElement ? parent : undefined
+    scan("text", `<${parent?.tagName.toLowerCase()}>`, node.textContent ?? "", own)
+  }
   for (const element of box.querySelectorAll("*")) {
     const name = element.tagName.toLowerCase()
+    // A value an input or a text area holds, which no mark can be drawn in, is noted beside it.
+    const holdsValue = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
     for (const attribute of Array.from(element.attributes))
-      scan(`attribute ${attribute.name}`, `<${name}>`, attribute.value)
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
-      scan("value", `<${name}>`, element.value)
+      scan(
+        `attribute ${attribute.name}`,
+        `<${name}>`,
+        attribute.value,
+        holdsValue && attribute.name === "value" ? element : undefined,
+      )
+    if (holdsValue) scan("value", `<${name}>`, element.value, element)
   }
   return [...found]
 }

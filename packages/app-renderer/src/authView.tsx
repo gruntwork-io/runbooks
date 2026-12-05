@@ -62,6 +62,7 @@ import { BlockLink } from "./blockLink.tsx"
 import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
+import { ValueNote } from "./valueNote.tsx"
 
 /** A credential block's lifecycle state: only a credential block has one. */
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
@@ -676,6 +677,8 @@ function Field({
           ))}
         </select>
       )}
+      {/* What the block was given to start the box with: a sign-in's own words, not typed here. */}
+      {field.choices === undefined ? <ValueNote value={value} /> : null}
       {help}
     </div>
   )
