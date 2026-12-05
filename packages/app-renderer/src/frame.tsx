@@ -124,7 +124,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useContext,
-  useEffect,
   useState,
 } from "react"
 import {
@@ -150,6 +149,8 @@ import {
   describeShowCondition,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { Announced } from "./announced.tsx"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
@@ -571,7 +572,9 @@ export function BlockFrame({
               icon={block.class === "task" ? block.icon : undefined}
               status={status}
             />
-            {block.title === undefined ? null : <span className="block-title">{block.title}</span>}
+            {block.title === undefined ? null : (
+              <span className="block-title">{oneLine(block.title)}</span>
+            )}
           </header>
           <div className="block-corner">
             {block.id === undefined ? null : <BlockIdBadge id={block.idAsWritten ?? block.id} />}
@@ -602,7 +605,9 @@ export function BlockFrame({
       {folded ? null : (
         <>
           {bare || block.description === undefined ? null : (
-            <p className="block-description">{block.description}</p>
+            <p className="block-description">
+              <ScriptText text={block.description} />
+            </p>
           )}
           {view?.filesOnDisk === undefined ? null : (
             <ScriptChange block={view.block} onDisk={view.filesOnDisk} onPage={onPage} />
@@ -614,7 +619,10 @@ export function BlockFrame({
             <>
               <ul className={BLOCK_ERRORS_CLASS} aria-label="Configuration errors">
                 {block.errors.map((error, index) => (
-                  <li key={index}>{`${place(error.location, runbook)}: ${error.message}`}</li>
+                  <li key={index}>
+                    {`${place(error.location, runbook)}: `}
+                    {oneLine(error.message)}
+                  </li>
                 ))}
               </ul>
               {block.class === "display" ? children : null}
@@ -830,7 +838,7 @@ function messageOf(
   if (typeof text !== "string" || text.trim() === "") return undefined
   const tree = block.markdown?.[prop]
   return tree === undefined ? (
-    text
+    <ScriptText text={text} />
   ) : (
     <InlineMarkdown tree={tree} runbook={runbook} session={session} />
   )
@@ -896,11 +904,11 @@ function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): Re
     // A TaskFailed message says its exit code, when it has one.
     case "TaskFailed":
       return error.credential === undefined
-        ? `Failed: ${error.message}`
+        ? failed(error.message)
         : credentialFailure(error.message, error.credential, onPage)
     case "PathOutsideRoot":
     case "CredentialError":
-      return `Failed: ${error.message}`
+      return failed(error.message)
     case "TaskCancelled":
       return kept
         ? "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things."
@@ -908,7 +916,7 @@ function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): Re
     case "TaskTimedOut":
       return `Timed out after ${Math.round(error.afterMillis / 1000)} seconds`
     case "PropError":
-      return `Failed: \`${error.prop}\` ${error.message}`
+      return failed(error.message, error.prop)
     case "TaskBlocked":
       return `Failed: it was blocked by ${error.by.join(", ")}`
     default: {
@@ -916,6 +924,20 @@ function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): Re
       throw new Error(`The frame has no words for the failure ${JSON.stringify(unhandled)}.`)
     }
   }
+}
+
+/**
+ * "Failed:", the prop it names when it names one, then its message, which
+ * may quote the runbook: each invisible character in it marked, its line
+ * breaks kept.
+ */
+function failed(message: string, prop?: string): ReactNode {
+  return (
+    <>
+      {prop === undefined ? "Failed: " : `Failed: \`${prop}\` `}
+      <ScriptText text={message} />
+    </>
+  )
 }
 
 /**
@@ -931,7 +953,8 @@ function credentialFailure(
 ): ReactNode {
   return (
     <>
-      {`Failed: ${message} It relies on `}
+      {failed(message)}
+      {" It relies on "}
       <BlockLink block={credential.block} onPage={onPage} />.
     </>
   )
@@ -998,31 +1021,6 @@ function BlockNotice({
         </div>
       </section>
     </>
-  )
-}
-
-/**
- * How long after a status region is drawn it gets its words: a screen
- * reader announces a change to a region it already has, and often not a
- * region drawn with its words in it.
- */
-const ANNOUNCE_AFTER_MILLIS = 100
-
-/**
- * A status (`role="status"`) a screen reader announces as it is drawn:
- * drawn empty, then given `children` `ANNOUNCE_AFTER_MILLIS` later. Only
- * a reader has it: what it says is drawn beside it.
- */
-function Announced({ children }: { readonly children: ReactNode }) {
-  const [given, setGiven] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setGiven(true), ANNOUNCE_AFTER_MILLIS)
-    return () => clearTimeout(timer)
-  }, [])
-  return (
-    <div role="status" className="sr-only">
-      {given ? children : null}
-    </div>
   )
 }
 
@@ -1792,9 +1790,6 @@ const SENSITIVE_MASK = "••••••••"
  */
 const SHOWN_CHARS = 100
 
-/** How long a copy button shows its check mark, as today's. */
-const COPIED_FOR_MS = 2000
-
 /** An output as Copy JSON gives it: a hidden one redacted, as today's. */
 function copiedValue(output: OutputView): string {
   switch (output._tag) {
@@ -1825,29 +1820,16 @@ function Outputs({
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
 }) {
   const [open, setOpen] = useState(true)
-  // What was copied last, while its button shows the check mark: an output's name, or all of them.
-  const [copied, setCopied] = useState<{ readonly what: string | typeof ALL } | undefined>()
-  const [notCopied, setNotCopied] = useState<string>()
-  useEffect(() => {
-    if (copied === undefined) return
-    const timer = setTimeout(() => setCopied(undefined), COPIED_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
+  const { result, copy: copyText } = useCopyToClipboard()
+  // Whose button was clicked last: an output's name, or Copy JSON's. It shows the check mark while the copy is Copied.
+  const [last, setLast] = useState<string | typeof ALL>()
   const named = Object.entries(outputs)
   if (named.length === 0) return null
   const copy = (what: string | typeof ALL, text: string) => {
-    // The window's navigator: in tests, jsdom's (testDom.ts), as Bun has one of its own.
-    window.navigator.clipboard.writeText(text).then(
-      () => {
-        setNotCopied(undefined)
-        setCopied({ what })
-      },
-      (error: unknown) =>
-        setNotCopied(
-          `The clipboard took nothing: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-    )
+    setLast(what)
+    return copyText(text)
   }
+  const copied = result?._tag === "Copied" ? { what: last } : undefined
   const redacted = named.some(([, output]) => output._tag === "Hidden")
   const json = JSON.stringify(
     Object.fromEntries(named.map(([name, output]) => [name, copiedValue(output)])),
@@ -1879,11 +1861,11 @@ function Outputs({
           Copy JSON
         </button>
       </div>
-      {notCopied === undefined ? null : (
+      {result?._tag === "NotCopied" ? (
         <p className="block-outputs-not-copied" role="status">
-          {notCopied}
+          {`The clipboard took nothing: ${result.reason}`}
         </p>
-      )}
+      ) : null}
       <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
         {named.map(([name, output]) => (
           <Fragment key={name}>

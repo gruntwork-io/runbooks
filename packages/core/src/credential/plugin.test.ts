@@ -620,6 +620,27 @@ describe("what the engine gets", () => {
     })
   })
 
+  it("sends a sign-in's empty field to the plugin as an empty string, present, and one the sign-in left out not at all", async () => {
+    const received: unknown[] = []
+    const take: Answer = (params) => {
+      received.push(params)
+      return Effect.succeed(IDENTITY)
+    }
+    await withProvider({ signIn: take }, (provider) =>
+      Effect.gen(function* () {
+        yield* provider.describe
+        yield* signIn(provider, { token: SECRET, region: "" })
+        yield* signIn(provider, { token: SECRET })
+      }),
+    )
+    expect(received).toMatchObject([
+      { method: "token", fields: { token: SECRET, region: "" } },
+      { method: "token", fields: { token: SECRET } },
+    ])
+    expect(Object.keys((received[0] as { fields: object }).fields)).toEqual(["token", "region"])
+    expect(Object.keys((received[1] as { fields: object }).fields)).toEqual(["token"])
+  })
+
   it("gives env's values Redacted, with their expiry", async () => {
     const env = await withProvider(
       {

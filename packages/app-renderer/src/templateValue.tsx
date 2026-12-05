@@ -38,6 +38,7 @@ import { Link2, Pencil, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useRef, useState } from "react"
 import {
   type FieldView,
+  markedInvisible,
   markedOneLine,
   type ValueLine,
   type ValuePart,
@@ -200,7 +201,7 @@ function PartChip({
     <>
       <Icon aria-hidden="true" className={`size-3 shrink-0 ${ICON_LOOK[look]}`} />
       <span className={value === "" ? "min-w-0 italic" : "min-w-0"}>
-        {value === undefined ? <ScriptText text={part.label} oneLine /> : text}
+        <ScriptText text={value === undefined ? part.label : text} oneLine />
       </span>
     </>
   )
@@ -296,7 +297,7 @@ function PartChip({
           type="button"
           data-state={look}
           title={`${named}: ${description} Click to enter a value.`}
-          aria-label={`${named}: ${value === undefined ? description : text}`}
+          aria-label={`${named}: ${value === undefined ? description : markedOneLine(text)}`}
           aria-busy={part.state._tag === "Rendering" ? true : undefined}
           onClick={() => setDraft(initial)}
           className={`${chip} ${PRESSED}`}
@@ -330,7 +331,7 @@ function Pieces({
   return pieces.map((piece, index) =>
     piece._tag === "Text" ? (
       <span key={index} className="whitespace-pre-wrap">
-        {piece.text}
+        <ScriptText text={piece.text} />
       </span>
     ) : (
       chip(piece, index)
@@ -374,7 +375,11 @@ export function TemplateValue({
     <div
       role="group"
       aria-labelledby={labelId}
-      title={typeof written === "string" ? written : JSON.stringify(written)}
+      title={
+        written === undefined
+          ? undefined
+          : markedInvisible(typeof written === "string" ? written : JSON.stringify(written))
+      }
       className={`flex w-full items-center gap-2 rounded-md border px-3 py-2 ${
         field.error === undefined ? "border-input" : "border-destructive"
       } ${disabled ? "cursor-not-allowed bg-muted text-muted-foreground" : "bg-card text-foreground"}`}

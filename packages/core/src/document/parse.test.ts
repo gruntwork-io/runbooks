@@ -1,25 +1,31 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
-import { Result, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import {
   type Alias,
   BlockId,
   defineCredential,
   defineDisplay,
+  defineForm,
   defineTask,
+  PropError,
   RunbookPath,
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
-import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import * as configErrorModule from "./configError.ts"
 import { type ConfigError, type ConfigWarning, MAX_WARNINGS } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
-import { parseRunbook, writtenProps } from "./parse.ts"
+import * as nearestModule from "./nearest.ts"
+import { MAX_CANDIDATES } from "./nearest.ts"
+import { fileProblem, parseRunbook, writtenProps } from "./parse.ts"
+import * as templateReferencesModule from "./templateReferences.ts"
 
 const id = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
@@ -37,6 +43,29 @@ const SCOPED = {
     scope: "google",
   }),
   AzureLogin: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "AzureLogin", scope: "azure" }),
+}
+
+/**
+ * Longer than any warning's words with each name it quotes cut to 60
+ * characters, and far shorter than one that quotes a long name whole.
+ */
+const MAX_QUOTING_MESSAGE = 1_000
+
+/**
+ * What `run` returns, and how many warnings it built. The spy builds the
+ * real one: a class can't be called without `new`, so it can't just wrap it.
+ */
+const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
+  const Original = configErrorModule.ConfigWarning
+  const spy = spyOn(configErrorModule, "ConfigWarning").mockImplementation(((
+    ...args: ConstructorParameters<typeof Original>
+  ) => Reflect.construct(Original, args)) as never)
+  try {
+    const result = run()
+    return { result, count: spy.mock.calls.length }
+  } finally {
+    spy.mockRestore()
+  }
 }
 
 const parse = (source: string, appVersion = "0.31.0") =>
@@ -1193,6 +1222,318 @@ describe("parseRunbook", () => {
       expect(configErrors(result)).toEqual([])
       expect(edgesFrom(result)).toEqual([2])
     })
+
+    const warningsOf = (result: ReturnType<typeof parseRunbook>) =>
+      result._tag === "Parsed" ? result.document.warnings : result.warnings
+
+    // Earlier versions filled these in; now the script gets the text, and the run misbehaves.
+    it("warns at each `{{ .inputs }}` and `{{ .outputs }}` reference in a script, and the block still runs", () => {
+      const result = withScripts(
+        [
+          '<Sh id="a" command="true" outputs={["k"]} />',
+          `<Sh id="b" command='aws s3 mb "s3://{{ .inputs.bucket }}"' />`,
+          '<Sh id="c" path="scripts/use.sh" />',
+        ].join("\n\n"),
+        '#!/usr/bin/env bash\necho ready\ndeploy --tag "{{ .outputs.a.k }}"\n',
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(result._tag === "Parsed" && result.document.blocks.map((node) => node._tag)).toEqual([
+        "Configured",
+        "Configured",
+        "Configured",
+      ])
+      const warnings = warningsOf(result)
+      expect(
+        warnings.map(({ code, location: { file, span, block, prop } }) => [
+          code,
+          file,
+          span.start.line,
+          span.start.column,
+          block?.id,
+          prop,
+        ]),
+      ).toEqual([
+        ["referenceInScript", "demo/runbook.mdx", 3, 12, "b", "command"],
+        ["referenceInScript", "demo/scripts/use.sh", 3, 18, "c", "path"],
+      ])
+      // What the author acts on: the `env` entry that passes the value instead.
+      expect(warnings[0]?.message).toContain('env={{ bucket: "{{ .inputs.bucket }}" }}')
+      expect(warnings[1]?.message).toContain('env={{ k: "{{ .outputs.a.k }}" }}')
+    })
+
+    // The rule tells another tool's `{{ }}` by what it holds, not by where it
+    // is: a heredoc in an earlier version's script was filled in as well.
+    it("warns at a reference in a heredoc, once per reference an inline script holds", () => {
+      const result = withScripts(
+        `<Sh id="b" command={\`cat > app.env <<'EOF'\nNAME={{ .inputs.name }}\nALSO={{ .inputs.name }}\nEOF\`} />`,
+      )
+      expect(
+        warningsOf(result).map(({ code, message }) => [code, message.includes("name")]),
+      ).toEqual([["referenceInScript", true]])
+    })
+
+    it("gives no warning for another tool's `{{ }}` in a script, or for a reference in a prop that is no script", () => {
+      const result = withScripts(
+        [
+          '<Sh id="a" command="true" outputs={["k"]} />',
+          `<Sh id="docker" command="docker ps --format '{{.Names}}'" />`,
+          [
+            `<Sh id="files" shell="{{ .outputs.a.k }}" command={\`cat > values.yaml <<'EOF'`,
+            "image: {{ .Values.image.tag }}",
+            "env: {{ .Values.inputs.env }}",
+            "EOF",
+            "cat > deploy.yml <<'EOF'",
+            // Escaped as a template literal in MDX needs: the script holds `${{ ... }}`.
+            "run: echo \\${{ github.event.inputs.env }} \\${{ steps.a.outputs.b }}",
+            "EOF`} />",
+          ].join("\n"),
+          '<Run id="other" command="echo {{ .inputs.region }}" />',
+        ].join("\n\n"),
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(warningsOf(result)).toEqual([])
+    })
+
+    // In each, `.inputs` or `.outputs` goes on from what is before it: another tool's value.
+    it("gives no warning for a `.inputs` or `.outputs` after `)`, `]` or `.`", () => {
+      const result = withScripts(
+        `<Sh id="b" command={\`echo {{ (index .x "a").inputs.y }} \\\${{ needs['b'].outputs.c.d }} {{ ..inputs.e }}\`} />`,
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(warningsOf(result)).toEqual([])
+    })
+
+    // A field of another value, not the values whole: the name goes on past `inputs` or `outputs`.
+    it("gives no warning for a name that only starts with inputs or outputs, and warns at the two themselves", () => {
+      const named = withScripts(
+        "<Sh id=\"b\" command='echo {{ .inputsfoo }} {{ .outputsDir }} {{ .inputs_x }} {{ .outputs2.k }}' />",
+      )
+      expect(warningsOf(named)).toEqual([])
+      const whole = withScripts("<Sh id=\"b\" command='echo {{ .inputs }} {{ .outputs }}' />")
+      expect(warningsOf(whole)).toHaveLength(2)
+    })
+
+    it("warns at a reference a function or an `if` takes", () => {
+      const result = withScripts(
+        "<Sh id=\"b\" command='{{ if .inputs.x }}on{{ end }} {{ upper .inputs.y }}' />",
+      )
+      expect(
+        warningsOf(result).map(({ message }) => message.match(/`\{\{ [^`]* \}\}`/)?.[0]),
+      ).toEqual(["`{{ .inputs.x }}`", "`{{ .inputs.y }}`"])
+    })
+
+    // Each is a value of its own to move into `env`, though both end in the same name.
+    it("warns once per reference an inline script holds, not once per variable it suggests, each as written", () => {
+      const result = withScripts(
+        "<Sh id=\"b\" command='echo {{ .inputs.name }} {{ .outputs.a-b.name }} {{ .inputs.name }}' />",
+      )
+      expect(
+        warningsOf(result).map(({ message }) => message.match(/`\{\{ [^`]* \}\}`/)?.[0]),
+      ).toEqual(["`{{ .inputs.name }}`", "`{{ .outputs.a-b.name }}`"])
+    })
+
+    it("tells apart two references that read one key of two blocks, or that share their first 60 characters", () => {
+      const long = "x".repeat(60)
+      const result = withScripts(
+        `<Sh id="b" command='echo {{ .outputs.a.name }} {{ .outputs.c.name }} {{ .inputs.${long}1 }} {{ .inputs.${long}2 }}' />`,
+      )
+      expect(warningsOf(result)).toHaveLength(4)
+    })
+
+    // The author acts on the words: a read of the values whole has no one value to pass.
+    it("words a read of the values whole as each value it reads, and a reference as the value it holds", () => {
+      const [whole] = warningsOf(withScripts("<Sh id=\"c\" command='echo {{ .inputs }}' />"))
+      expect(whole?.message).toContain("script reads `.inputs` in a `{{ }}`")
+      expect(whole?.message).toContain("Pass each value it reads in `env`")
+      expect(whole?.message).toContain("read the variable NAME in the script")
+      expect(whole?.message).not.toContain("holds")
+      const [one] = warningsOf(withScripts("<Sh id=\"c\" command='echo {{ .inputs.bucket }}' />"))
+      expect(one?.message).toContain("script holds `{{ .inputs.bucket }}`")
+      expect(one?.message).toContain("Pass the value in `env`")
+      expect(one?.message).toContain("read the variable bucket in the script")
+      expect(one?.message).not.toContain("each value it reads")
+      expect(one?.message).not.toContain("reads `")
+    })
+
+    it("names the `env` variable for a reference by its last name, or VALUE when a variable can't take it", () => {
+      const result = withScripts(
+        "<Sh id=\"b\" command='echo {{ .inputs.tags.env }} {{ .inputs.my-field }} {{ .inputs.RUNBOOK_X }}' />",
+      )
+      const messages = warningsOf(result).map(({ message }) => message)
+      expect(messages).toHaveLength(3)
+      expect(messages[0]).toContain('env={{ env: "{{ .inputs.tags.env }}" }}')
+      expect(messages[1]).toContain('env={{ VALUE: "{{ .inputs.my-field }}" }}')
+      expect(messages[2]).toContain('env={{ VALUE: "{{ .inputs.RUNBOOK_X }}" }}')
+    })
+
+    // There the author finds each one to move.
+    it("warns at every reference in a script file, each at its own line", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        'echo "{{ .inputs.a }}"\necho "{{ .inputs.b }}"\necho "{{ .inputs.a }}"\n',
+      )
+      expect(
+        warningsOf(result).map(({ location: { file, span } }) => [file, span.start.line]),
+      ).toEqual([
+        ["demo/scripts/use.sh", 1],
+        ["demo/scripts/use.sh", 2],
+        ["demo/scripts/use.sh", 3],
+      ])
+    })
+
+    // Earlier versions filled these in too: each reads the values whole, or by a key a function takes.
+    it("warns at a `.inputs` or `.outputs` a script reads whole", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        [
+          'echo {{ index .inputs "x" }}',
+          "echo {{ .inputs }}",
+          "echo {{ toJson .inputs }}",
+          "{{ range $k, $v := .inputs }}echo $k{{ end }}",
+          'echo {{ index .outputs "b" "k" }}',
+          "echo {{ .outputs.b }}",
+        ].join("\n"),
+      )
+      const warnings = warningsOf(result)
+      expect(warnings.map(({ code, location: { span } }) => [code, span.start.line])).toEqual(
+        [1, 2, 3, 4, 5, 6].map((line) => ["referenceInScript", line]),
+      )
+      // What the author acts on: the value to move, and an `env` entry to write for each.
+      expect(warnings[0]?.message).toContain("`.inputs`")
+      expect(warnings[0]?.message).toContain('env={{ NAME: "{{ .inputs.NAME }}" }}')
+      expect(warnings[4]?.message).toContain("`.outputs`")
+      expect(warnings[4]?.message).toContain('env={{ NAME: "{{ .outputs.BLOCK.NAME }}" }}')
+    })
+
+    // Each is another tool's: its `inputs` or `outputs` goes on from a name, or has no dot.
+    it("gives no warning for another tool's template that names inputs or outputs", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        [
+          "docker inspect -f '{{json .Config.Labels.inputs}}' web",
+          "docker inspect -f '{{ .State.outputs }}' web",
+          "echo '${{ inputs.env }}' '${{ needs.b.outputs.x }}' '${{ fromJSON(needs.a.outputs.matrix).include }}'",
+          "echo '{{ inputs.x }} {{ outputs.a.b }} {{ item.outputs.foo.bar }}'",
+          "echo '{{#inputs}}{{.}}{{/inputs}}'",
+          'ansible -m debug -a "msg={{ hostvars.inputs.x }}"',
+          "echo '{{ $labels.inputs }} {{ .Labels.outputs.x.y }} {{ $.Params.outputs.a.b }}'",
+          "awk '{{print $1}}' f",
+          "echo '{{ \"{{ .inputs.x }}\" }}' '{{/* .inputs.x */}}'",
+        ].join("\n"),
+      )
+      expect(warningsOf(result)).toEqual([])
+    })
+
+    // A script that writes a template for a later fill means its reference: the shell's quotes split it.
+    it("gives no warning for a reference whose braces the shell's quotes split, or in an earlier version's escape", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        [
+          "echo '{''{ .inputs.name }}' > name.tmpl",
+          "open='{''{'",
+          "cat > region.tmpl <<EOF",
+          "${open} .inputs.region }}",
+          "EOF",
+          "echo '{{`{{ .inputs.name }}`}}'",
+        ].join("\n"),
+      )
+      expect(warningsOf(result)).toEqual([])
+    })
+
+    // A file a block names may hold a MiB, so a message quoting it whole, four
+    // times, could fill what lists the warnings.
+    it("quotes at most 60 characters of each name the script warning holds", () => {
+      const result = withScripts(
+        [
+          '<Sh id="c" path="scripts/use.sh" />',
+          `<Sh id="${"i".repeat(100_000)}" command='echo {{ .inputs.x }}' />`,
+        ].join("\n\n"),
+        `echo "{{ .inputs.${"a".repeat(900_000)} }}"\n`,
+      )
+      const messages = warningsOf(result).map(({ message }) => message)
+      expect(messages).toHaveLength(2)
+      for (const message of messages) expect(message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+      expect(messages[1]).toContain(`{{ .inputs.${"a".repeat(60)}… }}`)
+      expect(messages[0]).toContain(`<Sh id="${"i".repeat(60)}…">`)
+    })
+
+    it("quotes at most 60 characters of the block and the key of an output the script warning holds", () => {
+      const result = withScripts(
+        '<Sh id="c" path="scripts/use.sh" />',
+        `echo "{{ .outputs.${"b".repeat(100_000)}.${"k".repeat(100_000)} }}"\n`,
+      )
+      const messages = warningsOf(result).map(({ message }) => message)
+      expect(messages).toHaveLength(1)
+      expect(messages[0]?.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+      expect(messages[0]).toContain(`{{ .outputs.${"b".repeat(60)}….${"k".repeat(60)}… }}`)
+      // A cut name makes no entry to copy.
+      expect(messages[0]).not.toContain("env={{")
+    })
+
+    // A name cut at 60 characters ends in `…`, which no variable or template holds: an entry with one would not paste.
+    it("shows the `env` entry to copy only when no name in it is cut", () => {
+      const long = "n".repeat(100)
+      const result = withScripts(
+        `<Sh id="b" command='echo {{ .inputs.${long} }} {{ .outputs.a.${long} }} {{ .outputs.${long}.k }} {{ .inputs.short }}' />`,
+      )
+      const messages = warningsOf(result).map(({ message }) => message)
+      expect(messages).toHaveLength(4)
+      for (const message of messages.slice(0, 3)) {
+        expect(message).toContain("Pass the value in `env`")
+        expect(message).not.toContain("env={{")
+      }
+      expect(messages[3]).toContain('env={{ short: "{{ .inputs.short }}" }}')
+    })
+
+    it("counts the references in scripts past the warnings it lists", () => {
+      const references = Array.from(
+        { length: MAX_WARNINGS + 2 },
+        (_, index) => `{{ .inputs.a${index} }}`,
+      )
+      const warnings = warningsOf(
+        withScripts(`<Sh id="b" command='echo ${references.join(" ")}' />`),
+      )
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        "And 2 more references in scripts from here on, not listed one by one.",
+      )
+    })
+
+    // A file a block names may hold a MiB, and the parse runs when a runbook
+    // opens, before it is trusted: a warning built for each reference holds
+    // about 1.6 KB of a reference's 16 bytes.
+    it("builds no more warnings for a script file of 62,500 references than it lists, and counts the rest", () => {
+      const references = 62_500
+      const built = warningsBuilt(() =>
+        withScripts('<Sh id="c" path="scripts/use.sh" />', "{{ .inputs.a }}\n".repeat(references)),
+      )
+      // Those it lists, the one past them that places the count, and the count itself.
+      expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
+      const warnings = warningsOf(built.result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${references - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    })
+
+    // Each block that names a file warns at its own references, but the file is the same text.
+    it("reads a script file once, however many blocks name it, and counts each block's references", () => {
+      const read = spyOn(templateReferencesModule, "rootReads")
+      try {
+        const warnings = warningsOf(
+          withScripts(
+            ["a", "b", "c"].map((name) => `<Sh id="${name}" path="scripts/use.sh" />`).join("\n\n"),
+            "{{ .inputs.a }}\n".repeat(150),
+          ),
+        )
+        expect(read.mock.calls).toHaveLength(1)
+        expect(warnings.at(-1)?.message).toBe(
+          `And ${3 * 150 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+        )
+      } finally {
+        read.mockRestore()
+      }
+    })
   })
 
   describe("which errors refuse the runbook", () => {
@@ -1856,6 +2197,342 @@ describe("parseRunbook", () => {
       expect(doc.warnings).toEqual([])
     })
   })
+
+  describe("an `env` value that reads a field", () => {
+    const form = (formId: string, ...fields: ReadonlyArray<string>) =>
+      [
+        `<Form id="${formId}">`,
+        "```yaml",
+        ...fields.flatMap((name) => [`- name: ${name}`, "  type: string"]),
+        "```",
+        "</Form>",
+      ].join("\n")
+
+    // Its run fails before it starts, naming the variable.
+    it("warns at a field no form the block reads has, with the nearest field, and the block still runs", () => {
+      const doc = parsed(
+        [
+          form("config", "region", "bucket"),
+          '<Run id="deploy" command="ls" inputsId="config" env={{ REGION: "{{ .inputs.regoin }}", BUCKET: "{{ .inputs.bucket }}" }} />',
+          '<Run id="alone" command="ls" env={{ NAME: "{{ .inputs.name }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.blocks.map((node) => node._tag)).toEqual([
+        "Configured",
+        "Configured",
+        "Configured",
+      ])
+      expect(
+        doc.warnings.map(({ code, location: { span, block, prop }, suggestion }) => [
+          code,
+          span.start.line,
+          block?.id,
+          prop,
+          suggestion,
+        ]),
+      ).toEqual([
+        ["unknownField", 10, "deploy", "env", "region"],
+        ["unknownField", 12, "alone", "env", undefined],
+      ])
+      // What the author acts on: the variable, the field, and where a field comes from.
+      expect(doc.warnings[0]?.message).toContain("REGION")
+      expect(doc.warnings[0]?.message).toContain("regoin")
+      expect(doc.warnings[1]?.message).toContain("inputsId")
+    })
+
+    it("gives no warning for a field of a form the block reads: one inputsId names, one nested in it, or its own", () => {
+      const registry = {
+        ...TOY_REGISTRY,
+        Own: defineTask({
+          ...TOY_REGISTRY.Run,
+          name: "Own",
+          fields: () => Effect.succeed(toyFormSpec([{ name: "branch", type: "string" }])),
+        }),
+      }
+      const result = parseRunbook(
+        [
+          form("config", "region"),
+          '<Run id="a" command="ls" inputsId="config" env={{ R: "{{ .inputs.region }}" }} />',
+          '<Run id="b" command="ls" env={{ N: "{{ .inputs.name }}" }}>',
+          form("here", "name"),
+          "</Run>",
+          '<Own id="c" command="ls" env={{ B: "{{ .inputs.branch }}" }} />',
+          '<Form id="maps">\n```yaml\n- name: tags\n  type: map\n```\n</Form>',
+          '<Run id="d" command="ls" inputsId="maps" env={{ E: "{{ .inputs.tags.env }}" }} />',
+        ].join("\n\n"),
+        registry,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
+    })
+
+    it("reads the fields of every form inputsId names, and suggests the nearest of them all", () => {
+      const doc = parsed(
+        [
+          form("one", "region"),
+          form("two", "bucket"),
+          form("three", "zone"),
+          '<Run id="a" command="ls" inputsId={["one", "two", "three"]} env={{ R: "{{ .inputs.region }}", B: "{{ .inputs.bucket }}", Z: "{{ .inputs.zone }}", X: "{{ .inputs.zon }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings.map(({ code, suggestion }) => [code, suggestion])).toEqual([
+        ["unknownField", "zone"],
+      ])
+      expect(doc.warnings[0]?.message).toContain("`X`")
+    })
+
+    // A field it can't know of isn't one the run lacks: no guess.
+    it("gives no warning when a form the block reads can't be read here, or the block has configuration errors", () => {
+      const registry = {
+        ...TOY_REGISTRY,
+        Unread: defineForm({
+          ...TOY_REGISTRY.Form,
+          name: "Unread",
+          fields: () => Effect.fail([new PropError({ prop: "variables", message: "unread" })]),
+        }),
+      }
+      const result = parseRunbook(
+        [
+          '<Run id="a" command="ls" inputsId="gone" env={{ R: "{{ .inputs.region }}" }} />',
+          '<Form id="broken">\n```yaml\n- name: region\n  type: nope\n```\n</Form>',
+          '<Run id="b" command="ls" inputsId="broken" env={{ R: "{{ .inputs.regoin }}" }} />',
+          '<Unread id="unread">\n```yaml\n- name: region\n  type: string\n```\n</Unread>',
+          '<Run id="c" command="ls" inputsId="unread" env={{ R: "{{ .inputs.regoin }}" }} />',
+          '<Run id="plain" command="ls" />',
+          '<Run id="d" command="ls" inputsId="plain" env={{ R: "{{ .inputs.region }}" }} />',
+        ].join("\n\n"),
+        registry,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      )
+      expect(configErrors(result).map((error) => [error.code, error.location.block?.id])).toEqual([
+        ["missingReference", "a"],
+        ["badChildren", "broken"],
+        ["missingCapability", "d"],
+      ])
+      expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
+    })
+
+    // A form's `fields` is block code, and the parse runs for every client: a
+    // bug in one must not stop the parse, nor leave work running after it.
+    it("reads no fields of a form whose `fields` throws or waits, and leaves none of it running", () => {
+      let stopped = 0
+      const registry = {
+        ...TOY_REGISTRY,
+        Throws: defineForm({
+          ...TOY_REGISTRY.Form,
+          name: "Throws",
+          fields: () => {
+            throw new Error("a bug in the block")
+          },
+        }),
+        Waits: defineForm({
+          ...TOY_REGISTRY.Form,
+          name: "Waits",
+          fields: () => Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => stopped++))),
+        }),
+      }
+      const read = () =>
+        parseRunbook(
+          [
+            form("t", "region").replaceAll("Form", "Throws"),
+            form("w", "region").replaceAll("Form", "Waits"),
+            '<Run id="a" command="ls" inputsId="t" env={{ R: "{{ .inputs.regoin }}" }} />',
+            '<Run id="b" command="ls" inputsId="w" env={{ R: "{{ .inputs.regoin }}" }} />',
+          ].join("\n\n"),
+          registry,
+          { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        )
+      expect(read).not.toThrow()
+      const result = read()
+      expect(configErrors(result)).toEqual([])
+      expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
+      // Stopped by the time each parse returned.
+      expect(stopped).toBe(2)
+    })
+
+    // A form such as Inputs with `path` reads its fields from the file it names.
+    it("reads a form's fields from the files it names", () => {
+      const registry = {
+        ...TOY_REGISTRY,
+        FileForm: defineForm({
+          name: "FileForm",
+          since: "0.1.0",
+          class: "form",
+          props: Schema.Struct({ path: RunbookPath }),
+          children: { kind: "none" },
+          references: {},
+          runbookFiles: (p) => [p.path],
+          provides: ["values"],
+          effects: [],
+          outputs: () => ({}),
+          fields: (p, files) => {
+            const text = files.get(p.path)
+            return text === undefined
+              ? Effect.fail([new PropError({ prop: "path", message: "not read" })])
+              : Effect.succeed(
+                  toyFormSpec(
+                    text
+                      .split("\n")
+                      .flatMap((name) => (name === "" ? [] : [{ name, type: "string" }])),
+                  ),
+                )
+          },
+        }),
+      }
+      const text = "region\nbucket\n"
+      const result = parseRunbook(
+        [
+          '<FileForm id="config" path="vars.txt" />',
+          '<Run id="deploy" command="ls" inputsId="config" env={{ R: "{{ .inputs.regoin }}", B: "{{ .inputs.bucket }}" }} />',
+        ].join("\n\n"),
+        registry,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        new Map([
+          [
+            toPath("vars.txt"),
+            {
+              _tag: "Found",
+              hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
+              texts: [{ path: "vars.txt", text }],
+            },
+          ],
+        ]),
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(
+        result._tag === "Parsed" &&
+          result.document.warnings.map(({ code, location: { block }, suggestion }) => [
+            code,
+            block?.id,
+            suggestion,
+          ]),
+      ).toEqual([["unknownField", "deploy", "region"]])
+    })
+
+    // An output is no form's field: the block that gives it is checked as it runs.
+    it("gives no warning for an `env` value that reads an output", () => {
+      const doc = parsed(
+        [
+          '<Run id="mk" command="true" outputs={["k"]} />',
+          '<Run id="use" command="ls" env={{ K: "{{ .outputs.mk.k }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings).toEqual([])
+    })
+
+    it("warns once for a field one variable reads twice, and suggests the field a map key is read from", () => {
+      const doc = parsed(
+        [
+          form("config", "region"),
+          '<Run id="a" command="ls" inputsId="config" env={{ A: "{{ .inputs.regoin }}-{{ .inputs.regoin }}", T: "{{ .inputs.regoin.env }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings.map(({ code, suggestion }) => [code, suggestion])).toEqual([
+        ["unknownField", "region"],
+        ["unknownField", "region"],
+      ])
+      expect(doc.warnings[0]?.message).toContain("`A`")
+      expect(doc.warnings[1]?.message).toContain("`T`")
+    })
+
+    // A run reads the first block with an id; a later one with the same id is an error.
+    it("reads the first of two forms that share an id, as a run does", () => {
+      const result = parse(
+        [
+          form("config", "region"),
+          form("config", "bucket"),
+          '<Run id="a" command="ls" inputsId="config" env={{ B: "{{ .inputs.bucket }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(configErrors(result).map(({ code }) => code)).toEqual(["duplicateId"])
+      expect(
+        (result._tag === "Parsed" ? result.document.warnings : []).map(({ code, message }) => [
+          code,
+          message.includes("`bucket`"),
+        ]),
+      ).toEqual([["unknownField", true]])
+    })
+
+    // The search compares each field with the name, so a form of a MiB, with 12,000, is not searched.
+    it("lists a field no form has without a suggestion when the forms hold more fields than a search compares", () => {
+      const suggestionFor = (fields: number) =>
+        parsed(
+          [
+            form("config", ...Array.from({ length: fields }, (_, at) => `field_${at}`)),
+            '<Run id="a" command="ls" inputsId="config" env={{ F: "{{ .inputs.fieldd_7 }}" }} />',
+          ].join("\n\n"),
+        ).warnings.map(({ code, suggestion }) => [code, suggestion])
+      expect(suggestionFor(MAX_CANDIDATES)).toEqual([["unknownField", "field_7"]])
+      expect(suggestionFor(MAX_CANDIDATES + 1)).toEqual([["unknownField", undefined]])
+    })
+
+    // There the author changes it, though the block starts lines above.
+    it("warns at the `env` prop", () => {
+      const doc = parsed(
+        [
+          form("config", "region"),
+          '<Run id="a" command="ls" inputsId="config"\n  env={{ R: "{{ .inputs.regoin }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(
+        doc.warnings.map(({ location: { span } }) => [span.start.line, span.start.column]),
+      ).toEqual([[9, 3]])
+    })
+
+    it("counts the `env` values that read a field no form has past the warnings it lists", () => {
+      const reads = Array.from(
+        { length: MAX_WARNINGS + 2 },
+        (_, index) => `V${index}: "{{ .inputs.a${index} }}"`,
+      )
+      const doc = parsed(`<Run id="a" command="ls" env={{ ${reads.join(", ")} }} />`)
+      expect(doc.warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(doc.warnings.at(-1)?.message).toBe(
+        "And 2 more `env` values that read a field no form has from here on, not listed one by one.",
+      )
+    })
+
+    it("quotes at most 60 characters of each name the env warning holds", () => {
+      const doc = parsed(
+        `<Run id="${"i".repeat(100_000)}" command="ls" env={{ ${"V".repeat(100_000)}: "{{ .inputs.${"p".repeat(100_000)} }}" }} />`,
+      )
+      expect(doc.warnings.map(({ code }) => code)).toEqual(["unknownField"])
+      const message = doc.warnings[0]?.message ?? ""
+      expect(message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+      expect(message).toContain(`\`${"V".repeat(60)}…\``)
+      expect(message).toContain(`{{ .inputs.${"p".repeat(60)}… }}`)
+    })
+
+    // The parse runs when a runbook opens, before it is trusted, and the
+    // search compares each field with every field the forms have.
+    it("searches for a suggestion only for a warning it lists", () => {
+      const searches = (reads: number) => {
+        const search = spyOn(nearestModule, "nearest")
+        try {
+          const env = Array.from(
+            { length: reads },
+            (_, index) => `V${index}: "{{ .inputs.region${index} }}"`,
+          )
+          const doc = parsed(
+            [
+              form("config", "region"),
+              `<Run id="a" command="ls" inputsId="config" env={{ ${env.join(", ")} }} />`,
+            ].join("\n\n"),
+          )
+          return [
+            doc.warnings.filter(({ suggestion }) => suggestion !== undefined).length,
+            search.mock.calls.length,
+          ]
+        } finally {
+          search.mockRestore()
+        }
+      }
+      // Each read's field is `region` and a number, so each listed warning suggests `region`.
+      expect(searches(MAX_WARNINGS)).toEqual([MAX_WARNINGS, MAX_WARNINGS])
+      // The reads past the warnings listed are counted, and searched for no more.
+      expect(searches(MAX_WARNINGS + 50)).toEqual([MAX_WARNINGS, MAX_WARNINGS])
+    })
+  })
 })
 
 describe("writtenProps", () => {
@@ -1942,5 +2619,45 @@ describe("writtenProps", () => {
       ).toEqual(["unknownProp"])
     }
     expect(checked).toBeGreaterThan(50)
+  })
+})
+
+// A path inside a folder a block names is the runbook's own text, so each
+// message that says one quotes it through `saidPath`: marked, and cut.
+describe("what is wrong with a file in a folder a block names", () => {
+  const folder = toPath("scripts")
+  const inside = `scripts/x\u202E.sh`
+  const marked = "scripts/x<U+202E>.sh"
+
+  it.each([
+    [
+      "can't be read",
+      { _tag: "Unreadable", path: inside },
+      `, and ${marked} in it can't be read. Check its permissions.`,
+    ],
+    [
+      "is over a limit",
+      { _tag: "OverLimit", limit: "fileBytes", path: inside },
+      `, and ${marked} in it is over 1 MiB. A file a block names may hold at most 1 MiB.`,
+    ],
+    [
+      "is not text",
+      { _tag: "NotText", notText: "nul", path: inside },
+      `, and ${marked} in it holds a NUL byte. A script file must be text, with no NUL, so a run runs what Runbooks shows.`,
+    ],
+    [
+      "is neither a file nor a folder",
+      { _tag: "NotAFile", path: inside },
+      `, and ${marked} in it is neither a file nor a folder: a symbolic link, say. A folder a block names may hold only files and folders.`,
+    ],
+  ] as const)("quotes the path of a file that %s, marked", (_, fact, said) => {
+    expect(fileProblem(folder, fact)).toBe(said)
+  })
+
+  it("cuts a path of 200,000 characters at 1,024", () => {
+    const long = `scripts/${"x".repeat(200_000)}`
+    expect(fileProblem(folder, { _tag: "NotAFile", path: long })).toStartWith(
+      `, and scripts/${"x".repeat(1_016)}… in it is neither`,
+    )
   })
 })

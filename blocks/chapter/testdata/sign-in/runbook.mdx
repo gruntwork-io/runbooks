@@ -1,0 +1,112 @@
+# Signing in, a chapter apart
+
+The blocks inside a chapter are the runbook's, credential blocks too: the
+*Deploy* chapter's commands get the logins the *Sign in* chapter's blocks
+find, through `envFrom`, and what it shows depends on the project one of them signs in to.
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` and `runbooks mcp` run
+from source sign these blocks in against the fake providers, each from
+variables of its own. Each pins what the login it finds reaches, so none
+waits for a person to confirm it.
+
+Each script spells the secret it checks in two pieces, such as
+`"fake-github-""token-0001"`, so the secret itself is nowhere in this
+runbook.
+
+<Chapter id="sign_in" title="Sign in">
+
+<Admonition type="note" title="Before you start">
+
+Each block in this chapter finds its login in the environment.
+
+</Admonition>
+
+<AwsAuth
+  id="aws"
+  title="Sign in to AWS"
+  detectCredentials={[{ env: { prefix: "PROD_" } }]}
+  ssoAccountId="111111111111"
+  ssoRoleName="Admin"
+/>
+
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  detectCredentials={[{ env: { prefix: "CI_" } }]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+/>
+
+<GoogleAuth
+  id="google"
+  title="Sign in to Google Cloud"
+  detectCredentials={[{ env: { prefix: "PROD_" } }]}
+  project="fake-project-prod"
+/>
+
+<GitAuth
+  id="git"
+  title="Sign in to a git host"
+  provider="github"
+  detectCredentials={[{ env: { prefix: "BOT_" } }]}
+/>
+
+<GitHubAuth id="github" title="Sign in to GitHub" detectCredentials={[{ env: { prefix: "APP_" } }]} />
+
+<GitLabAuth id="gitlab" title="Sign in to GitLab" detectCredentials={[{ env: { prefix: "APP_" } }]} />
+
+</Chapter>
+
+<Chapter id="deploy_it" title="Deploy">
+
+Each command gets one block's login from the *Sign in* chapter.
+
+<Command
+  id="on_aws"
+  envFrom={["aws"]}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = "fake-aws-""secret-0001" || exit 7`}
+/>
+
+<Command
+  id="on_azure"
+  envFrom={["azure"]}
+  command={`test "$ARM_CLIENT_SECRET" = "fake-azure-""secret-0001" || exit 7`}
+/>
+
+<Command
+  id="on_google"
+  envFrom={["google"]}
+  command={`test "$GOOGLE_CREDENTIALS" = "fake-google-""key-0001" || exit 7`}
+/>
+
+<Command
+  id="on_git"
+  envFrom={["git"]}
+  command={`test "$GITHUB_TOKEN" = "fake-bot-""token-0001" || exit 7`}
+/>
+
+<Command
+  id="on_github"
+  envFrom={["github"]}
+  command={`test "$GITHUB_TOKEN" = "fake-github-""token-0001" || exit 7`}
+/>
+
+<Command
+  id="on_gitlab"
+  envFrom={["gitlab"]}
+  command={`test "$GITLAB_TOKEN" = "fake-gitlab-""token-0001" || exit 7`}
+/>
+
+<ShowWhen output="google.GOOGLE_CLOUD_PROJECT" equals="fake-project-prod" whenUnknown="hide">
+
+`google` signed in to the production project, so this command shows.
+
+<Command
+  id="in_project"
+  envFrom={["google"]}
+  command={`test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod || exit 7`}
+/>
+
+</ShowWhen>
+
+</Chapter>

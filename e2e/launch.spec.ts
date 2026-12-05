@@ -148,14 +148,24 @@ test.describe("launching the rebuilt app", () => {
     },
   )
 
-  test("with a path to nothing, says so and shows the welcome screen", async ({ launch }) => {
+  test("with a path to nothing, says so in the window over the welcome screen, and on its standard error", async ({
+    launch,
+  }) => {
     const missing = path.join(RUNBOOKS, "missing")
     const { page, output } = await launch({ args: [missing] })
     await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+    const notice = page.getByRole("alert", { name: `Runbooks could not open ${missing}` })
+    await expect(notice).toContainText("There is no file or folder there.")
     await expect
       .poll(output)
       .toContain(`Runbooks could not open ${missing}: there is no file or folder there.`)
     expect(await openRunbooks(page)).toEqual([])
+    await notice.getByRole("button", { name: "Dismiss" }).click()
+    await expect(notice).toBeHidden()
+    // Main gives it once: a reload, as a later launch's runbook makes, doesn't bring it back.
+    await page.reload()
+    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+    await expect(page.getByRole("alert")).toHaveCount(0)
   })
 
   test("with a GitHub URL, clones the repository into its user data folder and shows the runbook", async ({
@@ -187,7 +197,7 @@ test.describe("launching the rebuilt app", () => {
     },
   )
 
-  test("with a URL that can't be cloned, says why in one line without its credentials, and shows the welcome screen", async ({
+  test("with a URL that can't be cloned, says why in one line without its credentials, and in the window over the welcome screen", async ({
     launch,
     userDataDir,
   }, testInfo) => {
@@ -211,6 +221,12 @@ test.describe("launching the rebuilt app", () => {
     ).toHaveLength(1)
     expect(output()).not.toContain(password)
     expect(output()).not.toContain(token)
+    const notice = page.getByRole("alert", {
+      name: "Runbooks could not open https://github.com/acme/missing/tree/main/walk",
+    })
+    await expect(notice).toContainText("Authentication failed for github.com/acme/missing")
+    expect(await page.content()).not.toContain(password)
+    expect(await page.content()).not.toContain(token)
     expect(await openRunbooks(page)).toEqual([])
     expect(leftInClones(userDataDir)).toEqual([])
   })

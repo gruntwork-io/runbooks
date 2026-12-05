@@ -156,6 +156,22 @@ export const ConfigWarningCode = Schema.Literals([
    * front matter `title` that isn't text, which the title bar can't show.
    */
   "ignoredSetting",
+  /**
+   * A `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a task's script, or a
+   * `.inputs` or `.outputs` it reads whole, as `{{ index .inputs "x" }}`
+   * does. The script runs as written (`ScriptSource`): earlier versions
+   * filled these in, and now the script gets the text. Another tool's
+   * `{{ }}`, such as docker's `{{.Names}}` or GitHub's
+   * `${{ github.event.inputs.env }}`, is not one.
+   */
+  "referenceInScript",
+  /**
+   * A field an `env` value reads (`{{ .inputs.X }}`) that none of the
+   * forms its block reads has: those its `inputsId` names, a form nested
+   * in it among them, and its own. Its run fails before it starts, naming
+   * the variable.
+   */
+  "unknownField",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 
@@ -179,25 +195,49 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   envConflict: "variables two `envFrom` sources set",
   unknownProp: "props a block doesn't take",
   ignoredSetting: "ignored settings",
+  referenceInScript: "references in scripts",
+  unknownField: "`env` values that read a field no form has",
 }
+
+/**
+ * The most warnings one source builds: a script file, or one prop's script.
+ * The document lists `MAX_WARNINGS` in file order and places the count of
+ * the rest at the first one past them, so the first `MAX_WARNINGS` of a
+ * source, and one more, are all a source can list or place. Its later
+ * warnings are counted, not built (`firstWarnings`), so a file of a MiB of
+ * references costs what a hundred do.
+ */
+export const MAX_BUILT_PER_SOURCE = MAX_WARNINGS + 1
 
 /**
  * The first `MAX_WARNINGS` of `warnings`, which are in file order, and, when
  * there are more, one at the first of the rest that counts them, of its
  * code: "And 50 more ignored settings from here on", or "warnings" when
  * they are of more than one kind.
+ *
+ * `unbuilt` counts, by code, warnings that a source with more than
+ * `MAX_BUILT_PER_SOURCE` of them did not build. Each follows `warnings`'
+ * first `MAX_BUILT_PER_SOURCE` of its source, so each is after the first
+ * of the rest.
  */
 export function firstWarnings(
   warnings: ReadonlyArray<ConfigWarning>,
+  unbuilt: ReadonlyMap<ConfigWarningCode, number> = new Map(),
 ): ReadonlyArray<ConfigWarning> {
   const [next, ...after] = warnings.slice(MAX_WARNINGS)
   if (next === undefined) return warnings
-  const kind = after.every(({ code }) => code === next.code) ? MORE_OF[next.code] : "warnings"
+  const unbuiltCodes = [...unbuilt.keys()]
+  const unbuiltCount = [...unbuilt.values()].reduce((sum, count) => sum + count, 0)
+  const kind =
+    after.every(({ code }) => code === next.code) &&
+    unbuiltCodes.every((code) => code === next.code)
+      ? MORE_OF[next.code]
+      : "warnings"
   return [
     ...warnings.slice(0, MAX_WARNINGS),
     new ConfigWarning({
       code: next.code,
-      message: `And ${after.length + 1} more ${kind} from here on, not listed one by one.`,
+      message: `And ${after.length + unbuiltCount + 1} more ${kind} from here on, not listed one by one.`,
       location: next.location,
     }),
   ]
