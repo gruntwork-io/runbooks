@@ -4781,3 +4781,75 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(after.reset.notices).toBeUndefined()
   })
 })
+
+describe("trusting a runbook until it changes while a reload lands", () => {
+  const BLOCK = '<Checked id="kept" url="https://example.com/acme/kept.git" />'
+  it("remembers no trust when a reload lands between the person's trust and the remembering", async () => {
+    const on = machine(BLOCK)
+    // Start 1: trust and run the block, so the saved session holds a done run its block checks on resume.
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("kept")
+      }),
+    )
+    // Its trust is forgotten while the app is closed (the palette's forget): it resumes untrusted, its run kept to be checked.
+    await Effect.runPromise(
+      Effect.flatMap(SessionDatabase, (db) => db.forgetTrust(RUNBOOK)).pipe(
+        Effect.provide(on.database.layer),
+      ),
+    )
+    const waiting = Effect.runSync(Deferred.make<void>())
+    const gate = Effect.runSync(Deferred.make<void>())
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const opened = yield* engine.openSession({ path: RUNBOOK })
+        if (opened._tag !== "Opened") throw new Error("did not open")
+        const { session, trust } = opened.session
+        const trusting = yield* Effect.forkChild(
+          engine.trustSession({ session, hash: trust.hash, remember: true }),
+        )
+        // The check waits on the environment: the trust is given, and not yet remembered.
+        yield* Deferred.await(waiting).pipe(Effect.timeout(Duration.seconds(5)))
+        on.files[RUNBOOK] = `${BLOCK}\n\nA line no one has read.\n`
+        yield* engine.reloadRunbook(session, "read")
+        yield* Deferred.succeed(gate, undefined)
+        const trusted = yield* Fiber.join(trusting)
+        return {
+          trusted,
+          read: trust.hash,
+          now: (yield* engine.getSession({ session })).trust.hash,
+        }
+      }).pipe(
+        Effect.provide(
+          Engine.layer({
+            registry: REGISTRY,
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: {},
+            liveEnvironment: {
+              now: Effect.andThen(Deferred.succeed(waiting, undefined), Deferred.await(gate)).pipe(
+                Effect.as({}),
+              ),
+              freshPath: Effect.succeedNone,
+            },
+          }),
+        ),
+        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore({ database: on.database })),
+        Effect.provide(on.fileSystem),
+        Effect.provideService(Caller, { origin: "person" }),
+      ),
+    )
+    const rows = on.database.rememberedTrust().map((row) => JSON.parse(row.hashes).combined)
+    expect(result.now).not.toBe(result.read)
+    expect(rows).toEqual([])
+  })
+})
