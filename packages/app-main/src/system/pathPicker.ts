@@ -4,14 +4,16 @@
  * Browse… does. It answers the path picked or that the person cancelled,
  * and checks the path as the protocol takes it: absolute, and at most
  * `LIMITS.maxPickedPathLength` characters. One dialog shows at a time: a
- * pick asked while one shows is refused, saying so.
+ * pick asked while one shows is refused, saying so. A pick that is
+ * interrupted leaves its dialog on screen until the person closes it, so
+ * that dialog counts as showing until then.
  *
  * Only `import type` from electron, so bun tests it with stand-ins. Main
  * passes Electron's `dialog` itself, so a test launch that swaps its
  * `showOpenDialog` (e2e/main-process.ts `runInMain`) answers in its place.
  */
 import type { BrowserWindow, Dialog, OpenDialogOptions } from "electron"
-import { Effect, Option, Schema, Semaphore } from "effect"
+import { Effect, Schema, Semaphore } from "effect"
 import { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import { PickPathError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -70,26 +72,30 @@ export const dialogPathPicker = ({
   readonly dialog: Pick<Dialog, "showOpenDialog">
 }): PathPicker["Service"] => {
   const oneAtATime = Semaphore.makeUnsafe(1)
+  const couldntOpen = (error: unknown) =>
+    new PickPathError({ message: `The dialog couldn't open: ${errorMessage(error)}` })
   return PathPicker.of({
+    // The dialog holds the permit, not the fiber that asked: an interrupted pick leaves its
+    // dialog on screen until the person closes it, and a pick asked meanwhile is refused.
     pick: ({ kind, startIn }) =>
-      Effect.tryPromise({
-        try: () => dialog.showOpenDialog(window, pickDialogOptions(kind, startIn)),
-        catch: (error) =>
-          new PickPathError({ message: `The dialog couldn't open: ${errorMessage(error)}` }),
-      }).pipe(
-        Effect.flatMap(pickedOf),
-        oneAtATime.withPermitsIfAvailable(1),
-        Effect.flatMap(
-          Option.match({
-            onSome: Effect.succeed,
-            onNone: () =>
-              Effect.fail(
-                new PickPathError({
-                  message: "A dialog to pick a path is already open: finish with it first.",
-                }),
-              ),
-          }),
-        ),
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          if (!(yield* oneAtATime.takeIfAvailable(1)))
+            return yield* new PickPathError({
+              message: "A dialog to pick a path is already open: finish with it first.",
+            })
+          const release = oneAtATime.release(1)
+          const shown = yield* Effect.try({
+            try: () => dialog.showOpenDialog(window, pickDialogOptions(kind, startIn)),
+            catch: couldntOpen,
+          }).pipe(Effect.onError(() => release))
+          // Attached before the fiber awaits the dialog, so the permit is back by the time its
+          // answer reaches the fiber, and a pick asked right after finds it.
+          const giveBack = () => Effect.runSync(release)
+          shown.then(giveBack, giveBack)
+          const answer = yield* restore(Effect.tryPromise({ try: () => shown, catch: couldntOpen }))
+          return yield* pickedOf(answer)
+        }),
       ),
   })
 }
