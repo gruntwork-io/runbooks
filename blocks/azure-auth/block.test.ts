@@ -1028,6 +1028,22 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.before).toEqual({ state: "Ready", signIns: 0 })
     expect(seen.rows?.[1]?.status).toBe("reachable")
   })
+
+  it("names a block once when the step depends on it and a role's id reads it too", async () => {
+    const seen = await trusted(
+      `${ROWS}\n\n<Needy id="both" envFrom={["azure"]} dependsOn="pick" azureTenants={["billing"]} />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          return yield* statusOfBlock(s, "both")
+        }),
+    )
+    expect(seen).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("pick"), capability: "run" }],
+    })
+  })
 })
 
 describe("AzureAuth's instruction", () => {
