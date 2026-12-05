@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  endWithExitCode,
+  MAX_REACH_ROLES,
+  roleEnvName,
+} from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { fakeCredentialPlugin } from "@runbooks/core/credential/fake"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
@@ -453,6 +459,74 @@ describe("AzureAuth's props, as the parser reports them", () => {
           "it names more than one block: an AzureAuth block reads one block's outputs at most",
         ),
       },
+    ])
+  })
+})
+
+describe("AzureAuth's tenants", () => {
+  const errorsIn = (...blocks: ReadonlyArray<string>) =>
+    configErrors(
+      parseRunbook(blocks.join("\n\n"), REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }),
+    ).map((error) => ({
+      code: error.code,
+      line: error.location.span.start.line,
+      prop: error.location.prop,
+      message: error.message,
+    }))
+
+  it("lists the roles it names, as written, and the variable each sets", () => {
+    const roles = [
+      { role: "landing zone" },
+      {
+        role: "billing",
+        id: "{{ .outputs.pick.BillingTenantId }}",
+        optional: true,
+        when: "creating subscriptions",
+        label: "Billing tenant",
+      },
+    ]
+    const block = props({ tenants: roles })
+    const reach = azureAuth.reach
+    expect(reach?.roles(block)).toEqual(roles)
+    expect(reach?.level).toBe("tenant")
+    expect(
+      reach === undefined ? [] : reach.roles(block).map((r) => roleEnvName(reach.env, r.role)),
+    ).toEqual(["AZURE_TENANT_LANDING_ZONE", "AZURE_TENANT_BILLING"])
+    expect(azureAuth.reach?.roles(props({}))).toEqual([])
+  })
+
+  it("refuses a role that would set a variable the block sets itself, or one another role sets, or one with no name, each at its prop and line", () => {
+    const errors = errorsIn(
+      '<AzureAuth id="reserved" title="t" tenants={[{ role: "id" }, { role: "Name" }]} />',
+      '<AzureAuth id="twice" title="t" tenants={[{ role: "landing zone" }, { role: "Landing-Zone" }]} />',
+      '<AzureAuth id="unnamed" title="t" tenants={[{ role: "  " }, { role: "!!" }]} />',
+      '<AzureAuth id="fine" title="t" tenants={[{ role: "landing zone" }, { role: "billing" }]} />',
+    )
+    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["badProp", 1, "tenants"],
+      ["badProp", 1, "tenants"],
+      ["badProp", 3, "tenants"],
+      ["badProp", 5, "tenants"],
+      ["badProp", 5, "tenants"],
+    ])
+    const messages = errors.map(({ message }) => message).join("\n")
+    expect(messages).toContain("AZURE_TENANT_ID")
+    expect(messages).toContain("AZURE_TENANT_NAME")
+    expect(messages).toContain("AZURE_TENANT_LANDING_ZONE")
+  })
+
+  it("refuses tenants that are not a list of roles with text, and more roles than it checks", () => {
+    const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
+    expect(
+      errorsIn(
+        '<AzureAuth id="as_text" title="t" tenants="billing" />',
+        '<AzureAuth id="bad_id" title="t" tenants={[{ role: "billing", id: 7 }]} />',
+        `<AzureAuth id="many" title="t" tenants={[${many.join(", ")}]} />`,
+      ).map(({ line, prop }) => [line, prop]),
+    ).toEqual([
+      [1, "tenants"],
+      [3, "tenants"],
+      [5, "tenants"],
     ])
   })
 })
