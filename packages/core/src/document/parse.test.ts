@@ -1570,6 +1570,31 @@ describe("parseRunbook", () => {
   })
 
   describe("which errors refuse the runbook", () => {
+    // What a reference names is written by the author, of any length: each name a message
+    // quotes is cut and marked, as a block's id is.
+    it("quotes at most 60 characters of each name a reference that has no block, or no output, is refused with", () => {
+      const name = "n".repeat(100_000)
+      const key = "k".repeat(100_000)
+      const cut = (letter: string) => `${letter.repeat(60)}…`
+      const refused = (source: string) => {
+        const [error, ...rest] = errors(source)
+        expect(rest).toEqual([])
+        expect(error?.message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+        return error?.message ?? ""
+      }
+      expect(refused(`<Run id="a" command="ls" dependsOn={["${name}"]} />`)).toContain(
+        `names "${cut("n")}"`,
+      )
+      const missing = refused(`<Run id="a" command="echo {{ .outputs.${name}.${key} }}" />`)
+      expect(missing).toContain(`{{ .outputs.${cut("n")}.${cut("k")} }}`)
+      expect(missing).toContain(`no block has the id "${cut("n")}"`)
+      expect(
+        refused(
+          `<Run id="b" command="ls" />\n\n<Run id="a" command="echo {{ .outputs.b.${key} }}" />`,
+        ),
+      ).toContain(`doesn't declare \`${cut("k")}\``)
+    })
+
     it("opens a runbook whose errors are all in blocks, each on its block, and the others run", () => {
       const result = parse(
         [
