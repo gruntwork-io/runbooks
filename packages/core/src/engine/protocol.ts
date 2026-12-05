@@ -22,6 +22,7 @@ import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } fro
 import {
   BlockClass,
   BlockId,
+  LookupFailed,
   MachineEffect,
   MAX_CHOICE_KEY_CHARS,
   RunbookPath,
@@ -300,6 +301,32 @@ export const LIMITS = {
   viewDataTimeLimitMillis: 10_000,
   /** The least time between the starts of two reads of one block's view data: four a second at most. */
   viewDataEveryMillis: 250,
+  /**
+   * The characters of a lookup's request (`Lookup`), as `JSON.stringify`
+   * writes it: a person's choice of an owner, a repository or a search is
+   * a few hundred at most.
+   */
+  maxLookupRequestChars: 4_096,
+  /**
+   * The characters of a lookup's reply as JSON, counted as
+   * `maxViewDataChars` counts: one longer is not sent (`LookupRefused`,
+   * `tooLarge`). 500 repositories listed with their URLs are about 100,000.
+   */
+  maxLookupReplyChars: 524_288,
+  /**
+   * How long one lookup may take, from its start to its reply: a call
+   * still going is interrupted, which cancels its requests to a host
+   * (`LookupRefused`, `tookTooLong`). A host's list of 100 pages, the
+   * most the forge clients read, takes about a minute at its slowest.
+   */
+  lookupTimeLimitMillis: 60_000,
+  /**
+   * How many lookups one session answers at once: the window asks for an
+   * owner's repositories and a repository's refs together, and again as a
+   * person types a search, but never more than a few. One past it is
+   * refused (`LookupRefused`, `busy`).
+   */
+  maxLookupsInFlight: 4,
   /**
    * How long one render of a template that a block shows may take, a file
    * it shows rendered or a field's value: one that takes longer is stopped.
@@ -3861,6 +3888,82 @@ export class GetRepositoryFile extends Rpc.make("GetRepositoryFile", {
   error: Schema.Union([UnknownSession, Forbidden, NoRepository]),
 }) {}
 
+/** Why a lookup was refused before, or while, its block answered. A closed set; a client branches on it. */
+export const LookupRefusal = Schema.Literals([
+  /** The session is not trusted: a lookup reads the machine, as a run does. */
+  "notTrusted",
+  /** The block is no task that declares a lookup (`TaskBlock.lookup`). */
+  "noLookup",
+  /** The block has configuration errors, so it never runs and looks nothing up. */
+  "notConfigured",
+  /** The credential block the task names isn't signed in, or can't give its credential now. */
+  "notSignedIn",
+  /** `LIMITS.maxLookupsInFlight` lookups of the session are under way. */
+  "busy",
+  /** The request is no request the block's lookup takes. */
+  "badRequest",
+  /** The reply is over `LIMITS.maxLookupReplyChars` characters as JSON, which the engine does not send. */
+  "tooLarge",
+  /** The lookup took over `LIMITS.lookupTimeLimitMillis` and was stopped. */
+  "tookTooLong",
+])
+export type LookupRefusal = typeof LookupRefusal.Type
+
+/** A lookup the engine refused: `reason` for a client to branch on, `message` for the person, in words that name the block. */
+export class LookupRefused extends Schema.TaggedError<LookupRefused>()("LookupRefused", {
+  block: BlockId,
+  reason: LookupRefusal,
+  message: Schema.String,
+}) {}
+
+const LookupRequestJson = Schema.Json.check(
+  Schema.makeFilter((request: Schema.Json) =>
+    JSON.stringify(request).length <= LIMITS.maxLookupRequestChars
+      ? undefined
+      : `Expected a request of at most ${LIMITS.maxLookupRequestChars} characters as JSON.`,
+  ),
+)
+
+/** A lookup's reply: JSON of at most `LIMITS.maxLookupReplyChars` characters. */
+const LookupReplyJson = Schema.Json.check(
+  Schema.makeFilter((reply: Schema.Json) =>
+    JSON.stringify(reply).length <= LIMITS.maxLookupReplyChars
+      ? undefined
+      : `Expected a reply of at most ${LIMITS.maxLookupReplyChars} characters as JSON.`,
+  ),
+)
+
+/**
+ * Person only. Asks the task `block` something while its form is open
+ * (`TaskBlock.lookup`): what GitClone's repository browsers ask, which
+ * repositories the signed-in account can see. `request` is JSON its
+ * block's schema decodes, and the reply JSON its schema encodes, which
+ * the window decodes with the same one; the engine reads neither. The
+ * block gets the git credential its `git-credential` prop names, once
+ * that block is signed in, and the window never does: a reply holds
+ * what the block lists, no secret.
+ *
+ * A person's click in the window asks, and an agent is `Forbidden` and
+ * MCP has no tool for it: what an account can see is the person's to
+ * choose from, and an agent that needs a value sets it with `SetValues`.
+ * Only in a trusted session, and bounded: at most
+ * `LIMITS.maxLookupsInFlight` in a session at once, each stopped after
+ * `LIMITS.lookupTimeLimitMillis`, with at most
+ * `LIMITS.maxLookupRequestChars` characters of request and
+ * `LIMITS.maxLookupReplyChars` of reply. Interrupted, as when the
+ * person types another search, the call and its requests to a host stop.
+ *
+ * - `LookupRefused` when the engine asked the block nothing or stopped
+ *   it: `reason` says which.
+ * - `LookupFailed` when the block could not answer: `message` says why,
+ *   as the host's own words, with no token in them.
+ */
+export class Lookup extends Rpc.make("Lookup", {
+  payload: { ...block, request: LookupRequestJson },
+  success: LookupReplyJson,
+  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, LookupRefused, LookupFailed]),
+}) {}
+
 /**
  * At most `LIMITS.maxValues` values, of at most `LIMITS.maxValuesChars`
  * characters as JSON. The error names the limit, never a value, which may
@@ -4421,6 +4524,7 @@ export const EngineProtocol = RpcGroup.make(
   GetRepositoryInfo,
   GetRepositoryFolder,
   GetRepositoryFile,
+  Lookup,
   SetValues,
   ConfirmValues,
   RunBlock,
@@ -4464,8 +4568,9 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * folder, taking files a block names (which keeps its trust), answering an
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
- * `runbooks` command, picking a path in the OS's dialog, reading the
- * custom CA file's certificates, whether
+ * `runbooks` command, picking a path in the OS's dialog, asking a task
+ * what its block lists for the person to choose from (`Lookup`), reading
+ * the custom CA file's certificates, whether
  * main reads PATH again, and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
@@ -4489,6 +4594,7 @@ export const PERSON_ONLY = [
   "GetRepositoryInfo",
   "GetRepositoryFolder",
   "GetRepositoryFile",
+  "Lookup",
   "ResolveApproval",
   "ChangeSettings",
   "SendWindowCommand",

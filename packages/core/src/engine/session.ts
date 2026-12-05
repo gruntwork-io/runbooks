@@ -66,6 +66,8 @@ import type {
   CredentialRequest,
   FormOutputDecls,
   GitCredentialRef,
+  LookupBadRequest,
+  LookupInput,
   Notice,
   OutputDecls,
   PathOutsideRoot,
@@ -89,6 +91,7 @@ import type {
 } from "@runbooks/blocks-core/contract"
 import {
   labelsOf,
+  LookupFailed,
   nestedMarkdownKey,
   PropError,
   type PropErrors,
@@ -99,6 +102,7 @@ import { type FieldValue, type FormSpec, templateText } from "@runbooks/blocks-c
 import {
   type AnyBlock,
   cosmeticPropsOf,
+  lookupOf,
   markdownPropsOf,
   type Registry,
   shownPropsOf,
@@ -146,6 +150,7 @@ import {
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
+import { redactSecrets } from "../domain/vcs/redact.ts"
 import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
 import {
   type ActResult,
@@ -172,6 +177,8 @@ import {
   type LogLine,
   type LogPage,
   LIMITS,
+  LookupRefused,
+  type LookupRefusal,
   type NextRun,
   type NextRunScript,
   type NextRunVersion,
@@ -424,6 +431,17 @@ export interface Runner {
     props: unknown,
     input: ViewInput,
   ) => Effect.Effect<unknown>
+  /**
+   * Asks a task's lookup (`TaskBlock.lookup`) with the block's services, as
+   * `ask` asks a question. It fails as the lookup does, and dies as its
+   * block does, or as the block throws as it is asked.
+   */
+  readonly lookup: (
+    block: AnyBlock,
+    props: unknown,
+    input: LookupInput,
+    request: Schema.Json,
+  ) => Effect.Effect<Schema.Json, LookupFailed | LookupBadRequest>
 }
 
 /**
@@ -2112,6 +2130,18 @@ export interface Session {
   /** The text of the files the block runs as scripts, as the session holds them, from the document it holds now. */
   readonly getScriptFiles: (block: BlockId) => Effect.Effect<ScriptFiles, UnknownBlock>
   /**
+   * Asks the task's lookup (`TaskBlock.lookup`) `request`, for a person
+   * (`Lookup`): refused unless the session is trusted and the block
+   * declares one and has no configuration errors. The block gets the git
+   * credential its `git-credential` prop names, and its answer is bounded
+   * by `LIMITS.maxLookupsInFlight`, `lookupTimeLimitMillis` and
+   * `maxLookupReplyChars`.
+   */
+  readonly lookup: (
+    block: BlockId,
+    request: Schema.Json,
+  ) => Effect.Effect<Schema.Json, UnknownBlock | LookupRefused | LookupFailed>
+  /**
    * Runs a task or submits a form. An agent's also waits until every field
    * it reads is reviewed, and its task's run, while the settings say so, for
    * the person's approval. An agent's is `Forbidden` while agent access is off.
@@ -2586,6 +2616,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
   }
   const lock = yield* Semaphore.make(1)
+  /** The lookups the session answers at once (`LIMITS.maxLookupsInFlight`). */
+  const lookups = yield* Semaphore.make(LIMITS.maxLookupsInFlight)
   /** Wakes `events` and `waitForBlock` readers. Each keeps one pending wake at most. */
   const changed = yield* PubSub.sliding<void>(1)
 
@@ -6141,6 +6173,88 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                   }),
                 ),
         })
+      }),
+
+    // Without the lock, as `getBlock`: it reads the machine and changes nothing of the session.
+    lookup: (block, request) =>
+      Effect.gen(function* () {
+        const slot = yield* byId(block)
+        const refuse = (reason: LookupRefusal, message: string) =>
+          new LookupRefused({ block, reason, message })
+        const declared = slot.node.class === "task" ? lookupOf(slot.node.block) : undefined
+        if (declared === undefined)
+          return yield* refuse("noLookup", `${block} has nothing to look up.`)
+        const runnable = Option.getOrUndefined(slot.runnable)
+        if (runnable === undefined)
+          return yield* refuse(
+            "notConfigured",
+            `${block} has configuration errors, so it looks nothing up. Fix them in the runbook.`,
+          )
+        if (trust._tag === "Untrusted")
+          return yield* refuse(
+            "notTrusted",
+            `${block} looks things up only once you trust this runbook.`,
+          )
+        const { runner } = trust
+        const answer = Effect.gen(function* () {
+          const gitCredential = yield* gitCredentialFor(slot).pipe(
+            Effect.mapError((failed) =>
+              refuse(
+                "notSignedIn",
+                `${failed.credential?.block ?? "The sign-in"} can't give its git credential now. Sign in there, then try again.`,
+              ),
+            ),
+          )
+          return yield* runner
+            .lookup(runnable.node.block, runnable.node.props, { gitCredential }, request)
+            .pipe(
+              Effect.catchTag("LookupBadRequest", (bad) =>
+                Effect.fail(refuse("badRequest", `${block} takes no such request: ${bad.message}`)),
+              ),
+              Effect.timeoutOption(LIMITS.lookupTimeLimitMillis),
+              // A fault in the block: its words stay in the log, which a person's screen is not,
+              // and the token the block held is not in them.
+              Effect.catchDefect((defect) =>
+                Effect.logWarning(
+                  `${block} failed to answer a lookup: ${shownReadFailure(
+                    redactSecrets(
+                      defect instanceof Error ? defect.message : String(defect),
+                      Option.match(gitCredential, {
+                        onNone: () => [],
+                        onSome: ({ token }) => [Redacted.value(token)],
+                      }),
+                    ),
+                  )}`,
+                ).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new LookupFailed({
+                        message: `${block} could not answer: it failed unexpectedly. The session's log says why.`,
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            )
+        })
+        const outcome = yield* lookups.withPermitsIfAvailable(1)(answer)
+        if (Option.isNone(outcome))
+          return yield* refuse(
+            "busy",
+            `${block} is answering ${LIMITS.maxLookupsInFlight} lookups already: wait for one.`,
+          )
+        if (Option.isNone(outcome.value))
+          return yield* refuse(
+            "tookTooLong",
+            `${block} took over ${LIMITS.lookupTimeLimitMillis / 1000} seconds to answer, so it was stopped.`,
+          )
+        const reply = outcome.value.value
+        if (JSON.stringify(reply).length > LIMITS.maxLookupReplyChars)
+          return yield* refuse(
+            "tooLarge",
+            `${block}'s answer is over ${LIMITS.maxLookupReplyChars} characters, which the window is not sent.`,
+          )
+        return reply
       }),
 
     reload: (read, files) =>
