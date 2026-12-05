@@ -110,11 +110,10 @@ test.describe("GitClone's repository browsers in the window", () => {
       // Sign in to the instance with the token typed, at the host typed.
       const git = blockOf(page, "git")
       await git.getByRole("tab", { name: "Personal Access Token" }).click()
+      await git.getByLabel("GitHub host:").selectOption({ label: "Other instance…" })
+      await git.getByRole("textbox", { name: "GitHub host" }).fill(forge.host)
       await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
       await git.getByRole("button", { name: "Authenticate" }).click()
-      await git.getByRole("button", { name: "Other instance…" }).press("Enter")
-      await git.getByRole("textbox", { name: "Host" }).fill(forge.host)
-      await git.getByRole("button", { name: "Use" }).click()
       await expect(git.getByText("Signed in.")).toBeVisible()
 
       // The button, and the instance's own URL in the empty box.

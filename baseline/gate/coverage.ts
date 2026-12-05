@@ -201,7 +201,10 @@ function fixtureSurfaces(gateRoot: string): ReadonlyMap<string, Surfaces> {
       root: ROOT,
       cli: true,
       mcp: (testCase) => !Object.hasOwn(refused, testCase),
-      window: notDriven === undefined || notDriven.opens.includes(path.basename(folder)),
+      window:
+        notDriven === undefined ||
+        notDriven.opens.includes(path.basename(folder)) ||
+        Object.hasOwn(notDriven.openedBy ?? {}, path.basename(folder)),
     })
   }
   for (const file of FIXTURES) {
