@@ -1,0 +1,5 @@
+# GitLab, its host asked
+
+`gitlab` is GitLab's own block: it looks only for glab's login and pins no host, so it asks for the host above its tabs. The window's test puts a stand-in for glab first on PATH, logged in nowhere, whose configuration lists gitlab.com and then, once the test adds it, the test's stand-in for GitLab's API.
+
+<GitLabAuth id="gitlab" title="Sign in to GitLab" detectCredentials={["cli"]} />

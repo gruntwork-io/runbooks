@@ -31,6 +31,8 @@ const speaks = process.env.STUB_SPEAKS ?? "1"
 let configured = false
 /** Each method's limit, from `configure`'s `callTimeoutsMillis`. */
 let limits: Params = {}
+/** Writes the next group of the `sized` stream that waits for `release`, then answers it. */
+let release: ((id: number) => void) | undefined
 
 /**
  * Text of the plugin's own in each message that breaks the protocol, where
@@ -73,6 +75,38 @@ const methods: Record<string, (id: number, params: Params) => void> = {
       write({ jsonrpc: "2.0", method: "count.tick", params: { request: id, i } })
     answer(id, { n })
   },
+  /**
+   * Notifications `sized.tick`, one for each size in `groups`, each line
+   * exactly that many bytes without its newline: its `pad` is `char` (one
+   * byte or more) repeated, and "x" for what is left. It writes the first
+   * group, then each next one when `release` asks, answering `release`
+   * after it. The result comes after the last group.
+   */
+  sized: (id, params) => {
+    const groups = [...(params.groups as ReadonlyArray<ReadonlyArray<number>>)]
+    const char = typeof params.char === "string" ? params.char : "x"
+    const width = Buffer.byteLength(char)
+    let i = 0
+    const tick = (bytes: number) => {
+      i++
+      const line = (pad: string) =>
+        JSON.stringify({ jsonrpc: "2.0", method: "sized.tick", params: { request: id, i, pad } })
+      const room = bytes - Buffer.byteLength(line(""))
+      const chars = Math.floor(room / width)
+      process.stdout.write(`${line(char.repeat(chars) + "x".repeat(room - chars * width))}\n`)
+    }
+    const next = (released?: number) => {
+      for (const bytes of groups.shift() ?? []) tick(bytes)
+      if (released !== undefined) answer(released, {})
+      if (groups.length > 0) return void (release = next)
+      release = undefined
+      answer(id, { n: i })
+    }
+    next()
+  },
+  /** Writes the next group of the `sized` stream that waits. */
+  release: (id) =>
+    release === undefined ? refuse(id, "invalidParams", "no sized stream waits") : release(id),
   /** A result line of exactly `bytes` bytes, without its newline. */
   line: (id, params) => {
     const empty = JSON.stringify({ jsonrpc: "2.0", id, result: { pad: "" } }).length

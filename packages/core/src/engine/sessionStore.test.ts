@@ -1349,6 +1349,17 @@ describe("resuming a saved session", () => {
       savedSession([readEvent(textChanged, "form", values({}))], trusted),
     )
     expect(untouched.resumed.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
+
+    // Trust saved for a hash that differs from the document's only in its last character is lost too.
+    const held = textChanged.hash.combined
+    const nearly = Option.some(contentHash(`${held.slice(0, -1)}${held.endsWith("0") ? "1" : "0"}`))
+    const formOnly = [readEvent(textChanged, "form", values({}))]
+    expect(resumeOf(textChanged, savedSession(formOnly, nearly)).resumed.problems).toEqual([
+      { _tag: "RunbookChanged", blocks: [] },
+    ])
+    expect(
+      resumeOf(textChanged, savedSession(formOnly, Option.some(held))).resumed.problems,
+    ).toEqual([])
   })
 
   it("keys a block's file hashes by each path it names, the further ones its files name too", () => {

@@ -41,9 +41,16 @@
  */
 import { Option, Schema } from "effect"
 import { createElement, Fragment, type Key, type ReactNode } from "react"
-import { assetUrl, type DocumentView, MarkdownPart } from "@runbooks/core/protocol"
+import {
+  assetUrl,
+  type DocumentView,
+  MarkdownPart,
+  markedInvisible,
+  markedOneLine,
+} from "@runbooks/core/protocol"
 import { BlockFrame } from "./frame.tsx"
 import { useInstructionMode, useShownViews } from "./following.ts"
+import { ScriptText } from "./scriptText.tsx"
 
 type TreeNode = DocumentView["tree"]
 
@@ -545,13 +552,19 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
       return <br key={key} />
     case "text":
     case "html":
-      return <Fragment key={key}>{part.value}</Fragment>
+      return <ScriptText key={key} text={part.value} />
     case "inlineCode":
-      return <code key={key}>{part.value}</code>
+      return (
+        <code key={key}>
+          <ScriptText text={part.value} />
+        </code>
+      )
     case "code":
       return (
         <pre key={key}>
-          <code data-language={part.lang ?? undefined}>{part.value}</code>
+          <code data-language={part.lang ?? undefined}>
+            <ScriptText text={part.value} />
+          </code>
         </pre>
       )
     case "list":
@@ -579,13 +592,17 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     case "footnoteReference":
       return (
         <sup key={key}>
-          <a href={`#${footnoteId(part.identifier)}`}>{part.label ?? part.identifier}</a>
+          <a href={`#${footnoteId(part.identifier)}`}>
+            <ScriptText text={part.label ?? part.identifier} oneLine />
+          </a>
         </sup>
       )
     case "footnoteDefinition":
       return (
         <div key={key} className="footnote" id={footnoteId(part.identifier)}>
-          <sup>{part.label ?? part.identifier}</sup>
+          <sup>
+            <ScriptText text={part.label ?? part.identifier} oneLine />
+          </sup>
           {children(tree, walk)}
         </div>
       )
@@ -611,11 +628,11 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
     case "unknown":
       return (
         <Fragment key={key}>
-          {tree.children !== undefined
-            ? children(tree, walk)
-            : typeof tree["value"] === "string"
-              ? tree["value"]
-              : null}
+          {tree.children !== undefined ? (
+            children(tree, walk)
+          ) : typeof tree["value"] === "string" ? (
+            <ScriptText text={tree["value"]} />
+          ) : null}
         </Fragment>
       )
     default: {
@@ -729,14 +746,24 @@ function link(
   const target = holding ? undefined : linkTarget(url)
   if (target !== undefined)
     return (
-      <a key={key} href={target} title={title ?? undefined}>
+      <a
+        key={key}
+        href={target}
+        title={typeof title === "string" ? markedInvisible(title) : undefined}
+      >
         {content}
       </a>
     )
   return (
     <span key={key} className="unlinked">
       {content}
-      {url === "" ? null : <span className="unlinked-url"> ({url})</span>}
+      {url === "" ? null : (
+        <span className="unlinked-url">
+          {" ("}
+          <ScriptText text={url} oneLine />
+          {")"}
+        </span>
+      )}
     </span>
   )
 }
@@ -746,8 +773,19 @@ function media(kind: string, alt: string | null | undefined, url: string, key: n
   return (
     <span key={key} className="media" data-media={kind.toLowerCase()}>
       {kind}
-      {alt ? `: ${alt}` : ""}
-      {url === "" ? "" : ` (${url})`}
+      {alt ? (
+        <>
+          {": "}
+          <ScriptText text={alt} oneLine />
+        </>
+      ) : null}
+      {url === "" ? null : (
+        <>
+          {" ("}
+          <ScriptText text={url} oneLine />
+          {")"}
+        </>
+      )}
     </span>
   )
 }
@@ -756,7 +794,7 @@ function media(kind: string, alt: string | null | undefined, url: string, key: n
 function image(alt: string | null | undefined, url: string, key: number, walk: Walk): ReactNode {
   const src = assetOf(url, walk)
   if (src === undefined) return media("Image", alt, url, key)
-  return <img key={key} src={src} alt={alt ?? undefined} />
+  return <img key={key} src={src} alt={typeof alt === "string" ? markedOneLine(alt) : undefined} />
 }
 
 /** Whether `tree` is a `<source>` whose `src` names an asset. */
@@ -822,8 +860,9 @@ function mediaElement(
     }
     const prop = allowed?.get(lower)
     if (prop === undefined) continue
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
-      kept[prop] = value
+    // An alt text is said, not drawn: one line, its marks written out.
+    if (typeof value === "string") kept[prop] = prop === "alt" ? markedOneLine(value) : value
+    else if (typeof value === "number" || typeof value === "boolean") kept[prop] = value
   }
   // An <img> or <source> takes no children: any the author wrote follow it.
   if (!playable)
@@ -884,8 +923,10 @@ function element(
     if (prop === "style") {
       const style = authorStyle(value)
       if (style !== undefined) kept[prop] = style
-    } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
-      kept[prop] = value
+    } else if (typeof value === "string")
+      // A tooltip: no mark can be drawn there, so its marks are written out, its line breaks kept.
+      kept[prop] = prop === "title" ? markedInvisible(value) : value
+    else if (typeof value === "number" || typeof value === "boolean") kept[prop] = value
   }
   // Closed, it would hide the block, its Run button and its approval request.
   if (name === "details" && holding) kept["open"] = true

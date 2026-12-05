@@ -34,14 +34,14 @@ const shownPath = (named: string): string => {
 /**
  * What changed in the runbook `file` since it held `then`, now that it
  * holds `now`: the runbook itself by its file name, if it changed, then
- * each file its blocks name, added, changed or removed, in path order,
- * each as a session's trust names it (`shownPath`). The first
- * `LIMITS.maxTrustChanges` are named, and the rest counted.
+ * each file its blocks name, added, changed or removed, in path order.
+ * The first `LIMITS.maxTrustChanges` are named, each as a session's trust
+ * names it (`shownPath`), and the rest only counted: a stored trust may
+ * hold thousands of paths, and only those named are marked.
  */
 export function trustChangesOf(file: string, then: DocumentHash, now: DocumentHash): TrustChanges {
-  const changes: TrustChange[] = []
-  if (then.runbook !== now.runbook)
-    changes.push({ path: shownPath(path.basename(file)), change: "changed" })
+  const changes: Array<readonly [string, TrustChange["change"]]> = []
+  if (then.runbook !== now.runbook) changes.push([path.basename(file), "changed"])
   const paths = new Set(
     [...Object.keys(then.files), ...Object.keys(now.files)].map((key) => toPath(key)),
   )
@@ -49,12 +49,11 @@ export function trustChangesOf(file: string, then: DocumentHash, now: DocumentHa
     const was = then.files[named]
     const is = now.files[named]
     if (was === is) continue
-    changes.push({
-      path: shownPath(named),
-      change: was === undefined ? "added" : is === undefined ? "removed" : "changed",
-    })
+    changes.push([named, was === undefined ? "added" : is === undefined ? "removed" : "changed"])
   }
-  const [first, ...rest] = changes.slice(0, LIMITS.maxTrustChanges)
+  const [first, ...rest] = changes
+    .slice(0, LIMITS.maxTrustChanges)
+    .map(([named, change]): TrustChange => ({ path: shownPath(named), change }))
   return first === undefined
     ? { _tag: "Unnamed" }
     : {

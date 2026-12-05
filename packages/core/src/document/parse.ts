@@ -74,6 +74,7 @@ import {
   type PropValue,
   splitFrontMatter,
 } from "./mdx.ts"
+import { saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import { templateReferences } from "./templateReferences.ts"
@@ -726,7 +727,7 @@ class Parse {
   private badFile(named: NamedFile, fact: BadFileFact | undefined): void {
     const { where, prop } = named
     const block = where.id === undefined ? `<${where.tag}>` : `<${where.tag} id="${where.id}">`
-    const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${named.path}`
+    const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${saidPath(named.path)}`
     const message = `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
       index: named.index,
@@ -1946,7 +1947,7 @@ export function fileProblem(
 ): string {
   if (fact === undefined)
     return ", which was not read. Load the runbook with loadRunbook, which reads the files its blocks name."
-  const at = (path: string) => (path === named ? ", which" : `, and ${path} in it`)
+  const at = (path: string) => (path === named ? ", which" : `, and ${saidPath(path)} in it`)
   switch (fact._tag) {
     case "Missing":
       return `${noun === undefined ? ", which doesn't exist" : `: ${noun} not found`}. The path is relative to the runbook's folder.`
@@ -1957,7 +1958,7 @@ export function fileProblem(
     case "NotAFile":
       return fact.path === named
         ? ", which is neither a file nor a folder. A block can only name a file or a folder."
-        : `, and ${fact.path} in it is neither a file nor a folder: a symbolic link, say. A folder a block names may hold only files and folders.`
+        : `, and ${saidPath(fact.path)} in it is neither a file nor a folder: a symbolic link, say. A folder a block names may hold only files and folders.`
     case "Unreadable":
       return `${at(fact.path)} can't be read. Check its permissions.`
     case "OverLimit":
