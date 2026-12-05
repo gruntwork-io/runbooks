@@ -125,10 +125,13 @@ describe("runbooks test, on a runbook with a template", () => {
     const { code, out } = runbooksTest(
       {
         "runbook.mdx": [
-          '<Inputs id="config">\n```yaml\nvariables:\n  - name: Env\n    type: string\n    default: prod\n```\n</Inputs>',
+          '<Template id="config" path="templates/config" />',
           '<Template id="net" path="templates/net" inputsId="config" />',
           "",
         ].join("\n\n"),
+        "templates/config/boilerplate.yml":
+          "variables:\n  - name: Env\n    type: string\n    default: prod\n",
+        "templates/config/b.txt": "env={{ .Env }}\n",
         "templates/net/boilerplate.yml":
           "variables:\n  - name: Env\n    type: string\n    default: dev\n",
         "templates/net/a.txt": "env={{ .Env }}\n",
@@ -139,12 +142,16 @@ describe("runbooks test, on a runbook with a template", () => {
           "    inputs:",
           "      net.Env: staging",
           "    steps:",
+          "      - block: config",
+          "        expect: success",
           "      - block: net",
           "        expect: success",
           "  - name: sets it on the form",
           "    inputs:",
           "      config.Env: staging",
           "    steps:",
+          "      - block: config",
+          "        expect: success",
           "      - block: net",
           "        expect: success",
           "        assertions:",
