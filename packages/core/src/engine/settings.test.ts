@@ -354,10 +354,8 @@ describe("the settings store hiding a key in a runbook", () => {
       MAX_SETTINGS_BYTES,
     )
     const kept = hiddenIn(await viewOf(file))
-    expect(kept[0]).toEqual({
-      runbook: runbook(15),
-      keys: Array.from({ length: 16 }, (_, k) => key(15 - k)),
-    })
+    expect(kept[0]?.runbook).toBe(runbook(15))
+    expect([...(kept[0]?.keys ?? [])]).toEqual(Array.from({ length: 16 }, (_, k) => key(15 - k)))
     expect(kept.map((entry) => entry.runbook)).toEqual(
       Array.from({ length: kept.length }, (_, n) => runbook(15 - n)),
     )
