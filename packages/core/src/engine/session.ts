@@ -1069,11 +1069,11 @@ const taskInput = (
 })
 
 /** The `output` path a task that renders its output names, as its contract makes it name one. */
-const outputOf = (paths: Readonly<Record<string, string>>): string => {
+const outputOf = (paths: Readonly<Record<string, string>>): Effect.Effect<string> => {
   const output = paths["output"]
-  if (output === undefined)
-    throw new Error("A task that renders its output names no `output` path.")
-  return output
+  return output === undefined
+    ? bugInRunbooks("a task that renders its output names no `output` path")
+    : Effect.succeed(output)
 }
 
 /** A run's environment, and which block gave each variable. */
@@ -4726,7 +4726,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             Effect.gen(function* () {
               const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
               const paths = yield* runner.resolve(asked.at, asked.named, asked.block.repository)
-              const output = outputOf(paths)
+              const output = yield* outputOf(paths)
               yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
               const previous = writtenIn(output, asked.previous)
               const files = yield* runner.readNextFiles(folder, output, previous)
@@ -5723,7 +5723,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           Effect.onExit((exit) =>
             rendered === undefined || Exit.hasInterrupts(exit)
               ? Effect.void
-              : noteWritten(run, outputOf(paths), rendered.folder, runner),
+              : Effect.flatMap(outputOf(paths), (output) =>
+                  noteWritten(run, output, rendered.folder, runner),
+                ),
           ),
         )
         if (files !== undefined) {
@@ -5766,7 +5768,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const { kept } = rendering
       if (kept !== undefined) return { folder: kept.folder, removed: kept.read.removed }
-      const output = outputOf(paths)
+      const output = yield* outputOf(paths)
       const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
       yield* runner.renderOutput(block, props, reads, folder)
       const read = yield* runner.readNextFiles(
