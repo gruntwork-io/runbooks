@@ -3029,10 +3029,10 @@ describe("a task's default view", () => {
     it("draws no part of its plan with the frame's `block` class", async () => {
       drawn()
       await userEvent.setup().click(screen.getByRole("button", { name: /^live\/app: / }))
-      const plan = document.querySelector('[data-testid="view-plan"]')
-      expect(plan?.querySelectorAll("[role=img] *").length).toBeGreaterThan(0)
+      const panel = document.querySelector('[data-testid="view-plan"]')
+      expect(panel?.querySelectorAll("[role=img] *").length).toBeGreaterThan(0)
       expect(
-        [...(plan?.querySelectorAll(".block") ?? [])].map((part) => part.getAttribute("class")),
+        [...(panel?.querySelectorAll(".block") ?? [])].map((part) => part.getAttribute("class")),
       ).toEqual([])
     })
 
