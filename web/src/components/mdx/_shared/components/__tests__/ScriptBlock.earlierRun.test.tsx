@@ -32,6 +32,8 @@ function makeExecution(overrides: Record<string, unknown> = {}) {
     hasGoogleAuthDependency: true,
     unmetAzureAuthDependency: null,
     hasAzureAuthDependency: true,
+    unmetAzureTenants: [],
+    checkingAzureTenants: false,
     isRendering: false,
     renderError: null,
     status: "pending",
