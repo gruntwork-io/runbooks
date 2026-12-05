@@ -10,6 +10,7 @@ import {
   BlockView,
   DocumentBlock,
   DocumentView,
+  INVISIBLE_CHARACTER,
   NextRunVersion,
   ViewDataView,
   SessionId,
@@ -213,6 +214,102 @@ describe("a block's frame", () => {
         [1_000, true],
         [1_000, true],
       ])
+    })
+
+    it("leaves no invisible character as it is anywhere on a page of the runbook's own text, in a text or an attribute", () => {
+      const hostile = "x\u202Ey\u200Bz"
+      const plain = (value: string): TreeNode => ({ type: "text", value })
+      const blocks = [
+        placed({ id: "deploy", title: hostile, description: hostile }),
+        placed({
+          _tag: "Misconfigured",
+          id: "setup",
+          title: hostile,
+          errors: [
+            {
+              _tag: "ConfigError",
+              code: "badProp",
+              message: hostile,
+              location: { file: RUNBOOK, span: SPAN },
+            },
+          ],
+        }),
+        placed({ id: "wait", title: hostile }),
+        placed({ id: "form", class: "form", title: hostile }),
+      ]
+      const words: TreeNode[] = [
+        { type: "heading", depth: 2, children: [plain(hostile)] },
+        {
+          type: "paragraph",
+          children: [
+            plain(hostile),
+            { type: "inlineCode", value: hostile },
+            {
+              type: "link",
+              url: `https://example.com/${hostile}`,
+              title: hostile,
+              children: [plain(hostile)],
+            },
+            { type: "link", url: `ftp://example.com/${hostile}`, children: [plain(hostile)] },
+            { type: "image", url: `https://example.com/${hostile}`, alt: hostile },
+            { type: "footnoteReference", identifier: "n", label: hostile },
+          ],
+        },
+        { type: "code", value: hostile },
+        { type: "html", value: hostile },
+        {
+          type: "mdxJsxFlowElement",
+          name: "abbr",
+          props: { title: hostile },
+          children: [plain(hostile)],
+        },
+        { type: "footnoteDefinition", identifier: "n", label: hostile, children: [text(hostile)] },
+      ]
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = renderToStaticMarkup(
+        <FollowingContext
+          value={followingViews(
+            view("deploy", { _tag: "Failed", error: { _tag: "TaskFailed", message: hostile } }),
+            view("wait", {
+              _tag: "Blocked",
+              by: [
+                { _tag: "WaitingFor", block: "form", capability: "values" },
+                { _tag: "EmptyInput", block: "form", input: hostile },
+              ],
+            }),
+            view(
+              "form",
+              { _tag: "NeedsInput", fields: [hostile] },
+              { class: "form", actions: ["setValues"] },
+            ),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [
+                  ...words,
+                  ...blocks.map((_, index) => ({ type: "block", index, children: [] })),
+                ],
+              },
+              blocks: blocks.map((block, index) => ({ ...block, index })),
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      const texts: string[] = []
+      const walker = globalThis.document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+        texts.push(node.textContent ?? "")
+      const attributes = Array.from(box.querySelectorAll("*"), (element) =>
+        Array.from(element.attributes, (attribute) => `${attribute.name}=${attribute.value}`),
+      ).flat()
+      // Each surface drew the text, so the scan looks where it is.
+      expect(box.querySelectorAll("mark.next-run-invisible").length).toBeGreaterThan(30)
+      expect([...texts, ...attributes].filter((said) => INVISIBLE_CHARACTER.test(said))).toEqual([])
     })
   })
 
