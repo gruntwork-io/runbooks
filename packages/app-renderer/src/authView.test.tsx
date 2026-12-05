@@ -1506,6 +1506,36 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(actions(block.sent)).toEqual(["CheckAgain", "CheckAgain"])
   })
 
+  it("says how many targets the listing left out, and where to type one of them", () => {
+    const noted = () => document.querySelector(".auth-choice .auth-more")?.textContent
+    lived({ ...GITLAB, choices: [{ ...GITLAB_HOST, optionsMore: 20 }] })
+    expect(noted()).toBe("and 20 more not listed: type one in the GitLab Instance URL field")
+    cleanup()
+    lived({ ...GITLAB, choices: [GITLAB_HOST] })
+    expect(noted()).toBeUndefined()
+    cleanup()
+    // A level that takes a typed target but has no field of its own offers it in the select.
+    lived({
+      ...GITLAB,
+      choices: [{ ...GITLAB_HOST, look: { label: "GitLab host" }, optionsMore: 1 }],
+    })
+    expect(noted()).toBe("and 1 more not listed: choose Other instance…")
+    cleanup()
+    // One that takes none says only that some were left out.
+    lived({
+      ...GITLAB,
+      choices: [
+        {
+          ...GITLAB_HOST,
+          look: { label: "GitLab host" },
+          level: { name: "host", label: "Host", chosen: "beforeSignIn" },
+          optionsMore: 1,
+        },
+      ],
+    })
+    expect(noted()).toBe("and 1 more not listed")
+  })
+
   it("draws no picker for a level that offers no choice, keeps Check again, and sends no target for it", async () => {
     const { sent } = lived({
       ...GITLAB,
