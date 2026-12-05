@@ -834,6 +834,37 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.refused).toEqual({ _tag: "InUse", by: [blockId("hold")] })
     expect(seen.taken).toEqual({ _tag: "Accepted" })
   })
+
+  /** What a run of `needy` got of the roles' variables, as it reported them. */
+  const envOf = (runbook: string, steps: ReadonlyArray<string>) =>
+    trusted(runbook, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        for (const step of steps) yield* ran(s, step)
+        const view = yield* ran(s, "needy")
+        return view.outputs
+      }),
+    )
+
+  it("gives a run that names the block each role's tenant ID in AZURE_TENANT_<ROLE>, and none for a role not needed or not known yet", async () => {
+    const needy = '<Needy id="needy" envFrom={["azure"]} azureTenants={["landing zone"]} />'
+    const known = await envOf(`${ROWS}\n\n${needy}`, ["pick"])
+    expect(known).toEqual(
+      shown({ TENANTS: `AZURE_TENANT_BILLING=${FABRIKAM} AZURE_TENANT_LANDING_ZONE=${CONTOSO}` }),
+    )
+    // The step that gives billing's id has not run: its variable is empty, and the run goes on.
+    const pending = await envOf(`${ROWS}\n\n${needy}`, [])
+    expect(pending).toEqual(
+      shown({ TENANTS: `AZURE_TENANT_BILLING= AZURE_TENANT_LANDING_ZONE=${CONTOSO}` }),
+    )
+    // An optional role whose id comes to nothing is not needed.
+    const empty = await envOf(`${ROWS.replace(`value="${FABRIKAM}"`, 'value=""')}\n\n${needy}`, [
+      "pick",
+    ])
+    expect(empty).toEqual(
+      shown({ TENANTS: `AZURE_TENANT_BILLING= AZURE_TENANT_LANDING_ZONE=${CONTOSO}` }),
+    )
+  })
 })
 
 describe("AzureAuth's instruction", () => {
