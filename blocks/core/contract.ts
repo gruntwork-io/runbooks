@@ -6,8 +6,8 @@
  * This file imports `effect` only. Status, blockers and the form live beside
  * it in `status.ts` and `form.ts`.
  */
-import type { Array as Arr, Effect, Option, Redacted, SchemaAST } from "effect"
-import { Predicate, Schema, SchemaGetter, Stream } from "effect"
+import type { Array as Arr, Option, Redacted, SchemaAST } from "effect"
+import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec, IconName } from "./form.ts"
 
 // ---------------------------------------------------------------------------
@@ -114,6 +114,15 @@ export const TaskMessages = Schema.Struct({
   failure: Schema.optionalKey(Schema.String),
 })
 export type TaskMessages = typeof TaskMessages.Type
+
+/**
+ * A part of a task's frame that its block folds (`TaskBlock.folds`), as
+ * today's GitClone folds them: `form`, its form, once a run is done with a
+ * pass and findings, which its view draws in the form's place, until a
+ * reset; `outputs`, its outputs, from the start, for the person to open.
+ */
+export const TaskFold = Schema.Literals(["form", "outputs"])
+export type TaskFold = typeof TaskFold.Type
 
 /** A task's messages (`TaskMessages`), each a text prop of `P` among `S`, the props it shows. */
 export type TaskMessagesOf<P, S extends keyof P & string> = {
@@ -264,7 +273,9 @@ export type References<P> = {
  * not name it there too. A script runs as written and reads values only
  * from its environment, so the parser reads no `{{ }}` in it as a
  * reference: it makes no edge, and the text is another tool's, such as
- * docker's `{{.Names}}`.
+ * docker's `{{.Names}}`. A `{{ .inputs.X }}` or `{{ .outputs.B.K }}`, or a
+ * `.inputs` or `.outputs` read whole, as in `{{ index .inputs "x" }}`,
+ * which earlier versions filled in, gets a `referenceInScript` warning.
  */
 export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
@@ -1158,6 +1169,97 @@ export interface ViewData<P, V, R> {
   readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
 
+/**
+ * What a task's lookup reads (`Lookup`) of what the engine holds: only the
+ * git credential, which the window never gets.
+ */
+export interface LookupInput {
+  /**
+   * The git credential the task's `git-credential` prop names, once that
+   * block is signed in (`GitCredentialRef`). None when the task names none.
+   */
+  readonly gitCredential: Option.Option<GitCredentialRef>
+}
+
+/**
+ * Why a lookup gave no answer, in words the person reads as they are: the
+ * host refused, a rate limit, a certificate. The block quotes nothing the
+ * host sent that holds the token it used (`quoted`).
+ */
+export class LookupFailed extends Schema.TaggedError<LookupFailed>()("LookupFailed", {
+  message: Schema.String,
+}) {}
+
+/** The request is no request the lookup's block takes: a bug in the window's code for it, not a person's. */
+export class LookupBadRequest extends Schema.TaggedError<LookupBadRequest>()("LookupBadRequest", {
+  message: Schema.String,
+}) {}
+
+/**
+ * What a person asks a task for while its form is open, which only a read
+ * of the machine answers and only a person's click asks: the repositories
+ * a signed-in account can see, for GitClone's browsers. Made with
+ * `defineLookup`, so the engine passes JSON in and out and the block's own
+ * schemas decode and encode it.
+ *
+ * - Person only (`Lookup` in the protocol): an agent is refused, and MCP
+ *   has no tool for it. What it lists is the person's to choose from, and
+ *   an agent that needs a value sets it.
+ * - Only in a trusted session, with the block's services, as its run gets
+ *   them (`BEFORE_TRUST`), and only on a task whose configuration is valid.
+ * - Bounded by the engine, whatever the block does: at most
+ *   `LIMITS.maxLookupRequestChars` characters of request and
+ *   `LIMITS.maxLookupReplyChars` of reply as JSON, `LIMITS.lookupTimeLimitMillis`
+ *   each (the call is interrupted), and `LIMITS.maxLookupsInFlight` in a
+ *   session at once. A block bounds its own work tighter where it can.
+ * - It writes nothing, and the answer is not saved: a resumed session asks
+ *   again. The answer goes to the window as the block gave it, so it holds
+ *   no secret. What the block lists is the window's, never the credential:
+ *   it gets `LookupInput.gitCredential` and nothing else the engine holds.
+ */
+export interface Lookup<P, R> {
+  /**
+   * What an answer may do, in the trust prompt's words after "may", such
+   * as "list the repositories of the account GitHub is signed in as".
+   */
+  readonly does: string
+  /** Decodes `request`, answers it, and encodes the answer. */
+  readonly answer: (
+    p: P,
+    input: LookupInput,
+    request: Schema.Json,
+  ) => Effect.Effect<Schema.Json, LookupFailed | LookupBadRequest, R>
+}
+
+/**
+ * A lookup from the schemas of its requests and replies and the function
+ * that answers one. The compiler infers the props, services and both
+ * types from the literal; the engine sees only JSON.
+ */
+export const defineLookup = <P, Q, A, R>(lookup: {
+  readonly does: string
+  /** The requests it takes, as JSON. */
+  readonly request: Schema.Codec<Q, Schema.Json>
+  /** The replies it gives, as JSON. */
+  readonly reply: Schema.Codec<A, Schema.Json>
+  readonly answer: (p: P, input: LookupInput, request: Q) => Effect.Effect<A, LookupFailed, R>
+}): Lookup<P, R> => ({
+  does: lookup.does,
+  answer: (p, input, request) =>
+    Schema.decodeUnknownEffect(lookup.request)(request).pipe(
+      Effect.mapError((error) => new LookupBadRequest({ message: error.message })),
+      Effect.flatMap((decoded) => lookup.answer(p, input, decoded)),
+      Effect.flatMap((answered) =>
+        Schema.encodeEffect(lookup.reply)(answered).pipe(
+          // A reply its own schema can't encode is a fault in the block, and its words may hold a value.
+          Effect.mapError(
+            () => new LookupFailed({ message: "The lookup's answer doesn't fit its own schema." }),
+          ),
+        ),
+      ),
+    ),
+})
+
 // ---------------------------------------------------------------------------
 // The four block types
 // ---------------------------------------------------------------------------
@@ -1528,6 +1630,12 @@ export interface TaskBlock<
    */
   readonly finishesSession?: true
   /**
+   * The parts of its frame it folds (`TaskFold`), as GitClone folds its
+   * form once a clone is done, and its outputs. Absent: none, and its form
+   * and outputs show open.
+   */
+  readonly folds?: ReadonlyArray<TaskFold>
+  /**
    * Whether a run of it that ends Done with outcome `success` leaves it
    * nothing more to do, as a Finish with no final check: until a reset, its
    * actions hold no `run`, and the engine refuses one (the protocol's
@@ -1562,6 +1670,11 @@ export interface TaskBlock<
    * file TemplateInline shows rendered before a run. Absent: none.
    */
   readonly viewData?: ViewData<P, V, R>
+  /**
+   * What a person asks it while its form is open (`Lookup`), as GitClone's
+   * repository browsers ask what an account can see. Absent: none.
+   */
+  readonly lookup?: Lookup<P, R>
 }
 
 /** The settings, pins and sources a credential block's props turn into. The provider answers it. */
@@ -1596,6 +1709,42 @@ export interface CredentialRequest {
    * provider's labels alone.
    */
   readonly methodLooks?: { readonly [method: string]: MethodLook }
+  /**
+   * The levels the provider chooses before sign-in that the sign-in form
+   * asks, by level name, each with the block's words for it, as today's
+   * GitAuth asks its host above its tabs. The form asks such a level when
+   * the block doesn't pin it and pins every level before it, under which
+   * its targets are listed; the engine asks every other level once the
+   * person signs in. Never sent to the provider. Absent: the form asks
+   * none.
+   */
+  readonly levelLooks?: { readonly [level: string]: LevelLook }
+  /**
+   * What the person can do instead, in the block's words, after "No
+   * existing credentials found." when detection found no login, as
+   * today's GitAuth's "Sign in below, set GITLAB_TOKEN, or run 'glab auth
+   * login'.". Plain text. Never sent to the provider. Absent: "Sign in
+   * below."
+   */
+  readonly nothingFoundHint?: string
+}
+
+/** How the sign-in form asks a level the provider chooses before sign-in (`CredentialRequest.levelLooks`). */
+export interface LevelLook {
+  /** The picker's label: "GitLab host". */
+  readonly label: string
+  /**
+   * At a level that takes a typed target (the provider's `Level.typed`),
+   * the field the form always shows for one, as today's GitLab Instance
+   * URL. Left blank, the picker's target is the one chosen. Absent: the
+   * picker's typed choice opens a field labelled `label`.
+   */
+  readonly typed?: {
+    readonly label: string
+    readonly placeholder?: string
+    /** Markdown under the field. */
+    readonly help?: string
+  }
 }
 
 /**
@@ -1611,10 +1760,41 @@ export interface MethodLook {
   readonly submit?: string
   /** Disclosures under the button: the question each opens on, and its answer, in markdown. */
   readonly help?: ReadonlyArray<{ readonly question: string; readonly answer: string }>
-  /** By the provider's field name: an example of what to type, and markdown under the field. */
+  /**
+   * By the provider's field name: an example of what to type, markdown
+   * under the field, and a list to pick its value from.
+   */
   readonly fields?: {
-    readonly [field: string]: { readonly placeholder?: string; readonly help?: string }
+    readonly [field: string]: {
+      readonly placeholder?: string
+      readonly help?: string
+      readonly picker?: FieldPicker
+    }
   }
+}
+
+/**
+ * A list the auth view offers in place of a field's text box, as today's
+ * region pickers: a search over values, each beside its name. The field's
+ * `placeholder` is the box's words while it holds nothing. The provider
+ * gets the value picked as if it were typed. A secret field takes none,
+ * and a field the provider lists `choices` for keeps the provider's.
+ */
+export interface FieldPicker {
+  /** The values, in the order shown, each with the name shown beside it. */
+  readonly choices: ReadonlyArray<{ readonly value: string; readonly label: string }>
+  /** The search box's placeholder. */
+  readonly search: string
+  /** What the list says when the search matches none. */
+  readonly noMatch: string
+  /**
+   * The row that empties the field, in these words. It shows while the
+   * field holds a value, even one the method fills in. A sign-in the
+   * person emptied it for gives the provider the field present and empty,
+   * which a provider may read as "none", where a field the person never
+   * touched is the method's default, or left out. Absent: no such row.
+   */
+  readonly none?: string
 }
 
 export type DetectSource =
@@ -1783,6 +1963,7 @@ type EachClass =
   | TaskBlock<unknown, string, AskedServices, string>
   | TaskQuestion<unknown, string, string, AskedServices>
   | ViewData<unknown, unknown, AskedServices>
+  | Lookup<unknown, AskedServices>
   | CredentialBlock<unknown>
 
 /** Whether `A` is a function. `never`, which extends every type, is not one. */
@@ -1845,6 +2026,7 @@ export const BEFORE_TRUST = {
   ask: false,
   templates: true,
   read: false,
+  answer: false,
   viewValues: true,
   showWhen: true,
   instruction: true,

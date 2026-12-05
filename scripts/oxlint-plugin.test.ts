@@ -34,6 +34,7 @@ const RULES = [
   "no-throw-in-blocks",
   "no-import-meta-in-core-or-blocks",
   "no-test-import-in-core-or-blocks",
+  "die-outside-bug-in-runbooks",
 ]
 
 interface Finding {
@@ -262,14 +263,13 @@ describe("no-node-in-block-ts", () => {
 })
 
 describe("block-name-outside-its-folder", () => {
-  /** Command and GitHubAuth (an alias) are registered; Check is only in the baseline. */
+  /** Command and GitHubAuth (an alias) are registered; Check is not. */
   const tree = {
     "blocks/index.ts": [
       "/** The registry. */",
       'export { command as Command } from "./command/block.ts"',
       'export { gitHubAuth as GitHubAuth } from "./git-auth/block.ts"',
     ].join("\n"),
-    "baseline/props.json": JSON.stringify({ Check: [], Command: [] }),
   }
 
   it("reports code that names a block: its tag as a string, `<Tag` in text, a key, an element", () => {
@@ -280,8 +280,6 @@ describe("block-name-outside-its-folder", () => {
         "export const b = 'run <Command id=\"x\" /> first'",
         "export const c = { Command: 1 }",
         "export type D = { GitHubAuth: string }",
-        'export const e = "Check"',
-        "export const f = `<Check>`",
         'export { a as GitHubAuth } from "./x.ts"',
       ].join("\n"),
       "packages/core/src/engine.test.ts": "export const g = '<Command id=\"a\" />'\n",
@@ -290,16 +288,25 @@ describe("block-name-outside-its-folder", () => {
     expect(brief(found)).toEqual([
       "block-name-outside-its-folder packages/app-renderer/src/Frame.tsx:1",
       "block-name-outside-its-folder packages/core/src/engine.test.ts:1",
-      ...[1, 2, 3, 4, 5, 6, 7].map(
+      ...[1, 2, 3, 4, 5].map(
         (line) => `block-name-outside-its-folder packages/core/src/engine.ts:${line}`,
       ),
     ])
     expect(found[2]?.message).toBe(
       "Command is the block in blocks/command/. Only that folder and its lines in blocks/index.ts and blocks/views.ts may name it: elsewhere, ask the registry, or key on a class or capability.",
     )
-    expect(found[6]?.message).toBe(
-      "Check is a block the rebuild carries (baseline/props.json). Only its folder and its registry lines may name it: elsewhere, ask the registry, or key on a class or capability.",
-    )
+  })
+
+  it("takes only the registry's tags for blocks: a tag the frozen baseline holds and the registry doesn't is none", () => {
+    const found = lint({
+      ...tree,
+      "baseline/props.json": JSON.stringify({ Check: [], Command: [] }),
+      "packages/core/src/engine.ts": [
+        'export const e = "Check"',
+        "export const f = `<Check>`",
+      ].join("\n"),
+    })
+    expect(found).toEqual([])
   })
 
   it("leaves comments, prose, imported names, and files outside the packages alone", () => {
@@ -321,7 +328,8 @@ describe("block-name-outside-its-folder", () => {
   it("lets a block's folder and its registry lines name it, and nothing else", () => {
     const found = lint({
       ...tree,
-      "blocks/command/block.ts": 'export const name = "Command"\nexport const sibling = "Check"\n',
+      "blocks/command/block.ts":
+        'export const name = "Command"\nexport const sibling = "GitHubAuth"\n',
       "blocks/git-auth/block.ts": 'export const name = "GitHubAuth"\n',
       "blocks/views.ts": [
         'export { CommandView as Command } from "./command/View.tsx"',
@@ -861,6 +869,53 @@ describe("no-test-import-in-core-or-blocks", () => {
   })
 })
 
+describe("die-outside-bug-in-runbooks", () => {
+  // The engine died with messages such as "A block was ready in an
+  // untrusted session.", which a person read as the block's unexpected
+  // error with nothing to say the fault was not in their runbook.
+  it("reports a die in the core's and the layers' code, by member, import or key, and not in the owner, tests, test support or other packages", () => {
+    const code = [
+      'import { Cause, Deferred, Effect, Exit } from "effect"',
+      'import { die as crash } from "effect/Effect"',
+      'export const a = Effect.die(new Error("no"))',
+      'export const b = Exit.die("no")',
+      "export const { die } = Effect",
+      'export const c = Effect.orDie(Effect.fail("no"))',
+      'export const d = Effect.fail(new Error("no"))',
+      "export const e = (d: Deferred.Deferred<void>) => Deferred.dieSync(d, () => 1)",
+      'export const f = Effect.dieMessage("no")',
+      'export const g = Effect["die"]("no")',
+      "export const h = Effect[`dieSync`]",
+      'export const i = Cause.makeDieReason("no")',
+      'export const j = Effect.orDieWith(Effect.fail("no"), () => 1)',
+      'export const { ["die"]: k } = Effect',
+      // A key held in a variable is past what a lint rule can read.
+      'const key = "die"',
+      "export const l = Effect[key]",
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/engine/a.ts": code,
+      "packages/platform-node/src/layers/a.ts": code,
+      "packages/core/src/errors/bug.ts": code,
+      "packages/core/src/engine/a.test.ts": code,
+      "packages/core/src/test-utils/a.ts": code,
+      "packages/platform-node/src/integration/a.ts": code,
+      "packages/app-main/src/a.ts": code,
+      "packages/cli/src/a.ts": code,
+    }).filter((f) => f.rule === "die-outside-bug-in-runbooks")
+    expect(brief(found)).toEqual(
+      ["packages/core/src/engine/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
+        [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14].map(
+          (line) => `die-outside-bug-in-runbooks ${file}:${line}`,
+        ),
+      ),
+    )
+    expect(found[0]?.message).toContain(
+      "die through bugInRunbooks (packages/core/src/errors/bug.ts), whose message says so",
+    )
+  })
+})
+
 describe(".oxlintrc.json", () => {
   /** What the repo's config reports on `files` under `rule`, a built-in rule's code. */
   const reported = (rule: string, files: Record<string, string>) =>
@@ -1077,6 +1132,34 @@ describe(".oxlintrc.json", () => {
     expect(found.find(({ line }) => line === 1)?.message).toContain(
       "'Dialog' import from '@runbooks/ui/dialog' is restricted",
     )
+  })
+
+  it("keeps the window, the blocks and the kit off the clipboard but through the kit's clipboard.ts, and not the window's tests", () => {
+    const code = [
+      "export const a = (text: string) => navigator.clipboard.writeText(text)",
+      'export const b = (text: string) => navigator["clipboard"].writeText(text)',
+      "export const c = (text: string) => navigator?.clipboard?.writeText(text)",
+      "export const d = () => { const { clipboard } = navigator; return clipboard }",
+      "export const e = (text: string) => window.navigator.clipboard.writeText(text)",
+    ].join("\n")
+    const files = {
+      "packages/app-renderer/src/copy.tsx": code,
+      "packages/app-renderer/src/copy.test.tsx": code,
+      "blocks/command/View.tsx": code,
+      "packages/ui/src/menu.tsx": code,
+      "packages/ui/src/clipboard.ts": code,
+    }
+    const found = reported("eslint(no-restricted-properties)", files)
+    expect(brief(found)).toEqual(
+      [
+        "blocks/command/View.tsx",
+        "packages/app-renderer/src/copy.tsx",
+        "packages/ui/src/menu.tsx",
+      ].flatMap((file) =>
+        [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-properties) ${file}:${line}`),
+      ),
+    )
+    expect(found.find(({ line }) => line === 1)?.message).toContain("'clipboard' is restricted")
   })
 
   it("keeps the core and the blocks from importing process, module or bun, and not their tests", () => {

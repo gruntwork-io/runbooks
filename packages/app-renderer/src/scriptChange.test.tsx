@@ -7,6 +7,7 @@ import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore, type Reloading } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
@@ -136,6 +137,7 @@ const pageOf = (
     trusting: makeTrustingStore(),
     reloading,
     scriptFiles: NO_SCRIPT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
@@ -145,6 +147,8 @@ const pageOf = (
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   return (
     <FollowingContext value={following}>

@@ -43,6 +43,7 @@ import {
   PluginProcess,
   type PluginProtocol,
   Sha256,
+  type StreamItem,
   type StreamMethod,
 } from "@runbooks/core/plugin/transport"
 import { binaryName, nodePluginProcess } from "./NodePluginProcess.ts"
@@ -54,7 +55,7 @@ const STUB = path.join(import.meta.dirname, "..", "fixtures", "pluginStub.ts")
  * `shasum -a 256 packages/platform-node/src/fixtures/pluginStub.ts`.
  */
 const STUB_SHA256 = Schema.decodeUnknownSync(Sha256)(
-  "e2d6af242a4c96bc2c3f96d23124949f58f0bbd5d1555e752eeee23c4aca8cc6",
+  "9b4e9d6329e3ed1817529fec615f80a4dafbdfa459c85048ae543cb114b92ea3",
 )
 
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
@@ -145,6 +146,29 @@ const count: StreamMethod<{ readonly n: number }, { readonly i: number }, { read
     notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
   }
 
+/**
+ * Ticks whose lines are exactly the sizes in `groups`, in bytes without the
+ * newline, each padded with `char`: the first group at once, and each next
+ * one when `release` asks (pluginStub.ts).
+ */
+const sized: StreamMethod<
+  { readonly groups: ReadonlyArray<ReadonlyArray<number>>; readonly char?: string },
+  { readonly i: number },
+  { readonly n: number }
+> = {
+  ...method(
+    "sized",
+    Schema.Struct({
+      groups: Schema.Array(Schema.Array(Schema.Int)),
+      char: Schema.optionalKey(Schema.String),
+    }),
+    Schema.Struct({ n: Schema.Int }),
+  ),
+  notification: { method: "sized.tick", params: Schema.Struct({ i: Schema.Int }) },
+}
+/** Has the `sized` stream that waits send its next group, and answers after it. */
+const release = method("release", Empty, Empty)
+
 /** Methods whose answer breaks the protocol, by name (`protocol violations`). */
 const VIOLATIONS = [
   "unknownId",
@@ -196,6 +220,8 @@ const stubProtocol = (
     remoteError,
     budget,
     count,
+    sized,
+    release,
     notifyWrong,
     ...VIOLATIONS.map(violating),
   ],
@@ -310,6 +336,7 @@ describe("starting a plugin", () => {
       budget: 1_500,
       echo: LIMITS.callTimeoutMillis,
       count: LIMITS.callTimeoutMillis,
+      sized: LIMITS.callTimeoutMillis,
     })
   })
 
@@ -975,6 +1002,154 @@ describe("a stream", () => {
       max: LIMITS.maxStreamItems,
     })
   })
+
+  // One reader takes the plugin's standard output for every call, so a
+  // stream's reader that stops taking must not stop the others' answers.
+  it("whose reader stalls leaves another call on the session answered", async () => {
+    const answered = await run(
+      Effect.gen(function* () {
+        const session = yield* open()
+        // Takes the first of 100 ticks, and no other.
+        yield* Effect.forkScoped(
+          Stream.runForEach(session.stream(count, { n: 100 }), () => Effect.never),
+        )
+        yield* Effect.sleep(500)
+        return yield* session.call(echo, { word: "meanwhile" }).pipe(Effect.timeoutOption(3_000))
+      }),
+    )
+    expect(answered).toEqual(Option.some({ word: "meanwhile" }))
+  }, 20_000)
+
+  type Tick = StreamItem<{ readonly i: number }, { readonly n: number }>
+  /** The ticks 1 to `n`, then the result, as a stream gives them. */
+  const ticks = (n: number): Array<Tick> => [
+    ...Array.from({ length: n }, (_, i): Tick => ({ _tag: "Notification", params: { i: i + 1 } })),
+    { _tag: "Result", result: { n } },
+  ]
+
+  /** A tick line whose size does not matter: the first, which the reader takes before the others come. */
+  const SMALL = 1_000
+  /** Sizes of tick lines that add up to `total` bytes, none longer than a line may be, the last `SMALL`. */
+  const linesOf = (total: number): Array<number> => {
+    const sizes: Array<number> = []
+    for (let left = total - SMALL; left > 0; left -= LIMITS.maxLineBytes)
+      sizes.push(Math.min(left, LIMITS.maxLineBytes))
+    return [...sizes, SMALL]
+  }
+  /**
+   * Reads `stream` in a fiber of the scope, one item at a time: it takes an
+   * item, hands it over, and takes the next only once `next` allows it. So
+   * the test knows what the stream holds that its reader has not taken.
+   */
+  const paced = <A, E>(stream: Stream.Stream<A, E>) =>
+    Effect.gen(function* () {
+      const taken = yield* Queue.unbounded<A>()
+      const allowed = yield* Queue.unbounded<void>()
+      yield* Effect.forkScoped(
+        Stream.runForEach(stream, (item) =>
+          Effect.andThen(Queue.offer(taken, item), Queue.take(allowed)),
+        ),
+      )
+      return {
+        /** The first item, which the reader takes unasked. */
+        first: Queue.take(taken),
+        /** The `n` items the reader takes once allowed `n` more. */
+        next: (n: number) =>
+          Effect.andThen(
+            Queue.offerAll(
+              allowed,
+              Array.from({ length: n }, () => undefined),
+            ),
+            Effect.forEach(Array.from({ length: n }), () => Queue.take(taken)),
+          ),
+      }
+    })
+  /**
+   * A session whose `sized` stream sends a first tick, which its reader
+   * takes, then lines of the sizes in `held`, which it does not: the error
+   * that ended the session, if any, whether it is open, and the reader.
+   */
+  const holding = (held: ReadonlyArray<number>, char?: string) =>
+    Effect.gen(function* () {
+      const session = yield* open()
+      const reader = yield* paced(
+        session.stream(sized, { groups: [[SMALL], held], ...(char === undefined ? {} : { char }) }),
+      )
+      yield* reader.first
+      // `release` is answered after the lines it asked for, so all of them came.
+      const ended = yield* session
+        .call(release, {})
+        .pipe(Effect.match({ onFailure: Option.some, onSuccess: () => Option.none() }))
+      return { ended, stillOpen: yield* session.isOpen, reader }
+    })
+
+  it("holds exactly maxStreamBytes its reader has not taken, and gives it all in order", async () => {
+    const held = linesOf(LIMITS.maxStreamBytes)
+    const { ended, stillOpen, items } = await run(
+      Effect.gen(function* () {
+        const { reader, ...at } = yield* holding(held)
+        return { ...at, items: yield* reader.next(held.length + 1) }
+      }),
+    )
+    expect(ended).toEqual(Option.none())
+    expect(stillOpen).toBe(true)
+    expect(items).toEqual(ticks(held.length + 1).slice(1))
+  }, 20_000)
+
+  it("holding one byte past maxStreamBytes its reader has not taken ends the session with PluginTooLarge", async () => {
+    const { ended, stillOpen } = await run(holding(linesOf(LIMITS.maxStreamBytes + 1)))
+    expect(ended).toEqual(
+      Option.some(
+        expect.objectContaining({
+          _tag: "PluginTooLarge",
+          limit: "streamBytes",
+          max: LIMITS.maxStreamBytes,
+        }),
+      ),
+    )
+    expect(stillOpen).toBe(false)
+  }, 20_000)
+
+  // A JavaScript string counts a three-byte character as one and a
+  // four-byte one as two, so a count of characters would hold more.
+  for (const [width, char] of [
+    ["three", "\u20ac"],
+    ["four", "\u{1F600}"],
+  ] as const)
+    it(`counts a line of ${width}-byte characters by its bytes`, async () => {
+      const [atCap, past] = await run(
+        Effect.all([
+          holding(linesOf(LIMITS.maxStreamBytes), char),
+          holding(linesOf(LIMITS.maxStreamBytes + 1), char),
+        ]),
+      )
+      expect(atCap.ended).toEqual(Option.none())
+      expect(atCap.stillOpen).toBe(true)
+      expect(past.ended).toEqual(
+        Option.some(expect.objectContaining({ _tag: "PluginTooLarge", limit: "streamBytes" })),
+      )
+      expect(past.stillOpen).toBe(false)
+    }, 20_000)
+
+  it("counts only what its reader has not taken: once it took all it held, it holds maxStreamBytes again", async () => {
+    const held = linesOf(LIMITS.maxStreamBytes)
+    const { stillOpen, items } = await run(
+      Effect.gen(function* () {
+        const session = yield* open()
+        const reader = yield* paced(session.stream(sized, { groups: [[SMALL], held, held] }))
+        const first = yield* reader.first
+        yield* session.call(release, {})
+        const before = yield* reader.next(held.length)
+        // The reader took all it held, and waits again while as much comes.
+        yield* session.call(release, {})
+        const heldAgain = yield* session.isOpen
+        const after = yield* reader.next(held.length + 1)
+        return { stillOpen: heldAgain, items: [first, ...before, ...after] }
+      }),
+    )
+    expect(stillOpen).toBe(true)
+    expect(items).toEqual(ticks(2 * held.length + 1))
+  }, 20_000)
 
   it("closed before its result cancels the call: standard input closes and the plugin exits", async () => {
     const [first, after] = await run(

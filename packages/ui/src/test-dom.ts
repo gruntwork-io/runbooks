@@ -63,7 +63,30 @@ export function installDom(): () => void {
     for (const key of [...added, "IS_REACT_ACT_ENVIRONMENT"])
       Reflect.deleteProperty(globalThis, key)
     for (const [key, own] of replaced) Reflect.set(globalThis, key, own)
+    Reflect.deleteProperty(navigator, "clipboard")
   }
+}
+
+/**
+ * Gives the page a clipboard that keeps each write, in the array it
+ * returns, and answers each with `answer` (it takes the text by default).
+ * It goes on the global `navigator`, which Bun has and the kit's copy
+ * helper writes through (clipboard.ts); the jsdom window's is another. A
+ * block's test uses this, as the lint refuses it the global. What
+ * `installDom` returns takes the clipboard away again.
+ */
+export function installClipboard(answer: () => Promise<void> = () => Promise.resolve()): string[] {
+  const written: string[] = []
+  Object.defineProperty(navigator, "clipboard", {
+    value: {
+      writeText: (text: string) => {
+        written.push(text)
+        return answer()
+      },
+    },
+    configurable: true,
+  })
+  return written
 }
 
 /** The event classes the page takes from the window, though Bun has its own. */

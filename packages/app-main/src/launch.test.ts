@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { Effect, Layer, Queue, Result } from "effect"
 import { RemoteSourceError } from "@runbooks/core/errors"
-import type { WatchMode } from "@runbooks/core/protocol"
+import type { LaunchNotice, WatchMode } from "@runbooks/core/protocol"
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -12,9 +12,9 @@ import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildPro
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import {
   findLaunchRunbook,
+  firstLaunchNotice,
   type Launch,
   launchArgument,
-  type LaunchNotice,
   launchOf,
   laterLaunch,
   makeLaterLaunches,
@@ -370,6 +370,22 @@ describe("openDropped", () => {
         [file],
       ),
     ).toEqual({ waiting: [], lines: [] })
+  })
+})
+
+describe("firstLaunchNotice", () => {
+  const notice = (runbook: string): LaunchNotice => ({
+    type: "error",
+    message: `Runbooks could not open ${runbook}`,
+    detail: "There is no file or folder there.",
+  })
+
+  it("gives none before main keeps one, then what it kept once, then none again", () => {
+    const first = firstLaunchNotice()
+    expect(Effect.runSync(first.service.takeNotice)).toBeNull()
+    first.keep(notice("/work/missing"))
+    expect(Effect.runSync(first.service.takeNotice)).toEqual(notice("/work/missing"))
+    expect(Effect.runSync(first.service.takeNotice)).toBeNull()
   })
 })
 

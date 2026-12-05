@@ -7,9 +7,9 @@
  * moving anything. Where today's says nothing when the copy fails, this one
  * says why in its name.
  */
-import { Effect } from "effect"
 import { CheckIcon, Copy } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 
 /**
  * How long the pointer must rest on the badge before it opens: a pointer
@@ -18,30 +18,14 @@ import { useEffect, useRef, useState } from "react"
  */
 const HOVER_INTENT_MS = 200
 
-/** How long the check mark says the id was copied. */
-const COPIED_FOR_MS = 2000
-
-/** What the last click came to. */
-type Copied =
-  | { readonly _tag: "Copied" }
-  | { readonly _tag: "NotCopied"; readonly why: string }
-  | undefined
-
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 export function BlockIdBadge({ id }: { readonly id: string }) {
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
-  const [copied, setCopied] = useState<Copied>(undefined)
+  const { result: copied, copy: copyId } = useCopyToClipboard()
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const open = hovered || focused
 
   useEffect(() => () => clearTimeout(hoverTimer.current), [])
-  useEffect(() => {
-    if (copied?._tag !== "Copied") return
-    const timer = setTimeout(() => setCopied(undefined), COPIED_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
 
   const stopWaiting = () => {
     clearTimeout(hoverTimer.current)
@@ -64,18 +48,7 @@ export function BlockIdBadge({ id }: { readonly id: string }) {
       stopWaiting()
       setHovered(true)
     }
-    Effect.runFork(
-      Effect.tryPromise({
-        try: () => navigator.clipboard.writeText(id),
-        catch: reasonOf,
-      }).pipe(
-        Effect.match({
-          onSuccess: (): Copied => ({ _tag: "Copied" }),
-          onFailure: (why): Copied => ({ _tag: "NotCopied", why }),
-        }),
-        Effect.flatMap((next) => Effect.sync(() => setCopied(next))),
-      ),
-    )
+    return copyId(id)
   }
 
   return (
@@ -96,7 +69,7 @@ export function BlockIdBadge({ id }: { readonly id: string }) {
           ? "Copy block ID"
           : copied._tag === "Copied"
             ? "Copied block ID"
-            : `Block ID not copied: ${copied.why}`
+            : `Block ID not copied: ${copied.reason}`
       }
       aria-description={id}
     >

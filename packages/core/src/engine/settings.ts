@@ -40,6 +40,7 @@ import {
   Semaphore,
   Stream,
 } from "effect"
+import { bugInRunbooks } from "../errors/bug.ts"
 import { errorMessage } from "../errors/message.ts"
 import type { FileHead, FileSystem } from "../services/FileSystem.ts"
 import { MAX_SETTINGS_BYTES, SettingsFile } from "../services/SettingsFile.ts"
@@ -324,8 +325,13 @@ const make = <R>(
                 reason: "personOnly",
               })
             // A transport decoded `changes`; an in-process caller may not have.
-            // Decoding keeps only the settings the protocol has.
-            const decoded = yield* Effect.orDie(Schema.decodeUnknownEffect(SettingsChange)(changes))
+            // Decoding keeps only the settings the protocol has. The type
+            // holds them, so one that does not decode is a bug in Runbooks.
+            // The schema's message is left out: a proxy URL it refuses may
+            // hold a password.
+            const decoded = yield* Schema.decodeUnknownEffect(SettingsChange)(changes).pipe(
+              Effect.catch(() => bugInRunbooks("a settings change does not match its schema")),
+            )
             return yield* lock.withPermit(
               Effect.gen(function* () {
                 if (Option.isSome(held.readOnly))
@@ -350,8 +356,11 @@ const make = <R>(
                 file: file.path,
                 message: `The runbook's path is longer than the ${HIDDEN_LIMITS.runbookPath} characters the settings keep.`,
               })
-            // A transport decoded `key`; an in-process caller may not have.
-            const decoded = yield* Effect.orDie(Schema.decodeUnknownEffect(HiddenKey)(key))
+            // A transport decoded `key`; an in-process caller may not have. The
+            // type holds it, so one that does not decode is a bug in Runbooks.
+            const decoded = yield* Schema.decodeUnknownEffect(HiddenKey)(key).pipe(
+              Effect.catch(() => bugInRunbooks("a hidden key does not match its schema")),
+            )
             return yield* lock.withPermit(
               Effect.gen(function* () {
                 if (Option.isSome(held.readOnly))

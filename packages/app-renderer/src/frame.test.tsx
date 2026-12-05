@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -10,6 +10,8 @@ import {
   BlockView,
   DocumentBlock,
   DocumentView,
+  INVISIBLE_CHARACTER,
+  MAX_MARKS,
   NextRunVersion,
   ViewDataView,
   SessionId,
@@ -21,8 +23,10 @@ import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { BlockLink, scrollToBlock } from "./blockLink.tsx"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { follow, type Live, makeLiveStore } from "./live.ts"
+import type { PathBrowse } from "./pickPath.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
@@ -131,6 +135,187 @@ describe("a block's frame", () => {
       }),
     )
     expect(shown).toContain("Line 3: set `command`")
+  })
+
+  describe("its author's text", () => {
+    /** `word`, then a U+202E, a U+200B, a tab and a line break. */
+    const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
+    /** As one line draws it: each of those a mark, its code point's name. */
+    const line = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
+    /** As prose draws it: the U+202E and the U+200B marks, its tab and line break kept. */
+    const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
+    /** What `markup` draws in `selector`, and how many marks. */
+    const drawn = (markup: string, selector: string) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = markup
+      const element = box.querySelector(selector)
+      return [element?.textContent, element?.querySelectorAll("mark.next-run-invisible").length]
+    }
+    const deploy = (status: Record<string, unknown>, fields: Record<string, unknown> = {}) =>
+      page(followingViews(view("deploy", status)), placed({ id: "deploy", ...fields }))
+
+    it("marks each invisible character in its title, tab and line break too, and in its description, keeping its line breaks", () => {
+      const shown = deploy({ _tag: "Idle" }, { title: odd("Deploy"), description: odd("Runs") })
+      expect(drawn(shown, ".block-title")).toEqual([line("Deploy"), 4])
+      expect(drawn(shown, ".block-description")).toEqual([prose("Runs"), 2])
+    })
+
+    it("marks each invisible character in a failure's message, in its own message for a status, and in a configuration error, as one line", () => {
+      const failed = (error: Record<string, unknown>, fields?: Record<string, unknown>) =>
+        drawn(deploy({ _tag: "Failed", error }, fields), ".block-status")
+      expect(failed({ _tag: "TaskFailed", message: odd("tofu") })).toEqual([
+        `Failed: ${prose("tofu")}`,
+        2,
+      ])
+      expect(failed({ _tag: "PropError", prop: "env", message: odd("reads") })).toEqual([
+        `Failed: \`env\` ${prose("reads")}`,
+        2,
+      ])
+      const own = { props: { failMessage: odd("Not") }, messages: { failure: "failMessage" } }
+      expect(failed({ _tag: "TaskFailed", message: "exit 1", exitCode: 1 }, own)).toEqual([
+        prose("Not"),
+        2,
+      ])
+      const misconfigured = framed(
+        placed({
+          _tag: "Misconfigured",
+          id: "setup",
+          errors: [
+            {
+              _tag: "ConfigError",
+              code: "badProp",
+              message: odd("set"),
+              location: { file: RUNBOOK, span: SPAN },
+            },
+          ],
+        }),
+      )
+      expect(drawn(misconfigured, '[aria-label="Configuration errors"] li')).toEqual([
+        `Line 3: ${line("set")}`,
+        4,
+      ])
+    })
+
+    it("draws at most 1,000 marks of each, then says the rest isn't drawn", () => {
+      // 100,000 characters, every other one invisible: 50,000 marks, were each drawn.
+      const long = "a\u200B".repeat(50_000)
+      const shown = deploy(
+        { _tag: "Failed", error: { _tag: "TaskFailed", message: long } },
+        { title: long, description: long },
+      )
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = shown
+      expect(
+        [".block-title", ".block-description", ".block-status"].map((selector) => {
+          const element = box.querySelector(selector)
+          return [
+            element?.querySelectorAll("mark.next-run-invisible").length,
+            element?.querySelector(".next-run-cut") !== null,
+          ]
+        }),
+      ).toEqual([
+        [1_000, true],
+        [1_000, true],
+        [1_000, true],
+      ])
+    })
+
+    it("leaves no invisible character as it is anywhere on a page of the runbook's own text, in a text or an attribute", () => {
+      const hostile = "x\u202Ey\u200Bz"
+      const plain = (value: string): TreeNode => ({ type: "text", value })
+      const blocks = [
+        placed({ id: "deploy", title: hostile, description: hostile }),
+        placed({
+          _tag: "Misconfigured",
+          id: "setup",
+          title: hostile,
+          errors: [
+            {
+              _tag: "ConfigError",
+              code: "badProp",
+              message: hostile,
+              // Another file than the runbook, so the error says whose line it is.
+              location: { file: `/work/demo/vars/${hostile}.yml`, span: SPAN },
+            },
+          ],
+        }),
+        placed({ id: "wait", title: hostile }),
+        placed({ id: "form", class: "form", title: hostile }),
+      ]
+      const words: TreeNode[] = [
+        { type: "heading", depth: 2, children: [plain(hostile)] },
+        {
+          type: "paragraph",
+          children: [
+            plain(hostile),
+            { type: "inlineCode", value: hostile },
+            {
+              type: "link",
+              url: `https://example.com/${hostile}`,
+              title: hostile,
+              children: [plain(hostile)],
+            },
+            { type: "link", url: `ftp://example.com/${hostile}`, children: [plain(hostile)] },
+            { type: "image", url: `https://example.com/${hostile}`, alt: hostile },
+            { type: "footnoteReference", identifier: "n", label: hostile },
+          ],
+        },
+        { type: "code", value: hostile },
+        { type: "html", value: hostile },
+        {
+          type: "mdxJsxFlowElement",
+          name: "abbr",
+          props: { title: hostile },
+          children: [plain(hostile)],
+        },
+        { type: "footnoteDefinition", identifier: "n", label: hostile, children: [text(hostile)] },
+      ]
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = renderToStaticMarkup(
+        <FollowingContext
+          value={followingViews(
+            view("deploy", { _tag: "Failed", error: { _tag: "TaskFailed", message: hostile } }),
+            view("wait", {
+              _tag: "Blocked",
+              by: [
+                { _tag: "WaitingFor", block: "form", capability: "values" },
+                { _tag: "EmptyInput", block: "form", input: hostile },
+              ],
+            }),
+            view(
+              "form",
+              { _tag: "NeedsInput", fields: [hostile] },
+              { class: "form", actions: ["setValues"] },
+            ),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [
+                  ...words,
+                  ...blocks.map((_, index) => ({ type: "block", index, children: [] })),
+                ],
+              },
+              blocks: blocks.map((block, index) => ({ ...block, index })),
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      const texts: string[] = []
+      const walker = globalThis.document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+        texts.push(node.textContent ?? "")
+      const attributes = Array.from(box.querySelectorAll("*"), (element) =>
+        Array.from(element.attributes, (attribute) => `${attribute.name}=${attribute.value}`),
+      ).flat()
+      // Each surface drew the text, so the scan looks where it is.
+      expect(box.querySelectorAll("mark.next-run-invisible").length).toBeGreaterThan(30)
+      expect([...texts, ...attributes].filter((said) => INVISIBLE_CHARACTER.test(said))).toEqual([])
+    })
   })
 
   it("gives a block with an id an anchor that a link to it scrolls to", () => {
@@ -542,6 +727,7 @@ const followingViews = (...views: BlockView[]): Following => {
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
@@ -551,6 +737,8 @@ const followingViews = (...views: BlockView[]): Following => {
     hide: () => Effect.void,
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
 }
 
@@ -1013,6 +1201,41 @@ describe("a block's frame, as the engine has the block", () => {
     expect(names).toEqual([
       ["RegionU+202Ename", 1],
       ["TagsU+200B ×2.env", 1],
+    ])
+  })
+
+  it("draws at most 1,000 marks of a field it waits for, then says the rest isn't drawn", () => {
+    const long = "a\u200B".repeat(50_000)
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view("deploy", {
+          _tag: "Blocked",
+          by: [
+            { _tag: "WaitingFor", block: "project", capability: "values" },
+            { _tag: "EmptyInput", block: "config", input: long },
+          ],
+        }),
+        view(
+          "project",
+          { _tag: "NeedsInput", fields: [long] },
+          { class: "form", actions: ["setValues"] },
+        ),
+      ),
+      placed({ id: "deploy" }),
+      placed({ id: "project", class: "form" }),
+      placed({ id: "config", class: "form" }),
+    )
+    const names = Array.from(
+      box.querySelectorAll("#runbook-block-deploy .block-blockers li > code"),
+      (code) => [
+        code.querySelectorAll("mark.next-run-invisible").length,
+        code.querySelector(".next-run-cut") !== null,
+      ],
+    )
+    expect(names).toEqual([
+      [1_000, true],
+      [1_000, true],
     ])
   })
 
@@ -1976,6 +2199,23 @@ const rowOf = (markup: string) => {
 }
 
 describe("a task's default view", () => {
+  // The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`): Bun's
+  // navigator has none, and keeps the one a test gives it, as user-event replaces jsdom's.
+  beforeEach(() => {
+    let held = ""
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (written: string) => {
+          held = written
+          return Promise.resolve()
+        },
+        readText: () => Promise.resolve(held),
+      },
+      configurable: true,
+    })
+  })
+  afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+
   it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act, as today's", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
@@ -2671,7 +2911,7 @@ describe("a task's default view", () => {
     )
     expect(screen.getByRole("region", { name: "Log output" }).textContent).toBe("ran\n")
     await userEvent.setup().click(screen.getByRole("button", { name: "Copy prompt for LLM" }))
-    expect(await window.navigator.clipboard.readText()).toStartWith(
+    expect(await navigator.clipboard.readText()).toStartWith(
       `Here are the logs for step \`setup\` of the Gruntwork Runbook ${RUNBOOK}:`,
     )
   })
@@ -2869,6 +3109,172 @@ describe("a task's default view", () => {
     expect([errors(), count(), asked]).toEqual([[], undefined, ["ResetBlock", "ResetBlock"]])
   })
 
+  it("gives a form's Browse… the window's dialog, and enters the path picked in the field, sending it to the engine", async () => {
+    const dialogs: Array<PathBrowse> = []
+    const entered: Array<Readonly<Record<string, unknown>>> = []
+    const config = view(
+      "config",
+      { _tag: "NeedsInput", fields: ["localCheckout"] },
+      {
+        class: "form",
+        actions: ["setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [
+          { ...REGION, name: "localCheckout", browse: { kind: "folder", relativeTo: "working" } },
+        ],
+      },
+    )
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(config),
+          pickPath: (browse) =>
+            Effect.sync(() => {
+              dialogs.push(browse)
+              return { _tag: "Picked", text: "infra-live" }
+            }),
+          // The engine takes the values and has not answered yet, so the box shows them as entered.
+          enter: (_, values) =>
+            Effect.sync(() => {
+              entered.push(values)
+            }).pipe(Effect.andThen(Effect.never)),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await userEvent.setup().click(screen.getByRole("button", { name: "Browse for Local Checkout" }))
+    expect(dialogs).toEqual([{ kind: "folder", relativeTo: "working" }])
+    expect(
+      (screen.getByRole("textbox", { name: /^Local Checkout/ }) as HTMLInputElement).value,
+    ).toBe("infra-live")
+    expect(entered).toEqual([{ localCheckout: "infra-live" }])
+  })
+
+  it("folds its form away once a run is done with a pass and findings, when its block folds the form, as today's GitClone gives way to its summary, and draws it otherwise", () => {
+    const FOUND = { path: "/work/s1/infra" }
+    const form = (
+      folds: ReadonlyArray<string> | undefined,
+      status: Record<string, unknown>,
+      more: Record<string, unknown> = {},
+    ) =>
+      page(
+        followingViews(
+          view("repo", status, { actions: ["run", "reset"], fields: [REGION], ...more }),
+        ),
+        placed({ id: "repo", ...(folds === undefined ? {} : { folds }) }),
+      ).includes('data-testid="field-region"')
+    const PASS = { _tag: "Done", outcome: "success" }
+    expect(form(["form"], PASS, { findings: FOUND })).toBe(false)
+    expect(form(["form", "outputs"], PASS, { findings: FOUND })).toBe(false)
+    // Nothing found to draw in its place, as a local checkout's run: the form stays.
+    expect(form(["form"], PASS)).toBe(true)
+    // Not a pass, not done, or a block that folds no form: the form stays.
+    expect(form(["form"], { _tag: "Done", outcome: "warning" }, { findings: FOUND })).toBe(true)
+    expect(form(["form"], { _tag: "Running" }, { findings: FOUND })).toBe(true)
+    expect(form(["form"], { _tag: "Idle" })).toBe(true)
+    expect(form(["outputs"], PASS, { findings: FOUND })).toBe(true)
+    expect(form(undefined, PASS, { findings: FOUND })).toBe(true)
+  })
+
+  it("starts its outputs folded when its block folds them, as today's GitClone's, and opens them from the bar", async () => {
+    const done = (folds?: ReadonlyArray<string>) => {
+      cleanup()
+      render(
+        <FollowingContext
+          value={followingViews(
+            view(
+              "repo",
+              { _tag: "Done", outcome: "success" },
+              { outputs: { repo_name: { _tag: "Shown", value: "infra" } } },
+            ),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "repo", ...(folds === undefined ? {} : { folds }) })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      return {
+        bar: screen.getByRole("button", { name: "View Outputs (1)" }),
+        outputs: document.querySelector<HTMLElement>('[aria-label="Outputs"]'),
+      }
+    }
+    const folded = done(["form", "outputs"])
+    expect(folded.bar.getAttribute("aria-expanded")).toBe("false")
+    expect(folded.outputs?.hidden).toBe(true)
+    await userEvent.setup().click(folded.bar)
+    expect(folded.bar.getAttribute("aria-expanded")).toBe("true")
+    expect(folded.outputs?.hidden).toBe(false)
+    for (const open of [done(["form"]), done()]) {
+      expect(open.bar.getAttribute("aria-expanded")).toBe("true")
+      expect(open.outputs?.hidden).toBe(false)
+    }
+  })
+
+  it("draws today's Name and Value over its outputs, and a value in the session's folder from `session`, its whole on hover and copied whole", async () => {
+    const FOLDER = "/work/sessions/s1"
+    // The session's folder, as the window has read it.
+    const folder = { get: () => FOLDER, subscribe: () => () => undefined }
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(
+            view(
+              "repo",
+              { _tag: "Done", outcome: "success" },
+              {
+                outputs: {
+                  clone_path: { _tag: "Shown", value: `${FOLDER}/infra` },
+                  elsewhere: { _tag: "Shown", value: "/Users/me/src/infra" },
+                  repo_name: { _tag: "Shown", value: "infra" },
+                },
+              },
+            ),
+          ),
+          sessionFolder: folder,
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "repo" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const box = document.querySelector<HTMLElement>(".block-outputs-box")
+    const head = box?.querySelector<HTMLElement>(".block-outputs-head")
+    expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual(["Name", "Value"])
+    // A screen reader reads each name and value as the list says them, without the head.
+    expect(head?.getAttribute("aria-hidden")).toBe("true")
+    const values = [...document.querySelectorAll<HTMLElement>(".block-output-value")]
+    expect(values.map((value) => [value.textContent, value.title])).toEqual([
+      ["session/infra", `${FOLDER}/infra`],
+      ["/Users/me/src/infra", ""],
+      ["infra", ""],
+    ])
+    await userEvent.setup().click(screen.getByRole("button", { name: "Copy value of clone_path" }))
+    expect(await navigator.clipboard.readText()).toBe(`${FOLDER}/infra`)
+    // The head folds with the list.
+    await userEvent.setup().click(screen.getByRole("button", { name: "View Outputs (3)" }))
+    expect(head?.hidden).toBe(true)
+  })
+
   it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
     const done = view(
       "setup",
@@ -2907,10 +3313,10 @@ describe("a task's default view", () => {
       screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
     ).toEqual(["Copy value of region", "Copy value of long"])
     await user.click(screen.getByRole("button", { name: "Copy value of long" }))
-    expect(await window.navigator.clipboard.readText()).toBe("x".repeat(120))
+    expect(await navigator.clipboard.readText()).toBe("x".repeat(120))
     // Copy JSON: every output, a hidden one redacted, as today's.
     await user.click(screen.getByRole("button", { name: "Copy JSON" }))
-    expect(JSON.parse(await window.navigator.clipboard.readText())).toEqual({
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
       region: "us-east-1",
       long: "x".repeat(120),
       token: "<redacted>",
@@ -2983,13 +3389,14 @@ describe("a task's default view", () => {
     expect(drawn(Toy)).toContain('<div class="toy">{} Done <p>Its markdown.</p></div>')
     // A view that draws no children hides them.
     expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
-    // A task's own form's fields are the frame's to draw, below the view: the view gets none.
+    // A task's own form's fields are the frame's to draw, below the view, which gets them to read.
     const Fields: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
       <div className="fields">{String(fields?.length)}</div>
     )
     const withForm = drawn(Fields, {}, { fields: [REGION] })
-    expect(withForm).toContain('<div class="fields">undefined</div>')
+    expect(withForm).toContain('<div class="fields">1</div>')
     expect(withForm).toContain('data-testid="field-region"')
+    expect(drawn(Fields)).toContain('<div class="fields">undefined</div>')
     // What its latest run found, as the engine sent it, and none where it sent none.
     const Found: View<Schema.Json, Schema.Json, Schema.Json> = ({ findings }) => (
       <div className="found">{JSON.stringify(findings) ?? "none"}</div>
@@ -3805,6 +4212,7 @@ describe("a block's frame, following the engine", () => {
           trusting: makeTrustingStore(),
           reloading: makeReloadingStore(),
           scriptFiles: NO_SCRIPT_FILES,
+          sessionFolder: NO_SESSION_FOLDER,
           act: () => Effect.never,
           enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
           resolve: () => Effect.succeed(undefined),
@@ -3814,6 +4222,8 @@ describe("a block's frame, following the engine", () => {
           hide: () => Effect.void,
           notKept: makeNotKeptStore(),
           keepWidth: () => Effect.void,
+          pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+          lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
         },
         placed({ id: "greet" }),
       )
@@ -4477,5 +4887,154 @@ describe("instruction mode", () => {
     expect(on).toContain('<code class="language-bash">tofu apply</code>')
     expect(on).not.toContain(">Run</button>")
     expect(offAgain).toContain(">Run</button>")
+  })
+})
+
+describe("instruction mode's script", () => {
+  // A script as a prop can make it: a right-to-left override and an isolate, and two
+  // zero-width spaces, among a path, with a line after it.
+  const SCRIPT =
+    "gcloud auth login --client-id-file=./creds\u202E/\u2066json.json\u200B\u200B\necho done\n"
+
+  /** The window in instruction mode, a task's instruction one code step of `code`. */
+  const instructed = (code: string) =>
+    render(
+      <FollowingContext
+        value={inInstructionMode(
+          followingViews(
+            view(
+              "deploy",
+              { _tag: "Idle" },
+              { actions: ["run"], instruction: [{ kind: "code", language: "bash", code }] },
+            ),
+          ),
+        )}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "deploy" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+
+  const box = (container: HTMLElement) => {
+    const pre = container.querySelector("pre.block-command")
+    const code = pre?.querySelector("code")
+    if (!(pre instanceof HTMLElement) || !(code instanceof HTMLElement))
+      throw new Error("no command box drawn")
+    return { pre, code }
+  }
+
+  /** Selects from `[node, offset]` to `[node, offset]`, as a person's drag does. */
+  const select = (from: readonly [Node, number], to: readonly [Node, number]) => {
+    const range = globalThis.document.createRange()
+    range.setStart(...from)
+    range.setEnd(...to)
+    const selection = globalThis.document.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+  }
+
+  /**
+   * A copy of the selection, fired at `from`, the element the selection starts in, as the
+   * browser fires it: what the page put on the clipboard, and whether it left the browser to
+   * copy the selection itself.
+   */
+  const copying = (from: Element) => {
+    const held = new Map<string, string>()
+    const clipboardData = {
+      setData: (type: string, data: string) => void held.set(type, data),
+      getData: (type: string) => held.get(type) ?? "",
+    }
+    const leftToBrowser = fireEvent.copy(from, { clipboardData })
+    return { text: held.get("text/plain"), leftToBrowser }
+  }
+
+  // A selection's change is fired from a task of its own: let it fire while the page is up.
+  afterEach(async () => {
+    globalThis.document.getSelection()?.removeAllRanges()
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0)
+    })
+  })
+
+  it("draws each invisible character in it as a mark that names its code point, and none itself", () => {
+    const { container } = instructed(SCRIPT)
+    const { code } = box(container)
+    expect(Array.from(code.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
+      "U+202E",
+      "U+2066",
+      "U+200B ×2",
+    ])
+    expect(code.textContent).toBe(
+      "gcloud auth login --client-id-file=./credsU+202E/U+2066json.jsonU+200B ×2\necho done\n",
+    )
+    expect(container.innerHTML).not.toMatch(new RegExp(INVISIBLE_CHARACTER.source, "u"))
+  })
+
+  it("copies the script itself, byte for byte, when the whole box is selected", () => {
+    const { container } = instructed(SCRIPT)
+    const { pre } = box(container)
+    globalThis.document.getSelection()?.selectAllChildren(pre)
+    const copied = copying(pre)
+    expect(copied.text).toBe(SCRIPT)
+    expect(copied.leftToBrowser).toBe(false)
+  })
+
+  it("copies the part of the script a drag covers, a mark it reaches into whole", () => {
+    const { container } = instructed(SCRIPT)
+    const { code } = box(container)
+    // The text before the override, the override, "/", the isolate, "json.json", the zero-width
+    // spaces, and the line after.
+    const parts = Array.from(code.childNodes)
+    expect(parts.map((part) => part.textContent)).toEqual([
+      "gcloud auth login --client-id-file=./creds",
+      "U+202E",
+      "/",
+      "U+2066",
+      "json.json",
+      "U+200B ×2",
+      "\necho done\n",
+    ])
+    const part = (at: number): Node => {
+      const found = parts[at]
+      if (found === undefined) throw new Error(`no part ${at}`)
+      return found
+    }
+    const [override, , zeroWidth] = Array.from(code.querySelectorAll("mark"))
+    if (override?.firstChild == null || zeroWidth?.firstChild == null)
+      throw new Error("no marks drawn")
+    // From the "s" before the override, into "json": the override and the isolate come whole.
+    select([part(0), 41], [part(4), 4])
+    expect(copying(code).text).toBe("s\u202E/\u2066json")
+    // From inside the override's mark to inside the zero-width spaces' mark: both whole.
+    select([override.firstChild, 2], [zeroWidth.firstChild, 3])
+    expect(copying(override).text).toBe("\u202E/\u2066json.json\u200B\u200B")
+    // A tail of the text, after every mark.
+    select([part(6), 1], [part(6), 11])
+    expect(copying(code).text).toBe("echo done\n")
+  })
+
+  it("copies the whole script of one drawn only as far as its marks go, as it is when it runs", () => {
+    const long = `${"x\u200B".repeat(MAX_MARKS + 5)}\u202E end\n`
+    const { container } = instructed(long)
+    const { pre, code } = box(container)
+    expect(code.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
+    expect(code.querySelector(".next-run-cut")).not.toBeNull()
+    globalThis.document.getSelection()?.selectAllChildren(pre)
+    expect(copying(pre).text).toBe(long)
+  })
+
+  it("leaves the copy of a script with no invisible character to the browser", () => {
+    const { container } = instructed("tofu apply\n")
+    const { pre } = box(container)
+    globalThis.document.getSelection()?.selectAllChildren(pre)
+    const copied = copying(pre)
+    expect(copied.text).toBeUndefined()
+    expect(copied.leftToBrowser).toBe(true)
   })
 })

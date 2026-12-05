@@ -6,6 +6,7 @@ import type { Following } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
@@ -119,6 +120,7 @@ describe("the runbook's sections", () => {
       trusting: makeTrustingStore(),
       reloading: makeReloadingStore(),
       scriptFiles: NO_SCRIPT_FILES,
+      sessionFolder: NO_SESSION_FOLDER,
       act: () => Effect.succeed(undefined),
       enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
       resolve: () => Effect.succeed(undefined),
@@ -128,6 +130,8 @@ describe("the runbook's sections", () => {
       hide: () => Effect.void,
       notKept: makeNotKeptStore(),
       keepWidth: () => Effect.void,
+      pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+      lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
     }
     const Content: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
       <section>{children}</section>

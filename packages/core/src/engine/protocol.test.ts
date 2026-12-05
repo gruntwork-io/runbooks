@@ -15,7 +15,8 @@ import {
 } from "../credential/lifecycle.ts"
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/contentHash.ts"
-import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
+import { LookupFailed } from "@runbooks/blocks-core/contract"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
@@ -54,6 +55,8 @@ import {
   GetRepositoryInfo,
   GetScriptFiles,
   type Instruction,
+  Lookup,
+  LookupRefused,
   ReviewGeneratedFiles,
   type FileChange,
   Forbidden,
@@ -64,6 +67,7 @@ import {
   LaunchRunbook,
   GetSessionFolder,
   InstallCli,
+  LaunchNotice,
   LIMITS,
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
@@ -72,6 +76,7 @@ import {
   NextRunVersion,
   NoRepository,
   OpenFromUrl,
+  PickPath,
   OpenSession,
   QuestionView,
   type Origin,
@@ -105,6 +110,7 @@ import {
   Settings,
   SettingsView,
   shownSession,
+  TakeLaunchNotice,
   TrustChanges,
   TrustSession,
   TrustState,
@@ -203,6 +209,7 @@ const Handlers = EngineProtocol.toLayer({
   GetRepositoryInfo: unused,
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
+  Lookup: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
@@ -236,7 +243,9 @@ const Handlers = EngineProtocol.toLayer({
   WatchAppCommands: () => Stream.die("not used in this test"),
   OpenFromUrl: unused,
   InstallCli: unused,
+  PickPath: unused,
   GetCustomCa: unused,
+  TakeLaunchNotice: unused,
 })
 
 /** What each transport does: say who is calling. */
@@ -1519,7 +1528,14 @@ describe("engine protocol", () => {
     >()
     expectTypeOf<Keys<Configured<"form">>>().toEqualTypeOf<Head | "viewDataDoes" | "nestedIn">()
     expectTypeOf<Keys<Configured<"task">>>().toEqualTypeOf<
-      Head | "finishesSession" | "messages" | "viewDataDoes" | "scriptFiles" | "showWhen" | "icon"
+      | Head
+      | "finishesSession"
+      | "folds"
+      | "messages"
+      | "viewDataDoes"
+      | "scriptFiles"
+      | "showWhen"
+      | "icon"
     >()
     expectTypeOf<Keys<Configured<"credential">>>().toEqualTypeOf<Head>()
     // A display or form block declares no effect, and only a task's own form is no step.
@@ -1620,6 +1636,33 @@ describe("engine protocol", () => {
     expect(() => Schema.decodeUnknownSync(json)({ ...wrap, finishesSession: false })).toThrow(
       /at \["finishesSession"\]/,
     )
+  })
+
+  it("carries the parts of its frame a task's block folds through JSON, at least one, on a configured task only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const clone = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Clone",
+      block: "Clone",
+      class: "task",
+      id: "repo",
+      span,
+      step: true,
+      effects: ["process"],
+      folds: ["form", "outputs"],
+    }
+    const wire = JSON.parse(
+      JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(clone))),
+    )
+    expect(wire).toEqual(clone)
+    for (const other of OTHER_THAN_TASK)
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...clone, ...other })).toThrow(
+        /Expected no excess property\n  at \["folds"\]/,
+      )
+    for (const folds of [[], ["log"]])
+      expect(() => Schema.decodeUnknownSync(json)({ ...clone, folds })).toThrow(/at \["folds"\]/)
   })
 
   it("carries the picture a task's block names through JSON, configured or not, on a task only", () => {
@@ -1861,6 +1904,14 @@ describe("engine protocol", () => {
     const tabs = (icon: string) => ({ ...oneLine, type: "enum", tabs: { icons: { a: icon } } })
     expect(strict(tabs("cloud"))).toBe(true)
     expect(strict(tabs("rocket"))).toBe(false)
+    // Browse… is a text box's: a folder or a file, whole or in the working folder.
+    for (const browse of [{ kind: "folder", relativeTo: "working" }, { kind: "file" }])
+      expect(strict({ ...oneLine, browse })).toBe(true)
+    expect(strict({ ...oneLine, browse: { kind: "symlink" } })).toBe(false)
+    expect(strict({ ...oneLine, browse: { kind: "folder", relativeTo: "runbook" } })).toBe(false)
+    expect(strict({ ...oneLine, type: "enum", options: ["a"], browse: { kind: "folder" } })).toBe(
+      false,
+    )
   })
 
   it("tells an empty field from one holding an empty string", () => {
@@ -2776,6 +2827,79 @@ describe("engine protocol", () => {
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("InstallCli")
   })
 
+  it("carries a pick of a folder or a file, where its dialog starts, the absolute path picked or a cancel, of at most maxPickedPathLength characters, and why none came, for a person only, through JSON", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(PickPath.payloadSchema))
+    const longest = `/${"a".repeat(LIMITS.maxPickedPathLength - 1)}`
+    expect(payload({ kind: "folder" })).toEqual({ kind: "folder" })
+    expect(payload({ kind: "file", startIn: longest })).toEqual({ kind: "file", startIn: longest })
+    expect(() => payload({ kind: "folder", startIn: `${longest}a` })).toThrow()
+    expect(() => payload({ kind: "folder", startIn: "work/session" })).toThrow()
+    expect(() => payload({ kind: "symlink" })).toThrow()
+    const answer = Schema.decodeUnknownSync(Schema.toCodecJson(PickPath.successSchema))
+    for (const path of [longest, "C:\\Users\\me\\infra", "\\\\host\\share\\infra"])
+      expect(answer(JSON.parse(JSON.stringify({ _tag: "Picked", path })))).toEqual({
+        _tag: "Picked",
+        path,
+      })
+    expect(answer({ _tag: "Cancelled" })).toEqual({ _tag: "Cancelled" })
+    expect(() => answer({ _tag: "Picked", path: `${longest}a` })).toThrow()
+    expect(() => answer({ _tag: "Picked", path: "infra" })).toThrow()
+    const errors = Schema.toCodecJson(PickPath.errorSchema)
+    const failure = new PickPathError({
+      message: "Only the Runbooks app shows a dialog to pick a path.",
+    })
+    const decoded = Schema.decodeUnknownSync(errors)(
+      JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure))),
+    )
+    expect(decoded).toBeInstanceOf(PickPathError)
+    expect(decoded).toEqual(failure)
+    expect(PERSON_ONLY).toContain("PickPath")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PickPath")
+  })
+
+  it("carries a person's lookup as JSON each way, with its refusals and its block's failure as the errors a client branches on", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(Lookup.payloadSchema))
+    expect(payload({ session: "s1", block: "clone", request: { _tag: "Owners" } })).toEqual({
+      session,
+      block: blockId("clone"),
+      request: { _tag: "Owners" },
+    })
+    expect(() => payload({ session: "s1", block: "clone" })).toThrow()
+    const reply = Schema.decodeUnknownSync(Schema.toCodecJson(Lookup.successSchema))
+    expect(reply({ _tag: "Owners", owners: [] })).toEqual({ _tag: "Owners", owners: [] })
+    expect(() => reply({ said: "x".repeat(LIMITS.maxLookupReplyChars) })).toThrow(/characters/)
+    const errors = Schema.toCodecJson(Lookup.errorSchema)
+    for (const failure of [
+      new LookupRefused({ block: blockId("clone"), reason: "busy", message: "Wait for one." }),
+      new LookupFailed({ message: "GitHub said 403." }),
+    ]) {
+      const decoded = Schema.decodeUnknownSync(errors)(
+        JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure))),
+      )
+      expect(decoded).toEqual(failure)
+    }
+    expect(PERSON_ONLY).toContain("Lookup")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("Lookup")
+  })
+
+  it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {
+    const answer = Schema.toCodecJson(TakeLaunchNotice.successSchema)
+    const notice = {
+      type: "error",
+      message: "Runbooks could not open /work/missing",
+      detail: "There is no file or folder there.\nA second line.",
+    } as const
+    for (const sent of [notice, null])
+      expect(
+        Schema.decodeUnknownSync(answer)(
+          JSON.parse(JSON.stringify(Schema.encodeSync(answer)(sent))),
+        ),
+      ).toEqual(sent)
+    expect(() => Schema.decodeUnknownSync(LaunchNotice)({ ...notice, type: "warning" })).toThrow()
+    expect(PERSON_ONLY).toContain("TakeLaunchNotice")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("TakeLaunchNotice")
+  })
+
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {
     expect(
       Schema.decodeUnknownSync(Schema.toCodecJson(GetSessionFolder.payloadSchema))({
@@ -3152,7 +3276,7 @@ describe("a task's next run, which a window draws before Run", () => {
     // Hangul filler, a joiner and variation selectors too...
     for (const codePoint of [
       0x200b, 0x202e, 0xfeff, 0x2066, 0x2069, 0x00ad, 0x2060, 0x206a, 0xe0041, 0x3164, 0x034f,
-      0xfe00, 0xe0100,
+      0xfe00, 0xe0100, 0x2028, 0x2029, 0x2800,
     ])
       expect(character({ line: 2, column: 4, codePoint })).toEqual({
         line: 2,
@@ -3161,7 +3285,7 @@ describe("a task's next run, which a window draws before Run", () => {
       })
     // ...and what it passes, U+FE0F too, with a letter and code points that are none.
     for (const codePoint of [
-      0x200a, 0x2010, 0x2029, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
+      0x200a, 0x2010, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
     ])
       expect(() => character({ line: 2, column: 4, codePoint })).toThrow(/at \["codePoint"\]/)
     expect(() => character({ line: 0, column: 1, codePoint: 0x200b })).toThrow(/at \["line"\]/)
