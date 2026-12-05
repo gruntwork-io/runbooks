@@ -70,10 +70,11 @@ export type BlockStatus = typeof BlockStatus.Type
 
 /**
  * What a task's latest run found (`BlockView.findings`), when that run
- * ended Done with a pass: its `findings`, else none. A block's view draws
- * a summary of what its run found only then, and the frame folds the form
- * of a block that folds it (`TaskFold`) only then, so both ask this and
- * the summary and the form are never both shown, nor both gone.
+ * ended Done with a pass: its `findings`, else none. GitClone's view draws
+ * its summary only then, and the frame folds the form of a block that folds
+ * it (`TaskFold`) only then, so both ask this and the summary and the form
+ * are never both shown, nor both gone. A view that draws findings of any
+ * ended run, as Prerequisites' does, reads `BlockView.findings` itself.
  */
 export const findingsOfPass = <F>(
   status: BlockStatus | undefined,
