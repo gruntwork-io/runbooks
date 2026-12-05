@@ -130,6 +130,13 @@ export interface FakeScript {
    * ignored.
    */
   readonly settings?: { readonly [setting: string]: ReadonlyArray<string> }
+  /**
+   * By the name of a sign-in field that is not secret: the name `env`
+   * gives what the sign-in held in it, as the AWS plugin gives a run its
+   * Default Region as AWS_REGION. A sign-in that left the field out gives
+   * nothing under it.
+   */
+  readonly fieldNames?: { readonly [field: string]: string }
   readonly methods: ReadonlyArray<FakeMethod>
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
