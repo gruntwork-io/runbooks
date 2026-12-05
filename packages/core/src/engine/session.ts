@@ -2784,6 +2784,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       case "Found":
       case "Confirming":
       case "SigningIn":
+      case "SigningInTo":
       case "ChoosingTarget":
       case "Unavailable":
         return undefined

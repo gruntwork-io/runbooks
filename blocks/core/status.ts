@@ -38,6 +38,13 @@ export const Blocker = Schema.Union([
     block: BlockId,
     runsAlone: Schema.Literals(["running", "waiting"]),
   }),
+  /**
+   * The block needs the target of `role`, one the credential block `block`
+   * lists (`TaskBlock.reaches`), and that block's sign-in cannot reach it:
+   * its row says why, and a sign-in to it may fix it. A role whose id has no
+   * value yet is `WaitingFor` the block that gives it, or `EmptyInput`.
+   */
+  Schema.TaggedStruct("TenantUnreachable", { block: BlockId, role: Schema.String }),
 ]).annotate({ identifier: "Blocker" })
 export type Blocker = typeof Blocker.Type
 

@@ -495,6 +495,7 @@ const TAKEN_IN: {
   Cancel: ["Confirming", "SigningIn", "ChoosingTarget"],
   ChooseTarget: ["ChoosingTarget", "Ready"],
   CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable"],
+  SignInTo: [],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
 
@@ -672,6 +673,7 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
     case "Found":
     case "Confirming":
     case "SigningIn":
+    case "SigningInTo":
     case "ChoosingTarget":
     case "Ready":
     case "Expired":
@@ -1652,6 +1654,7 @@ export function makeCredentials(
       case "Decline":
       case "Cancel":
       case "CheckAgain":
+      case "SignInTo":
       case "SignOut":
         return undefined
     }
@@ -1995,6 +1998,8 @@ export function makeCredentials(
               new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
             )
             return accepted
+          case "SignInTo":
+            break
           case "SignOut":
             yield* signOut(credential, provider, undefined)
             return accepted

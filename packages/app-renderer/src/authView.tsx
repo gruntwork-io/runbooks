@@ -157,6 +157,14 @@ export function AuthView({
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
       )
+    case "SigningInTo":
+      return (
+        <>
+          <p className="block-status">Signing in.</p>
+          <Prompt url={state.url} code={state.code} waiting={state.waiting} />
+          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
+        </>
+      )
     case "ChoosingTarget":
       return (
         <>

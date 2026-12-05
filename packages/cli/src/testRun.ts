@@ -288,6 +288,8 @@ function waitingFor(blocker: Blocker): string {
       return `a value for ${blocker.input} in ${blocker.block}`
     case "Exclusive":
       return `${blocker.block} to finish`
+    case "TenantUnreachable":
+      return `${blocker.block} to reach its ${blocker.role} tenant`
     default: {
       const unhandled: never = blocker
       throw new Error(`runbooks test has no words for the blocker ${JSON.stringify(unhandled)}.`)

@@ -1088,6 +1088,15 @@ function Blockers({
         })
         break
       }
+      case "TenantUnreachable": {
+        const { block, role } = blocker
+        waiting.push({
+          key: `${block} tenant ${role}`,
+          block,
+          reason: `to reach its ${role} tenant`,
+        })
+        break
+      }
       case "Exclusive": {
         const { block, runsAlone } = blocker
         waiting.push({
