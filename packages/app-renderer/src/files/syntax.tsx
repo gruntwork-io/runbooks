@@ -57,27 +57,16 @@ const extensionOf = (path: string): string => {
 }
 
 /*
- * What a card colours, and what bounds the time it takes. Prism reads all
- * of a text before it gives its tokens, and on some texts its time grows
- * with about the cube of their length. Within these limits, in the built
- * window, the time to open a card that coloured on the window's thread
- * (fold, then click; to the click's commit and its layout), at 8,192
- * characters:
- *
- *   Markdown, lines of `~*~`                       8,427 ms
- *   shell, lines of `'` and a backtick             5,547 ms
- *   shell, lines of 40 `"` and 40 backticks,
- *   in turn                                        5,089 ms
- *   TypeScript, lines of 3 backticks and 2 `'`,
- *   in turn                                        2,027 ms
- *
- * So these limits don't bound Prism's time: the colourer's worker does
- * (colourer.ts), off the window's thread, a second at most a card and
- * three in all a page. The limits are cheap checks before it.
- * A card colours at most 8,192 characters, as String.length counts them,
- * and no line longer than 1,000, so its tokens, which the window's thread
- * draws, are at most 8,192: 80 ms to draw, for lines of `[` in JSON, a
- * token each. The engine gives a text of up to 512 KB.
+ * What a card colours. Prism reads all of a text before it gives its
+ * tokens, and on some texts its time grows with about the cube of their
+ * length: 8,192 characters of Markdown lines of `~*~` took it 8.4 s, on
+ * the window's thread. So its time is bounded off that thread, by the
+ * colourer's worker (colourer.ts): a second at most a card, three in all a
+ * page. These limits are cheap checks before it, and bound what the
+ * window's thread draws: a card colours at most 8,192 characters, as
+ * String.length counts them, and no line longer than 1,000, so its tokens
+ * are at most 8,192: 80 ms to draw, for lines of `[` in JSON, a token each.
+ * The engine gives a text of up to 512 KB.
  */
 const MAX_COLOURED_CHARS = 8_192
 const MAX_COLOURED_LINE = 1_000

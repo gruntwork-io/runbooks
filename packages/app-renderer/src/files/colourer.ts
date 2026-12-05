@@ -40,6 +40,10 @@ export const CARD_TIME_MS = 1_000
  * of at most 1,365 characters, took the worker 21 ms in all, from its first
  * card coloured to its last. So past two cards that take Prism seconds,
  * the rest of a page as runbooks generate it still colours.
+ *
+ * A card's time is wall-clock, from when the worker takes it to when its
+ * answer is read or the worker ends: a stall of the window's own thread in
+ * between counts against its page, though the worker was not the cause.
  */
 export const PAGE_TIME_MS = 3_000
 
