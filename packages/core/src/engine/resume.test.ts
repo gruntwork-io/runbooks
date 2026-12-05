@@ -60,6 +60,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
+import { planOf } from "../test-utils/envSessions.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -236,8 +237,10 @@ const branched = defineTask({
  * The toy registry, `<Run>` running `SCRIPTS`, `<Wrap>`, a `<Run>` whose
  * run finishes the session (`TaskBlock.finishesSession`), `<Finds>`, a
  * `<Run>` whose runs find a count (`FINDERS`), and `<Checked>`, a
- * `<Clone>` that checks a resumed run (`checked`). An output whose key
- * starts with `secret` is sensitive.
+ * `<Clone>` that checks a resumed run (`checked`), and `<Plans>`, a `<Run>`
+ * that leaves a plan in `$RUNBOOK_PLAN_DIR` for each unit in `args`, each
+ * creating 500 resources when its command is `big`, else one. An output
+ * whose key starts with `secret` is sensitive.
  */
 const REGISTRY = {
   ...TOY_REGISTRY,
@@ -250,6 +253,23 @@ const REGISTRY = {
     name: "Finds",
     findings: Found,
     run: (p) => FINDERS[p.command ?? ""] ?? Stream.empty,
+  }),
+  Plans: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Plans",
+    run: (p, input) =>
+      Stream.fromEffectDrain(
+        Effect.gen(function* () {
+          const dir = input.env["RUNBOOK_PLAN_DIR"]
+          if (dir === undefined) return yield* new TaskFailed({ message: "no RUNBOOK_PLAN_DIR" })
+          const fs = yield* FileSystem
+          for (const unit of p.args ?? []) {
+            const at = `${Redacted.value(dir)}/${unit}`
+            yield* fs.mkdir(at, { recursive: true })
+            yield* fs.writeFile(`${at}/tfplan.json`, planOf(unit, p.command === "big" ? 500 : 1))
+          }
+        }).pipe(Effect.mapError(() => new TaskFailed({ message: "The plan was not written." }))),
+      ),
   }),
 }
 
@@ -1832,6 +1852,80 @@ const savedRow = (id: string, name: string): SessionRow => ({
   nextSequence: 0,
   finishedAt: Option.none(),
   launchedFrom: Option.none(),
+})
+
+describe("a resumed run's plan", () => {
+  it("comes back marked as from an earlier run, until the block runs again", async () => {
+    const on = machine('<Plans id="p" command="small" args={["live/app"]} />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+        expect((yield* rb.task("p")).plan).not.toHaveProperty("fromEarlierRun")
+      }),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const { plan } = yield* rb.task("p")
+        expect(plan?.summary.units.map((u) => u.name)).toEqual(["live/app"])
+        expect(plan?.fromEarlierRun).toBe(true)
+        yield* rb.trust
+        yield* rb.run("p")
+        const again = (yield* rb.task("p")).plan
+        expect(again?.summary.units.map((u) => u.name)).toEqual(["live/app"])
+        expect(again).not.toHaveProperty("fromEarlierRun")
+      }),
+    )
+  })
+
+  // So the plan, the log, the files and the findings leave a saved run room for its outputs.
+  it("is saved cut to 256 KiB of JSON, from its last unit back, its totals whole", async () => {
+    const on = machine('<Plans id="p" command="big" args={["a", "b"]} />')
+    const live = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+        return (yield* rb.task("p")).plan?.summary
+      }),
+    )
+    expect(JSON.stringify(live).length).toBeGreaterThan(256 * 1024)
+    const resumed = await start(on, Effect.map(open, (rb) => rb.task("p")).pipe(Effect.flatten))
+    const summary = resumed.plan?.summary
+    expect(JSON.stringify(summary).length).toBeLessThanOrEqual(256 * 1024)
+    expect(summary?.totals).toEqual(live?.totals)
+    expect(summary?.units[0]).toEqual(live?.units[0])
+    expect(summary?.units[1]?.resources.flatMap((r) => r.attributes)).toEqual([])
+    expect(summary?.units[1]?.resources[0]?.omittedAttributes).toBe(1)
+  })
+
+  it("is left out, and the run brought back, when this Runbooks can't read it", async () => {
+    const on = machine('<Plans id="p" command="small" args={["live/app"]} />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+      }),
+    )
+    const saved = on.database.events().find((row) => row.block === "p" && row.kind === "run")
+    if (saved === undefined) throw new Error("The run was not saved.")
+    const payload = Option.getOrThrow(testPlaintext(saved.payload))
+    expect(payload).toContain('"totals":{"add":1,')
+    on.database.put({
+      ...saved,
+      payload: testCiphertext(payload.replace('"totals":{"add":1,', '"totals":{"add":"one",')),
+    })
+    const task = await start(on, Effect.flatten(Effect.map(open, (rb) => rb.task("p"))))
+    expect(task.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(task).not.toHaveProperty("plan")
+  })
 })
 
 describe("a session's name", () => {
