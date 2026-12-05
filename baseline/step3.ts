@@ -39,6 +39,8 @@ const DEMOS = ["testdata/feature-demos/admonition"] as const
 
 /** A block's testdata folder that is not a fixture of its own, and why. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
+  "blocks/template/testdata/modes":
+    "blocks/template/cli.test.ts's copy of it: its check wants the template's key and read-only file at modes 0600 and 0444, which git doesn't hold, so only a copy that test chmods passes",
   "blocks/command/testdata/stop":
     "packages/cli/src/main.test.ts's harness for stopping `runbooks test`: its script needs the SLEEPS_PIDS_FILE that test sets, and sleeps until a signal stops it",
 }
@@ -180,6 +182,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     opens: ["generate"],
     how: "its form filled in and Generate clicked",
     unopened: {
+      bits: "It checks the bytes and the executable bit of what Generate wrote, which the window doesn't show: its check script compares them, run through `runbooks test` by blocks/template/cli.test.ts, and over MCP by baseline/step3Fixtures.test.ts. Generate's click is template.spec.ts's.",
       "linked-defaults":
         "The window draws no field's `resolvedValue` or `unresolved` yet (Follow-ups owed, rows 3o and 3p), and a dropdown whose options wait as a text box: blocks/template/cli.test.ts runs it through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
     },

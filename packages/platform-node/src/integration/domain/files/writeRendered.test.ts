@@ -1,0 +1,75 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import * as nodeFs from "node:fs"
+import * as os from "node:os"
+import * as nodePath from "node:path"
+import { Effect, Stream } from "effect"
+import type { TaskEvent } from "@runbooks/blocks-core/contract"
+import { type Naming, writeRendered } from "@runbooks/core/domain/files/writeRendered"
+import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
+
+// A run that writes a render and removes a file, against the real file
+// system, for what only its index nodes tell: two names of one file.
+let root = ""
+const at = (...parts: string[]) => nodePath.join(root, ...parts)
+
+const NAMING: Naming = {
+  root: "generated",
+  noun: "template's file",
+  renderer: "the template",
+  shown: (name) => name,
+}
+
+beforeEach(() => {
+  root = nodeFs.realpathSync(nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "runbooks-render-")))
+  nodeFs.mkdirSync(at("render"))
+  nodeFs.mkdirSync(at("out"))
+})
+
+afterEach(() => {
+  nodeFs.rmSync(root, { recursive: true, force: true })
+})
+
+const run = (removed: ReadonlyArray<string>) =>
+  Effect.runPromise(
+    Stream.runCollect(writeRendered({ folder: at("render"), removed }, at("out"), NAMING)).pipe(
+      Effect.provide(NodeFileSystemLive),
+    ),
+  )
+
+const changes = (events: ReadonlyArray<TaskEvent<never>>) =>
+  events.flatMap((event) =>
+    event._tag === "File" ? [[nodePath.basename(event.path), event.change]] : [],
+  )
+
+describe("writing a file over one there", () => {
+  it("replaces a file its owner may only read, as a template's 0444 file is kept, with the render's bits", async () => {
+    nodeFs.writeFileSync(at("render", "ro.txt"), "new\n")
+    nodeFs.chmodSync(at("render", "ro.txt"), 0o444)
+    nodeFs.writeFileSync(at("out", "ro.txt"), "old\n")
+    nodeFs.chmodSync(at("out", "ro.txt"), 0o444)
+    expect(changes(await run([]))).toEqual([["ro.txt", "modified"]])
+    expect(nodeFs.readFileSync(at("out", "ro.txt"), "utf8")).toBe("new\n")
+    expect(nodeFs.statSync(at("out", "ro.txt")).mode & 0o777).toBe(0o444)
+  })
+})
+
+describe("removing a file a run's render no longer gives", () => {
+  it("removes it", async () => {
+    nodeFs.writeFileSync(at("render", "new.txt"), "new\n")
+    nodeFs.writeFileSync(at("out", "old.txt"), "old\n")
+    expect(changes(await run(["old.txt"]))).toEqual([
+      ["new.txt", "created"],
+      ["old.txt", "deleted"],
+    ])
+    expect(nodeFs.readdirSync(at("out"))).toEqual(["new.txt"])
+  })
+
+  it("keeps a file that is the one the run wrote under another name, a hard link to it", async () => {
+    nodeFs.writeFileSync(at("render", "b.txt"), "new\n")
+    nodeFs.writeFileSync(at("out", "a.txt"), "old\n")
+    nodeFs.linkSync(at("out", "a.txt"), at("out", "b.txt"))
+    expect(changes(await run(["a.txt"]))).toEqual([["b.txt", "modified"]])
+    expect(nodeFs.readFileSync(at("out", "a.txt"), "utf8")).toBe("new\n")
+    expect(nodeFs.readFileSync(at("out", "b.txt"), "utf8")).toBe("new\n")
+  })
+})

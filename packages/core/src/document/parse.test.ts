@@ -1138,7 +1138,7 @@ describe("parseRunbook", () => {
     const found = (text: string): FileFact => ({
       _tag: "Found",
       hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-      texts: [{ path: "scripts/use.sh", text }],
+      texts: [{ path: "scripts/use.sh", text, bytes: Buffer.from(text), mode: 0o644 }],
     })
     const withScripts = (source: string, script?: string) =>
       parseRunbook(
@@ -2394,7 +2394,7 @@ describe("parseRunbook", () => {
             {
               _tag: "Found",
               hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-              texts: [{ path: "vars.txt", text }],
+              texts: [{ path: "vars.txt", text, bytes: Buffer.from(text), mode: 0o644 }],
             },
           ],
         ]),

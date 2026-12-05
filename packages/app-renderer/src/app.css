@@ -604,6 +604,20 @@
   .block .block-log-part {
     @apply m-0 text-sm text-muted-foreground;
   }
+  /*
+   * What a task's Update would write (nextFilesView.tsx): each file a card
+   * of the Files panel's (.files-card, .files-diff), above its buttons.
+   */
+  .block .next-files {
+    @apply mb-3;
+  }
+  .block .next-files > .files-card {
+    @apply mb-2;
+  }
+  .block .next-files-summary,
+  .block .next-files-note {
+    @apply mb-2 text-sm text-muted-foreground;
+  }
 
   /* A run's log, as today's ViewLogs.tsx draws it: light text on a dark box, whatever the theme, stderr as stdout. */
   .block .block-log {

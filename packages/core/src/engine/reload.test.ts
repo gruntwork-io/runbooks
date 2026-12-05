@@ -5,7 +5,18 @@
  * rewritten in the test file system, as an editor saving it would.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, Stream } from "effect"
+import {
+  Clock,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Redacted,
+  Schema,
+  Stream,
+} from "effect"
 import {
   BlockId,
   defineTask,
@@ -24,6 +35,7 @@ import {
   type ProviderInfo,
 } from "../credential/provider.ts"
 import type { ContentHash } from "../document/contentHash.ts"
+import { writeRendered } from "../domain/files/writeRendered.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import {
   blockOfStateDir,
@@ -81,6 +93,9 @@ const gated =
     )
 
 /** The toy registry, with `<Run>` running the script its `command` names (nothing, for none). */
+/** When each render of a `Written`'s files started, in milliseconds. */
+const renderedAt: number[] = []
+
 const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   ...TOY_REGISTRY,
   Run: defineTask({
@@ -102,6 +117,36 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     effects: ["process"],
     outputs: () => ({}),
     run: () => Stream.empty,
+    instruction: () => [],
+  }),
+  /** A task that renders its output, as Template does: `out.txt`, which its run writes as the engine rendered it. */
+  Written: defineTask({
+    name: "Written",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({}),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: ["files"],
+    outputs: () => ({}),
+    paths: () => ({ output: { root: "generated" as const, path: "." } }),
+    renderOutput: (_p, _reads, into) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        renderedAt.push(yield* Clock.currentTimeMillis)
+        yield* Effect.orDie(fs.writeFile(`${into}/out.txt`, "rendered\n"))
+      }),
+    run: (_p, input) =>
+      input.rendered === undefined
+        ? Stream.die("A Written's run is given its render.")
+        : writeRendered(input.rendered, input.paths.output, {
+            root: "generated",
+            noun: "file",
+            renderer: "Written",
+            shown: (at) => at,
+          }),
     instruction: () => [],
   }),
 })
@@ -228,6 +273,7 @@ const opened = Effect.gen(function* () {
       ),
     start: (block: string) => engine.runBlock(target(block)),
     cancel: (block: string) => engine.cancelBlock(target(block)),
+    reset: (block: string) => engine.resetBlock(target(block)),
     wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5000 }),
     block: (block: string) => engine.getBlock(target(block)),
     /** The block's status now. */
@@ -459,6 +505,61 @@ describe("reloading a runbook with two blocks of one id", () => {
           ),
         )
         expect(yield* rb.status("form")).toEqual(done)
+      }),
+    ))
+})
+
+describe("a task's next files, across a reload", () => {
+  const WRITTEN = runbookOf('<Written id="written" />')
+  /** The folders of the renders the session keeps, in its state folder. */
+  const kept = (session: string) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      return yield* Effect.orElseSucceed(
+        fs.readdir(`/state/${session}/renders`),
+        () => [] as string[],
+      )
+    })
+  /** The next files `written` shows, once they are rendered. */
+  const rendered = (rb: Effect.Success<typeof opened>) =>
+    Effect.gen(function* () {
+      for (let tries = 0; tries < 2000; tries++) {
+        const found = (yield* rb.session).shown.find((one) => one.nextFiles?._tag === "Rendered")
+        if (found?.nextFiles?._tag === "Rendered") return found.nextFiles
+        yield* Effect.sleep("5 millis")
+      }
+      return yield* Effect.die("The next files never rendered.")
+    })
+
+  it("closes the render a block keeps, so its folder is gone, and clears what it showed: the reloaded document renders again, on the clock the block's renders keep", () =>
+    withEngine(
+      WRITTEN,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const fs = yield* FileSystem
+        renderedAt.length = 0
+        yield* rb.trust
+        yield* rb.run("written")
+        const before = yield* rendered(rb)
+        const [folder] = yield* kept(rb.view.session)
+        expect(folder).toBeDefined()
+        expect(yield* fs.exists(`/state/${rb.view.session}/renders/${folder}/out.txt`)).toBe(true)
+        // The block stays, so what it asks of the next files is what it was: a reload renders them again.
+        expect(yield* rb.save(`${WRITTEN}\n\nA note.`)).toEqual({ _tag: "Reloaded" })
+        expect(yield* fs.exists(`/state/${rb.view.session}/renders/${folder}`)).toBe(false)
+        const shown = (yield* rb.session).shown.find((one) => one.nextFiles !== undefined)
+        // What it showed is cleared: Rendering, or a version that is not the one shown before.
+        expect(
+          shown?.nextFiles?._tag === "Rendering" ||
+            (shown?.nextFiles?._tag === "Rendered" && shown.nextFiles.version !== before.version),
+        ).toBe(true)
+        const again = yield* rendered(rb)
+        expect(again.version).not.toBe(before.version)
+        // The renders of one block start at least `viewDataEveryMillis` apart, across the reload too.
+        const [run, first, second] = renderedAt
+        expect(renderedAt).toHaveLength(3)
+        expect((second ?? 0) - (first ?? 0)).toBeGreaterThanOrEqual(LIMITS.viewDataEveryMillis - 5)
+        expect(run).toBeDefined()
       }),
     ))
 })
@@ -1627,11 +1728,52 @@ const FILES_RUNBOOK = runbookOf(
 const FILES = { "/rb/deploy.sh": "echo deploy\n", "/rb/check.sh": "echo check\n" }
 const FILE_SCRIPTS = { deploy: printsFile("deploy.sh"), check: printsFile("check.sh") }
 
+/** Outputs the bytes of `path` as the session gave them to the run, in hex, and its permission bits in octal. */
+const printsBytes =
+  (path: string): Script =>
+  (input) => {
+    const file = input.fileBytes.get(path)
+    const value =
+      file === undefined
+        ? "(none)"
+        : `${Buffer.from(file.bytes).toString("hex")} ${file.mode.toString(8)}`
+    return Stream.make({ _tag: "Output", key: "out", value })
+  }
+
 /** What the block's latest run was given of the file it names. */
-const ranWith = (view: { readonly outputs: Readonly<Record<string, unknown>> }) =>
-  view.outputs["out"]
+const ranWith = (view: BlockView) => asTask(view).outputs["out"]
 
 describe("a block's files on disk", () => {
+  it("gives a run the bytes of the file it names and its permission bits, as the session holds them, and the file it reloaded", () =>
+    withEngine(
+      FILES_RUNBOOK,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const fs = yield* FileSystem
+        yield* rb.trust
+        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+          _tag: "Shown",
+          value: `${Buffer.from("echo deploy\n").toString("hex")} 644`,
+        })
+        yield* fs.rm("/rb/deploy.sh")
+        yield* fs.writeFile("/rb/deploy.sh", Buffer.from([0x00, 0xff, 0x0a]), { mode: 0o755 })
+        // Not reloaded yet: the run gets what the session holds.
+        yield* rb.seen("deploy.sh")
+        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+          _tag: "Shown",
+          value: `${Buffer.from("echo deploy\n").toString("hex")} 644`,
+        })
+        const shown = (yield* rb.block("deploy")).filesOnDisk
+        if (shown === undefined) throw new Error("deploy shows no files on disk")
+        expect(yield* rb.reloadFiles("deploy", shown.hash)).toEqual({ _tag: "Reloaded" })
+        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+          _tag: "Shown",
+          value: "00ff0a 755",
+        })
+      }),
+      { scripts: { ...FILE_SCRIPTS, deploy: printsBytes("deploy.sh") }, files: FILES },
+    ))
+
   it("shows how a file a block names differs on disk once the watcher reads it, on that block alone, and runs the text the session holds", () =>
     withEngine(
       FILES_RUNBOOK,
@@ -2202,6 +2344,7 @@ describe("a reload that starts every block over", () => {
       `<CloudLogin id="cloud${suffix}" account="111" note="v${version}" region="{{ .inputs.region${version} }}" inputsId="form${suffix}" />`,
       `<Script id="script${suffix}" path="deploy.sh" />`,
       `<Run id="agent${suffix}" command="agent${version}" />`,
+      `<Written id="written${suffix}" />`,
       ["```", `version ${version}`, "```"].join("\n"),
       [
         `<Snippet file="v.txt">`,
@@ -2237,6 +2380,13 @@ describe("a reload that starts every block over", () => {
           yield* rb.run(`form${suffix}`)
           yield* rb.run(`task${suffix}`)
           yield* rb.run(`reader${suffix}`)
+          // Once it has run, it renders the next files an Update would write: each render of a
+          // block waits for the one before it, so the run is not repeated at every reload.
+          // Reset, it keeps what it wrote (`wrote`), which a reload that starts it over clears.
+          if (version % 10 === 1) {
+            yield* rb.run(`written${suffix}`)
+            yield* rb.reset(`written${suffix}`)
+          }
           yield* rb.wait(`cloud${suffix}`)
           // An agent's run waits for the person's approval as the runbook reloads.
           const asked = yield* Effect.provideService(rb.start(`agent${suffix}`), Caller, {

@@ -242,11 +242,27 @@ export const SavedOutputs = Schema.Array(
 )
 export type SavedOutputs = typeof SavedOutputs.Type
 
+/**
+ * What a run of a task that renders its output wrote (`Written` in the
+ * session): its output folder, and a digest of the files it touched there,
+ * as it wrote them, which holds nothing of what they hold. A resumed
+ * session's agent's Update checks the output folder against it.
+ */
+const SavedWritten = Schema.Struct({ output: Schema.String, digest: Schema.String })
+
 export const SavedRun = Schema.Union([
   /** A form block, submitted. */
   Schema.TaggedStruct("Submitted", {}),
   /** A form block reset after a Submit: not submitted, but its readers get its values live. */
   Schema.TaggedStruct("ResetAfterSubmit", {}),
+  /**
+   * A task that renders its output, reset after a run: the run is gone, and
+   * the files it wrote there are kept, as it may be run again over them.
+   */
+  Schema.TaggedStruct("Reset", {
+    ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
+  }),
   /** A run the app stopped on before it ended. */
   Schema.TaggedStruct("Running", {}),
   Schema.TaggedStruct("Done", {
@@ -268,6 +284,7 @@ export const SavedRun = Schema.Union([
     /** What the run found (`BlockView.findings`), which a resumed session's view shows again. */
     findings: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
@@ -276,6 +293,7 @@ export const SavedRun = Schema.Union([
     log: SavedLog,
     findings: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
   }),
 ])
 export type SavedRun = typeof SavedRun.Type

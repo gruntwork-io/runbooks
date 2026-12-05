@@ -924,7 +924,7 @@ describe("in instruction mode", () => {
     expect(
       prerequisites.instruction(
         { title: "Tools", yaml },
-        { values: new Map(), outputs: new Map(), files: new Map() },
+        { values: new Map(), outputs: new Map(), files: new Map(), fileBytes: new Map() },
       ),
     ).toEqual([
       {

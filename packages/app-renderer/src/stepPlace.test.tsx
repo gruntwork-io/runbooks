@@ -6,6 +6,7 @@ import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
@@ -129,6 +130,7 @@ async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
+    nextFiles: NO_NEXT_FILES,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),

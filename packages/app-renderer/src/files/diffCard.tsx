@@ -168,7 +168,7 @@ const foldKey = (section: DiffSection) => {
 const FOLD_ICONS = { start: ArrowUpToLine, between: UnfoldVertical, end: ArrowDownToLine } as const
 
 /** The lines, each change with its context, and each other unchanged run folded until expanded. */
-function DiffTable({ lines }: { readonly lines: ReadonlyArray<DiffLine> }) {
+export function DiffTable({ lines }: { readonly lines: ReadonlyArray<DiffLine> }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   return (
     <div className="files-diff-scroll">

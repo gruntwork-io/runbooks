@@ -5,6 +5,7 @@ import type { LookedUp, View } from "@runbooks/blocks/viewMap"
 import { BlockView, DocumentBlock, Settings } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
@@ -91,6 +92,7 @@ function drawn(Own: View<Schema.Json, Schema.Json, Schema.Json>) {
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
+    nextFiles: NO_NEXT_FILES,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),

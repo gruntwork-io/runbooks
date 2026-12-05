@@ -193,6 +193,27 @@ export type RunbookPath = typeof RunbookPath.Type
  */
 export type RunbookTexts = ReadonlyMap<string, string>
 
+/** One file a block names in `runbookFiles`, as the engine read and hashed it. */
+export interface RunbookFile {
+  /** All its bytes, as read: a binary file's, or a text's that `RunbookTexts` holds decoded. */
+  readonly bytes: Uint8Array
+  /**
+   * Its permission bits (`0o777` at most), as the file system keeps them,
+   * `0o644` where it keeps none (Windows): what a run that copies the file
+   * gives the copy, as the `boilerplate` CLI keeps a template file's, so a
+   * key stays readable by its owner only. The hash covers only the owner's
+   * executable bit, the bit git keeps: the others follow the umask, which
+   * differs from one clone to the next.
+   */
+  readonly mode: number
+}
+
+/**
+ * Each file a block names in `runbookFiles` as bytes, with its permission
+ * bits, keyed as `RunbookTexts` keys it.
+ */
+export type RunbookFiles = ReadonlyMap<string, RunbookFile>
+
 /** A reference prop's decoded value: one block, or an ordered list of them. */
 export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
 
@@ -660,7 +681,9 @@ export type BlockOutputs = ReadonlyMap<BlockId, ReadonlyMap<string, Redacted.Red
 
 /**
  * The form values a task reads (`{{ .inputs.<name> }}`), by field name: its
- * `inputsId` forms' in order, then its own form's, a later one winning.
+ * `inputsId` forms' in order, then its own form's, a later one winning, but
+ * for a field its own form inherits (`TaskBlock.inheritsFields`), which is
+ * the `inputsId` form's.
  * Every value is redacted, a sensitive one or not, so a block that prints
  * what it got shows none of them, and no block needs to know which fields
  * are sensitive. A block unwraps the one it needs with `Redacted.value`.
@@ -677,6 +700,12 @@ export interface TaskReads {
   readonly outputs: BlockOutputs
   /** The files it names, in `runbookFiles` or as scripts, as the engine read and hashed them when the runbook opened. */
   readonly files: RunbookTexts
+  /**
+   * The same files, as bytes with their permission bits: what a run that
+   * copies them copies, so a binary file and a script's bits come out as
+   * they went in: Template's copy of its template.
+   */
+  readonly fileBytes: RunbookFiles
 }
 
 /**
@@ -772,6 +801,26 @@ export interface QuestionInput<N extends string> {
   readonly values: TaskValues
   readonly paths: { readonly [Name in N]: string }
   readonly roots: Roots
+}
+
+/**
+ * What a run of a task that renders its output (`TaskBlock.renderOutput`)
+ * writes into its `output` path, as the engine rendered it before the run.
+ */
+export interface RenderedOutput {
+  /**
+   * The folder the engine rendered the files in, absolute and of its own:
+   * the run writes each file in it at the same path in `output`. The
+   * engine removes it once the run ends.
+   */
+  readonly folder: string
+  /**
+   * Each file, by its path in `output` with `/` between its folders, that
+   * the block's run before wrote there, created or changed, that the render
+   * no longer gives and that is still there: the run removes it. Empty for
+   * the block's first run, and its first after a reset.
+   */
+  readonly removed: ReadonlyArray<string>
 }
 
 /**
@@ -918,6 +967,11 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
    * refuses an answer to it (`NotOffered`).
    */
   readonly answer: Option.Option<C>
+  /**
+   * For a task that renders its output (`TaskBlock.renderOutput`), what its
+   * run writes there and removes. Absent for every other task.
+   */
+  readonly rendered?: RenderedOutput
 }
 
 /**
@@ -1027,9 +1081,10 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // the block's `inputsId` names, in order, then a task's own form (a
 // form's starting values until its first Submit, then each change, but a
 // credential block's props each form as of its latest Submit:
-// CredentialBlock), and each output the text names, as its block last
-// published it. It evaluates what today's app evaluates in the text a
-// block shows (web/src/lib/templateUtils.ts,
+// CredentialBlock), a field the task inherits being the `inputsId` form's
+// (`TaskBlock.inheritsFields`), and each output the text names, as its
+// block last published it. It evaluates what today's app evaluates in the
+// text a block shows (web/src/lib/templateUtils.ts,
 // `resolveTemplateReferences`):
 //
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
@@ -1502,6 +1557,18 @@ export interface TaskBlock<
   /** As a form block's: read when the runbook opens, before trust. */
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   /**
+   * Each field of its own form (`fields`) that a form its `inputsId` names
+   * has too is inherited: it takes that form's value, the last such form's,
+   * read-only (the protocol's `FieldView.readOnly` `inherited`), that form
+   * shows its error and what it waits for, and neither a person nor an
+   * agent may set it here.
+   * Template's, as today's app has its variables: the other block's value
+   * wins, read-only, which lets a runbook's author fix a value the person
+   * can't change. Absent: its own form's value wins, as `TaskValues`
+   * merges them.
+   */
+  readonly inheritsFields?: true
+  /**
    * Each path the task reads or writes, by name, inside a root. Before a run
    * the engine resolves each one and fails the run with `PathOutsideRoot` if
    * it leaves its root or names a folder git reads as `.git`; `run` gets
@@ -1576,6 +1643,33 @@ export interface TaskBlock<
    * calls each only in a trusted session.
    */
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
+  /**
+   * For a task that writes files into its `output` path, as Template's
+   * Generate does: renders the files a run would write there now into
+   * `into`, at the paths it would write them, and writes nothing else.
+   * `into` is an empty folder of the engine's own, never `output`. It gets
+   * its block's services, as `run` does, and the values and outputs a run
+   * reads, each in clear.
+   *
+   * - Before each run of it, the engine renders, and gives the run what it
+   *   rendered (`TaskInput.rendered`): the run writes those files, and
+   *   removes each its run before wrote that the render no longer gives.
+   * - Once a run of it has ended, while none runs and nothing keeps it
+   *   from running, in a trusted session, the engine renders again each
+   *   time what it reads changes, and diffs the render against what is in
+   *   `output` (the protocol's `NextFiles`), so the person reads what the
+   *   next run would change before it does. A person's run that names
+   *   that diff writes that render, once the engine has read `output`
+   *   again and found it as the diff has it.
+   * - A failure fails the run, as one of `run` would, and is what the
+   *   diff shows in place of the files.
+   *
+   * Absent: the engine renders nothing, and its runs' input has no
+   * `rendered`.
+   */
+  readonly renderOutput?: "output" extends N
+    ? (p: P, reads: TaskReads, into: string) => Effect.Effect<void, TaskError, R>
+    : never
   /**
    * The schema of what its runs find for its view, such as what a
    * Prerequisites check found of each tool: data its view draws that the
@@ -2033,6 +2127,7 @@ export const BEFORE_TRUST = {
   request: true,
   gitCredential: true,
   run: false,
+  renderOutput: false,
   // A chooser's (`Chooser`), not a block's: it returns a variant, no effect.
   choose: true,
 } as const satisfies { readonly [F in BlockFunction]: GetsNoServices<F> } & {

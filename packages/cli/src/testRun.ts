@@ -772,6 +772,12 @@ const runBlock = (
           // A test sends no next run's version, so the engine never refuses its run as changed.
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
+          // Nor a next files' version, so the engine never refuses its run as one whose files changed.
+          case "NextFilesChanged":
+            return { actual: "fail", message: "The block's next files changed.", view }
+          // Only an agent's Update is refused so, and the test CLI runs as a person.
+          case "OutputChanged":
+            return { actual: "fail", message: "A file the block writes changed.", view }
           // A test's answer names no subject, so the engine never refuses it as gone.
           case "QuestionGone":
             return { actual: "fail", message: "The question the run asked is gone.", view }

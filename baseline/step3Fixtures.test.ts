@@ -102,7 +102,7 @@ describe("step 3's fixtures", () => {
     expect(BLOCK_TESTDATA).toEqual(folders.sort())
     expect(RUNBOOKS).toEqual([
       "testdata/feature-demos/admonition",
-      ...folders.filter((folder) => folder !== "blocks/command/testdata/stop"),
+      ...folders.filter((folder) => !Object.hasOwn(LEFT_OUT, folder)),
     ])
     for (const runbook of RUNBOOKS)
       expect({
