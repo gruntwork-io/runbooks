@@ -1,6 +1,7 @@
 /**
- * How a message about a boilerplate config quotes what the config wrote:
- * a variable's or a section's name, a type, a condition's value.
+ * How a message about a runbook or a boilerplate config quotes what its
+ * author wrote: a block's id, a reference, a variable's or a section's
+ * name, a type, a condition's value.
  */
 import { namedWord } from "../exec/blockEnv.ts"
 

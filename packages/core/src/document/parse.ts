@@ -62,6 +62,7 @@ import {
   referenceGraph,
   type WrittenReference,
 } from "./graph.ts"
+import { said } from "../domain/boilerplate/said.ts"
 import { refusals } from "./literalOnly.ts"
 import {
   attributeValue,
@@ -638,7 +639,7 @@ class Parse {
         warned.add(`${variable}.${field}`)
         this.warn(
           "unknownField",
-          `\`${variable}\` in \`env\` reads \`{{ .inputs.${path} }}\`, but no form ${blockName(reader)} reads has a field \`${field}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
+          `\`${said(variable)}\` in \`env\` reads \`{{ .inputs.${said(path)} }}\`, but no form ${blockName(reader)} reads has a field \`${said(field)}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
           at,
           where,
           "env",
@@ -1797,12 +1798,14 @@ function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath>
 interface ScriptReference {
   /**
    * As a template writes it, such as `{{ .inputs.bucket }}`, or the root a
-   * template reads whole, `.inputs`.
+   * template reads whole, `.inputs`: what makes two references one.
    */
   readonly written: string
+  /** As a message quotes it, each name in it cut (`said`). */
+  readonly shown: string
   /** Whether it reads the values whole, so the `env` entry can only show the form of one. */
   readonly whole: boolean
-  /** The `env` entry that passes its value: a variable, and the template it is set from. */
+  /** The `env` entry that passes its value, as a message quotes it: a variable, and its template. */
   readonly variable: string
   readonly value: string
   /** Where it is in the script. */
@@ -1822,16 +1825,20 @@ function scriptReferences(script: string): ReadonlyArray<ScriptReference> {
     switch (read._tag) {
       case "Input": {
         const written = `{{ .inputs.${read.path} }}`
-        const last = read.path.split(".").at(-1) ?? read.path
-        return { written, whole: false, variable: variableFor(last), value: written, span }
+        const shown = `{{ .inputs.${said(read.path)} }}`
+        const variable = said(variableFor(read.path.split(".").at(-1) ?? read.path))
+        return { written, shown, whole: false, variable, value: shown, span }
       }
       case "Output": {
         const written = `{{ .outputs.${read.blockAsWritten}.${read.key} }}`
-        return { written, whole: false, variable: variableFor(read.key), value: written, span }
+        const shown = `{{ .outputs.${said(read.blockAsWritten)}.${said(read.key)} }}`
+        const variable = said(variableFor(read.key))
+        return { written, shown, whole: false, variable, value: shown, span }
       }
       case "Whole": {
+        const written = `.${read.root}`
         const value = read.root === "inputs" ? "{{ .inputs.NAME }}" : "{{ .outputs.BLOCK.NAME }}"
-        return { written: `.${read.root}`, whole: true, variable: "NAME", value, span }
+        return { written, shown: written, whole: true, variable: "NAME", value, span }
       }
     }
   })
@@ -1843,9 +1850,9 @@ const variableFor = (name: string): string => (envNameProblem(name) === undefine
 /** What a `referenceInScript` warning says: the reference, and the `env` entry to pass its value in. */
 const referenceInScript = (
   where: Where,
-  { written, whole, variable, value }: ScriptReference,
+  { shown, whole, variable, value }: ScriptReference,
 ): string =>
-  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script ${whole ? `reads \`${written}\` in a \`{{ }}\`` : `holds \`${written}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`, as env={{ ${variable}: "${value}" }}, and read the variable ${variable} in the script.`
+  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script ${whole ? `reads \`${shown}\` in a \`{{ }}\`` : `holds \`${shown}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`, as env={{ ${variable}: "${value}" }}, and read the variable ${variable} in the script.`
 
 /**
  * The last fenced code block among `node`'s children, at any depth but not
