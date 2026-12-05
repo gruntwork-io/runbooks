@@ -29,6 +29,16 @@ function coloursOf(selector: string): ReadonlyArray<readonly [string, string]> {
   ])
 }
 
+/**
+ * The classes a rule of syntax.css names alone: `.name`, or `:is(.a, .b)`.
+ * A rule on one class with another (`.keyword:is(.module)`) names none.
+ */
+const classesAlone = (selector: string): ReadonlyArray<string> => {
+  const alone = /^(?::is\((.+)\)|(\.[a-z-]+))$/.exec(selector)
+  const names = (alone?.[1] ?? alone?.[2])?.split(",").map((name) => name.trim()) ?? []
+  return names.every((name) => /^\.[a-z-]+$/.test(name)) ? names.map((name) => name.slice(1)) : []
+}
+
 const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
 const clip = (v: number) => Math.min(1, Math.max(0, v))
 
@@ -101,7 +111,14 @@ describe("a card's syntax colours", () => {
   for (const [name, selector, tokens] of [
     ["light", "html:not(.dark) .files-text .token", LIGHT],
     ["dark", "html.dark .files-text .token", DARK],
-  ] as const)
+  ] as const) {
+    it(`gives punctuation a colour of its own, ${name}`, () => {
+      const punctuation = coloursOf(selector).filter(([rule]) =>
+        classesAlone(rule).includes("punctuation"),
+      )
+      expect(punctuation).toHaveLength(1)
+    })
+
     it(`draws each token at 4.5:1 or more on the card, ${name}`, () => {
       const colours = coloursOf(selector)
       expect(colours.length).toBeGreaterThan(5)
@@ -113,4 +130,12 @@ describe("a card's syntax colours", () => {
       )
       expect(low).toEqual([])
     })
+  }
+
+  it("sets a bold token bold and an italic one italic, as Markdown's are", () => {
+    const rule = (selector: string) =>
+      new RegExp(`${selector.replaceAll(".", "\\.")}\\s*\\{\\s*([^}]+?)\\s*\\}`).exec(syntax)?.[1]
+    expect(rule(".files-text .token.bold")).toBe("font-weight: bold;")
+    expect(rule(".files-text .token.italic")).toBe("font-style: italic;")
+  })
 })
