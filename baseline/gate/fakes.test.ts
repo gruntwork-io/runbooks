@@ -337,14 +337,14 @@ describe("the fakes gate's proofs", () => {
 })
 
 describe("the fakes gate's test cases", () => {
-  const CASE = 'it("holds", () => {\n  expect(1).toBe(1)\n})'
+  const CASE = 'it("holds", () => {\n  expect(1 + 1).toBe(2)\n})'
   const found = (source: string) => caseIn(codeOf(source), "holds") !== undefined
 
   it("finds a case by an it or test call that is code, whose title may start on the line after its parenthesis", () => {
     expect(found(CASE)).toBe(true)
     expect(
       found(
-        'test(\n  "holds",\n  { tag: "@packaged" },\n  async () => {\n    expect(1).toBe(1)\n  },\n)',
+        'test(\n  "holds",\n  { tag: "@packaged" },\n  async () => {\n    expect(1 + 1).toBe(2)\n  },\n)',
       ),
     ).toBe(true)
   })
@@ -370,14 +370,14 @@ describe("the fakes gate's test cases", () => {
     expect(skipsIn(CASE)).toEqual([])
     expect(
       skipsIn(
-        `const bad = Effect.fail(1)\nconst worse = Stream.fail(2)\nconst none = Result.fail(3)\n${CASE.replace("expect(1)", "expect(Exit.fail(1))")}`,
+        `const bad = Effect.fail(1)\nconst worse = Stream.fail(2)\nconst none = Result.fail(3)\n${CASE.replace("expect(1 + 1)", "expect(Exit.fail(1))")}`,
       ),
     ).toEqual([])
     for (const around of [
       `describe.skip("a", () => {\n${CASE}\n})`,
-      `${CASE.replace("expect(1)", "it.skip(); expect(1)")}`,
-      `${CASE.replace("expect(1)", "testInfo.skip(); expect(1)")}`,
-      `${CASE.replace("expect(1)", "test.fixme(); expect(1)")}`,
+      `${CASE.replace("expect(1 + 1)", "it.skip(); expect(1 + 1)")}`,
+      `${CASE.replace("expect(1 + 1)", "testInfo.skip(); expect(1 + 1)")}`,
+      `${CASE.replace("expect(1 + 1)", "test.fixme(); expect(1 + 1)")}`,
       `test.describe.skip("a", () => {\n${CASE}\n})`,
     ])
       expect(skipsIn(around)?.length, around).toBeGreaterThan(0)
@@ -391,19 +391,19 @@ describe("the fakes gate's test cases", () => {
     expect(caseFaultOf(`it.todo("holds")`, "holds")).toContain(
       "is no it(...) or test(...) call in code",
     )
-    expect(caseFaultOf(`it.skip("holds", () => {\n  expect(1).toBe(1)\n})`, "holds")).toContain(
+    expect(caseFaultOf(`it.skip("holds", () => {\n  expect(1 + 1).toBe(2)\n})`, "holds")).toContain(
       "is no it(...)",
     )
     expect(caseFaultOf(`describe.skip("a", () => {\n${CASE}\n})`, "holds")).toContain(
       "is skipped, or marked to fail: line 1",
     )
-    expect(caseFaultOf('it("holds", () => {\n  // expect(1).toBe(1)\n})', "holds")).toContain(
+    expect(caseFaultOf('it("holds", () => {\n  // expect(1 + 1).toBe(2)\n})', "holds")).toContain(
       "asserts nothing",
     )
-    expect(caseFaultOf('it("holds", () => {\n  const s = "expect(1)"\n})', "holds")).toContain(
+    expect(caseFaultOf('it("holds", () => {\n  const s = "expect(1 + 1)"\n})', "holds")).toContain(
       "asserts nothing",
     )
-    expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1)")
+    expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1 + 1)")
   })
 })
 

@@ -261,7 +261,9 @@ describe("the ledger's check of each test it names", () => {
     [
       "a describe of that title, not a test",
       UNIT,
-      unit(`describe("${TITLE}", () => {\n  it("holds", () => {\n    expect(1).toBe(1)\n  })\n})`),
+      unit(
+        `describe("${TITLE}", () => {\n  it("holds", () => {\n    expect(1 + 1).toBe(2)\n  })\n})`,
+      ),
     ],
     [
       "a test in a skipped describe",

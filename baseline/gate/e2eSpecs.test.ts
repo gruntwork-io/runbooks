@@ -374,10 +374,10 @@ test.describe("consoleErrors, unset", () => {
       test: "fails on an error the test doesn't name",
       asserts: 'await page.evaluate(() => console.error("logged"))',
     }
-    const failingExpect = { ...failing, asserts: "expect(true).toBe(true)" }
+    const failingExpect = { ...failing, asserts: "expect(shown).toBe(true)" }
     const withExpect = CONTRACT.replace(
       "    test.fail()\n",
-      "    test.fail()\n    expect(true).toBe(true)\n",
+      "    test.fail()\n    expect(shown).toBe(true)\n",
     )
     expect(verdictOf({ "a.spec.ts": { covers: [twin] } }, () => CONTRACT).stale).toEqual([])
     expect(verdictOf({ "a.spec.ts": { covers: [failingExpect] } }, () => withExpect).stale).toEqual(
