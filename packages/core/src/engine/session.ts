@@ -3141,6 +3141,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
 
   /**
+   * Each running task that takes the login of the credential block `target`
+   * (its env, or its git credential), in the runbook's order. A credential
+   * block's target is not changed under them.
+   */
+  const usersRunning = (target: Slot): ReadonlyArray<BlockId> =>
+    runningNow().flatMap(({ slot }) =>
+      slot.waits.some(
+        ({ target: waited, blocker }) =>
+          waited === target.index &&
+          (blocker.capability === "env" || blocker.capability === "git-credential"),
+      )
+        ? [slot.id]
+        : [],
+    )
+
+  /**
    * Each running task this task may not run beside, in the runbook's order:
    * one of the two runs alone and the other runs commands. None for a block
    * that is no task. A running task is refused a run before this is asked
@@ -6420,6 +6436,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
           const untaken = credentials.refusal(slot.index, action, origin)
           if (untaken !== undefined) return untaken
+          // A Ready block's target is not changed under a run that uses its login.
+          if (action._tag === "ChangeTarget") {
+            const using = usersRunning(slot)
+            if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using } as const
+          }
           // Its request was made from a form's starting values the agent may not have seen.
           const unsubmitted =
             action._tag === "SignIn" || action._tag === "Confirm"
