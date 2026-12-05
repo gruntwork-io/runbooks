@@ -1465,3 +1465,74 @@ describe("a choice that names a target to sign in to", () => {
     expect(actions(sent)).toEqual(["Cancel"])
   })
 })
+
+describe("a block after a sign-in to one more tenant", () => {
+  const TENANTS = [
+    { id: "t-1", name: "Fake Contoso" },
+    { id: "t-2", name: "Fake Fabrikam" },
+  ]
+  const ROW = (more: object) => ({
+    role: "billing",
+    id: "t-2",
+    name: "Fake Fabrikam",
+    status: "needsMfa",
+    ...more,
+  })
+
+  it("is still Ready when the sign-in ended well: the tenant answers, and offers no sign-in", () => {
+    drawn({
+      _tag: "Ready",
+      identity: IDENTITY,
+      source: "env",
+      reach: [
+        { role: "landing zone", id: "t-1", status: "reachable" },
+        ROW({ status: "reachable" }),
+      ],
+    })
+    expect(screen.getByText("Signed in.")).toBeDefined()
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Check again",
+      "Sign out",
+    ])
+  })
+
+  it("asks for the choice again when the provider has none after it, saying why, and offers every tenant", async () => {
+    const sent = drawn({
+      _tag: "ChoosingTarget",
+      level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+      options: TENANTS,
+      chosen: {},
+      identity: { ...IDENTITY, targets: {} },
+      note: "What you had chosen is gone from the sign-in: choose again.",
+    })
+    expect(
+      screen.getByText("What you had chosen is gone from the sign-in: choose again."),
+    ).toBeDefined()
+    expect(screen.getByRole("group", { name: "Choose the Tenant" })).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Fake Contoso (t-1)",
+      "Fake Fabrikam (t-2)",
+      "Cancel",
+    ])
+    await click("Fake Contoso (t-1)")
+    expect(sent).toEqual([
+      { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "tenant", id: "t-1" } },
+    ])
+  })
+
+  it("is still Ready when the sign-in failed, the row saying why and offering the sign-in again", async () => {
+    const sent = drawn({
+      _tag: "Ready",
+      identity: IDENTITY,
+      source: "env",
+      reach: [ROW({ message: "Signing in to it did not finish: The page was closed." })],
+    })
+    expect(screen.getByText("Signed in.")).toBeDefined()
+    expect(screen.getByText(/Signing in to it did not finish: The page was closed\./)).toBeDefined()
+    await click("Sign in to Fake Fabrikam")
+    expect(sent).toEqual([
+      { _tag: "ActOnCredential", action: { _tag: "SignInTo", role: "billing" } },
+    ])
+  })
+})

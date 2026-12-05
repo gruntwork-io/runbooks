@@ -812,6 +812,47 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.checks).toBe(2)
   })
 
+  it("keeps the block Ready as it was when the sign-in to a tenant fails, the row saying why", async () => {
+    const failing: FakeScript = {
+      ...AZURE_FAKE,
+      refuse: { signInTo: { kind: "accessDenied", message: "The page was closed." } },
+    }
+    const seen = await trusted(
+      ROWS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* ran(s, "pick")
+          const before = yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+          const ready = yield* once(s, "azure", "Ready")
+          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+          const after = yield* rowsWhen(
+            s,
+            (rows) => rows[1]?.message?.includes("did not finish") === true,
+          )
+          return {
+            before,
+            ready,
+            after,
+            now: yield* stateOf(s),
+            outputs: asCredential(yield* s.view("azure")).outputs,
+          }
+        }),
+      {},
+      undefined,
+      failing,
+    )
+    expect(seen.now).toMatchObject({
+      _tag: "Ready",
+      identity: { targets: { tenant: { id: CONTOSO } } },
+    })
+    expect(seen.after?.[1]).toMatchObject({
+      status: "needsMfa",
+      message: "Signing in to it did not finish: The page was closed.",
+    })
+    expect(seen.outputs).toEqual(seen.ready.outputs)
+  })
+
   it("refuses a sign-in to a tenant while a run that uses the login is running", async () => {
     const seen = await trusted(`${ROWS}\n\n<Hold id="hold" envFrom={["azure"]} />`, (s) =>
       Effect.gen(function* () {
@@ -2545,6 +2586,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       chosen: {},
     })
     expect(seen.asked.credential).not.toHaveProperty("needsSignIn")
+    expect(seen.asked.credential).toMatchObject({ note: expect.stringContaining("choose again") })
     expect(seen.ready.outputs).toEqual(shown({ AZURE_TENANT_ID: CONTOSO }))
   })
 })
