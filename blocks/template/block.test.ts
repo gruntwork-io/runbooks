@@ -989,6 +989,34 @@ describe("Template's Generate", () => {
     expect(after?.value).toEqual({ _tag: "Shown", value: "dev" })
   })
 
+  it("tells the window, in its events, the value of a variable it shares with a form its inputsId names each time that form's value changes", async () => {
+    const shown = await withSession(
+      [
+        '<Template id="vpc" path="templates/vpc" />',
+        '<Template id="net" path="templates/net" inputsId="vpc" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { Environment: "prod" })
+          const page = yield* s.client.ReadEvents({ session: s.session, timeoutMillis: 0 })
+          // The fields the window last had for `net`, as it draws them from the event log.
+          const fields = page.events.flatMap(({ event }) =>
+            event._tag === "FieldsChanged" && event.block === blockId("net") ? [event.fields] : [],
+          )
+          return fields.at(-1)?.find((field) => field.name === "Environment")?.value
+        }),
+      {
+        files: {
+          ...VPC,
+          "templates/net/boilerplate.yml":
+            "variables:\n  - name: Environment\n    default: staging\n",
+          "templates/net/net.tf": "{{ .Environment }}",
+        },
+      },
+    )
+    expect(shown).toEqual({ _tag: "Shown", value: "prod" })
+  })
+
   it("gives the renderer each file of its template byte for byte, with its executable bit", async () => {
     const fs = fileSystemOf('<Template id="t" path="templates/t" />', {
       "templates/t/boilerplate.yml": "variables: []\n",
