@@ -49,7 +49,8 @@ let renderGate: Deferred.Deferred<void> | undefined
  * A task that renders, for each value it reads that is not empty, the file
  * `<name>.txt` holding it, into the session's generated folder, as
  * Template renders its template; `fail` fails each render with its text,
- * `many` renders that many files more, and `stamp` renders `stamp.txt`
+ * `many` renders that many files more, `bytes` renders `big.bin` of that many
+ * bytes, and `stamp` renders `stamp.txt`
  * holding how many renders there have been, so no two renders are the same. Its run writes what the engine
  * rendered (`TaskInput.rendered`), and removes what it says to.
  */
@@ -61,6 +62,7 @@ const writer = defineTask({
     fail: Schema.optionalKey(Schema.String),
     many: Schema.optionalKey(Schema.Number),
     stamp: Schema.optionalKey(Schema.Boolean),
+    bytes: Schema.optionalKey(Schema.Number),
   }),
   children: { kind: "none" },
   references: {},
@@ -83,6 +85,8 @@ const writer = defineTask({
         yield* Effect.orDie(fs.writeFile(`${into}/many/${i}.txt`, "x"))
       if (p.stamp === true)
         yield* Effect.orDie(fs.writeFile(`${into}/stamp.txt`, `${rendersInto.length}\n`))
+      if (p.bytes !== undefined)
+        yield* Effect.orDie(fs.writeFile(`${into}/big.bin`, "x".repeat(p.bytes)))
     }),
   run: (_p, input) =>
     Stream.unwrap(
@@ -504,6 +508,32 @@ describe("a task's next files", () => {
           _tag: "Failed",
           message,
         })
+      }),
+    )
+  })
+
+  it("fail a render of more than `maxRenderedBytes` bytes, its run's and its next files', naming the limit and the size", async () => {
+    const size = LIMITS.maxRenderedBytes + 1
+    const text = (bytes: number) => bytes.toLocaleString("en-US")
+    await withEngine(
+      [CONFIG, `<Writer id="gen" inputsId={["cfg"]} bytes={${size}} />`].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        const failed = yield* rb.wait
+        expect(failed.status).toMatchObject({
+          _tag: "Failed",
+          error: {
+            _tag: "TaskFailed",
+            message: expect.stringContaining(`at least ${text(size)} bytes`),
+          },
+        })
+        expect(failed.status._tag === "Failed" && failed.status.error.message).toContain(
+          `${text(LIMITS.maxRenderedBytes)} bytes`,
+        )
+        expect(yield* rb.exists("main.txt")).toBe(false)
+        const shown = yield* eventually(rb.state, (got) => got?._tag === "Failed")
+        expect(shown?._tag === "Failed" && shown.message).toContain(text(size))
       }),
     )
   })

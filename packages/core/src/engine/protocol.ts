@@ -380,6 +380,15 @@ export const LIMITS = {
    */
   maxRenderedFiles: 10_000,
   /**
+   * The bytes of all the files a render of a task's output gives
+   * (`TaskBlock.renderOutput`), 64 MiB: eight times the most a template's
+   * folder may hold (`RUNBOOK_FILE_LIMITS.folderBytes`). A render that
+   * gives more is stopped, and fails its run and its diff, naming this
+   * limit and the size it reached, so a template that repeats its text
+   * fills neither the render's folder nor the output's.
+   */
+  maxRenderedBytes: 67_108_864,
+  /**
    * The changed files a task's next files list (`NextFiles.files`), in path
    * order, as the Files panel lists a repository's first 500.
    */
