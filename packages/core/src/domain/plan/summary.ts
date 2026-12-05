@@ -146,6 +146,11 @@ export const PlanSummary = Schema.Struct({
   totals: PlanCounts,
   /** How many units `fitPlan` left out, from the end, to fit a size */
   omittedUnits: Schema.optionalKey(Count),
+  /**
+   * The folder held more than Runbooks reads (planDir.ts), so some of it
+   * was left unread: its units may be missing.
+   */
+  unread: Schema.optionalKey(Schema.Literal(true)),
 })
 export type PlanSummary = typeof PlanSummary.Type
 
