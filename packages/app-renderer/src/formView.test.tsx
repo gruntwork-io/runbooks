@@ -1429,6 +1429,63 @@ describe("FormView's labels", () => {
       readable().filter((text) => text !== several && /[\u202E\u200B\t\n]/u.test(text)),
     ).toEqual([])
   })
+
+  /** As prose draws it: the U+202E and the U+200B marks, its tab and line break kept. */
+  const prose = (word: string) => `${word}U+202EaU+200Bb\tc\nd`
+
+  it("marks each invisible character in a field's description and a default's text, keeping their line breaks, and in a part's value as one line", () => {
+    const written = `{{ .Project }}${odd("-")}`
+    const parts = Schema.decodeUnknownSync(Schema.Array(ValueLine))([
+      {
+        value: [
+          {
+            _tag: "Part",
+            key: "inputs.Project",
+            label: "Project",
+            written: "{{ .Project }}",
+            sensitive: false,
+            state: { _tag: "Ready", value: { _tag: "Shown", value: odd("acme") } },
+          },
+          { _tag: "Text", text: odd("-") },
+        ],
+      },
+    ])
+    lateEngine([
+      field("region", "string", { description: described(odd("Where")) }),
+      field("bucket", "string", {
+        default: written,
+        linkedDefault: true,
+        value: shown(written),
+        parts,
+      }),
+    ]).page()
+    const description = screen.getByTestId("field-region").querySelector(".form-description")
+    const bucket = screen.getByTestId("field-bucket")
+    const piece = bucket.querySelector(".whitespace-pre-wrap")
+    expect([
+      [description?.textContent, description?.querySelectorAll("mark").length],
+      [piece?.textContent, piece?.querySelectorAll("mark").length],
+      inside(bucket).getByRole("group").getAttribute("title"),
+      inside(bucket).getByRole("button", { name: `Project: ${said("acme")}` }).textContent,
+    ]).toEqual([
+      [prose("Where"), 2],
+      [prose("-"), 2],
+      `{{ .Project }}-[U+202E]a[U+200B]b\tc\nd`,
+      drawn("acme"),
+    ])
+    expect(readable().filter((named) => /[\u202E\u200B]/u.test(named))).toEqual([])
+  })
+
+  it("draws at most 1,000 marks of a field's description, then says the rest isn't drawn", () => {
+    lateEngine([
+      field("region", "string", { description: described("a\u200B".repeat(50_000)) }),
+    ]).page()
+    const description = screen.getByTestId("field-region").querySelector(".form-description")
+    expect([
+      description?.querySelectorAll("mark").length,
+      description?.querySelector(".next-run-cut") !== null,
+    ]).toEqual([1_000, true])
+  })
 })
 
 describe("FormView's templates as today's chips", () => {

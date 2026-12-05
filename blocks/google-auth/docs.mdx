@@ -35,6 +35,8 @@ The block shows one tab per sign-in method the Google provider offers:
 
 Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with Google** on **Google Sign-In** and **Continue** on **gcloud Config**, stays off until each field the tab needs holds a value.
 
+Each tab also has an optional **Default Region**, which `defaultRegion` fills in. The user picks another from a list of Google Cloud regions, each code beside its name, which a search narrows by either, or picks **No default region**, and the run then gets the region the credentials name. It sets `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`.
+
 Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes, and "How do I get a key?" under its button gives the steps to create one.
 
 The block opens on **Service Account Key**. `defaultTab` picks another.
@@ -409,7 +411,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - A `defaultTab` that names no tab, such as `"keys"`, is a configuration error. The block opened **Service Account Key**. One that reads a value is checked once filled.
 - `title` is required. It was "Google Cloud Authentication" by default.
 - The credentials reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).
-- The region and zone come from `defaultRegion` and `defaultZone`, or the login. The tabs have no region picker.
+- The region and zone come from `defaultRegion` and `defaultZone`, or the login.
 - **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** takes a configuration's name, with no list of the machine's configurations.
 - **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
 - With one method in `methods`, the block shows its one tab. It showed the method with no tabs.

@@ -88,7 +88,7 @@ const RUNS: ToolHints = {
 
 /** What an agent chooses at a level the person may type a target at (`Level.typed`). */
 const TYPED_TARGET =
-  "At a ChoosingTarget `level` with `typed`, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's is NotOffered."
+  "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's SignIn `typed` is NotOffered."
 
 /** What ChangeTarget does to a Ready block, and when it is refused. */
 const CHANGE_TARGET =
