@@ -1,9 +1,9 @@
 /**
  * A run's plan (`BlockView.plan`): what a process task's script left in
  * `$RUNBOOK_PLAN_DIR`, read once the script has exited, whatever its exit
- * code, and on the block's view until its next run starts or it is reset.
- * A run that is stopped, by a cancel or its time limit, has none: what its
- * script was writing may be cut short.
+ * code, or once its block's time limit has stopped it, as today's app reads
+ * it; on the block's view until its next run starts or it is reset. A run
+ * the person cancels has none, as today's has none.
  */
 import { describe, expect, it } from "bun:test"
 import { Effect } from "effect"
@@ -84,14 +84,16 @@ describe("a run's plan", () => {
     )
   })
 
-  it("is absent for a run stopped at its block's time limit", async () => {
+  it("is on the view of a run stopped at its block's time limit, as what it wrote by then", async () => {
     await withSession(planner('["never"]', " timeLimitMillis={50}"), (rb) =>
       Effect.gen(function* () {
         expect(yield* rb.run("p")).toMatchObject({
           _tag: "Failed",
           error: { _tag: "TaskTimedOut" },
         })
-        expect(asTask(yield* rb.view("p"))).not.toHaveProperty("plan")
+        const { plan } = asTask(yield* rb.view("p"))
+        expect(plan?.summary.units.map((u) => u.name)).toEqual(["live/app", "live/db"])
+        expect(plan?.summary.totals).toEqual(ADDS_TWO)
       }),
     )
   })
