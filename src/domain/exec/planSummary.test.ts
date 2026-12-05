@@ -723,6 +723,48 @@ describe("summarizePlan", () => {
       expect(r.unchangedAttributes).toBe(1)
     })
 
+    it("doesn't count an object that is equal on both sides but has a member only known after apply", () => {
+      // `config` shows as `config.extra` (known after apply), so it isn't unchanged.
+      const r = only(
+        change("a.b", {
+          actions: ["update"],
+          before: { id: "1", config: { known: "x" }, name: "old" },
+          after: { id: "1", config: { known: "x" }, name: "new" },
+          after_unknown: { config: { extra: true } },
+        }),
+      )
+      expect(r.attributes.map((a) => a.path)).toEqual(["config.extra", "name"])
+      expect(r.attributes[0]).toEqual({ path: "config.extra", unknownAfter: true })
+      // Only `id` is: `config` has something in it that will change.
+      expect(r.unchangedAttributes).toBe(1)
+    })
+
+    it("doesn't count a list that is equal on both sides but has a member only known after apply", () => {
+      const r = only(
+        change("a.b", {
+          actions: ["update"],
+          before: { id: "1", rules: [{ a: 1 }], name: "old" },
+          after: { id: "1", rules: [{ a: 1 }], name: "new" },
+          after_unknown: { rules: [{ b: true }] },
+        }),
+      )
+      expect(r.attributes.map((a) => a.path)).toEqual(["rules[0].b", "name"])
+      expect(r.unchangedAttributes).toBe(1)
+    })
+
+    it("still counts an object equal on both sides with nothing unknown in it, beside one with something", () => {
+      const r = only(
+        change("a.b", {
+          actions: ["update"],
+          before: { id: "1", tags: { env: "dev" }, config: { known: "x" }, name: "old" },
+          after: { id: "1", tags: { env: "dev" }, config: { known: "x" }, name: "new" },
+          after_unknown: { config: { extra: true } },
+        }),
+      )
+      // `id` and `tags`, not `config`.
+      expect(r.unchangedAttributes).toBe(2)
+    })
+
     it("counts a sensitive attribute that keeps its value, without keeping the value", () => {
       const r = only(
         change("a.b", {
@@ -782,6 +824,148 @@ describe("summarizePlan", () => {
         }),
       )
       expect(r.unchangedAttributes).toBe(150)
+    })
+  })
+
+  describe("past the limit on the changed attributes listed", () => {
+    /** `n` attributes k000, k001, ... with this offset added to each value. */
+    const leaves = (n: number, offset = 0) =>
+      Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [`k${String(i).padStart(3, "0")}`, i + offset]),
+      )
+    const parts = { a: 1, b: 2, c: 3 }
+    const attributesOf = (
+      before: Record<string, unknown>,
+      after: Record<string, unknown>,
+      replacePaths: unknown[] = [],
+    ) =>
+      summarizePlan(
+        "u",
+        plan([
+          change("a.b", {
+            actions: replacePaths.length > 0 ? ["delete", "create"] : ["update"],
+            before,
+            after,
+            ...(replacePaths.length > 0 ? { replace_paths: replacePaths } : {}),
+          }),
+        ]),
+      ).resources[0]!
+
+    /** A marker whose parts were all cut, which the notation would print as nothing. */
+    const orphans = (r: ReturnType<typeof attributesOf>) =>
+      r.attributes.filter(
+        (a) => a.nullSide && !r.attributes.some((o) => o.path.startsWith(`${a.path}.`)),
+      )
+
+    it("lists the first 100, and counts the rest as left out", () => {
+      const r = attributesOf(leaves(150), leaves(150, 1))
+      expect(r.attributes).toHaveLength(100)
+      expect(r.omittedAttributes).toBe(50)
+    })
+
+    it("leaves out the marker of an object that becomes null when all its parts are cut, and counts it", () => {
+      // k000..k098 and the marker are the first 100; the marker's three parts are cut.
+      const r = attributesOf({ ...leaves(99), zconfig: parts }, { ...leaves(99, 1), zconfig: null })
+
+      expect(r.attributes).toHaveLength(99)
+      expect(r.attributes.map((a) => a.path)).not.toContain("zconfig")
+      expect(r.attributes.at(-1)).toEqual({ path: "k098", before: "98", after: "99" })
+      // 99 listed, and the marker and its three parts left out.
+      expect(r.omittedAttributes).toBe(4)
+      expect(orphans(r)).toEqual([])
+    })
+
+    it("leaves out the marker of an object that appears from null when all its parts are cut", () => {
+      const r = attributesOf({ ...leaves(99), zconfig: null }, { ...leaves(99, 1), zconfig: parts })
+
+      expect(r.attributes).toHaveLength(99)
+      expect(r.attributes.map((a) => a.path)).not.toContain("zconfig")
+      expect(r.omittedAttributes).toBe(4)
+      expect(orphans(r)).toEqual([])
+    })
+
+    it("keeps a marker with one of its parts inside the limit", () => {
+      // k000..k097, the marker and its first part are the 100; two parts are cut.
+      const r = attributesOf({ ...leaves(98), zconfig: parts }, { ...leaves(98, 1), zconfig: null })
+
+      expect(r.attributes).toHaveLength(100)
+      expect(r.attributes.slice(-2)).toEqual([
+        { path: "zconfig", nullSide: "after" },
+        { path: "zconfig.a", before: "1" },
+      ])
+      expect(r.omittedAttributes).toBe(2)
+      expect(orphans(r)).toEqual([])
+    })
+
+    it("keeps a marker whose part the replace sort moved ahead of it, as that part is inside the limit", () => {
+      // zconfig.a forces the replacement, so it is listed first, far from its marker. The
+      // marker is the 100th, and its other two parts are cut.
+      const r = attributesOf(
+        { ...leaves(98), zconfig: parts },
+        { ...leaves(98, 1), zconfig: null },
+        [["zconfig", "a"]],
+      )
+
+      expect(r.attributes).toHaveLength(100)
+      expect(r.attributes[0]).toMatchObject({ path: "zconfig.a", forcesReplacement: true })
+      expect(r.attributes.at(-1)).toEqual({ path: "zconfig", nullSide: "after" })
+      expect(r.omittedAttributes).toBe(2)
+      expect(orphans(r)).toEqual([])
+    })
+
+    it("keeps a marker that forces the replacement ahead of the rest, with all its parts", () => {
+      const r = attributesOf(
+        { ...leaves(98), zconfig: parts },
+        { ...leaves(98, 1), zconfig: null },
+        [["zconfig"]],
+      )
+
+      expect(r.attributes.slice(0, 4).map((a) => a.path)).toEqual([
+        "zconfig",
+        "zconfig.a",
+        "zconfig.b",
+        "zconfig.c",
+      ])
+      expect(r.attributes).toHaveLength(100)
+      // The two leaves that went past the limit are k096 and k097, not a part of zconfig.
+      expect(r.omittedAttributes).toBe(2)
+      expect(r.attributes.at(-1)).toMatchObject({ path: "k095" })
+      expect(orphans(r)).toEqual([])
+    })
+
+    it("keeps a marker that has no parts to cut, and counts only what the limit did cut", () => {
+      // An object from null whose only member is null has no parts: nothing of it was cut.
+      const r = attributesOf(
+        { ...leaves(99), zconfig: null, zzz: 0 },
+        { ...leaves(99, 1), zconfig: { a: null }, zzz: 1 },
+      )
+
+      expect(r.attributes).toHaveLength(100)
+      expect(r.attributes.at(-1)).toEqual({ path: "zconfig", nullSide: "before" })
+      // Only zzz went past the limit.
+      expect(r.omittedAttributes).toBe(1)
+    })
+
+    it("keeps the marker of a plan with room for it, and leaves nothing out", () => {
+      const r = attributesOf({ name: "a", zconfig: { a: 1 } }, { name: "b", zconfig: null })
+
+      expect(r.attributes.map((a) => a.path)).toEqual(["name", "zconfig", "zconfig.a"])
+      expect(r.attributes[1]).toEqual({ path: "zconfig", nullSide: "after" })
+      expect(r).not.toHaveProperty("omittedAttributes")
+    })
+
+    it("keeps a marker and all its parts at exactly the limit", () => {
+      // 96 leaves and a marker with three parts: 100.
+      const r = attributesOf({ ...leaves(96), zconfig: parts }, { ...leaves(96, 1), zconfig: null })
+
+      expect(r.attributes).toHaveLength(100)
+      expect(r.attributes.map((a) => a.path).slice(-4)).toEqual([
+        "zconfig",
+        "zconfig.a",
+        "zconfig.b",
+        "zconfig.c",
+      ])
+      expect(r).not.toHaveProperty("omittedAttributes")
     })
   })
 

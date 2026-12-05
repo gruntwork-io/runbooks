@@ -287,7 +287,24 @@ function emitNode(
   const sign = nullSide && !top ? UPDATE : MODE_SIGN[own]
   const fromNull = nullSide === "before" && !top ? [NULL, ARROW] : []
   if (node.children.size === 0) {
-    if (node.attribute) emitLeaf(out, node.attribute, pad, key, width, own, !forcesShown)
+    if (node.attribute && nullSide) {
+      // An object or list that is null on one side and holds nothing but null
+      // values on the other has no parts to list, so its one line is all it
+      // gets, with the braces closed: `~ key = {} -> null`.
+      const forces = !forcesShown && node.attribute.forcesReplacement ? [FORCES] : []
+      out.push(
+        line(pad, sign, [
+          ...keyTokens(key, width),
+          ...fromNull,
+          { text: "{}", kind: "punct" },
+          ...(own === "remove" && mode !== "remove" ? [ARROW, NULL] : []),
+          ...(typeof key === "number" ? [COMMA] : []),
+          ...forces,
+        ]),
+      )
+    } else if (node.attribute) {
+      emitLeaf(out, node.attribute, pad, key, width, own, !forcesShown)
+    }
     return
   }
   const keys = sortedKeys(node)
@@ -457,7 +474,7 @@ export function planLines(resource: PlanResourceChange): PlanLine[] {
     out.push(
       comment(
         NAME_COLUMN,
-        `# (${resource.omittedAttributes} more changed attributes: see the log)`,
+        `# (${resource.omittedAttributes} more changed ${resource.omittedAttributes === 1 ? "attribute" : "attributes"}: see the log)`,
       ),
     )
   }

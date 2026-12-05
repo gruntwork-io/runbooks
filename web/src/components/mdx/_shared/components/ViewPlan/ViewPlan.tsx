@@ -58,6 +58,13 @@ const barTotal = (counts: PlanCounts): number =>
 const SEGMENT_MIN = 6
 
 /**
+ * How far a unit bar's tooltip stands off its segment, so that its arrow
+ * doesn't sit on the segment's focus ring, which reaches 3px out. The arrow's
+ * tip is about 2px out before any offset, so this leaves it about 3px clear.
+ */
+const UNIT_BAR_TIP_OFFSET = 4
+
+/**
  * SEGMENT_MIN as classes, for the header's bar: as its least width, and as a
  * none line's width. A none line keeps clear of its neighbours, so two in a
  * row don't run together.
@@ -222,7 +229,7 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
                 {segments.map(({ action, count, text }, index) => {
                   const says = `${text} in ${unit.name}`
                   return (
-                    <BarTip key={action} text={says} side="top">
+                    <BarTip key={action} text={says} side="top" sideOffset={UNIT_BAR_TIP_OFFSET}>
                       <button
                         type="button"
                         aria-label={says}
@@ -238,7 +245,18 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
                           if (next instanceof HTMLElement) next.focus()
                         }}
                         onClick={() => openOn(unit.name, action)}
-                        className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0"
+                        className={cn(
+                          "pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125",
+                          // The focus ring is between two halos in the row's own
+                          // surface: segments are 1px apart, so a ring on its
+                          // own would touch a neighbour's fill, and the ring
+                          // itself never touches a fill. Raised, so a later
+                          // segment or row doesn't paint over the halo.
+                          "focus-visible:relative focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground",
+                          isOpen
+                            ? "focus-visible:shadow-[0_0_0_4px_var(--panel-selected,var(--surface-neutral-selected))]"
+                            : "focus-visible:shadow-[0_0_0_4px_var(--panel,var(--muted))]",
+                        )}
                         style={{ flex: `${count} 1 0`, minWidth: `${SEGMENT_MIN}px` }}
                       >
                         <SegmentFill action={action} />
@@ -276,7 +294,10 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
   const totals = countPhrases(plan.totals)
   const totalsName =
     totals.length === 0
-      ? "No changes"
+      ? // A unit can change only its outputs, which the row says.
+        units.some((u) => u.outputs.length > 0)
+        ? "No resource changes"
+        : "No changes"
       : `${totals.map((p) => p.text).join(", ")}${plan.totals.replace > 0 ? `. ${REPLACE_HINT}` : ""}`
   const unitsWith = (action: PlanAction) =>
     units.filter((u) => countPhrases(u.counts).some((p) => p.action === action)).length
@@ -416,16 +437,23 @@ export function ViewPlan({ plan, fromEarlierRun = false, logs, onShowInLogs }: V
 function BarTip({
   text,
   side,
+  sideOffset,
   children,
 }: {
   text: string
   side: "top" | "bottom"
+  /** How far the arrow stands off the segment. For one with a focus ring, past the ring. */
+  sideOffset?: number
   children: ReactElement
 }) {
   return (
     <Tooltip delayDuration={300} disableHoverableContent>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side={side} className="pointer-events-none px-2 py-1 text-xs">
+      <TooltipContent
+        side={side}
+        sideOffset={sideOffset}
+        className="pointer-events-none px-2 py-1 text-xs"
+      >
         {text}
       </TooltipContent>
     </Tooltip>

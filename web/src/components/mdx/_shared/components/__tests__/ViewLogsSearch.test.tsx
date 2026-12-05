@@ -607,6 +607,45 @@ describe("ViewLogs showLinesWith", () => {
       expect(logStatus()).toHaveTextContent(/of 2/)
     })
 
+    it("comes back as it was when its regex didn't parse: invalid, and showing the last one that did", async () => {
+      const { user, showLinesWith } = await searchOfTheirOwn()
+      // One more "(" doesn't parse: the matches of "plan:" stay.
+      await user.type(logInput(), "(")
+      expect(logInput()).toHaveValue("plan:(")
+      expect(logInput()).toHaveAttribute("aria-invalid", "true")
+      expect(logStatus()).toHaveTextContent("Invalid regex")
+      expect(painted(LOG_MATCH_HIGHLIGHT)).toEqual(["Plan:", "Plan:"])
+
+      showLinesWith("[subscriptions/dev]")
+      expect(logInput()).toHaveValue("[subscriptions/dev]")
+      expect(logInput()).not.toHaveAttribute("aria-invalid")
+      expect(painted(LOG_MATCH_HIGHLIGHT)).toEqual(["[subscriptions/dev]", "[subscriptions/dev]"])
+
+      await user.keyboard("{Escape}")
+      await reopen(user)
+      expect(logInput()).toHaveValue("plan:(")
+      expect(options()).toEqual({ regex: "true", matchCase: "false", onlyMatching: "false" })
+      expect(logInput()).toHaveAttribute("aria-invalid", "true")
+      expect(logStatus()).toHaveTextContent("Invalid regex")
+      // The matches on screen are the reader's last good pattern's, not the unit's lines.
+      expect(painted(LOG_MATCH_HIGHLIGHT)).toEqual(["Plan:", "Plan:"])
+    })
+
+    it("comes back valid, with its own matches, when Show in logs replaced an invalid search that then parsed", async () => {
+      const { user, showLinesWith } = await searchOfTheirOwn()
+      await user.type(logInput(), "(")
+      await user.type(logInput(), ")")
+      expect(logInput()).not.toHaveAttribute("aria-invalid")
+      expect(logInput()).toHaveValue("plan:()")
+      showLinesWith("[subscriptions/dev]")
+
+      await user.keyboard("{Escape}")
+      await reopen(user)
+      expect(logInput()).toHaveValue("plan:()")
+      expect(logInput()).not.toHaveAttribute("aria-invalid")
+      expect(painted(LOG_MATCH_HIGHLIGHT)).toEqual(["Plan:", "Plan:"])
+    })
+
     it("becomes the reader's, with the options it has, when they edit its query", async () => {
       const { user, showLinesWith } = await searchOfTheirOwn()
       showLinesWith("[subscriptions/dev]")

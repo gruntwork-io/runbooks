@@ -74,10 +74,20 @@ export const ACTION_FILL: Record<TabKey, string> = {
   outputs: "bg-foreground",
 }
 
+/**
+ * What a forced-colors theme, such as Windows high contrast, leaves of an
+ * action's mark: with its colors, gradient and ring set aside, every fill is
+ * the page's color. The marks keep their own, as a chart's would.
+ */
+export const KEEP_COLORS = "[forced-color-adjust:none]"
+
 /** A bar segment's fill: as tall as the bar, whatever the height of what holds it. */
 export function SegmentFill({ action }: { action: TabKey }) {
   return (
-    <span aria-hidden className={cn("block h-2.5 w-full rounded-[1px]", ACTION_FILL[action])} />
+    <span
+      aria-hidden
+      className={cn("block h-2.5 w-full rounded-[1px]", KEEP_COLORS, ACTION_FILL[action])}
+    />
   )
 }
 
@@ -98,7 +108,12 @@ const NONE_LINE: Partial<Record<PlanAction, string>> = {
 
 /** An action with none, as the header's bar shows it. */
 export function NoneMark({ action }: { action: PlanAction }) {
-  return <span aria-hidden className={cn("block h-0.5 w-full rounded-full", NONE_LINE[action])} />
+  return (
+    <span
+      aria-hidden
+      className={cn("block h-0.5 w-full rounded-full", KEEP_COLORS, NONE_LINE[action])}
+    />
+  )
 }
 
 /**

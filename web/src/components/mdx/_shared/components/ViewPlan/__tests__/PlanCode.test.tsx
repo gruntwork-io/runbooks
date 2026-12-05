@@ -89,6 +89,8 @@ describe("Breakable", () => {
     const root = container.firstElementChild!
     expect(root.textContent).toBe(text)
     expect(wbrParts(root)).toEqual(['"85c5a497-', "4771-", "a35f-", "76ea-", 'ce902cf1350d"'])
+    // A nowrap span on each part with a hyphen in it, four of the five: the last has none.
+    expect(root.querySelectorAll("span.whitespace-nowrap")).toHaveLength(4)
     // No hyphen is left bare outside a nowrap span, where the browser could
     // break after it on its own as well.
     for (const node of root.childNodes) {
