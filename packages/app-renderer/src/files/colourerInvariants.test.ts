@@ -74,8 +74,8 @@ async function advance(ms: number) {
 
 // The workers.
 
-/** How a fake worker starts: at once, after 50 ms, or by failing. */
-type Start = "now" | "delay" | "error"
+/** How a fake worker starts: at once, after 50 ms, by failing, or never: it says nothing. */
+type Start = "now" | "delay" | "error" | "never"
 
 interface Posted extends ColourRequest {
   /** The time it was posted. */
@@ -97,7 +97,7 @@ class FakeWorker implements SyntaxWorker {
   constructor(mode: Start) {
     if (mode === "now") queueMicrotask(() => this.say({ _tag: "Started" }))
     else if (mode === "delay") setTimeout(() => this.say({ _tag: "Started" }), 50)
-    else queueMicrotask(() => this.fail())
+    else if (mode === "error") queueMicrotask(() => this.fail())
   }
 
   postMessage(request: ColourRequest) {
@@ -222,7 +222,9 @@ async function run(seed: number, unique: boolean): Promise<ReadonlyArray<string>
     // Rarely, a worker can't be made at all.
     if (random() < 0.02) throw new Error("refused")
     const roll = random()
-    const worker = new FakeWorker(roll < 0.85 ? "now" : roll < 0.95 ? "delay" : "error")
+    const worker = new FakeWorker(
+      roll < 0.8 ? "now" : roll < 0.9 ? "delay" : roll < 0.95 ? "error" : "never",
+    )
     workers.push(worker)
     return worker
   })
@@ -513,6 +515,29 @@ describe("the colourer, one case at a time", () => {
     await advance(10)
     expect(second).toBe("waiting")
     expect(workers[1]!.terminated).toBe(false)
+  })
+
+  it("leaves every card plain, and starts no other worker, when its worker neither starts nor fails within a card's time", async () => {
+    const { colourer, workers } = colourerOver("never")
+    const answers: unknown[] = ["waiting", "waiting"]
+    for (const [i, text] of ["a\n", "b\n"].entries())
+      colourer.colour({}, text, "hcl", (tokens) => {
+        answers[i] = tokens
+      })
+    await flush()
+    await advance(CARD_TIME_MS - 1)
+    expect(answers).toEqual(["waiting", "waiting"])
+    await advance(1)
+    expect(answers).toEqual([undefined, undefined])
+    expect(workers[0]!.terminated).toBe(true)
+    // A card that asks after it is plain at once, and gets no worker.
+    let later: unknown = "waiting"
+    colourer.colour({}, "c\n", "hcl", (tokens) => {
+      later = tokens
+    })
+    await flush()
+    expect(later).toBeUndefined()
+    expect(workers).toHaveLength(1)
   })
 
   it("ends a worker that says it started a second time, and leaves its card plain", async () => {
