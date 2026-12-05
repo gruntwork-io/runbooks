@@ -1,0 +1,419 @@
+import { describe, expect, it } from "bun:test"
+import { existsSync } from "node:fs"
+import path from "node:path"
+import * as registry from "@runbooks/blocks"
+import type { TestCase } from "@runbooks/cli/testFile"
+import { parseRunbook } from "@runbooks/core/document/parse"
+import { AGENT_REFUSED, NOT_DRIVEN } from "../step3.ts"
+import {
+  buildMatrix,
+  coverageProblems,
+  emptyRowMessage,
+  emptyRows,
+  type Evidence,
+  type Found,
+  INTERACTIONS,
+  type Interaction,
+  LEDGER_FILE,
+  ledgerProblems,
+  noteFixture,
+  readFixtures,
+  repoTestFiles,
+  type TestFiles,
+  totals,
+  uncoveredCells,
+  uncoveredMessage,
+} from "./coverage.ts"
+import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
+
+const { found, unread } = await readFixtures(registry)
+const repoFiles = await repoTestFiles()
+
+describe("the block coverage matrix", () => {
+  it("reads every fixture a client runs", () => {
+    expect(unread).toEqual([])
+  })
+
+  it("has a row for each tag in the registry, with a cell for each interaction", () => {
+    const matrix = buildMatrix(registry, found)
+    expect([...matrix.keys()]).toEqual(Object.keys(registry).sort())
+    for (const row of matrix.values()) expect([...row.keys()]).toEqual([...INTERACTIONS])
+  })
+
+  it("names in its ledger only tests that are there, of blocks the registry has", () => {
+    expect(ledgerProblems(registry, repoFiles)).toEqual([])
+  })
+
+  it("covers, for every block, an interaction beyond a client running it", () => {
+    expect(emptyRows(buildMatrix(registry, found)).map(emptyRowMessage)).toEqual([])
+  })
+
+  it("leaves no cell uncovered: each is covered, covered through a toy or an alias, or not applicable", () => {
+    expect(uncoveredCells(buildMatrix(registry, found)).map(uncoveredMessage)).toEqual([])
+  })
+
+  it("has nothing to fix: each fixture is read, each ledger entry holds, each block's row is covered", () => {
+    expect(coverageProblems(registry, found, unread, repoFiles)).toEqual([])
+  })
+
+  it("names the ledger at a file that is there", () => {
+    expect(existsSync(path.join(import.meta.dir, "../..", LEDGER_FILE))).toBe(true)
+  })
+
+  it("names a block added with no fixture or test that covers such an interaction", () => {
+    expect(emptyRows(buildMatrix({ ...registry, Added: registry.Command }, found))).toEqual([
+      "Added",
+    ])
+  })
+
+  it("names a title its file doesn't hold, a file that isn't there, and a tag that is no block", () => {
+    const covers: ReadonlyArray<Interaction> = ["trust"]
+    const file = "blocks/command/block.test.ts"
+    const title = "is refused before the session is trusted, having read nothing but the runbook"
+    expect(
+      ledgerProblems(registry, repoFiles, [
+        { tags: ["Command"], covers, file, title: "no such test" },
+        { tags: ["Command"], covers, file: "blocks/command/none.test.ts", title },
+        { tags: ["Commands"], covers, file, title },
+      ]),
+    ).toEqual([
+      expect.stringContaining(`${file}'s "no such test" is no it(...) or test(...) call in code`),
+      `blocks/command/none.test.ts is not there, which the ledger names for "${title}"`,
+      `${file}'s "${title}": Commands is no block in the registry`,
+    ])
+  })
+})
+
+describe("the block coverage matrix's cells", () => {
+  const matrix = buildMatrix(registry, found)
+  const cell = (tag: string, interaction: Interaction) => matrix.get(tag)?.get(interaction)
+
+  it("counts 158 cells covered, 14 only as the block an alias names, 36 by a toy of the class only, none uncovered, and 34 not applicable", () => {
+    expect(totals(matrix)).toEqual({ covered: 158, alias: 14, class: 36, uncovered: 0, na: 34 })
+  })
+
+  it("covers an alias's cell as the block it names, whatever order the tags sort in, and by its own test where it has one", () => {
+    // GitHubPullRequest and GitLabMergeRequest sort before GitPullRequest.
+    expect(cell("GitHubPullRequest", "reads")).toEqual({ kind: "alias", of: "GitPullRequest" })
+    expect(cell("GitLabMergeRequest", "reads")).toEqual({ kind: "alias", of: "GitPullRequest" })
+    expect(cell("GitLabAuth", "waits")).toEqual({ kind: "alias", of: "GitAuth" })
+    expect(cell("GitLabMergeRequest", "waits")?.kind).toBe("covered")
+    expect(cell("GitHubPullRequest", "reloadEdit")?.kind).toBe("class")
+  })
+
+  it("takes a part in trust for a task, a credential block and a block that reads view data, and in none for a plain form or display block", () => {
+    for (const tag of ["Command", "AwsAuth", "DirPicker", "TemplateInline"])
+      expect(cell(tag, "trust")?.kind, tag).not.toBe("na")
+    for (const tag of ["Inputs", "Iframe", "Admonition", "ShowWhen", "Chapter"])
+      expect(cell(tag, "trust")?.kind, tag).toBe("na")
+  })
+
+  it("covers a credential's sign-in by a fixture where a task runs with its login, and a show condition's read by a fixture", () => {
+    const fixtureCovered = (tag: string, interaction: Interaction) => {
+      const covering = cell(tag, interaction)
+      return covering?.kind === "covered" && covering.by.some((by) => by.kind === "fixture")
+    }
+    expect(fixtureCovered("AwsAuth", "signInFeedsTask")).toBe(true)
+    expect(fixtureCovered("Command", "signInFeedsTask")).toBe(true)
+    expect(fixtureCovered("ShowWhen", "reads")).toBe(true)
+  })
+
+  it("credits the MCP with no test case an agent is refused, and the window with no fixture nothing opens there", () => {
+    const evidence = (interaction: Interaction) =>
+      [...found.values()].flatMap((row) => row.get(interaction) ?? [])
+    const ran = (by: ReadonlyArray<Evidence>, folder: string, testCase?: string) =>
+      by.some(
+        (e) =>
+          e.kind === "fixture" &&
+          e.folder === folder &&
+          (testCase === undefined || e.testCase === testCase),
+      )
+    const refused = Object.entries(AGENT_REFUSED).flatMap(([folder, cases]) =>
+      Object.keys(cases).map((testCase) => ({ folder, testCase })),
+    )
+    expect(refused.length).toBeGreaterThan(0)
+    for (const { folder, testCase } of refused) {
+      expect(ran(evidence("cli"), folder, testCase), `${folder} ${testCase} in the CLI`).toBe(true)
+      expect(ran(evidence("mcp"), folder, testCase), `${folder} ${testCase} in the MCP`).toBe(false)
+    }
+    const unopened = Object.entries(NOT_DRIVEN).flatMap(([block, { unopened: why = {} }]) =>
+      Object.keys(why).map((name) => `blocks/${block}/testdata/${name}`),
+    )
+    expect(unopened.length).toBeGreaterThan(0)
+    for (const folder of unopened) {
+      expect(ran(evidence("cli"), folder), `${folder} in the CLI`).toBe(true)
+      expect(ran(evidence("window"), folder), `${folder} in the window`).toBe(false)
+    }
+  })
+})
+
+describe("what the matrix's failure tells its reader", () => {
+  it("tells the author of a block with no covered interaction where to add one", () => {
+    const problems = coverageProblems(
+      { ...registry, Added: registry.Command },
+      found,
+      [],
+      repoFiles,
+    )
+    const line = problems.find((problem) => problem.startsWith("Added"))
+    expect(line).toContain(LEDGER_FILE)
+    expect(line).toContain("fixture")
+  })
+
+  it("names each cell of a block that nothing covers, by its tag and interaction, while another cell is covered", () => {
+    const entry: LedgerEntry = {
+      tags: ["Added"],
+      covers: ["waits"],
+      file: "blocks/added/block.test.ts",
+      title: "waits for the block it names",
+    }
+    const problems = coverageProblems(
+      { ...registry, Added: registry.Command },
+      found,
+      [],
+      repoFiles,
+      [...LEDGER, entry],
+    )
+    expect(
+      problems
+        .filter((problem) => problem.startsWith("Added, "))
+        .map((problem) => problem.split(":")[0]),
+    ).toEqual([
+      "Added, reads",
+      "Added, formFeedsTask",
+      "Added, signInFeedsTask",
+      "Added, cli",
+      "Added, mcp",
+      "Added, window",
+    ])
+  })
+
+  it("puts a fixture it couldn't read by its folder, and a ledger entry that doesn't hold under the ledger", () => {
+    const unreadFixtures = [{ folder: "blocks/x/testdata/a", why: "its runbook doesn't open" }]
+    const entry: LedgerEntry = {
+      tags: ["Command"],
+      covers: ["trust"],
+      file: "blocks/command/block.test.ts",
+      title: "no such test",
+    }
+    const problems = coverageProblems(registry, found, unreadFixtures, repoFiles, [
+      ...LEDGER,
+      entry,
+    ])
+    expect(problems).toContain("blocks/x/testdata/a: its runbook doesn't open")
+    expect(problems).toEqual([
+      "blocks/x/testdata/a: its runbook doesn't open",
+      expect.stringMatching(
+        new RegExp(`^${LEDGER_FILE}: blocks/command/block.test.ts's "no such test" is no it`),
+      ),
+    ])
+  })
+})
+
+describe("the ledger's check of each test it names", () => {
+  const TITLE = "keeps its run across a reload"
+  const UNIT = "blocks/finish/block.test.ts"
+  const SPEC = "e2e/finish.spec.ts"
+
+  /** The files `texts` gives by path: no other is there, and Playwright runs the e2e specs it truly does. */
+  const filesOf = (texts: Readonly<Record<string, string>>): TestFiles => ({
+    text: (file) => texts[file],
+    runs: repoFiles.runs,
+  })
+  const entryOf = (tag: string, file: string): LedgerEntry => ({
+    tags: [tag],
+    covers: ["reloadEdit"],
+    file,
+    title: TITLE,
+  })
+  const unit = (...lines: ReadonlyArray<string>) =>
+    ['import { describe, expect, it } from "bun:test"', "", ...lines, ""].join("\n")
+  const spec = (...lines: ReadonlyArray<string>) =>
+    [
+      'import { expect, test } from "./fixtures.ts"',
+      "",
+      'test.describe("Finish in the window", () => {',
+      ...lines,
+      "})",
+      "",
+    ].join("\n")
+  const holds = `it("${TITLE}", () => {\n  expect(1 + 1).toBe(2)\n})`
+  const e2eHolds = `  test("${TITLE}", async ({ page }) => {\n    await expect(page).toHaveTitle("x")\n  })`
+
+  /** What the ledger's check finds of a file `source` that the tag's entry names. */
+  const problemsOf = (tag: string, file: string, source: string) =>
+    ledgerProblems(registry, filesOf({ [file]: source }), [entryOf(tag, file)])
+
+  it("finds none in a test that runs and asserts, in its block's folder or an e2e spec naming it", () => {
+    expect(problemsOf("Finish", UNIT, unit(holds))).toEqual([])
+    expect(problemsOf("Finish", SPEC, spec(e2eHolds))).toEqual([])
+    expect(
+      problemsOf("GitLabMergeRequest", "blocks/git-pull-request/block.test.ts", unit(holds)),
+    ).toEqual([])
+  })
+
+  const FORMS: ReadonlyArray<readonly [string, string, string]> = [
+    ["a skipped test", UNIT, unit(holds.replace("it(", "it.skip("))],
+    ["a skipped describe", UNIT, unit(holds.replace("it(", "describe.skip("))],
+    ["a todo", UNIT, unit(`it.todo("${TITLE}")`)],
+    ["a focused test", UNIT, unit(holds.replace("it(", "it.only("))],
+    ["a focused describe", UNIT, unit(holds.replace("it(", "describe.only("))],
+    [
+      "a describe of that title, not a test",
+      UNIT,
+      unit(`describe("${TITLE}", () => {\n  it("holds", () => {\n    expect(1).toBe(1)\n  })\n})`),
+    ],
+    [
+      "a test in a skipped describe",
+      UNIT,
+      unit(`describe.skip("a group", () => {\n  ${holds}\n})`),
+    ],
+    ["a test with an emptied body", UNIT, unit(`it("${TITLE}", () => {})`)],
+    [
+      "a test whose body is only a comment",
+      UNIT,
+      unit(`it("${TITLE}", () => {\n  // expect(1 + 1).toBe(2)\n})`),
+    ],
+    [
+      "a test whose assertion is in a string",
+      UNIT,
+      unit(`it("${TITLE}", () => {\n  const note = "expect(1 + 1).toBe(2)"\n})`),
+    ],
+    ["a title in a line comment", UNIT, unit(`// ${holds.split("\n").join("\n// ")}`)],
+    ["a title in a block comment", UNIT, unit(`/*\n${holds}\n*/`)],
+    ["a title in a template string", UNIT, unit(`const SOURCE = \`${holds}\``)],
+    ["an e2e test.skip", SPEC, spec(e2eHolds.replace("test(", "test.skip("))],
+    ["an e2e test.fixme", SPEC, spec(e2eHolds.replace("test(", "test.fixme("))],
+    [
+      "an e2e test.skip inside the test",
+      SPEC,
+      spec(e2eHolds.replace("{ page }) => {", "{ page }) => {\n    test.skip(true, 'later')")),
+    ],
+    [
+      "an e2e test.fixme inside the test",
+      SPEC,
+      spec(e2eHolds.replace("{ page }) => {", "{ page }) => {\n    test.fixme()")),
+    ],
+    [
+      "an e2e test.describe.skip around it",
+      SPEC,
+      spec(e2eHolds).replace("test.describe(", "test.describe.skip("),
+    ],
+  ]
+  for (const [form, file, source] of FORMS)
+    it(`names ${form}, which does not run and assert`, () => {
+      const problems = problemsOf("Finish", file, source)
+      expect(problems).toHaveLength(1)
+      expect(problems[0]).toContain(file)
+      expect(problems[0]).toContain(TITLE)
+    })
+
+  it("names a test that is another block's: in its folder, or an e2e spec that never names the block", () => {
+    const other = problemsOf("Check", UNIT, unit(holds))
+    expect(other).toHaveLength(1)
+    expect(other[0]).toContain("blocks/check/")
+    const spec2 = spec(e2eHolds)
+    expect(problemsOf("Check", SPEC, spec2)).toHaveLength(1)
+    expect(
+      problemsOf("Check", SPEC, spec2.replace("Finish in the window", "Check in the window")),
+    ).toEqual([])
+    expect(problemsOf("Check", SPEC, `// Check\n${spec2}`)).toHaveLength(1)
+  })
+
+  it("names an e2e file Playwright does not run", () => {
+    const problems = problemsOf("Finish", "e2e/fixtures.ts", spec(e2eHolds))
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain("Playwright")
+  })
+})
+
+describe("a fixture's cells", () => {
+  const RUNBOOK = [
+    '<Inputs id="config">',
+    "```yaml",
+    "variables:",
+    "  - name: Region",
+    "    type: string",
+    "```",
+    "</Inputs>",
+    "",
+    '<Chapter title="Deploy">',
+    "",
+    '<Command id="deploy" inputsId="config" command="echo {{ .inputs.Region }}" />',
+    "",
+    '<Command id="after" dependsOn="deploy" command="true" />',
+    "",
+    "</Chapter>",
+    "",
+  ].join("\n")
+  const parsed = parseRunbook(RUNBOOK, registry, { file: "/rb/runbook.mdx", appVersion: "0.34.0" })
+  if (parsed._tag !== "Parsed") throw new Error("The runbook doesn't open.")
+
+  /** Each tag's cells that `testCase` covers, run by `runbooks test` alone. */
+  const cellsOf = (testCase: TestCase, document = parsed.document) => {
+    const cells: Found = new Map()
+    noteFixture(cells, "rb", document, [testCase], {
+      cli: true,
+      mcp: () => false,
+      window: false,
+    })
+    return Object.fromEntries([...cells].map(([tag, row]) => [tag, [...row.keys()].sort()]))
+  }
+
+  it("covers a form feeding the task that reads it, the task a dependent waits for, and both in their chapter", () => {
+    expect(
+      cellsOf({
+        name: "all",
+        inputs: { "config.Region": "eu-west-1" },
+        steps: [{ block: "deploy" }, { block: "after", expect: "blocked" }],
+      }),
+    ).toEqual({
+      Chapter: ["chapters", "cli"],
+      Command: ["chapters", "cli", "formFeedsTask", "reads", "waits"],
+      Inputs: ["cli", "formFeedsTask", "reads"],
+    })
+  })
+
+  it("covers no reading of a form a test leaves empty, and no wait a test doesn't expect", () => {
+    expect(cellsOf({ name: "alone", steps: [{ block: "deploy" }] })).toEqual({
+      Chapter: ["chapters", "cli"],
+      Command: ["chapters", "cli"],
+    })
+  })
+
+  it("counts a dependsOn as a wait and no read: it passes the block no value", () => {
+    const only = parseRunbook(
+      [
+        '<Command id="first" command="true" />',
+        "",
+        '<Command id="second" dependsOn="first" command="true" />',
+        "",
+      ].join("\n"),
+      registry,
+      { file: "/rb/runbook.mdx", appVersion: "0.34.0" },
+    )
+    if (only._tag !== "Parsed") throw new Error("The runbook doesn't open.")
+    const steps = (ending: "success" | "blocked") => [
+      { block: "first" },
+      { block: "second", expect: ending },
+    ]
+    expect(cellsOf({ name: "ran", steps: steps("success") }, only.document)).toEqual({
+      Command: ["cli"],
+    })
+    expect(cellsOf({ name: "waited", steps: steps("blocked") }, only.document)).toEqual({
+      Command: ["cli", "waits"],
+    })
+  })
+
+  it("covers nothing of a block a step expects hidden or misconfigured, and draws the chapter around them", () => {
+    expect(
+      cellsOf({
+        name: "none",
+        steps: [
+          { block: "deploy", expect: "hidden" },
+          { block: "after", expect: "config_error" },
+        ],
+      }),
+    ).toEqual({ Chapter: ["cli"] })
+  })
+})

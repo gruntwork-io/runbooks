@@ -53,6 +53,8 @@ Write exactly one of `rootDir` and `gitCloneId`, the root: both, or neither, is 
 
 `PATH` is set once the user submits a path. After that, each change to the path changes it, without another Submit. While the path is empty, `PATH` isn't set, and a block that reads it waits for one, as it did before the first Submit.
 
+**Undo Submit** withdraws `PATH` until the next Submit, and keeps the path in the box. A block that reads `PATH` waits again: one that already ran keeps its result, and can run again only after the next Submit.
+
 ## Using the path
 
 A [Command](/authoring/blocks/command/) reads `PATH` through its `env`:

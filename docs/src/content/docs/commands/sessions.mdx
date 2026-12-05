@@ -72,6 +72,7 @@ The blocks come back as you left them, and so does the runbook's [progress](/aut
 | [\<GitPullRequest\>](/authoring/blocks/gitpullrequest/), [\<GitHubPullRequest\>](/authoring/blocks/githubpullrequest/) and [\<GitLabMergeRequest\>](/authoring/blocks/gitlabmergerequest/) | The pull or merge request you opened, with its outputs, and the form fields you edited. | |
 | [\<Iframe\>](/authoring/blocks/iframe/) | Not the outputs its page set. Blocks that read them wait until the page sets them again. | |
 | [\<AwsAuth\>](/authoring/blocks/awsauth/) | The account you signed in to. | That its credentials still work. Temporary ones expire. |
+| [\<AzureAuth\>](/authoring/blocks/azureauth/) | The tenant and subscription you signed in to. Its Azure CLI sign-in stays in the block's own folder in `sessions/state` until you sign out or delete the session. | That the Azure CLI sign-in in that folder still signs in, to that tenant and subscription. A federated sign-in from a token file signs in from the file again. |
 | [\<GitAuth\>](/authoring/blocks/gitauth/), [\<GitHubAuth\>](/authoring/blocks/githubauth/) and [\<GitLabAuth\>](/authoring/blocks/gitlabauth/) | The account you signed in to. The session's token is still sent only to the host you signed in to. | That the token still works for that host, and still belongs to that account. |
 | [\<GoogleAuth\>](/authoring/blocks/googleauth/) | The account you signed in to, when the sign-in can be done again. | That the credential still signs in as that account. Runbooks then signs in again the same way. |
 
@@ -79,7 +80,7 @@ A check that can't reach AWS, GitHub or GitLab, because you are offline for exam
 
 An auth block takes back a sign-in it found by its `detectCredentials` only while that prop still lists where it found it. Edit the prop between quitting and resuming to drop that source, such as `env`, and the block forgets the sign-in and looks for one again.
 
-Credentials that work now can still expire later in the session. When the provider says when, the history saves it with the sign-in, and the block turns red and asks you to sign in again from five minutes before then. That works the same in a resumed session as in a new one. Each auth block's page lists which credentials have an expiry: [\<AwsAuth\>](/authoring/blocks/awsauth/#expiring-credentials), [\<GitAuth\>](/authoring/blocks/gitauth/#expiring-tokens) and [\<GoogleAuth\>](/authoring/blocks/googleauth/#expiring-credentials).
+Credentials that work now can still expire later in the session. When the provider says when, the history saves it with the sign-in, and the block turns red and asks you to sign in again from five minutes before then. That works the same in a resumed session as in a new one. Each auth block's page lists which credentials have an expiry: [\<AwsAuth\>](/authoring/blocks/awsauth/#expiring-credentials), [\<AzureAuth\>](/authoring/blocks/azureauth/#expiring-sign-ins), [\<GitAuth\>](/authoring/blocks/gitauth/#expiring-tokens) and [\<GoogleAuth\>](/authoring/blocks/googleauth/#expiring-credentials).
 
 A resumed \<GitClone\> also checks which branch the repository is on. If it is no longer on the branch the session cloned or found it on, the block turns red and names both branches, and Runbooks leaves the repository as it is. Check out the session's branch in the repository, or clone again.
 

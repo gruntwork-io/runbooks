@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
+import { INVISIBLE_CHARACTER, markedInvisible } from "../../document/invisible.ts"
 import {
   clearRegisteredSecrets,
   redactSecrets,
@@ -8,6 +9,7 @@ import {
   SECRET_ENDINGS,
   SECRET_WORDS,
   secretValues,
+  SPLITTING_RUN,
 } from "./redact.ts"
 
 afterEach(() => {
@@ -73,13 +75,165 @@ describe("redactSecrets: an Authorization header's credentials", () => {
   })
 })
 
+// A format character draws as nothing, so a secret split by one reads whole; marked, its halves show.
+describe("redactSecrets: a secret split by a format character", () => {
+  const RLO = "\u202E"
+  const ZWSP = "\u200B"
+
+  it.each([
+    ["after Authorization:", `Author${ZWSP}ization: Bearer fakeopaque0042`, ["fakeopaque0042"]],
+    ["after its scheme", `Authorization: Bearer${RLO} fakeopaque0042`, ["fakeopaque0042"]],
+    [
+      "inside ghp_",
+      `ghp_${"a".repeat(18)}${RLO}${"b".repeat(18)}`,
+      ["a".repeat(18), "b".repeat(18)],
+    ],
+    ["after token=", `GET /api?token=fake${RLO}opaque0042&page=2`, ["fake", "opaque0042"]],
+    [
+      "in a generic URL's password",
+      `https://user:fake${ZWSP}pass0042@example.com/x`,
+      ["fake", "pass0042"],
+    ],
+  ])("redacts one %s", (_, text, halves) => {
+    const redacted = redactSecrets(text)
+    expect(redacted).toContain("[REDACTED]")
+    for (const half of halves) expect(redacted).not.toContain(half)
+  })
+
+  it("keeps each format character outside a secret, which its mark shows", () => {
+    const text = `${RLO}Author${ZWSP}ization: Bearer fake${ZWSP}opaque0042 ${ZWSP}done`
+    expect(markedInvisible(redactSecrets(text))).toBe(
+      "[U+202E]Author[U+200B]ization: Bearer [REDACTED] [U+200B]done",
+    )
+  })
+
+  it("redacts a passed value the text splits", () => {
+    expect(redactSecrets(`used fake-${ZWSP}value-0001`, ["fake-value-0001"])).toBe(
+      "used [REDACTED]",
+    )
+  })
+
+  it("redacts a token split at every character, after a long text", () => {
+    const before = "word ".repeat(20_000)
+    const text = `${before}${RLO}ghp_${`a${ZWSP}`.repeat(40)} end`
+    // The last U+200B comes after the token, so it stays.
+    expect(redactSecrets(text)).toBe(`${before}${RLO}[REDACTED]${ZWSP} end`)
+  })
+})
+
+// A person reads a secret whole when what splits it draws as nothing, so
+// redaction looks past every character the window marks, and U+FE0F.
+describe("redactSecrets: a token split by one invisible character", () => {
+  const FIRST = "a".repeat(18)
+  const SECOND = "b".repeat(18)
+
+  it.each([
+    ["a zero-width space", 0x200b],
+    ["the emoji colour selector", 0xfe0f],
+    ["the combining grapheme joiner", 0x034f],
+    ["the Hangul filler", 0x3164],
+    ["a text variation selector", 0xfe0e],
+    ["NUL", 0x00],
+    ["backspace", 0x08],
+    ["a supplementary variation selector", 0xe0100],
+    ["an unassigned default-ignorable code point", 0x2065],
+    ["the blank Braille pattern", 0x2800],
+    ["the line separator", 0x2028],
+    ["the paragraph separator", 0x2029],
+  ])("redacts ghp_ split by %s", (_, codePoint) => {
+    const split = `ghp_${FIRST}${String.fromCodePoint(codePoint)}${SECOND}`
+    expect(redactSecrets(`token ${split} end`)).toBe("token [REDACTED] end")
+  })
+})
+
+describe("what redaction looks past and what the window marks", () => {
+  // Marking passes U+FE0F for an emoji's sake, and redaction looks past ESC
+  // only where it would split ANSI colour, so each is the other's one exception.
+  it("are one set of characters, but ESC and U+FE0F", () => {
+    const marked = INVISIBLE_CHARACTER
+    const looked = new RegExp(SPLITTING_RUN.source, "u")
+    const onlyMarked: number[] = []
+    const onlyLooked: number[] = []
+    for (let codePoint = 0; codePoint <= 0x10ffff; codePoint++) {
+      const character = String.fromCodePoint(codePoint)
+      if (marked.test(character) && !looked.test(character)) onlyMarked.push(codePoint)
+      if (looked.test(character) && !marked.test(character)) onlyLooked.push(codePoint)
+    }
+    expect({ onlyMarked, onlyLooked }).toEqual({ onlyMarked: [0x1b], onlyLooked: [0xfe0f] })
+  })
+})
+
+describe("redactSecrets: a token parameter and a URL's password", () => {
+  it.each([
+    ["GET /api?token=fakeopaque0042&page=2", "GET /api?token=[REDACTED]&page=2"],
+    ["private_token=fakeopaque0042 sent", "private_token=[REDACTED] sent"],
+    ["https://user:fakepass0042@example.com/x", "https://[REDACTED]@example.com/x"],
+    ["ssh://deploy:fakepass0042@example.com:22/r", "ssh://[REDACTED]@example.com:22/r"],
+  ])("redacts %s", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+
+  // A name's last word decides: `private_token` and `impersonated_token` are tokens, `tokens` and `token_count` are not.
+  it.each([
+    ["x-token=fakeopaque0042", "x-token=[REDACTED]"],
+    ["impersonated_token=fakeopaque0042", "impersonated_token=[REDACTED]"],
+    ["TOKEN=fakeopaque0042", "TOKEN=[REDACTED]"],
+  ])("redacts %s, a name that ends in the word token", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+
+  // Without URL_PASSWORD_PATTERN's scheme lookbehind, `a:b@c` and `user:name@example.com` are a password's.
+  it.each([
+    "https://registry.npmjs.org:443/@scope/pkg",
+    "git@github.com:org/repo.git",
+    "the token is fine",
+    "a:b@c",
+    "mail me at user:name@example.com",
+    "mytoken=fakeopaque0042",
+    "tokens=fakeopaque0042",
+    "token_count=12",
+  ])("leaves %s alone", (text) => {
+    expect(redactSecrets(text)).toBe(text)
+  })
+})
+
+// A log line's colour is a sequence that starts with ESC, which redaction keeps in the text it reads (SPLITTING_RUN).
+describe("redactSecrets: ANSI colour around a value", () => {
+  it.each([
+    ["\x1b[1mtoken=fakeopaque0042", "\x1b[1mtoken=[REDACTED]"],
+    ["\x1b[0;31mtoken=fakeopaque0042\x1b[0m", "\x1b[0;31mtoken=[REDACTED]\x1b[0m"],
+    ["GET /api?token=fakeopaque0042\x1b[0m done", "GET /api?token=[REDACTED]\x1b[0m done"],
+    [
+      "\x1b[33mAuthorization: Bearer fakeopaque0042\x1b[0m",
+      "\x1b[33mAuthorization: Bearer [REDACTED]\x1b[0m",
+    ],
+    ["\x1b[31m" + "ghp_" + "a".repeat(36) + "\x1b[0m", "\x1b[31m[REDACTED]\x1b[0m"],
+  ])("redacts the value in %j and keeps the sequences", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+})
+
+// A run of invisible characters stops before ESC, a tab or a line break wherever they fall in it, not only at its start.
+describe("redactSecrets: an invisible character just before ESC, a tab or a line break", () => {
+  it.each([
+    ["token=fakeopaque0042\u200b\x1b[0m done", "\x1b[0m done"],
+    ["token=fakeopaque0042\u200b\nnextword", "\nnextword"],
+    ["token=fakeopaque0042\u200b\tnextword", "\tnextword"],
+    ["token=fakeopaque0042\u3164\r\nnextword", "\r\nnextword"],
+  ])("redacts the value in %j and keeps what follows", (text, kept) => {
+    const redacted = redactSecrets(text)
+    expect(redacted).not.toContain("fakeopaque0042")
+    expect(redacted.slice(redacted.length - kept.length)).toBe(kept)
+  })
+})
+
 describe("redactSecrets — exact-match registry", () => {
   it("redacts GitLab's unprefixed 64-hex OAuth tokens once registered — the only safe way", () => {
     const oauthToken = "9".repeat(32) + "a".repeat(32) // 64 hex chars, no prefix
     // Unregistered: the shape regexes cannot catch it.
-    expect(redactSecrets(`token=${oauthToken}`)).toContain(oauthToken)
+    expect(redactSecrets(`using ${oauthToken}`)).toContain(oauthToken)
     registerSecret(oauthToken)
-    expect(redactSecrets(`token=${oauthToken}`)).toBe("token=[REDACTED]")
+    expect(redactSecrets(`using ${oauthToken}`)).toBe("using [REDACTED]")
   })
 
   it("redacts every occurrence of a registered value", () => {

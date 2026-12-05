@@ -7,8 +7,8 @@
  * binary or contacts AWS.
  *
  * A secret access key typed into the Static Credentials tab signs the block
- * in and reaches the run of a block that names it in `envFrom`; a wrong
- * one is refused. Neither is in a message the window's page gets from main,
+ * in and reaches the run of a block that names it in `envFrom`, with the
+ * Default Region the person picked; a wrong one is refused. Neither is in a message the window's page gets from main,
  * recorded where its preload gets it (`recordReceivedByPage`), in the page,
  * in what main writes to its output, or in a file the app leaves in its
  * user data folder.
@@ -87,7 +87,9 @@ test.describe("AwsAuth in the window", () => {
       "Local Profile",
     ])
     await expect(keys.getByRole("tab", { selected: true })).toHaveText("Static Credentials")
-    await expect(keys.getByLabel("Default Region")).toHaveValue("eu-west-1")
+    await expect(keys.getByRole("combobox", { name: /^Default Region/ })).toHaveText(
+      /^eu-west-1\s*Europe \(Ireland\)$/,
+    )
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveAttribute("type", "password")
 
     // The deploy waits for the sign-in.
@@ -110,6 +112,16 @@ test.describe("AwsAuth in the window", () => {
     await expect(keys.getByLabel(/^Access Key ID/)).toHaveValue("AKIAFAKEEXAMPLE")
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveValue("")
 
+    // The person picks another Default Region, found by a search of its name.
+    const region = keys.getByRole("combobox", { name: /^Default Region/ })
+    await region.click()
+    const regions = page.getByRole("dialog", { name: "Default Region" })
+    await regions.getByRole("combobox", { name: "Search Default Region" }).fill("oregon")
+    await expect(regions.getByRole("option")).toHaveText([/^us-west-2\s*US West \(Oregon\)$/])
+    await regions.getByRole("option", { name: "us-west-2 US West (Oregon)" }).click()
+    await expect(regions).toHaveCount(0)
+    await expect(region).toHaveText(/^us-west-2\s*US West \(Oregon\)$/)
+
     await keys.getByLabel(/^Secret Access Key/).fill(SECRET)
     await keys.getByRole("button", { name: "Authenticate" }).click()
     await expect(keys.getByText("Signed in.")).toBeVisible()
@@ -122,10 +134,13 @@ test.describe("AwsAuth in the window", () => {
       "Admin",
     ])
 
-    // The run gets the key through envFrom: its script exits 7 without one.
+    // The run gets the key through envFrom, its script exiting 7 without one, and the region picked.
     await deploy.getByRole("button", { name: "Run" }).click()
     await expect(deploy).toHaveAttribute("data-status", "Done")
     await expect(deploy).toHaveAttribute("data-outcome", "success")
+    await expect(deploy.getByLabel("Log output", { exact: true })).toContainText(
+      "region: us-west-2",
+    )
 
     // Done when: no message the window's page got holds a secret; they hold the sign-in and its error.
     const secrets = [WRONG_SECRET, SECRET]
@@ -154,6 +169,55 @@ test.describe("AwsAuth in the window", () => {
     await app.close()
     expect(secretsIn(output(), secrets)).toEqual([])
     expect(filesHolding(userDataDir, secrets)).toEqual([])
+  })
+
+  test("sign-in: a search replaced whole at once ranks the regions afresh, so Enter picks the first row shown", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    await trust(page)
+    const region = blockOf(page, "sso").getByRole("combobox", { name: /^Default Region/ })
+    await expect(region).toHaveText(/^us-east-1\s*US East \(N\. Virginia\)$/)
+    await region.click()
+    const regions = page.getByRole("dialog", { name: "Default Region" })
+    const search = regions.getByRole("combobox", { name: "Search Default Region" })
+
+    // A search that leaves one row, then the whole query replaced at once, as a paste does.
+    await search.pressSequentially("frank")
+    await expect(regions.getByRole("option")).toHaveText([/^eu-central-1\s*Europe \(Frankfurt\)$/])
+    await search.press("ControlOrMeta+a")
+    await page.keyboard.insertText("eu-west")
+    await expect(search).toHaveValue("eu-west")
+
+    // The first row shown is the best match, and it is the one selected.
+    const first = regions.getByRole("option").first()
+    await expect(first).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
+    await expect(first).toHaveAttribute("aria-selected", "true")
+    await search.press("Enter")
+    await expect(regions).toHaveCount(0)
+    await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
+  })
+
+  test("sign-in: the open region list's scrollbar is drawn in the theme's colors, as the runbook's is", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    await trust(page)
+    const region = blockOf(page, "sso").getByRole("combobox", { name: /^Default Region/ })
+    const list = page.getByRole("dialog", { name: "Default Region" }).getByRole("listbox")
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme })
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+        .toBe(theme === "dark")
+      await region.click()
+      await expect(list).toBeVisible()
+      expect(await list.evaluate((element) => getComputedStyle(element).colorScheme)).toBe(
+        theme === "dark" ? "dark" : "normal",
+      )
+      await page.keyboard.press("Escape")
+      await expect(list).toHaveCount(0)
+    }
   })
 
   test("sign-in: an AWS SSO sign-in asks for the account, then the role, and the card shows both", async ({
@@ -233,17 +297,18 @@ test.describe("AwsAuth in the window", () => {
     await trust(page)
     const aws = blockOf(page, "aws")
     const form = blockOf(page, "account")
+    const region = aws.getByRole("combobox", { name: /^Default Region/ })
     await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
-    await expect(aws.getByLabel("Default Region")).toHaveValue("eu-west-1")
+    await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
 
     // Typed but not submitted, the form's values are not yet the block's.
     await form.getByRole("textbox", { name: "Account ID" }).fill("222222222222")
     await form.getByRole("textbox", { name: "Region" }).fill("us-west-2")
-    await expect(aws.getByLabel("Default Region")).toHaveValue("eu-west-1")
+    await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
     await expect(aws.locator(".block-title")).toHaveText("Sign in to 111111111111")
     await form.getByRole("button", { name: "Submit" }).click()
     await expect(aws.locator(".block-title")).toHaveText("Sign in to 222222222222")
-    await expect(aws.getByLabel("Default Region")).toHaveValue("us-west-2")
+    await expect(region).toHaveText(/^us-west-2\s*US West \(Oregon\)$/)
 
     // The account it pins is the form's: the sign-in selects it, and the role, without asking.
     await aws.getByRole("tab", { name: "AWS SSO" }).click()

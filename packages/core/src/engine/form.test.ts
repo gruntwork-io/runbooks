@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Redacted, Result } from "effect"
 import { type FieldValue, type FormSpec, LengthRule } from "@runbooks/blocks-core/form"
+import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { type ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import {
@@ -320,6 +321,121 @@ describe("a field's error", () => {
     const errors = [`Region${said} is required`, `Must be y${said}`]
     expect(fieldErrors(form, NONE).map(([, error]) => error)).toEqual(errors)
     expect(fieldViews(form, NONE).map((view) => view.error)).toEqual(errors)
+  })
+})
+
+describe("why a value or a part is not entered", () => {
+  // A field's name and a name sent, each with an escape or a bidi override, and one 200,000 long.
+  const odd = "re\u001bgion"
+  const long = `${"x".repeat(200_000)}\u202E`
+  const form = () =>
+    formOf(
+      toyFormSpec([
+        field(odd, { default: "{{ .Project }}" }),
+        field(`lo\u202Ecked`, { locked: true, default: "{{ .Project }}" }),
+        field(`ta\u202Egs`, { sensitive: true, default: "{{ .Project }}" }),
+        field("plain"),
+      ]),
+    )
+  const part = [{ key: "inputs.Project", value: "x" }]
+
+  /** Each reason: no invisible character as it is, and no longer than a message that quotes 60 characters of each. */
+  const expectQuoted = (reasons: ReadonlyArray<string>) => {
+    for (const reason of reasons) {
+      expect(reason).not.toMatch(INVISIBLE_CHARACTER)
+      expect(reason.length).toBeLessThan(400)
+    }
+  }
+
+  it("quotes each name and the field nearest it, cut and each control or invisible character named", () => {
+    const { rejected } = enter(
+      form(),
+      { region: "x", [long]: "y", [`lo\u202Ecked`]: "z" },
+      "person",
+      NONE,
+    )
+    expect(rejected["region"]).toBe(
+      'The form has no field "region". Did you mean "re<U+001B>gion"?',
+    )
+    expect(rejected[`lo\u202Ecked`]).toBe('"lo<U+202E>cked" is read-only.')
+    expectQuoted(Object.values(rejected))
+  })
+
+  it("quotes each name and the field nearest it in a part's reason too", () => {
+    const { rejected } = enter(form(), {}, "person", NONE, {
+      region: part,
+      [long]: part,
+      [`ta\u202Egs`]: part,
+      plain: part,
+      [odd]: [{ key: `inputs.No\u202Epe`, value: "y" }],
+    })
+    expect(rejected).toEqual({
+      region: 'The form has no field "region". Did you mean "re<U+001B>gion"?',
+      [long]: `The form has no field "${"x".repeat(60)}…".`,
+      [`ta\u202Egs`]: '"ta<U+202E>gs" is sensitive: its parts are not shown, nor entered.',
+      plain: '"plain" holds no template to enter a part of.',
+      [odd]:
+        'The template "re<U+001B>gion" holds has no part "inputs.No<U+202E>pe": it has "inputs.Project".',
+    })
+    expectQuoted(Object.values(rejected))
+  })
+})
+
+// Each reason that quotes a name quotes it through `said`: the tests above
+// use a name with a mark at some of the sites, and these at the rest, so a
+// site that quoted its name as written fails its own test.
+describe("a name in each reason a form gives", () => {
+  const RLO = "\u202E"
+  const MANY = Array.from({ length: LIMITS.maxValues + 1 }, (_, n) => `{{ .Region }}-${n}`)
+
+  it("names a field set by the block's view or the person, marked, in why an agent can't enter it", () => {
+    const form = formOf(
+      toyFormSpec([
+        field(`vi${RLO}ew`, { setBy: "view" }),
+        field(`per${RLO}son`, { setBy: "person" }),
+      ]),
+    )
+    const { rejected } = enter(form, { [`vi${RLO}ew`]: "x", [`per${RLO}son`]: "y" }, "agent", NONE)
+    expect(rejected).toEqual({
+      [`vi${RLO}ew`]: '"vi<U+202E>ew" is set by the block\'s view in the window, not by an agent.',
+      [`per${RLO}son`]: '"per<U+202E>son" is set by the person, in the window, not by an agent.',
+    })
+  })
+
+  it("names a field whose description nests too deep, marked", () => {
+    const spec = toyFormSpec([
+      field(`re${RLO}gion`, { description: `${"> ".repeat(MAX_NESTING - 1)}x` }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The description of the field "re<U+202E>gion" is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
+    ])
+  })
+
+  it("names a list with more parts than a value may hold, marked", () => {
+    const form = formOf(
+      toyFormSpec([field("Region", { default: "us" }), field(`Ta${RLO}gs`, { type: "list" })]),
+    )
+    expect(enter(form, { [`Ta${RLO}gs`]: MANY }, "agent", NONE).rejected).toEqual({
+      [`Ta${RLO}gs`]: `"Ta<U+202E>gs" holds ${LIMITS.maxValues + 1} parts in {{ }}, more than the ${LIMITS.maxValues} a value may hold.`,
+    })
+  })
+
+  // A template that isn't a field's alone is one part, keyed by its text.
+  it("names a field that holds no template, and each part a template does have and the one asked for, marked", () => {
+    const form = formOf(
+      toyFormSpec([
+        field(`pl${RLO}ain`),
+        field(`te${RLO}mplate`, { default: `{{ .Pro${RLO}ject }}-{{ .Zo${RLO}ne }}` }),
+      ]),
+    )
+    const sent = [{ key: `inputs.No${RLO}pe`, value: "x" }]
+    expect(
+      enter(form, {}, "person", NONE, { [`pl${RLO}ain`]: sent, [`te${RLO}mplate`]: sent }).rejected,
+    ).toEqual({
+      [`pl${RLO}ain`]: '"pl<U+202E>ain" holds no template to enter a part of.',
+      [`te${RLO}mplate`]:
+        'The template "te<U+202E>mplate" holds has no part "inputs.No<U+202E>pe": it has "={{ .Pro<U+202E>ject }}-{{ .Zo<U+202E>ne }}".',
+    })
   })
 })
 

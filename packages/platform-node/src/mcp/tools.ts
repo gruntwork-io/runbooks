@@ -12,6 +12,7 @@ import {
 } from "@modelcontextprotocol/server"
 import { Cause, Effect, Exit, Schema } from "effect"
 import { RpcSchema } from "effect/rpc"
+import { bugInRunbooksError } from "@runbooks/core/errors/bug"
 import { type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
 import { AGENT_RESULTS } from "./agentViews.ts"
 import {
@@ -126,7 +127,7 @@ export type ToolCall = (
 const COMMANDS = (Object.keys(TOOLS) as Array<AgentCommand>).map((tag) => {
   const rpc: Schemas | undefined = EngineProtocol.requests.get(tag)
   if (rpc === undefined || RpcSchema.isStreamSchema(rpc.successSchema))
-    throw new Error(`TOOLS names ${tag}, which is not a unary command of EngineProtocol`)
+    throw bugInRunbooksError(`TOOLS names ${tag}, which is not a unary command of EngineProtocol`)
   return [tag, rpc] as const
 })
 

@@ -33,7 +33,7 @@
  */
 import { Effect } from "effect"
 import { AlertTriangle } from "lucide-react"
-import { useContext, useState } from "react"
+import { useContext, useLayoutEffect, useRef, useState } from "react"
 import type { DocumentBlock, DocumentView, TrustChanges } from "@runbooks/core/protocol"
 import { viewDataDoesOf } from "./byClass.ts"
 import {
@@ -106,11 +106,25 @@ const andMore = (count: number) => `and ${count} more ${count === 1 ? "file" : "
 
 /**
  * What changed since the person chose to trust the runbook until it
- * changed: a status, which a screen reader announces as the prompt shows.
+ * changed, in a status region (`role="status"`). A live region drawn with
+ * its words already in it is announced unreliably, so this does not count
+ * on a screen reader announcing it as the prompt shows.
  * Each path is drawn as the engine names it, marked and cut
  * (`TrustChange.path`); two cut alike are listed by their place.
  */
 function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
+  const list = useRef<HTMLUListElement>(null)
+  const [scrolls, setScrolls] = useState(false)
+  // Whether the list holds more than its box shows: measured as it is drawn, and again when its rows change or a resize of the window rewraps them.
+  useLayoutEffect(() => {
+    const box = list.current
+    if (box === null) return
+    const measure = () => setScrolls(box.scrollHeight > box.clientHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [changes])
   if (changes._tag === "Unnamed")
     return (
       <div className="trust-since" role="status">
@@ -123,7 +137,12 @@ function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
   return (
     <div className="trust-since" role="status">
       <p>You chose to trust this runbook until it changed, and it has:</p>
-      <ul aria-label="What changed since you trusted it">
+      {/* It scrolls in a box of its own, a tab stop only once there is something to scroll to, so a keyboard scrolls it too. */}
+      <ul
+        ref={list}
+        aria-label="What changed since you trusted it"
+        tabIndex={scrolls ? 0 : undefined}
+      >
         {changes.files.map(({ path, change }, place) => (
           <li key={place}>
             <code>{path}</code> {change}
