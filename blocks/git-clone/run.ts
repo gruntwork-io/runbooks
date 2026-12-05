@@ -45,6 +45,7 @@
  */
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
+  type GitCredentialRef,
   type Notice,
   type ResumedRun,
   type RunEnv,
@@ -88,6 +89,7 @@ import { GitClient, type GitEnvironment } from "@runbooks/core/services/GitClien
 import { collectOutput, linesCut, wholeLines } from "@runbooks/core/services/ProcessSpawner"
 import type { GitCloneReferenced } from "./block.ts"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
+import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
 import type { CloneFindings } from "./findings.ts"
 
 /**
@@ -515,6 +517,43 @@ const hostKeyHint = (url: string) => (failure: GitFailure) => {
   return ` The SSH host key for ${remote?.host || "<host>"} isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan ${target} >> ~/.ssh/known_hosts`
 }
 
+/** Whether the host refused the clone's access: ssh's key, or the credentials it sent. Each kind is named, so a new one fails the build here. */
+const isAccessRefused = (failure: GitFailure): boolean => {
+  switch (failure.kind) {
+    case "hostKeyNotTrusted":
+    case "authenticationRefused":
+      return true
+    case "stoppedByRunbooks":
+    case "stalled":
+    case "unreachable":
+    case "repositoryNotFound":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return false
+  }
+}
+
+/**
+ * An SSH `url` on the host of the git credential the block names sends that
+ * sign-in nothing: ssh uses the person's keys. So a clone it fails for
+ * access says so, and to use the HTTPS URL, as the form's note under the
+ * URL box does.
+ */
+const signInHint = (url: string, named: GitCredentialRef | undefined) => (failure: GitFailure) => {
+  if (named === undefined || !isAccessRefused(failure)) return ""
+  if (named.provider !== "github" && named.provider !== "gitlab") return ""
+  const host =
+    named.provider === "github"
+      ? tryNormalizeGitHubHost(named.host)
+      : tryNormalizeGitLabHost(named.host)
+  return host !== undefined && sshRemoteForSignIn(url, host) !== undefined
+    ? ` ${sshSignInNote(named.provider)}`
+    : ""
+}
+
 /**
  * Deletes `folder`, the folder in the clone's way or the one a failed clone
  * leaves, while it is inside the working folder, its `.git` first
@@ -744,7 +783,10 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
                   env,
                   adopted === undefined ? `clone ${shown}` : `clone ${adopting}`,
                   unsecret,
-                  adopted === undefined ? hostKeyHint(url) : lackingHint,
+                  adopted === undefined
+                    ? (failure) =>
+                        hostKeyHint(url)(failure) + signInHint(url, input.gitCredential)(failure)
+                    : lackingHint,
                 ),
           { concurrency: 1 },
         ),
