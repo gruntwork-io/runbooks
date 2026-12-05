@@ -1652,6 +1652,14 @@ describe("parseRunbook", () => {
           `<Run id="b" command="ls" />\n\n<Run id="a" command="echo {{ .outputs.b.${key} }}" />`,
         ),
       ).toContain(`doesn't declare \`${cut("k")}\``)
+      // A show condition names the output it reads in its own words.
+      const shown = refused(
+        `<Run id="a" command="ls" />\n\n<When of="a" key="${key}" is={["x"]}>shown</When>`,
+      )
+      expect(shown).toContain(`<When> reads a.${cut("k")}, and`)
+      expect(refused(`<When of="${name}" key="${key}" is={["x"]}>shown</When>`)).toContain(
+        `<When> reads ${cut("n")}.${cut("k")}, and no block has the id`,
+      )
     })
 
     it("opens a runbook whose errors are all in blocks, each on its block, and the others run", () => {
