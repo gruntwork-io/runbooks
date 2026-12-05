@@ -121,15 +121,27 @@ const BLOCK = Schema.decodeUnknownSync(DocumentBlock)({
   effects: ["files"],
 })
 
+/** The block as a reset leaves it: not run, though what it wrote is still there. */
+const RESET_VIEW = Schema.decodeUnknownSync(BlockView)({
+  block: "vpc",
+  tag: "Example",
+  class: "task",
+  status: { _tag: "Idle" },
+  actions: ["run"],
+  outputs: {},
+  labels: { run: "Generate", running: "Generating", again: "Update" },
+})
+
 /** The window following a session whose task vpc, which renders its output, shows `nextFiles`, its store `store`. */
 const following = (
   nextFiles: ShownView["nextFiles"],
   store: NextFilesStore,
   asked: ViewRequest[] = [],
+  view: BlockView = VIEW,
 ): Following => {
   const live = makeLiveStore()
   live.set({
-    blocks: new Map([[VIEW.block, VIEW]]),
+    blocks: new Map([[view.block, view]]),
     shown: new Map([[0, { index: 0, ...(nextFiles === undefined ? {} : { nextFiles }) }]]),
   })
   return {
@@ -339,6 +351,38 @@ describe("what Update would write, above a task's buttons", () => {
     ).toBe(
       "The view shows at most 20,000 lines and 1.0 MB of diffs at once, so this file's isn't shown.",
     )
+  })
+
+  it("reads Update once a reset has undone the run, since the block still knows what it wrote, and offers it when nothing would change: the block is not done", async () => {
+    const user = userEvent.setup()
+    const asked: ViewRequest[] = []
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next: nextOf(V2, [MAIN_TF]) }),
+        asked,
+        RESET_VIEW,
+      ),
+    )
+    expect(buttonNames()).toEqual([["Update", false]])
+    await user.click(screen.getByRole("button", { name: "Update" }))
+    expect(asked).toEqual([{ _tag: "RunBlock", nextFilesVersion: V2 }])
+    cleanup()
+    // Nothing to change, and the block is not done: its run, not none, which would leave it undone.
+    const again: ViewRequest[] = []
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next: nextOf(V2, []) }),
+        again,
+        RESET_VIEW,
+      ),
+    )
+    expect(frame().querySelector(".next-files-note")?.textContent).toBe(
+      `Nothing to update: the files in ${FOLDER} are as it would write them.`,
+    )
+    await user.click(screen.getByRole("button", { name: "Update" }))
+    expect(again).toEqual([{ _tag: "RunBlock" }])
   })
 
   it("draws nothing, and Generate as it is, for a task that shows no next files", async () => {
