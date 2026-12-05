@@ -73,6 +73,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
+import type { BlockStatus } from "@runbooks/core/protocol"
 import { stripAnsi } from "./ansi.ts"
 import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"
@@ -152,7 +153,7 @@ export function LogView({
   readonly idAsWritten?: string | undefined
   /** The latest run's page the window follows; none before a run. */
   readonly page: LogPage | undefined
-  readonly status: BlockView["status"]
+  readonly status: BlockStatus | undefined
   /** The runbook file, which the prompt for an LLM names. */
   readonly runbook: string
 }) {

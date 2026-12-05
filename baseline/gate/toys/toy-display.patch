@@ -9,30 +9,55 @@ index 23ef028354c977acf63f02c689895bfd5fac81ba..c2587c1ea40ad0604680539f37881c57
 +export { toyDisplay as ToyDisplay } from "./toy-display/block.ts"
 diff --git a/blocks/toy-display/View.tsx b/blocks/toy-display/View.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed01a93a738e45ccbb043fa84dc68f10481dca4f
+index 0000000000000000000000000000000000000000..f8203c86dc7388e449d2a951719e7fa7c69791dd
 --- /dev/null
 +++ b/blocks/toy-display/View.tsx
-@@ -0,0 +1,6 @@
-+/** ToyDisplay's view: its text. */
-+import type { ToyDisplayProps } from "./block.ts"
+@@ -0,0 +1,27 @@
++/** ToyDisplay's view: its text, and under it how many files and folders the runbook's folder holds. */
++import type { ViewDataDecoded } from "@runbooks/core/protocol"
++import type { ToyDisplayCount, ToyDisplayProps } from "./block.ts"
 +
-+export function ToyDisplayView({ props }: { readonly props: ToyDisplayProps }) {
-+  return <p className="toy-display">{props.text}</p>
++export function ToyDisplayView({
++  props,
++  viewData,
++}: {
++  readonly props: ToyDisplayProps
++  /** Absent before trust, when the engine reads nothing. */
++  readonly viewData?: ViewDataDecoded<ToyDisplayCount>
++}) {
++  const counted =
++    viewData === undefined
++      ? "Counts the runbook's folder once you trust this runbook."
++      : viewData._tag === "Read"
++        ? viewData.data.entries === null
++          ? "The runbook's folder could not be read."
++          : `The runbook's folder holds ${viewData.data.entries}.`
++        : "Counting the runbook's folder."
++  return (
++    <div className="toy-display">
++      <p>{props.text}</p>
++      <p className="toy-display-count">{counted}</p>
++    </div>
++  )
 +}
 diff --git a/blocks/toy-display/block.ts b/blocks/toy-display/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a5b8b324590f011dac28db295377f31654bdf2bd
+index 0000000000000000000000000000000000000000..7605a219702e7f503984fd62ff4f6c217af747fd
 --- /dev/null
 +++ b/blocks/toy-display/block.ts
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,50 @@
 +/**
 + * ToyDisplay: the baseline gate's display block (baseline/gate/toyBlock.ts),
 + * added in this folder and its registry lines, then taken out again, to
 + * show that a display block needs nothing else to run in the app,
-+ * `runbooks test` and `runbooks mcp`. Its view draws its `text`.
++ * `runbooks test` and `runbooks mcp`. Its view draws its `text`, and under
++ * it its view data: how many files and folders the runbook's folder holds,
++ * which the engine reads through the block's file system once the session
++ * is trusted.
 + */
-+import { Schema } from "effect"
-+import { defineDisplay } from "@runbooks/blocks-core/contract"
++import { Effect, Schema } from "effect"
++import { defineDisplay, type ViewInput } from "@runbooks/blocks-core/contract"
++import { FileSystem } from "@runbooks/core/services/FileSystem"
 +
 +const ToyDisplayProps = Schema.Struct({
 +  text: Schema.NonEmptyString.annotate({
@@ -40,6 +65,18 @@ index 0000000000000000000000000000000000000000..a5b8b324590f011dac28db295377f316
 +  }),
 +})
 +export type ToyDisplayProps = typeof ToyDisplayProps.Type
++
++/** Its view data: how many files and folders the runbook's folder holds, or null when it can't be read. */
++const ToyDisplayCount = Schema.Struct({ entries: Schema.NullOr(Schema.Int) })
++export type ToyDisplayCount = typeof ToyDisplayCount.Type
++
++/** Counts what the runbook's folder holds. */
++const countEntries = (_p: ToyDisplayProps, input: ViewInput) =>
++  Effect.gen(function* () {
++    const fs = yield* FileSystem
++    const listed = yield* Effect.result(fs.readdirWithTypes(input.roots.runbook))
++    return { entries: listed._tag === "Success" ? listed.success.length : null }
++  })
 +
 +export const toyDisplay = defineDisplay({
 +  name: "ToyDisplay",
@@ -51,13 +88,20 @@ index 0000000000000000000000000000000000000000..a5b8b324590f011dac28db295377f316
 +  runbookFiles: () => [],
 +  provides: [],
 +  effects: [],
++  // Its text is drawn filled: its read renders no template.
++  asWritten: [],
++  viewData: {
++    schema: ToyDisplayCount,
++    does: "count the files and folders in the runbook's folder",
++    read: countEntries,
++  },
 +})
 diff --git a/blocks/toy-display/docs.mdx b/blocks/toy-display/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c18e726c7f965801080c89b8b5f9d8763d91ef0
+index 0000000000000000000000000000000000000000..dbc40c9c13911efd3412c3b09843f7d752a29f19
 --- /dev/null
 +++ b/blocks/toy-display/docs.mdx
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,30 @@
 +---
 +title: <ToyDisplay>
 +---
@@ -68,7 +112,11 @@ index 0000000000000000000000000000000000000000..0c18e726c7f965801080c89b8b5f9d87
 +<ToyDisplay id="note" text="Shown by the toy" />
 +```
 +
-+It shows its `text`.
++It shows its `text`, and under it how many files and folders the runbook's folder holds, which it counts once you trust the runbook: the trust prompt says it may count them.
++
++## View data
++
++An [AI agent](/commands/mcp/) reads the count in `get_block`'s `viewData`, once the session is trusted. Once read, its `data` is `{ "entries": 3 }`, or `{ "entries": null }` when the folder can't be read.
 +
 +## Props
 +

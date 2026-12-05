@@ -35,6 +35,7 @@ import {
 import type { Rpc } from "effect/rpc"
 import { BlockId, type ShowCondition } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
+import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
@@ -57,6 +58,7 @@ import {
   Forbidden,
   LIMITS,
   type LogLine,
+  type LogPage,
   type OutputView,
   type RunId,
   type SessionId,
@@ -275,8 +277,6 @@ interface Ended {
   readonly view?: BlockView
 }
 
-type Blocker = Extract<NonNullable<BlockView["status"]>, { readonly _tag: "Blocked" }>["by"][number]
-
 /** What a blocked block waits for, after "Waiting for". */
 function waitingFor(blocker: Blocker): string {
   switch (blocker._tag) {
@@ -297,14 +297,19 @@ function waitingFor(blocker: Blocker): string {
 
 /**
  * What a block's status says it did, as a step's `actual`. `errors` are its
- * configuration's (`Session.configErrors`).
+ * configuration's (`Session.configErrors`). A display block has no status:
+ * it ended well unless its configuration has errors.
  */
 function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
-  const { status } = view
-  if (status === undefined)
+  if (view.class === "display")
     return errors.length > 0
       ? { actual: "config_error", message: errors[0], view }
       : { actual: "success", view }
+  return endedWith(view.status, view, errors)
+}
+
+/** What `status`, the status of the block `view` shows, says it did, as a step's `actual`. */
+function endedWith(status: BlockStatus, view: BlockView, errors: ReadonlyArray<string>): Ended {
   switch (status._tag) {
     case "Done":
       return { actual: status.outcome === "warning" ? "warn" : "success", view }
@@ -375,7 +380,9 @@ type InvalidInputs = ReadonlyMap<BlockId, ReadonlyArray<string>>
  * why.
  */
 function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs): Ended {
-  const status = ended.view?.status
+  const { view } = ended
+  // A display block has no status, so no form keeps it waiting.
+  const status = view === undefined || view.class === "display" ? undefined : view.status
   const forms =
     status?._tag === "NeedsInput"
       ? [block]
@@ -456,9 +463,17 @@ interface Settled {
   readonly why: "timedOut" | "stopped" | "closed" | undefined
 }
 
+/** A credential block's state, as its view has it: a block of another class has none. */
+const credentialOf = (view: BlockView) =>
+  view.class === "credential" ? view.credential : undefined
+
+/** A task's latest run's log, as its view has it: a block of another class runs nothing. */
+const logOfView = (view: BlockView): LogPage | undefined =>
+  view.class === "task" ? view.log : undefined
+
 /** A credential block that started over: no state, and Idle until the engine starts it again. */
 const startingOver = (view: BlockView): boolean =>
-  view.credential === undefined && view.status?._tag === "Idle"
+  view.class === "credential" && view.credential === undefined && view.status._tag === "Idle"
 
 /** Whether `event` can end a credential block's starting over: it moves the block's state or status. */
 const movesCredential = (event: EngineEvent, block: BlockId): boolean =>
@@ -541,7 +556,7 @@ function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>):
       ...endedAs(view, errors),
       message: "The session closed before the block started again.",
     }
-  const state = view.credential?._tag
+  const state = credentialOf(view)?._tag
   const doing =
     why !== "timedOut"
       ? undefined
@@ -571,7 +586,7 @@ function fieldOfOutput(node: BlockNode | undefined): (output: string) => string 
 }
 
 type CredentialFailure = Extract<
-  Extract<NonNullable<BlockView["status"]>, { readonly _tag: "Failed" }>["error"],
+  Extract<BlockStatus, { readonly _tag: "Failed" }>["error"],
   { readonly _tag: "CredentialError" }
 >
 
@@ -598,7 +613,7 @@ const shown = (words: string): string => markedInvisible(providerWords(words))
  * invisible characters marked, since a report is read in a terminal.
  */
 function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
-  const credential = ended.view?.credential
+  const credential = ended.view === undefined ? undefined : credentialOf(ended.view)
   if (ended.actual !== "success" || credential?._tag !== "Ready") return ended
   const found = `It found a login: ${shown(credential.identity.principal)}, from ${shown(credential.source)}.`
   return {
@@ -616,7 +631,7 @@ function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
  * counts as none; the step's message says why it was passed over.
  */
 function noLogin(view: BlockView): Ended {
-  const state = view.credential
+  const state = credentialOf(view)
   const why =
     state?._tag === "SignedOut" && state.lastError !== undefined
       ? ` ${credentialFailure(state.lastError)}`
@@ -641,13 +656,13 @@ const runBlock = (
     const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
     if (node?.class === "credential") {
       const looked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
-      const state = looked.view.credential?._tag
+      const state = credentialOf(looked.view)?._tag
       // As today's runner: a login it finds is used, so the test confirms it, as the person would.
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
         // Confirming, which is running, until the provider has checked the login.
         const checked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
-        const after = checked.view.credential
+        const after = credentialOf(checked.view)
         // The provider refused the login it found: the block is signed out, saying why.
         if (after?._tag === "SignedOut" && after.lastError !== undefined)
           return {
@@ -697,10 +712,8 @@ const runBlock = (
         .RunBlock({
           session: s.session,
           block,
-          // Sent ahead, with no folder's path: the test file's own answer for whatever folder the run meets.
-          ...(step.existing_folder === undefined
-            ? {}
-            : { existingFolder: { choice: step.existing_folder, ahead: true } }),
+          // Sent ahead, naming no subject: the test file's own answer for whatever the run meets.
+          ...(step.answer === undefined ? {} : { answer: { choice: step.answer, ahead: true } }),
         })
         // An agent driving the test case over MCP may be refused a run a person may make.
         .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))
@@ -710,21 +723,28 @@ const runBlock = (
         return {
           actual: "fail",
           message:
-            result.reason === "deletesFolder"
-              ? "Only a person deletes a folder: an agent's existing_folder: delete is refused."
+            result.reason === "personOnlyChoice"
+              ? `Only a person gives ${step.answer === undefined ? "that answer" : `answer: ${step.answer}`}: an agent's is refused.`
               : `The ${result.origin} may not run it: ${result.reason}.`,
         }
       case "Submitted":
         return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
       case "AwaitingApproval":
         return { actual: "fail", message: "The run waits for an approval no one can give." }
-      // The block asks what to do with its folder, and the step says nothing: nothing is deleted unasked.
-      case "ExistingFolder":
+      // The block asks its question, and the step doesn't answer it: nothing is done unasked.
+      case "Asked": {
+        const view = yield* s.client.GetBlock({ session: s.session, block })
+        // Only a task's run asks a question.
+        const question = view.class === "task" ? view.question : undefined
         return {
           actual: "fail",
-          message: `${result.path} is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is.`,
-          view: yield* s.client.GetBlock({ session: s.session, block }),
+          message:
+            question === undefined
+              ? `The block asked about ${result.subject}, and the step doesn't answer it: give it answer.`
+              : `${question.heading}: ${result.subject}. The step doesn't answer it: give it answer: ${question.choices.map(({ key }) => key).join(" or ")}.`,
+          view,
         }
+      }
       case "Refused": {
         const view = yield* s.client.GetBlock({ session: s.session, block })
         const { reason } = result
@@ -732,7 +752,7 @@ const runBlock = (
           case "Misconfigured":
             return { actual: "config_error", message: errors[0], view }
           case "Blocked":
-            return endedAs({ ...view, status: { _tag: "Blocked", by: reason.by } }, errors)
+            return endedWith({ _tag: "Blocked", by: reason.by }, view, errors)
           case "NeedsInput":
             return { actual: "fail", message: `Needs input: ${reason.fields.join(", ")}`, view }
           case "NeedsReview":
@@ -752,14 +772,25 @@ const runBlock = (
           // A test sends no next run's version, so the engine never refuses its run as changed.
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
-          // A test's answer names no folder, so the engine never refuses it as gone.
-          case "ExistingFolderGone":
-            return { actual: "fail", message: "The folder the run asked about is gone.", view }
-          // Nor checks it, as only a reply's folder is checked.
-          case "ExistingFolderUnchecked":
+          // A test's answer names no subject, so the engine never refuses it as gone.
+          case "QuestionGone":
+            return { actual: "fail", message: "The question the run asked is gone.", view }
+          // Nor checks it, as only a reply is checked.
+          case "QuestionUnchecked":
             return {
               actual: "fail",
-              message: "The file system didn't say in time whether the folder is there.",
+              message: "Runbooks couldn't tell in time whether the block's question still holds.",
+              view,
+            }
+          // Its test file is checked against the block's choices as it loads, so only a block
+          // that changed since gets here.
+          case "NotOffered":
+            return {
+              actual: "fail",
+              message:
+                reason.offered.length === 0
+                  ? `The block asks no question, so it takes no answer: ${step.answer}.`
+                  : `The block doesn't offer answer: ${step.answer}. It offers ${reason.offered.join(" or ")}.`,
               view,
             }
         }
@@ -797,16 +828,16 @@ const showing = (s: Session, node: BlockNode, block: BlockId, expect: ExpectedSt
     })
     const own = node._tag === "Misconfigured" ? undefined : node.showWhen
     const outputs = yield* s.client.GetOutputs({ session: s.session })
-    const statuses = new Map<BlockId, BlockView["status"]>()
+    // A display block has no status: a condition on its result reads it as not run.
+    const statuses = new Map<BlockId, BlockStatus | undefined>()
     for (const { _tag, block: named } of [
       ...around.map(({ condition }) => condition),
       ...(own === undefined ? [] : [own]),
     ])
-      if (_tag === "Result" && !statuses.has(named))
-        statuses.set(
-          named,
-          (yield* s.client.GetBlock({ session: s.session, block: named, logLimit: 0 })).status,
-        )
+      if (_tag === "Result" && !statuses.has(named)) {
+        const read = yield* s.client.GetBlock({ session: s.session, block: named, logLimit: 0 })
+        statuses.set(named, read.class === "display" ? undefined : read.status)
+      }
     const now = (condition: ShowCondition) => conditionNow(condition, statuses, outputs)
     const reads: ConditionReads = {
       status: (condition) => statuses.get(condition.block),
@@ -846,7 +877,7 @@ const showing = (s: Session, node: BlockNode, block: BlockId, expect: ExpectedSt
 /** What a condition reads now, as words: "check ended in fail", "it is \"github\"". */
 function conditionNow(
   condition: ShowCondition,
-  statuses: ReadonlyMap<BlockId, BlockView["status"]>,
+  statuses: ReadonlyMap<BlockId, BlockStatus | undefined>,
   outputs: Readonly<Record<string, Readonly<Record<string, OutputView>>>>,
 ): string {
   switch (condition._tag) {
@@ -870,7 +901,7 @@ function conditionNow(
 /** The last lines of the block's latest run's log, as text. */
 const logOf = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
-    const { log } = yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 })
+    const log = logOfView(yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 }))
     const total = log?.total ?? 0
     if (total === 0) return undefined
     const page = yield* s.client.GetBlock({
@@ -879,7 +910,7 @@ const logOf = (s: Session, block: BlockId) =>
       logOffset: Math.max(0, total - REPORTED_LOG_LINES),
       logLimit: REPORTED_LOG_LINES,
     })
-    return (page.log?.lines ?? []).map((line) => line.text).join("\n")
+    return (logOfView(page)?.lines ?? []).map((line) => line.text).join("\n")
   })
 
 /**
@@ -936,7 +967,9 @@ const runStep = (
         ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }),
         durationMillis,
         ...(message === undefined ? {} : { message }),
-        outputs: ended.view?.outputs ?? {},
+        // A display block publishes no outputs.
+        outputs:
+          ended.view === undefined || ended.view.class === "display" ? {} : ended.view.outputs,
         ...(log === undefined ? {} : { log }),
         assertions: [],
       }))
@@ -955,7 +988,7 @@ const runStep = (
         block: toBlockId(step.block),
         logLimit: 0,
       })
-      if (view.status?._tag === "NeedsInput")
+      if (view.class === "form" && view.status._tag === "NeedsInput")
         return yield* report(
           { actual: "skip", view },
           true,
@@ -1099,7 +1132,8 @@ const check = (s: Session, a: Assertion) =>
         const files = yield* s.client
           .GetBlock({ session: s.session, block: toBlockId(a.block), logLimit: 0 })
           .pipe(
-            Effect.map((view) => Option.some(view.files ?? [])),
+            // Only a task's run writes files.
+            Effect.map((view) => Option.some(view.class === "task" ? (view.files ?? []) : [])),
             Effect.catchTag("UnknownBlock", () => Effect.succeedNone),
           )
         if (Option.isNone(files))
@@ -1405,7 +1439,7 @@ export const streamLogs = (
             }),
           )
           if (Result.isFailure(read)) return yield* countTo(block, printed, to, unreadNote)
-          const page = read.success.log
+          const page = logOfView(read.success)
           // The block ran again since: it holds only its latest run's lines.
           if (page?.run !== printed.run) return yield* countTo(block, printed, to, droppedNote)
           const kept = Math.min(page.offset, to)
@@ -1451,11 +1485,12 @@ export const streamLogs = (
      */
     const catchUp = Effect.gen(function* () {
       const view = yield* client.GetSession({ session })
-      for (const { block, status } of view.blocks) {
+      for (const summary of view.blocks) {
         // A display block has no lifecycle, and no run.
-        if (status === undefined) continue
+        if (summary.class === "display") continue
+        const { block, status } = summary
         const read = yield* Effect.result(client.GetBlock({ session, block, logLimit: 0 }))
-        const log = Result.isSuccess(read) ? read.success.log : undefined
+        const log = Result.isSuccess(read) ? logOfView(read.success) : undefined
         if (log === undefined) continue
         held.set(block, { run: log.run, total: log.total, running: status._tag === "Running" })
       }

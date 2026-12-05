@@ -59,11 +59,12 @@ export const AGENT_REFUSED: Readonly<Record<string, Readonly<Record<string, stri
       'region_picker: Expected success, got fail: set_outputs.region: "region" is set by the block\'s view in the window, not by an agent.; set_outputs.zone: "zone" is set by the block\'s view in the window, not by an agent.',
   },
   // Its step deletes the folder a clone meets and clones in its place:
-  // the engine lets only a person delete a folder, not an agent
-  // (packages/core/src/engine/session.ts, `deletesFolder`).
+  // the engine lets only a person give that answer, not an agent
+  // (GitClone's `personOnly` choice; packages/core/src/engine/session.ts,
+  // `personOnlyChoice`).
   "blocks/git-clone/testdata/existing-folder": {
     "delete-and-clone":
-      "again: Expected success, got fail: Only a person deletes a folder: an agent's existing_folder: delete is refused.",
+      "again: Expected success, got fail: Only a person gives answer: delete: an agent's is refused.",
   },
   // Its inputs name the checkout the clone adopts: the engine lets only a
   // person set that path, not an agent (blocks/git-clone/block.ts,
@@ -123,6 +124,10 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "dir-picker.spec.ts",
     opens: ["misconfigured", "root-dir"],
     how: "picking through the folder dropdowns",
+    unopened: {
+      links:
+        "Its symbolic links are made by packages/cli/src/mcp.test.ts, which reads its folders through `runbooks mcp`: a repository can't hold a loop of links or a folder of mode 000.",
+    },
   },
   finish: {
     spec: "finish.spec.ts",

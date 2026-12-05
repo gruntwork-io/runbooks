@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockView, DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockId, DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { type Following, followingOf } from "./following.ts"
@@ -14,7 +14,7 @@ import type { ScriptFilesShown } from "./scriptFiles.ts"
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const RELOADED = `sha256:${"2".repeat(64)}`
-const GREET = Schema.decodeSync(BlockView.fields.block)("greet")
+const GREET = Schema.decodeSync(BlockId)("greet")
 
 const SETTINGS = Schema.decodeUnknownSync(Settings)({
   theme: "system",

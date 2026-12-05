@@ -27,6 +27,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import { Caller, type EventEnvelope, type Origin, SessionId, type WatchMode } from "./protocol.ts"
 import { WATCH_DEBOUNCE, type Watched, watchSession } from "./watcher.ts"
@@ -479,7 +480,7 @@ describe("a session's watcher", () => {
         yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved.`)
         yield* tick(DEBOUNCE)
         const reloaded = (yield* rb.document).hash !== rb.view.trust.hash
-        const ran = ranWith((yield* rb.run("deploy")).block)
+        const ran = ranWith(asTask((yield* rb.run("deploy")).block))
         const deploy = (yield* rb.block("deploy")).filesOnDisk
         // A named file's save alone gives the notice, never a reload.
         yield* rb.write("/rb/scripts/nested.sh", "echo nested v2\n")
@@ -590,7 +591,7 @@ describe("a session's watcher", () => {
         yield* rb.write("/rb/deploy.sh", "echo deploy v2\n")
         yield* rb.write(RUNBOOK, `${RUNBOOK_TEXT}\n\nSaved.`)
         yield* tick(DEBOUNCE)
-        const ran = ranWith((yield* rb.run("deploy")).block)
+        const ran = ranWith(asTask((yield* rb.run("deploy")).block))
         const deploy = (yield* rb.block("deploy")).filesOnDisk
         yield* rb.write("/rb/scripts/nested.sh", "echo nested v2\n")
         yield* tick(DEBOUNCE)

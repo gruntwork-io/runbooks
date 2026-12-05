@@ -88,6 +88,7 @@ import {
   type TrustState,
   type Unwatched,
 } from "@runbooks/core/protocol"
+import { approvalOf, instructionOf, logOf } from "./byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { instructionModeOf, type SettingsStore } from "./settings.ts"
 import { makeStore, type Store } from "./store.ts"
@@ -186,10 +187,10 @@ function mark(
     case "LogLines":
     case "FilesChanged":
     case "FilesOnDiskChanged":
-    case "FoldersChanged":
     case "CredentialChanged":
     case "CredentialStartedOver":
-    case "ExistingFolderChanged":
+    case "QuestionChanged":
+    case "NoticesChanged":
       stale.blocks.add(event.block)
       return
     case "OutputsPublished":
@@ -246,7 +247,23 @@ function mark(
 
 /** The blocks in `view` that have a lifecycle, which the window follows. */
 const withLifecycle = (view: SessionView): ReadonlyArray<BlockId> =>
-  view.blocks.flatMap((block) => (block.status === undefined ? [] : [block.block]))
+  view.blocks.flatMap((block) => (hasLifecycle(block.class) ? [block.block] : []))
+
+/** Whether a block of `kind` has a lifecycle: a display block has none. */
+function hasLifecycle(kind: SessionView["blocks"][number]["class"]): boolean {
+  switch (kind) {
+    case "form":
+    case "task":
+    case "credential":
+      return true
+    case "display":
+      return false
+    default: {
+      const unhandled: never = kind
+      throw new Error(`The window has no lifecycle of the class ${String(unhandled)}.`)
+    }
+  }
+}
 
 /** What each block in `view` shows, by its place. */
 const shownOf = (view: SessionView): ReadonlyMap<number, ShownView> =>
@@ -256,7 +273,7 @@ const shownOf = (view: SessionView): ReadonlyMap<number, ShownView> =>
 const readBlock = (engine: EngineClient, session: SessionId, block: BlockId) =>
   Effect.gen(function* () {
     const view = yield* engine.GetBlock({ session, block })
-    const log = view.log
+    const log = logOf(view)
     if (log === undefined || log.total <= log.lines.length) return view
     return yield* engine.GetBlock({
       session,
@@ -319,7 +336,7 @@ export const follow = (
       { concurrency: READS_AT_ONCE, discard: true },
     )
   const approvalFor = (approval: string) =>
-    [...blocks.values()].find((view) => view.approval?.approval === approval)?.block
+    [...blocks.values()].find((view) => approvalOf(view)?.approval === approval)?.block
   let instructionMode = false
   let shown: ReadonlyMap<number, ShownView> = new Map()
   let trust: TrustState | undefined
@@ -445,7 +462,7 @@ export const follow = (
           // Out of the mode no instruction shows. One the window holds may be stale when the mode turns on.
           if (mode && (stale.readers || !instructionMode))
             for (const [, known] of blocks)
-              if (known.instruction !== undefined) stale.blocks.add(known.block)
+              if (instructionOf(known) !== undefined) stale.blocks.add(known.block)
           yield* read(stale.blocks)
           trust = stale.trust ?? trust
           if (stale.held !== undefined) held = stale.held.now

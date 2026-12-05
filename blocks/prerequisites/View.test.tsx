@@ -341,22 +341,6 @@ describe("Prerequisites' view", () => {
     expect(text(drawn(FAILED, {}, {}, { findings: FOUND }))).toContain("Runs the plan.")
   })
 
-  it("says below the tools when PATH couldn't be read again before the check, once it has ended, and not in instruction mode", () => {
-    const words =
-      "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds. The check used the PATH from before."
-    const notRead = { ...FOUND, pathNotRead: words }
-    const html = drawn(FAILED, {}, {}, { findings: notRead })
-    expect(html).toContain(
-      `<p class="m-0 text-sm text-warning">${words.replaceAll("'", "&#x27;")}</p>`,
-    )
-    // After the list, so the list stays where it is.
-    expect(html.indexOf('text-warning">Runbooks')).toBeGreaterThan(html.lastIndexOf("</ul>"))
-    expect(drawn(FAILED, {}, {}, { findings: FOUND })).not.toContain("PATH from before")
-    expect(drawn(undefined, {}, {}, { findings: notRead, instructionMode: true })).not.toContain(
-      "PATH from before",
-    )
-  })
-
   it("keeps the message's line before a run, empty, so the list doesn't move", () => {
     expect(drawn({ _tag: "Idle" })).toStartWith(
       '<div class="mb-3 grid gap-3"><p class="m-0 min-h-lh text-sm font-semibold" aria-live="polite"></p>',

@@ -6,7 +6,6 @@
  * src/domain/prerequisites/results.ts.
  */
 import { Schema } from "effect"
-import type { PathNotRead } from "@runbooks/blocks-core/contract"
 import { cutText } from "@runbooks/core/cut-text"
 import {
   extractVersion,
@@ -81,13 +80,10 @@ export type ToolFinding = typeof ToolFinding.Type
 /**
  * What a check found, for its view: each tool it checked, by name, which
  * is unique in the list. The view marks each tool from it, a failed
- * check's too, whose outputs the engine withdraws. `pathNotRead`, when
- * PATH couldn't be read again before the check, is what the view says of
- * it (`pathNotReadText`).
+ * check's too, whose outputs the engine withdraws.
  */
 export const CheckFindings = Schema.Struct({
   tools: Schema.Record(Schema.String, ToolFinding),
-  pathNotRead: Schema.optionalKey(Schema.String),
 })
 export type CheckFindings = typeof CheckFindings.Type
 
@@ -115,14 +111,6 @@ function findingOf(result: ToolResult): ToolFinding {
 export const checkFindings = (results: ReadonlyArray<ToolResult>): CheckFindings => ({
   tools: Object.fromEntries(results.map((result) => [result.tool.name, findingOf(result)])),
 })
-
-/**
- * What the check says when PATH couldn't be read again before it, in its
- * log and its view: what wasn't read and why, in the entry point's words,
- * then that it looked on the PATH from before.
- */
-export const pathNotReadText = ({ message }: PathNotRead): string =>
-  `${message} The check used the PATH from before.`
 
 /** What running a tool's version command gave: its output, standard error in it, or why it gave none. */
 export type ProbeOutcome =

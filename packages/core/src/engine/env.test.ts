@@ -10,7 +10,12 @@ import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effec
 import { BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
-import { revealed, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import {
+  type EnvSession,
+  revealed,
+  type UseEnvSession,
+  withEnvSession,
+} from "../test-utils/envSessions.ts"
 import { FileWriteError } from "../errors/index.ts"
 import { hashOf } from "../domain/files/generated.ts"
 import { Engine } from "./engine.ts"
@@ -18,6 +23,7 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask } from "../test-utils/views.ts"
 import {
   type BaseEnvironment,
   baseEnvironment,
@@ -32,7 +38,7 @@ import {
   withLiveEnvironment,
   withReserved,
 } from "./env.ts"
-import { type FileChange, LIMITS } from "./protocol.ts"
+import { type EventEnvelope, type FileChange, LIMITS } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -40,6 +46,9 @@ const blockId = Schema.decodeSync(BlockId)
 // ---------------------------------------------------------------------------
 // Through the engine
 // ---------------------------------------------------------------------------
+
+/** The view of `block`, which the test made a task, as it is now. */
+const taskView = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asTask)
 
 /** Each spawn a `Shell` block made, with the env it handed the spawner. */
 let spawns: RecordedSpawn[] = []
@@ -138,10 +147,11 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
   const TWO = '<Fresh id="f" command="f" />\n\n<Run id="r" command="r" />'
 
   /**
-   * An entry point whose read of PATH adds /opt/new, once `released` lets
-   * it end, and gives `notRead`. `asked` says each time a run asks.
+   * An entry point whose reads of PATH, once `released` lets them end, give
+   * each of `reads` in turn, and the last again after it. A read that ends
+   * well (none) adds /opt/new. `asked` says a run asked.
    */
-  const entryPoint = (notRead: Option.Option<{ readonly message: string }>) => {
+  const entryPoint = (...reads: ReadonlyArray<Option.Option<{ readonly message: string }>>) => {
     let path = ENVIRONMENT.PATH
     let asks = 0
     const asked = Deferred.makeUnsafe<void>()
@@ -153,6 +163,7 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       liveEnvironment: {
         now: Effect.sync(() => ({ PATH: path })),
         freshPath: Effect.gen(function* () {
+          const notRead = reads[Math.min(asks, reads.length - 1)] ?? Option.none()
           asks++
           yield* Deferred.succeed(asked, undefined)
           yield* Deferred.await(released)
@@ -162,6 +173,22 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       },
     }
   }
+
+  const WHY = { message: "Runbooks couldn't read PATH again from your login shell: zsh exited." }
+
+  /**
+   * What the engine says under the block of a run whose PATH wasn't read
+   * again. The window's own notice of a failed read is "PATH wasn't read
+   * again".
+   */
+  const NOTICE = { heading: "The run used the PATH from before", message: WHY.message }
+
+  /** What it says in the run's log. */
+  const LOGGED = `${WHY.message} The run used the PATH from before.`
+
+  /** The `NoticesChanged` events of `events`, by block. */
+  const noticesChanged = (events: ReadonlyArray<EventEnvelope>) =>
+    events.flatMap(({ event }) => (event._tag === "NoticesChanged" ? [event.block] : []))
 
   const session = <A>(live: ReturnType<typeof entryPoint> | undefined, use: UseEnvSession<A>) =>
     withEnvSession(
@@ -176,7 +203,7 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       use,
     )
 
-  it("waits for the entry point's read before the run starts, which then has the folders it added; a block that doesn't ask waits for none", async () => {
+  it("waits for the entry point's read before the run starts, which then has the folders it added and says nothing of PATH; a block that doesn't ask waits for none", async () => {
     const live = entryPoint(Option.none())
     const seen = await session(live, (rb) =>
       Effect.gen(function* () {
@@ -187,31 +214,119 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
         yield* Deferred.succeed(live.released, undefined)
         const ended = yield* rb.wait("f")
         expect(yield* rb.run("r")).toEqual(done)
-        return { waiting, ended, fresh: rb.inputOf("f"), other: rb.inputOf("r") }
+        const views = { fresh: yield* taskView(rb, "f"), other: yield* taskView(rb, "r") }
+        return {
+          waiting,
+          ended,
+          views,
+          fresh: rb.inputOf("f"),
+          other: rb.inputOf("r"),
+          events: yield* rb.close,
+        }
       }),
     )
     expect(seen.waiting).toEqual({ status: { _tag: "Running" }, started: false })
     expect(seen.ended).toEqual(done)
     expect(Redacted.value(seen.fresh!.env["PATH"]!)).toBe("/usr/bin:/bin:/opt/new")
-    expect(seen.fresh!.pathNotRead).toEqual(Option.none())
     // The Run after it gets the read's PATH too, but asked for none.
     expect(live.asks()).toBe(1)
     expect(Redacted.value(seen.other!.env["PATH"]!)).toBe("/usr/bin:/bin:/opt/new")
-    expect(seen.other!.pathNotRead).toEqual(Option.none())
+    expect(seen.views.fresh.notices).toBeUndefined()
+    expect(seen.views.other.notices).toBeUndefined()
+    expect(noticesChanged(seen.events)).toEqual([])
   })
 
-  it("runs with the PATH from before when the read fails, and tells the run why", async () => {
-    const why = { message: "Runbooks couldn't read PATH again from your login shell: zsh exited." }
-    const live = entryPoint(Option.some(why))
-    const fresh = await session(live, (rb) =>
+  it("runs with the PATH from before when the read fails, and says so as the run starts, under the block and in its log; its run is told nothing", async () => {
+    const live = entryPoint(Option.some(WHY))
+    const seen = await session(live, (rb) =>
       Effect.gen(function* () {
         yield* Deferred.succeed(live.released, undefined)
         expect(yield* rb.run("f")).toEqual(done)
-        return rb.inputOf("f")
+        return { input: rb.inputOf("f"), view: yield* taskView(rb, "f"), events: yield* rb.close }
       }),
     )
-    expect(Redacted.value(fresh!.env["PATH"]!)).toBe("/usr/bin:/bin")
-    expect(fresh!.pathNotRead).toEqual(Option.some(why))
+    expect(Redacted.value(seen.input!.env["PATH"]!)).toBe("/usr/bin:/bin")
+    expect(seen.input).not.toHaveProperty("pathNotRead")
+    expect(seen.view.notices).toEqual([NOTICE])
+    expect(seen.view.log?.lines).toContainEqual({
+      stream: "stderr",
+      text: LOGGED,
+      at: expect.anything(),
+    })
+    // Said as the run starts: before the run's end.
+    const said = seen.events.findIndex(({ event }) => event._tag === "NoticesChanged")
+    const ended = seen.events.findIndex(
+      ({ event }) => event._tag === "BlockStatusChanged" && event.status._tag === "Done",
+    )
+    expect(noticesChanged(seen.events)).toEqual([blockId("f")])
+    expect(said).toBeLessThan(ended)
+  })
+
+  it("cuts the notice's message past its limit with an ellipsis, as a question's texts are cut", async () => {
+    const why = {
+      message: `Runbooks couldn't read PATH again: ${"x".repeat(LIMITS.maxNoticeChars)}`,
+    }
+    const live = entryPoint(Option.some(why))
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        expect(yield* rb.run("f")).toEqual(done)
+        return yield* taskView(rb, "f")
+      }),
+    )
+    const message = `${why.message.slice(0, LIMITS.maxNoticeChars - 1)}…`
+    expect(seen.notices).toEqual([{ heading: NOTICE.heading, message }])
+    expect(message).toHaveLength(LIMITS.maxNoticeChars)
+  })
+
+  it("marks each invisible character of the reason in the notice, keeping its line breaks, as every client gets it", async () => {
+    const why = {
+      message: "Runbooks couldn't read PATH again: zsh said \u202elivé\u200b.\nTry again.",
+    }
+    const live = entryPoint(Option.some(why))
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        expect(yield* rb.run("f")).toEqual(done)
+        return yield* taskView(rb, "f")
+      }),
+    )
+    expect(seen.notices).toEqual([
+      {
+        heading: NOTICE.heading,
+        message: "Runbooks couldn't read PATH again: zsh said [U+202E]livé[U+200B].\nTry again.",
+      },
+    ])
+  })
+
+  it("says nothing of PATH once a later run's read ends well, and nothing after a reset", async () => {
+    const live = entryPoint(Option.some(WHY), Option.none())
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        yield* rb.run("f")
+        const failed = yield* taskView(rb, "f")
+        yield* rb.run("f")
+        const read = yield* taskView(rb, "f")
+        return { failed, read, events: yield* rb.close }
+      }),
+    )
+    expect(seen.failed.notices).toEqual([NOTICE])
+    expect(seen.read.notices).toBeUndefined()
+    // Said, then gone as the next run starts.
+    expect(noticesChanged(seen.events)).toEqual([blockId("f"), blockId("f")])
+
+    const failing = entryPoint(Option.some(WHY))
+    const reset = await session(failing, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(failing.released, undefined)
+        yield* rb.run("f")
+        yield* rb.reset("f")
+        return { view: yield* taskView(rb, "f"), events: yield* rb.close }
+      }),
+    )
+    expect(reset.view.notices).toBeUndefined()
+    expect(noticesChanged(reset.events)).toEqual([blockId("f"), blockId("f")])
   })
 
   it("stops while it waits for the read when the person stops it, as a run does, and its own run never starts", async () => {
@@ -236,7 +351,6 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       }),
     )
     expect(Redacted.value(fresh!.env["PATH"]!)).toBe("/usr/bin:/bin")
-    expect(fresh!.pathNotRead).toEqual(Option.none())
   })
 })
 
@@ -764,9 +878,9 @@ describe("a run's generated files", () => {
         Effect.gen(function* () {
           expect(yield* rb.run("s")).toEqual(done)
           const generated = rb.inputOf("s")?.roots.generated ?? ""
-          const first = (yield* rb.view("s")).files
+          const first = (yield* taskView(rb, "s")).files
           expect(yield* rb.run("s")).toEqual(done)
-          const again = (yield* rb.view("s")).files
+          const again = (yield* taskView(rb, "s")).files
           const events = yield* rb.close
           return { generated, first, again, events }
         }),
@@ -847,7 +961,10 @@ describe("a run's generated files", () => {
       (rb) =>
         Effect.gen(function* () {
           expect((yield* rb.run("s"))?._tag).toBe("Failed")
-          return { generated: rb.inputOf("s")?.roots.generated ?? "", view: yield* rb.view("s") }
+          return {
+            generated: rb.inputOf("s")?.roots.generated ?? "",
+            view: yield* taskView(rb, "s"),
+          }
         }),
     )
     expect(result.view.files).toBeUndefined()
@@ -857,7 +974,7 @@ describe("a run's generated files", () => {
   it("are copied from a run that warned (exit 2), as its outputs are kept", async () => {
     const { result } = await withFiles(
       '<Script id="s" label="s" writesGenerated={["main.tf=resource"]} ends={[2]} />',
-      (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(result.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
     expect(result.files?.map(({ change }) => change)).toEqual(["created"])
@@ -870,7 +987,7 @@ describe("a run's generated files", () => {
         Effect.gen(function* () {
           const status = yield* rb.run("s")
           const generated = rb.inputOf("s")?.roots.generated ?? ""
-          const view = yield* rb.view("s")
+          const view = yield* taskView(rb, "s")
           return { status, generated, view, events: yield* rb.close }
         }),
       "b.txt",
@@ -889,7 +1006,7 @@ describe("a run's generated files", () => {
   it("keeps the first paths at the limit, says so, and still takes a later change to one", async () => {
     const { result: view } = await withFiles(
       `<Script id="s" label="s" reports={${LIMITS.maxRunFiles + 1}} />`,
-      (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(view.files).toHaveLength(LIMITS.maxRunFiles)
     expect(view.files?.[0]).toEqual({ path: "/reported/0", change: "modified" })
@@ -903,7 +1020,7 @@ describe("a run's generated files", () => {
   it("says so when it copied more files than it lists", async () => {
     const { result: view } = await withFiles(
       `<Script id="s" label="s" leavesMany={${LIMITS.maxRunFiles + 1}} />`,
-      (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(view.files).toHaveLength(LIMITS.maxRunFiles)
     expect(view.filesTruncated).toBe(true)
@@ -912,7 +1029,7 @@ describe("a run's generated files", () => {
   it("does not say a list at the limit was cut when it was not", async () => {
     const { result: view } = await withFiles(
       `<Script id="s" label="s" reports={${LIMITS.maxRunFiles}} />`,
-      (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(view.files).toHaveLength(LIMITS.maxRunFiles)
     expect(view.filesTruncated).toBeUndefined()

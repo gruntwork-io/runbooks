@@ -110,7 +110,7 @@ describe("runbooks test, on a runbook of clones", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("fails a step whose clone meets its folder already there and says nothing, naming existing_folder, and deletes nothing", async () => {
+  it("fails a step whose clone meets its folder already there and doesn't answer, naming the answers, and deletes nothing", async () => {
     const { code, out } = await runbooksTest(
       runbookOf("unsaid", {
         "runbook.mdx": nodeFs.readFileSync(
@@ -134,7 +134,7 @@ describe("runbooks test, on a runbook of clones", () => {
     )
     expect(out).toContain("Results: 0 passed, 1 failed")
     expect(out).toMatch(
-      /\/infra is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is\./,
+      /Local path already exists: \/.*\/infra\. The step doesn't answer it: give it answer: delete or use\./,
     )
     expect(code).toBe(1)
   })

@@ -14,8 +14,8 @@
  * for an exclusive task and holds one back, and takes `envFrom` and `env`,
  * which set the PATH it looks on. Before each check the app reads PATH again
  * from the login shell (`freshPath`), so it finds a tool installed since; a
- * read that fails or is stopped leaves PATH as it was, and the view and the
- * log say so (`pathNotReadText`). It must have a `title`.
+ * read that fails or is stopped leaves PATH as it was, and the engine says
+ * so under the block and in its log. It must have a `title`.
  */
 import { Schema } from "effect"
 import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"

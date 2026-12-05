@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { spawn, spawnSync } from "node:child_process"
-import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { createServer } from "node:net"
 import path from "node:path"
 import { Client } from "@modelcontextprotocol/client"
@@ -53,6 +62,15 @@ const OUT_OF_MEMORY_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/inputs/testdata/out-of-memory",
 )
+
+/** DirPicker's testdata: `target` picks a folder in the runbook's folder, which holds `production` and `staging`. */
+const PICKER_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/dir-picker/testdata/root-dir",
+)
+
+/** DirPicker's testdata whose blocks pick in the links its runbook says this file's test makes. */
+const LINKS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/dir-picker/testdata/links")
 
 /** GitAuth's testdata whose `github` looks only in the APP_ variables, so no CLI runs. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
@@ -168,7 +186,7 @@ describe("runbooks mcp, headless", () => {
       const { tools } = await mcp.listTools()
       const runBlock = tools.find((tool) => tool.name === "run_block")?.description
       expect(runBlock).toMatch(/no window is open/i)
-      expect(runBlock).toContain('existingFolder: { choice: "use", path }')
+      expect(runBlock).toContain("`answer: { choice, subject }`")
       expect(runBlock).not.toContain("wait_for_block")
       expect(mcp.getInstructions()).toMatch(/no window is open/i)
       expect(mcp.getInstructions()).toMatch(/nothing awaits the person's approval/i)
@@ -388,6 +406,220 @@ describe("runbooks mcp, GitAuth", () => {
     expect(requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
     expect(credential).toMatchObject({ _tag: "SignedOut", lastError: { kind: "network" } })
   }, 60_000)
+})
+
+describe("runbooks mcp, a block's view data", () => {
+  type Call = (
+    name: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ readonly result: any; readonly text: string }>
+
+  /**
+   * `check` with `call`, which answers a tool's call with its text, over
+   * `runbooks mcp` on a copy of `fixture` at `picker`, once `make` made what
+   * it adds to the copy, and once each of `blocks` read its view data. The
+   * command opens it as `open`, relative to its working folder.
+   */
+  const withFixture = async (
+    fixture: string,
+    make: (at: string) => void,
+    open: string,
+    blocks: ReadonlyArray<string>,
+    check: (call: Call, session: string) => Promise<void>,
+  ) => {
+    const at = path.join(folder.path, "picker")
+    cpSync(fixture, at, { recursive: true })
+    make(at)
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", open],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const answer = await mcp.callTool({ name, arguments: args })
+      expect(answer.isError ?? false).toBe(false)
+      const [content] = answer.content as ReadonlyArray<{ readonly text: string }>
+      return {
+        result: (answer.structuredContent as { result: any }).result,
+        text: content?.text ?? "",
+      }
+    }
+    try {
+      const [listed] = (await call("list_sessions", {})).result
+      const session: string = listed.session
+      for (const block of blocks)
+        for (let tries = 0; tries < 500; tries++) {
+          const { viewData } = (await call("get_block", { session, block })).result
+          if (viewData?._tag !== "Reading" && viewData !== undefined) break
+          await Bun.sleep(20)
+        }
+      await check(call, session)
+    } finally {
+      await mcp.close()
+    }
+  }
+
+  /**
+   * `check` over DirPicker's root-dir testdata, its folder holding a
+   * folder of each of `names` too, once `target`'s view data is read.
+   */
+  const withPicker = (
+    names: ReadonlyArray<string>,
+    check: (call: Call, session: string) => Promise<void>,
+  ) =>
+    withFixture(
+      PICKER_FIXTURE,
+      (at) => {
+        for (const name of names) mkdirSync(path.join(at, name))
+      },
+      "picker",
+      ["target"],
+      check,
+    )
+
+  it("gives get_block each folder name with each character a reader doesn't see marked, and get_session and read_events the read's state only", async () => {
+    await withPicker(["a\u202eb", "c\u200bd", "e\u{E0041}f"], async (call, session) => {
+      const { viewData } = (await call("get_block", { session, block: "target" })).result
+      expect(viewData).toEqual({
+        _tag: "Read",
+        data: {
+          _tag: "Folders",
+          path: "",
+          levels: [
+            {
+              _tag: "Listed",
+              folders: ["a[U+202E]b", "c[U+200B]d", "e[U+E0041]f", "production", "staging"],
+            },
+          ],
+        },
+      })
+      const shown = (await call("get_session", { session })).result.shown
+      expect(shown.map((each: { viewData?: unknown }) => each.viewData)).toEqual([
+        { _tag: "Read" },
+        undefined,
+      ])
+      const { events } = (await call("read_events", { session, limit: 1000 })).result
+      const read = events.flatMap(({ event }: { event: any }) =>
+        event._tag === "ShownChanged" && event.shown.viewData?._tag === "Read"
+          ? [event.shown.viewData]
+          : [],
+      )
+      expect(read.length).toBeGreaterThan(0)
+      for (const each of read) expect(each).toEqual({ _tag: "Read" })
+    })
+  }, 30_000)
+
+  it("refuses in set_inputs a folder name get_block gave with a mark, saying to pick that folder in the window, so no run takes it", async () => {
+    await withPicker(["prod\u202efdp.txt"], async (call, session) => {
+      const { viewData } = (await call("get_block", { session, block: "target" })).result
+      const folders: ReadonlyArray<string> = viewData.data.levels[0].folders
+      expect(folders).toContain("prod[U+202E]fdp.txt")
+      const set = await call("set_inputs", {
+        session,
+        block: "target",
+        values: { path: "prod[U+202E]fdp.txt" },
+      })
+      expect(set.result.errors).toEqual({
+        path: "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it.",
+      })
+      expect(set.result.rejected).toEqual({})
+      expect((await call("run_block", { session, block: "target" })).result).toEqual({
+        _tag: "Refused",
+        reason: { _tag: "NeedsInput", fields: ["path"] },
+      })
+      expect((await call("get_block", { session, block: "target" })).result.outputs).toEqual({})
+    })
+  }, 30_000)
+
+  it("keeps get_session and read_events small beside a DirPicker of 900 folders with 200-character names, which get_block gives", async () => {
+    const names = Array.from(
+      { length: 900 },
+      (_, i) => `${String(i).padStart(3, "0")}${"n".repeat(197)}`,
+    )
+    await withPicker(names, async (call, session) => {
+      const block = await call("get_block", { session, block: "target" })
+      expect(block.result.viewData.data.levels[0].folders).toEqual([
+        ...names,
+        "production",
+        "staging",
+      ])
+      expect(block.text.length).toBeGreaterThan(900 * 200)
+      // Each carried the whole listing: 180,126 characters for get_session.
+      expect((await call("get_session", { session })).text.length).toBeLessThan(2_000)
+      expect((await call("read_events", { session, limit: 1000 })).text.length).toBeLessThan(20_000)
+    })
+  }, 30_000)
+
+  it("lists folders on the real file system through links: none listed, none walked, a root that leads out or loops refused, and why each other root can't be listed", async () => {
+    const real = realpathSync(folder.path)
+    const outside = path.join(real, "outside")
+    mkdirSync(path.join(outside, "Documents"), { recursive: true })
+    // The runbook's folder is opened through a link too.
+    symlinkSync(real, path.join(real, "alias"))
+    const locked = path.join(real, "picker", "envs", "locked")
+    const asRoot = process.getuid?.() === 0
+    const blocks = ["envs", "linked_root", "away", "loop", "file", "dangling", "locked"]
+    try {
+      await withFixture(
+        LINKS_FIXTURE,
+        (at) => {
+          const envs = path.join(at, "envs")
+          symlinkSync(envs, path.join(at, "envs-link"))
+          symlinkSync(outside, path.join(envs, "away"))
+          symlinkSync(path.join(envs, "loop"), path.join(envs, "loop"))
+          symlinkSync(path.join(envs, "prod", "terragrunt.hcl"), path.join(envs, "file-link"))
+          symlinkSync(path.join(envs, "nothing"), path.join(envs, "dangling"))
+          mkdirSync(locked)
+          chmodSync(locked, 0o000)
+        },
+        "alias/picker",
+        blocks,
+        async (call, session) => {
+          const levelsOf = async (block: string) => {
+            const { viewData } = (await call("get_block", { session, block })).result
+            return viewData?._tag === "Read" ? viewData.data.levels : viewData
+          }
+          const base = path.join(real, "alias", "picker")
+          const listed = { _tag: "Listed", folders: ["locked", "prod", "staging"] }
+          expect(await levelsOf("envs")).toEqual([listed])
+          expect(await levelsOf("linked_root")).toEqual([listed])
+          expect(await levelsOf("away")).toEqual([
+            { _tag: "Outside", message: `envs/away leads outside ${base}.` },
+          ])
+          expect(await levelsOf("loop")).toEqual([
+            { _tag: "Outside", message: `envs/loop leads outside ${base}.` },
+          ])
+          expect(await levelsOf("file")).toEqual([
+            { _tag: "Unreadable", message: "envs/file-link could not be read." },
+          ])
+          expect(await levelsOf("dangling")).toEqual([
+            { _tag: "Unreadable", message: "envs/dangling could not be read." },
+          ])
+          // Root reads a folder of mode 000.
+          if (!asRoot)
+            expect(await levelsOf("locked")).toEqual([
+              { _tag: "Unreadable", message: "envs/locked could not be read." },
+            ])
+          // A typed path through a link is no path through a listed folder: the walk stops there.
+          await call("set_inputs", { session, block: "envs", values: { path: "away/Documents" } })
+          let walked: unknown
+          for (let tries = 0; tries < 500 && walked === undefined; tries++) {
+            const { viewData } = (await call("get_block", { session, block: "envs" })).result
+            if (viewData?._tag === "Read" && viewData.data.path === "away/Documents")
+              walked = viewData.data.levels
+            else await Bun.sleep(20)
+          }
+          expect(walked).toEqual([listed])
+        },
+      )
+    } finally {
+      chmodSync(locked, 0o755)
+    }
+  }, 30_000)
 })
 
 describe("runbooks mcp --app", () => {

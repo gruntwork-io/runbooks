@@ -5,7 +5,7 @@
  * rewritten in the test file system, as an editor saving it would.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -41,15 +41,18 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import { SessionWork } from "./session.ts"
 import {
+  type BlockView,
   Caller,
   type EventEnvelope,
   LIMITS,
   type SessionView,
   type SettingsChange,
   UnknownApproval,
+  type ViewDataView,
 } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -227,6 +230,12 @@ const opened = Effect.gen(function* () {
     cancel: (block: string) => engine.cancelBlock(target(block)),
     wait: (block: string) => engine.waitForBlock({ ...target(block), timeoutMillis: 5000 }),
     block: (block: string) => engine.getBlock(target(block)),
+    /** The block's status now. */
+    status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
+    /** The view of a block the test made a task. */
+    task: (block: string) => Effect.map(engine.getBlock(target(block)), asTask),
+    /** The view of a block the test made a form. */
+    form: (block: string) => Effect.map(engine.getBlock(target(block)), asForm),
     set: (block: string, values: Readonly<Record<string, string>>) =>
       engine.setValues({ ...target(block), values }),
     session: engine.getSession({ session }),
@@ -337,7 +346,7 @@ describe("a form's first Submit, across a reload", () => {
         const rb = yield* opened
         yield* rb.trust
         const readOut = Effect.map(
-          Effect.andThen(rb.run("read"), rb.block("read")),
+          Effect.andThen(rb.run("read"), rb.task("read")),
           (view) => view.outputs,
         )
         yield* rb.set("form", { region: "eu-west-1" })
@@ -368,7 +377,7 @@ describe("a form's first Submit, across a reload", () => {
             '<Run id="other" command="kept" args={["--now"]} />',
           ),
         )
-        expect((yield* rb.block("form")).fields?.[0]?.value).toEqual({
+        expect((yield* rb.form("form")).fields?.[0]?.value).toEqual({
           _tag: "Shown",
           value: "ap-south-1",
         })
@@ -393,11 +402,13 @@ describe("a credential block's read of a form's latest Submit, across a reload",
         const rb = yield* opened
         yield* rb.trust
         const signsIn = Effect.map(rb.block("cloud"), (view) =>
-          view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
+          asCredential(view).instruction?.map((step) =>
+            step.kind === "text" ? step.markdown : step.kind,
+          ),
         )
         yield* rb.set("form", { region: "eu-west-1" })
         yield* rb.run("form")
-        expect((yield* rb.wait("cloud")).block.status).toEqual(DONE)
+        expect(statusOf((yield* rb.wait("cloud")).block)).toEqual(DONE)
         expect(yield* signsIn).toEqual(["Signs in to eu-west-1."])
 
         // Another block changed; the form is as it was, so the block still reads its latest Submit.
@@ -410,7 +421,7 @@ describe("a credential block's read of a form's latest Submit, across a reload",
         )
         const opens = providers.opens.length
         yield* rb.set("form", { region: "ap-south-1" })
-        expect((yield* rb.block("cloud")).status).toEqual(DONE)
+        expect(yield* rb.status("cloud")).toEqual(DONE)
         expect(yield* signsIn).toEqual(["Signs in to eu-west-1."])
         expect(providers.opens.slice(opens)).toEqual([])
 
@@ -439,7 +450,7 @@ describe("reloading a runbook with two blocks of one id", () => {
         yield* rb.set("form", { region: "eu-west-1" })
         yield* rb.run("form")
         const done: BlockStatus = { _tag: "Done", outcome: "success" }
-        expect((yield* rb.block("form")).status).toEqual(done)
+        expect(yield* rb.status("form")).toEqual(done)
         yield* rb.save(
           runbookOf(
             formOf("form", ["region"]),
@@ -447,7 +458,7 @@ describe("reloading a runbook with two blocks of one id", () => {
             '<Run id="other" command="kept" args={["--now"]} />',
           ),
         )
-        expect((yield* rb.block("form")).status).toEqual(done)
+        expect(yield* rb.status("form")).toEqual(done)
       }),
     ))
 })
@@ -467,7 +478,7 @@ describe("reloading a session's runbook", () => {
         // Only `changed` changes: `kept` keeps its place, with no run and nothing it reads.
         const changed = BEFORE.replace('command="changed"', 'command="changed" args={["--now"]}')
         expect(yield* rb.save(changed)).toEqual({ _tag: "Reloaded" })
-        const kept = yield* rb.block("kept")
+        const kept = yield* rb.task("kept")
         expect([kept.status, kept.approval]).toEqual([{ _tag: "Idle" }, undefined])
         const resolved = engine.resolveApproval({
           session: rb.view.session,
@@ -475,7 +486,7 @@ describe("reloading a session's runbook", () => {
           approve: true,
         })
         expect(yield* Effect.flip(resolved)).toEqual(new UnknownApproval({ approval }))
-        expect((yield* rb.block("kept")).log).toBeUndefined()
+        expect((yield* rb.task("kept")).log).toBeUndefined()
         yield* rb.close
         const events = yield* Fiber.join(recording)
         const tags = after(events, undefined)
@@ -572,19 +583,19 @@ describe("reloading a session's runbook", () => {
         ])
         // As it was: its run, log and outputs, under the same run id.
         expect(yield* rb.block("kept")).toEqual({ ...kept, sequence: expect.any(Number) })
-        const changed = yield* rb.block("changed")
+        const changed = yield* rb.task("changed")
         expect([changed.status, changed.log, changed.outputs]).toEqual([
           { _tag: "Idle" },
           undefined,
           {},
         ])
         // It keeps its own run, but waits for `changed` again before it runs.
-        const dependent = yield* rb.block("dependent")
+        const dependent = yield* rb.task("dependent")
         expect([dependent.status, dependent.actions]).toEqual([DONE, ["reset"]])
-        expect((yield* rb.block("added")).status).toEqual({ _tag: "Idle" })
+        expect(yield* rb.status("added")).toEqual({ _tag: "Idle" })
         expect(yield* Effect.flip(rb.block("removed"))).toMatchObject({ _tag: "UnknownBlock" })
         // The form changed: its submit is undone, and it keeps the value of the field it still has.
-        const form = yield* rb.block("form")
+        const form = yield* rb.form("form")
         expect(form.status).toEqual({ _tag: "Idle" })
         expect(form.fields?.map(({ name, value }) => [name, value])).toEqual([
           ["region", { _tag: "Shown", value: "eu-west-1" }],
@@ -654,7 +665,7 @@ describe("reloading a session's runbook", () => {
             ),
           ),
         ).toEqual({ _tag: "Reloaded" })
-        const [kept, changed] = [yield* rb.block("kept"), yield* rb.block("changed")]
+        const [kept, changed] = [yield* rb.task("kept"), yield* rb.task("changed")]
         expect([kept.status?._tag, kept.outputs]).toEqual([
           "Failed",
           { out: { _tag: "Shown", value: "kept" } },
@@ -731,7 +742,7 @@ describe("reloading a session's runbook", () => {
           title: "Deploy the VPC",
           sequence: expect.any(Number),
         })
-        expect((yield* rb.block("staged")).status).toEqual({ _tag: "Idle" })
+        expect(yield* rb.status("staged")).toEqual({ _tag: "Idle" })
       }),
       { scripts: SCRIPTS },
     ))
@@ -761,10 +772,10 @@ describe("reloading a session's runbook", () => {
         yield* rb.run("ship")
         yield* rb.set("pick", { path: "envs/dev" })
         yield* rb.run("pick")
-        expect((yield* rb.wait("cloud")).block.status).toEqual(DONE)
+        expect(statusOf((yield* rb.wait("cloud")).block)).toEqual(DONE)
         const [ship, pick, cloud] = [
-          yield* rb.block("ship"),
-          yield* rb.block("pick"),
+          yield* rb.task("ship"),
+          yield* rb.form("pick"),
           yield* rb.block("cloud"),
         ]
         const calls = providers.calls.length
@@ -774,7 +785,22 @@ describe("reloading a session's runbook", () => {
           _tag: "Reloaded",
         })
 
-        const kept = (view: typeof ship) => [view.status, view.log, view.outputs, view.fields]
+        /**
+         * What a cosmetic edit keeps of a block: its status and outputs, a
+         * task's log, and a form's or task's fields.
+         */
+        const kept = (view: BlockView) => {
+          switch (view.class) {
+            case "task":
+              return [view.status, view.log, view.outputs, view.fields]
+            case "form":
+              return [view.status, view.outputs, view.fields]
+            case "credential":
+              return [view.status, view.outputs]
+            case "display":
+              throw new Error(`Expected ${view.block} to have a status, not to be a display block.`)
+          }
+        }
         expect(kept(yield* rb.block("ship"))).toEqual(kept(ship))
         expect(kept(yield* rb.block("pick"))).toEqual(kept(pick))
         expect(kept(yield* rb.block("cloud"))).toEqual(kept(cloud))
@@ -795,7 +821,7 @@ describe("reloading a session's runbook", () => {
         const rb = yield* opened
         yield* rb.trust
         yield* rb.run("ship")
-        expect((yield* rb.wait("cloud")).block.status).toEqual(DONE)
+        expect(statusOf((yield* rb.wait("cloud")).block)).toEqual(DONE)
         const opens = providers.opens.length
 
         yield* rb.save(
@@ -805,7 +831,7 @@ describe("reloading a session's runbook", () => {
           ),
         )
 
-        const ship = yield* rb.block("ship")
+        const ship = yield* rb.task("ship")
         expect([ship.status, ship.log, ship.outputs]).toEqual([{ _tag: "Idle" }, undefined, {}])
         yield* rb.wait("cloud")
         expect(providers.opens.slice(opens)).toEqual(["close cloud", "open cloud"])
@@ -929,9 +955,9 @@ describe("reloading a session's runbook", () => {
         const rb = yield* opened
         yield* rb.trust
         yield* rb.save(AFTER)
-        const ran = yield* rb.run("added")
-        expect(ran.block.status).toEqual(DONE)
-        expect(ran.block.log?.lines.map(({ text }) => text)).toEqual(["kept ran"])
+        const ran = asTask((yield* rb.run("added")).block)
+        expect(ran.status).toEqual(DONE)
+        expect(ran.log?.lines.map(({ text }) => text)).toEqual(["kept ran"])
       }),
       { scripts: SCRIPTS },
     ))
@@ -945,7 +971,7 @@ describe("reloading a session's runbook", () => {
         expect(yield* rb.save(AFTER)).toEqual({ _tag: "Reloaded" })
         const { hash } = yield* rb.document
         expect((yield* rb.session).trust).toEqual({ trusted: false, hash })
-        expect((yield* rb.block("added")).status).toEqual({
+        expect(yield* rb.status("added")).toEqual({
           _tag: "Blocked",
           by: [{ _tag: "Untrusted" }],
         })
@@ -1021,13 +1047,14 @@ describe("reloading a session's runbook", () => {
         yield* Deferred.succeed(gate.open, undefined)
         expect(reloaded).toEqual({ _tag: "Reloaded" })
         expect(waited.timedOut).toBe(false)
-        expect([waited.block.status, waited.block.approval]).toEqual([{ _tag: "Idle" }, undefined])
+        const waitedFor = asTask(waited.block)
+        expect([waitedFor.status, waitedFor.approval]).toEqual([{ _tag: "Idle" }, undefined])
       }),
       { scripts: { ...SCRIPTS, first: gated(gate) }, settings: { agentAccess: true } },
     )
   })
 
-  it("renders at its new place a block a reload moves before the render it asked for starts: that render is for its old place", () => {
+  it("reads at its new place the view data of a block a reload moves before the read it asked for starts: that read is for its old place", () => {
     const gate = makeGate()
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -1046,29 +1073,29 @@ describe("reloading a session's runbook", () => {
         yield* rb.trust
         yield* rb.start("first")
         yield* Deferred.await(gate.taken)
-        // The run ends, and `shows` asks to render what it gave. The render
-        // starts once the run's save ends, which waits.
+        // The run ends, and `shows` asks to read its view data with what it
+        // gave. The read starts once the run's save ends, which waits.
         database.holding.set("putEvent", saving)
         yield* Deferred.succeed(gate.open, undefined)
         yield* Deferred.await(saving.reached)
-        expect((yield* rb.block("first")).status?._tag).toBe("Done")
+        expect((yield* rb.status("first"))._tag).toBe("Done")
         // `shows` moves while it waits, and asks for what it asked.
         const reloading = yield* Effect.forkChild(
           rb.save(runbookOf('<Run id="new" command="none" />', first, shows)),
         )
-        const preview = Effect.map(
+        const viewData = Effect.map(
           rb.session,
-          (view) => view.shown.find((shown) => shown.index === 2)?.preview,
+          (view) => view.shown.find((shown) => shown.index === 2)?.viewData,
         )
-        for (let tries = 0; (yield* preview) === undefined; tries++) {
+        for (let tries = 0; (yield* viewData) === undefined; tries++) {
           if (tries === 2_000) return yield* Effect.die(new Error("The reload never came."))
           yield* Effect.sleep("1 millis")
         }
         yield* Deferred.succeed(saving.release, undefined)
         expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
-        for (let tries = 0; (yield* preview)?._tag !== "Rendered"; tries++) {
+        for (let tries = 0; (yield* viewData)?._tag !== "Read"; tries++) {
           if (tries === 2_000)
-            return yield* Effect.die(new Error(`It shows ${JSON.stringify(yield* preview)}.`))
+            return yield* Effect.die(new Error(`It shows ${JSON.stringify(yield* viewData)}.`))
           yield* Effect.sleep("1 millis")
         }
       }),
@@ -1082,7 +1109,7 @@ describe("reloading a session's runbook", () => {
     )
   })
 
-  it("renders nothing again for a block whose render ended that a reload puts where a render waits to start", () => {
+  it("reads nothing again for a block whose read ended that a reload puts where a read waits to start", () => {
     const gate = makeGate()
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -1097,11 +1124,19 @@ describe("reloading a session's runbook", () => {
       Effect.gen(function* () {
         const rb = yield* opened
         yield* rb.trust
-        const previewAt = (index: number) =>
+        const viewDataAt = (index: number) =>
           Effect.map(
             rb.session,
-            (view) => view.shown.find((shown) => shown.index === index)?.preview,
+            (view) => view.shown.find((shown) => shown.index === index)?.viewData,
           )
+        /** The file the view data a toy read gives names. */
+        const fileOf = (got: ViewDataView | undefined): unknown =>
+          got?._tag === "Read" &&
+          typeof got.data === "object" &&
+          got.data !== null &&
+          "file" in got.data
+            ? got.data["file"]
+            : undefined
         const until = <A, E>(get: Effect.Effect<A, E>, done: (got: A) => boolean) =>
           Effect.gen(function* () {
             for (let tries = 0; !done(yield* get); tries++) {
@@ -1110,23 +1145,23 @@ describe("reloading a session's runbook", () => {
               yield* Effect.sleep("1 millis")
             }
           })
-        yield* until(previewAt(2), (got) => got?._tag === "Rendered")
+        yield* until(viewDataAt(2), (got) => got?._tag === "Read")
         yield* rb.start("first")
         yield* Deferred.await(gate.taken)
-        // The run ends, and `shows` asks to render what it gave. The render
-        // starts at its place once the run's save ends, which waits.
+        // The run ends, and `shows` asks to read its view data with what it
+        // gave. The read starts at its place once the run's save ends, which waits.
         database.holding.set("putEvent", saving)
         yield* Deferred.succeed(gate.open, undefined)
         yield* Deferred.await(saving.reached)
-        expect((yield* rb.block("first")).status?._tag).toBe("Done")
-        // `still`, its render ended, takes that place, and `shows` moves.
+        expect((yield* rb.status("first"))._tag).toBe("Done")
+        // `still`, its read ended, takes that place, and `shows` moves.
         const reloading = yield* Effect.forkChild(rb.save(runbookOf(first, still, shows)))
-        yield* until(previewAt(1), (got) => got?.file === "still.txt")
+        yield* until(viewDataAt(1), (got) => fileOf(got) === "still.txt")
         yield* Deferred.succeed(saving.release, undefined)
         expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
-        yield* until(previewAt(2), (got) => got?._tag === "Rendered")
-        // Past the turn a render started at place 1 waits for.
-        yield* Effect.sleep(2 * LIMITS.previewEveryMillis)
+        yield* until(viewDataAt(2), (got) => got?._tag === "Read")
+        // Past the turn a read started at place 1 waits for.
+        yield* Effect.sleep(2 * LIMITS.viewDataEveryMillis)
         expect([...rendered].sort()).toEqual(["still", "{{ .outputs.first.out }}"])
       }),
       {
@@ -1231,7 +1266,7 @@ describe("reloading a session's runbook", () => {
         expect(refused.errors[0].message).toContain(`${grown.length} bytes`)
         expect((yield* rb.session).reloadHeld).toEqual(refused)
         expect((yield* rb.document).hash).toBe(rb.view.trust.hash)
-        expect((yield* rb.run("kept")).block.status).toEqual(DONE)
+        expect(statusOf((yield* rb.run("kept")).block)).toEqual(DONE)
         expect(yield* rb.save(BEFORE)).toEqual({ _tag: "Unchanged" })
         expect((yield* rb.session).reloadHeld).toBeUndefined()
       }),
@@ -1278,7 +1313,7 @@ describe("reloading a session's runbook", () => {
         const rb = yield* opened
         yield* rb.trust
         for (const block of ["cloud", "regional", "dropped"])
-          expect((yield* rb.wait(block)).block.status).toEqual(DONE)
+          expect(statusOf((yield* rb.wait(block)).block)).toEqual(DONE)
         const before = providers.calls.length
         const opensBefore = providers.opens.length
 
@@ -1290,10 +1325,10 @@ describe("reloading a session's runbook", () => {
             '<CloudLogin id="joined" account="111" />',
           ),
         )
-        expect((yield* rb.wait("regional")).block.status).toEqual(DONE)
-        expect((yield* rb.wait("joined")).block.status).toEqual(DONE)
+        expect(statusOf((yield* rb.wait("regional")).block)).toEqual(DONE)
+        expect(statusOf((yield* rb.wait("joined")).block)).toEqual(DONE)
 
-        const cloud = yield* rb.block("cloud")
+        const cloud = asCredential(yield* rb.block("cloud"))
         expect([cloud.status, cloud.outputs]).toEqual([
           DONE,
           { account: { _tag: "Shown", value: "111" } },
@@ -1332,8 +1367,8 @@ describe("reloading a session's runbook", () => {
         yield* rb.run("check")
         yield* rb.write("/rb/deploy.sh", "echo deploying again\n")
         expect(yield* rb.reload).toEqual({ _tag: "Reloaded" })
-        expect((yield* rb.block("deploy")).status).toEqual({ _tag: "Idle" })
-        expect((yield* rb.block("check")).status).toEqual(DONE)
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
+        expect(yield* rb.status("check")).toEqual(DONE)
       }),
       {
         scripts: SCRIPTS,
@@ -1375,7 +1410,7 @@ describe("reloading a session's runbook", () => {
         expect(rb.view.trust.trusted).toBe(false)
         // The trust prompt says why it asks again; the run kept is not a block that changed.
         expect(rb.view.resumed?.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
-        expect((yield* rb.block("kept")).status).toEqual(DONE)
+        expect(yield* rb.status("kept")).toEqual(DONE)
       }),
       { scripts: SCRIPTS, database },
     )
@@ -1523,7 +1558,7 @@ describe("reloading a session's runbook", () => {
       saved,
       Effect.gen(function* () {
         const rb = yield* opened
-        expect((yield* rb.block("kept")).status).toEqual(DONE)
+        expect(yield* rb.status("kept")).toEqual(DONE)
       }),
       { scripts: SCRIPTS, database },
     )
@@ -1626,7 +1661,7 @@ describe("a block's files on disk", () => {
           },
         ])
         expect((yield* rb.block("check")).filesOnDisk).toBeUndefined()
-        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+        expect(ranWith(asTask((yield* rb.run("deploy")).block))).toEqual({
           _tag: "Shown",
           value: "echo deploy\n",
         })
@@ -1695,7 +1730,7 @@ describe("a block's files on disk", () => {
         const rb = yield* opened
         expect(rb.view.trust.trusted).toBe(true)
         expect(rb.view.resumed?.problems).toEqual([])
-        expect((yield* rb.block("check")).status).toEqual(DONE)
+        expect(yield* rb.status("check")).toEqual(DONE)
       }),
       { scripts: FILE_SCRIPTS, files: { ...FILES, "/rb/deploy.sh": "echo deploy v2\n" }, database },
     )
@@ -1718,13 +1753,13 @@ describe("a block's files on disk", () => {
 
         expect(yield* rb.reloadFiles("deploy", shown.hash)).toEqual({ _tag: "Reloaded" })
 
-        const deploy = yield* rb.block("deploy")
+        const deploy = yield* rb.task("deploy")
         expect([deploy.status, deploy.filesOnDisk]).toEqual([{ _tag: "Idle" }, undefined])
-        expect((yield* rb.block("check")).status).toEqual(DONE)
+        expect(yield* rb.status("check")).toEqual(DONE)
         const { hash } = yield* rb.document
         expect(hash).not.toBe(rb.view.trust.hash)
         expect((yield* rb.session).trust).toEqual({ trusted: true, hash })
-        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+        expect(ranWith(asTask((yield* rb.run("deploy")).block))).toEqual({
           _tag: "Shown",
           value: "echo deploy v2\n",
         })
@@ -1774,7 +1809,7 @@ describe("a block's files on disk", () => {
         // Saved again before the person chose to take it, and not read since.
         yield* rb.write("/rb/deploy.sh", "echo later\n")
         expect(yield* rb.reloadFiles("deploy", shown.hash)).toEqual({ _tag: "Reloaded" })
-        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+        expect(ranWith(asTask((yield* rb.run("deploy")).block))).toEqual({
           _tag: "Shown",
           value: "echo shown\n",
         })
@@ -1821,7 +1856,7 @@ describe("a block's files on disk", () => {
         expect(yield* rb.reloadFiles("deploy", deploy.hash)).toEqual({ _tag: "Reloaded" })
         expect((yield* rb.block("deploy")).filesOnDisk).toBeUndefined()
         expect((yield* rb.block("check")).filesOnDisk).toEqual(check)
-        expect(ranWith((yield* rb.run("check")).block)).toEqual({
+        expect(ranWith(asTask((yield* rb.run("check")).block))).toEqual({
           _tag: "Shown",
           value: "echo check\n",
         })
@@ -1859,14 +1894,14 @@ describe("a block's files on disk", () => {
       Effect.gen(function* () {
         const rb = yield* opened
         yield* rb.trust
-        expect((yield* rb.block("deploy")).status).toEqual({ _tag: "Misconfigured" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Misconfigured" })
         yield* rb.write("/rb/deploy.sh", "echo deploy\n")
         yield* rb.seen("deploy.sh")
         const shown = (yield* rb.block("deploy")).filesOnDisk
         expect(shown?.files).toMatchObject([{ path: "deploy.sh", change: "created" }])
         if (shown === undefined) throw new Error("deploy shows no files on disk")
         expect(yield* rb.reloadFiles("deploy", shown.hash)).toEqual({ _tag: "Reloaded" })
-        expect((yield* rb.block("deploy")).status).toEqual({ _tag: "Idle" })
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
       }),
       { scripts: FILE_SCRIPTS, files: { "/rb/check.sh": "echo check\n" } },
     ))
@@ -1946,7 +1981,7 @@ describe("a block's files on disk", () => {
         expect((yield* rb.block("again")).filesOnDisk).toEqual(shown)
         if (shown === undefined) throw new Error("deploy shows no files on disk")
         expect(yield* rb.reloadFiles("deploy", shown.hash)).toEqual({ _tag: "Reloaded" })
-        const again = yield* rb.block("again")
+        const again = yield* rb.task("again")
         expect([again.status, again.filesOnDisk]).toEqual([{ _tag: "Idle" }, undefined])
       }),
       { scripts: FILE_SCRIPTS, files: FILES },
@@ -1986,7 +2021,7 @@ describe("a block's files on disk", () => {
           '<Run id="new" command="new" path="new.sh" outputs={["out"]} />',
         )
         expect(yield* rb.saveHeld(saved)).toEqual({ _tag: "Reloaded" })
-        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+        expect(ranWith(asTask((yield* rb.run("deploy")).block))).toEqual({
           _tag: "Shown",
           value: "echo deploy\n",
         })
@@ -1994,7 +2029,7 @@ describe("a block's files on disk", () => {
           { path: "deploy.sh", change: "modified" },
         ])
         // A file the session held none of is read with the runbook.
-        expect(ranWith((yield* rb.run("new")).block)).toEqual({
+        expect(ranWith(asTask((yield* rb.run("new")).block))).toEqual({
           _tag: "Shown",
           value: "echo new\n",
         })
@@ -2162,6 +2197,8 @@ describe("a reload that starts every block over", () => {
       `<Note id="note${suffix}" confirmationText="Version ${version}">Read this.</Note>`,
       `<Render id="render${suffix}" file="out${version}.txt">\n\`\`\`\n{{ .outputs.task${suffix}.out }}\n\`\`\`\n</Render>`,
       `<Picker id="picker${suffix}" />`,
+      // Its read of its view data fails, which the session logs once.
+      `<Gauge id="gauge${suffix}" value="die" />`,
       `<CloudLogin id="cloud${suffix}" account="111" note="v${version}" region="{{ .inputs.region${version} }}" inputsId="form${suffix}" />`,
       `<Script id="script${suffix}" path="deploy.sh" />`,
       `<Run id="agent${suffix}" command="agent${version}" />`,
@@ -2228,6 +2265,8 @@ describe("a reload that starts every block over", () => {
               if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
           },
         }),
+        // The gauge's failed reads, which are what the test means them to be.
+        Effect.provide(Logger.layer([])),
       ),
       {
         scripts,
@@ -2245,7 +2284,8 @@ describe("a reload that starts every block over", () => {
     ).then(() => {
       expect(over).toEqual({})
       // Each store held something for a reload to clear, but four. Only a
-      // resumed session's check fills `gone`; the next test fills
+      // resumed session's check, or a run whose PATH wasn't read again,
+      // fills `notices`; the next test fills
       // `resuming`; a block is `startingOver` only while its start-over
       // runs, apart from any step; and each save empties `removedSaved`
       // while the database deletes, in the reload's own step.
@@ -2253,7 +2293,7 @@ describe("a reload that starts every block over", () => {
         Object.keys(most)
           .filter((store) => most[store] === 0)
           .sort(),
-      ).toEqual(["records.gone", "removedSaved", "resuming", "startingOver"])
+      ).toEqual(["records.notices", "removedSaved", "resuming", "startingOver"])
     })
   })
 
@@ -2279,7 +2319,7 @@ describe("a reload that starts every block over", () => {
           yield* rb.write(`/rb/${file}`, "echo 0")
           expect(yield* rb.saveHeld(withScript(version))).toEqual({ _tag: "Reloaded" })
           for (const login of [`east${version}`, `west${version}`])
-            expect((yield* rb.wait(login)).block.status).toEqual(DONE)
+            expect(statusOf((yield* rb.wait(login)).block)).toEqual(DONE)
           // The script changes on disk: the block shows how, from what the watcher read.
           yield* rb.write(`/rb/${file}`, `echo ${version}`)
           yield* rb.seen(file)
@@ -2366,7 +2406,7 @@ describe("a reload that starts every block over", () => {
           yield* rb.set(`form${suffix}`, { region: "eu-west-1" })
           yield* rb.run(`form${suffix}`)
           const signedIn = yield* rb.wait(`cloud${suffix}`)
-          expect(signedIn.block.status).toEqual(DONE)
+          expect(statusOf(signedIn.block)).toEqual(DONE)
           // Both start over: the login keeps its sign-in for when it detects
           // again, and waits for the form, which no one submits.
           expect(yield* rb.save(loginAt(version, suffix, "222"))).toEqual({ _tag: "Reloaded" })

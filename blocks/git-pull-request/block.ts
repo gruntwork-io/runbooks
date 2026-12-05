@@ -23,6 +23,7 @@ import {
   defineTask,
   inlineCode,
   type Instruction,
+  type ReferencedBy,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
@@ -57,11 +58,18 @@ export const GitPullRequestProps = Schema.Struct({
         'Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error.',
     }),
   ),
-  /** The block that clones or makes the repository the request is opened from (capability `repository`). */
-  repository: Schema.optionalKey(
-    BlockId.annotate({
-      description:
-        "ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done.",
+  /**
+   * The block that clones or makes the repository the request is opened
+   * from (capability `repository`). Required, so the run always has the
+   * repository: the parser refuses a block without it, in these words.
+   */
+  repository: BlockId.annotate({
+    description:
+      "ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the block fails before it commits anything.",
+  }).pipe(
+    Schema.annotateKey({
+      messageMissingKey:
+        'name the block that clones the repository in `repository`, such as repository="infra": the request is opened from that repository',
     }),
   ),
   /** The git credential block whose token the push and the API call use (capability `git-credential`). */
@@ -105,18 +113,17 @@ export const GitPullRequestProps = Schema.Struct({
       description: `The form's starting Commit Message. Empty: "${DEFAULT_COMMIT_MESSAGE}". A \`\\n\` in it starts a new line.`,
     }),
   ),
-}).check(
-  Schema.makeFilter((p) =>
-    p.repository === undefined
-      ? {
-          path: ["repository"],
-          issue:
-            'name the block that clones the repository in `repository`, such as repository="infra": the request is opened from that repository',
-        }
-      : undefined,
-  ),
-)
+})
 export type GitPullRequestProps = typeof GitPullRequestProps.Type
+
+/**
+ * The props that name another block: `repository`, the repository the
+ * request is opened from, and `gitAuthId`, the git credential it sends.
+ */
+const references = { repository: "repository", gitAuthId: "git-credential" } as const
+
+/** What GitPullRequest's run gets of the blocks its props name, as `defineTask` gives it. */
+export type GitPullRequestReferenced = ReferencedBy<GitPullRequestProps, typeof references>
 
 /** What each field has unless it says otherwise. */
 const field = (name: string, description: string) => ({
@@ -254,7 +261,7 @@ export const gitPullRequest = defineTask({
   class: "task",
   props: GitPullRequestProps,
   children: { kind: "none" },
-  references: { repository: "repository", gitAuthId: "git-credential" },
+  references,
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process", "network", "repository", "push"],

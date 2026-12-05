@@ -5,6 +5,7 @@ import {
   BEFORE_TRUST,
   BlockClass,
   BlockId,
+  type Choice,
   type CredentialBlock,
   CredentialError,
   type DisplayBlock,
@@ -20,10 +21,13 @@ import {
   nestedMarkdownKey,
   requiredTitle,
   type FormBlock,
+  type GitCredentialRef,
   type NestedReference,
-  type Preview,
+  type Notice,
   type PropError,
   type PropErrors,
+  type Question,
+  type QuestionInput,
   type References,
   type RepositoryRef,
   type RunbookPath,
@@ -34,8 +38,11 @@ import {
   TaskFailed,
   type TaskInput,
   type TaskLabels,
+  type TaskQuestion,
   type TaskReads,
   type TaskValues,
+  type ViewData,
+  type ViewInput,
   writtenTrue,
 } from "./contract.ts"
 import { type Field, type FieldValue, FormSpec } from "./form.ts"
@@ -376,7 +383,7 @@ describe("what the compiler rejects", () => {
       children: none,
       references: urlReferences,
       runbookFiles: () => [],
-      provides: ["run", "repository"],
+      provides: ["run"],
       effects: ["repository"],
       outputs: () => ({}),
       paths: () => ({ target: { root: "working", path: "repo" } }),
@@ -410,19 +417,23 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Parameters<NonNullable<Task["paths"]>>[1]>().toEqualTypeOf<TaskValues>()
   })
 
-  it("a task that does not provide run, and a display block that provides anything", () => {
+  it("a task that does not provide run, or lists repository, and a display block that provides anything", () => {
     type TaskProvides = TaskBlock<object, never, never>["provides"]
     expectTypeOf<readonly ["values"]>().not.toExtend<TaskProvides>()
     expectTypeOf<readonly ["run", "values", "env"]>().toExtend<TaskProvides>()
+    // Naming the path it makes one in (`repository`) is what gives it repository.
+    expectTypeOf<readonly ["run", "repository"]>().not.toExtend<TaskProvides>()
     expectTypeOf<readonly ["values"]>().not.toExtend<
       ReturnType<typeof defineDisplay<object>>["provides"]
     >()
   })
 
-  it("a credential block that does not provide env", () => {
+  it("a credential block that does not provide env, or lists git-credential", () => {
     type Provides = CredentialBlock<object>["provides"]
     expectTypeOf<readonly ["git-credential"]>().not.toExtend<Provides>()
-    expectTypeOf<readonly ["env", "git-credential"]>().toExtend<Provides>()
+    expectTypeOf<readonly ["env"]>().toExtend<Provides>()
+    // Mapping its values to one (`gitCredential`) is what gives it git-credential.
+    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<Provides>()
   })
 
   it("a credential block that does not name the variables its provider sets", () => {
@@ -453,6 +464,31 @@ describe("what the compiler rejects", () => {
     type Refs = References<typeof UrlProps.Type>
     expectTypeOf(urlReferences).toExtend<Refs>()
     expectTypeOf<typeof urlReferences & { url: "run" }>().not.toExtend<Refs>()
+  })
+
+  it("a task's reference under a name that is none of its props", () => {
+    const fetch = {
+      name: "Fetch",
+      since: "0.31.0",
+      class: "task",
+      props: UrlProps,
+      children: none,
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    } as const
+    defineTask({ ...fetch, references: urlReferences })
+    defineTask({
+      ...fetch,
+      references: {
+        ...urlReferences,
+        // @ts-expect-error The block has no prop of this name, so it names no block.
+        repo: "repository",
+      },
+    })
   })
 
   it("a prop that names a block, left out of the block's references", () => {
@@ -517,6 +553,218 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Parameters<DependsOn["ids"]>[0]>().toEqualTypeOf<BlockId>()
   })
 
+  it("a run told that its PATH is the one from before, or a resumed run's check that says anything but a notice", () => {
+    // The engine says it, under the block and in the run's log, in its own words: the run is told nothing.
+    expectTypeOf<"pathNotRead">().not.toExtend<keyof TaskInput>()
+    type Check = NonNullable<TaskBlock<object, never, never>["checkResumed"]>
+    expectTypeOf<ReturnType<Check>>().toEqualTypeOf<
+      Effect.Effect<Option.Option<Notice>, never, never>
+    >()
+    expectTypeOf<Notice>().toEqualTypeOf<{ readonly heading: string; readonly message: string }>()
+  })
+
+  it("a choice only a person gives that says what it does, another that doesn't, or a question with none", () => {
+    expectTypeOf<{ key: "wipe"; label: "Wipe"; personOnly: true }>().toExtend<Choice<"wipe">>()
+    expectTypeOf<{ key: "keep"; label: "Keep"; does: "It keeps it." }>().toExtend<Choice<"keep">>()
+    // What a person-only choice does is never an agent's approval, so it says nothing.
+    expectTypeOf<{
+      key: "wipe"
+      label: "Wipe"
+      personOnly: true
+      does: "It wipes it."
+    }>().not.toExtend<Choice<"wipe">>()
+    // Any other is approved with what it does, so it says it.
+    expectTypeOf<{ key: "keep"; label: "Keep" }>().not.toExtend<Choice<"keep">>()
+    type Choices = TaskQuestion<object, never, "keep", never>["choices"]
+    expectTypeOf<readonly []>().not.toExtend<Choices>()
+  })
+
+  it("a run told a choice its question doesn't offer, or a question that reads a path its task did not name", () => {
+    const clone = defineTask({
+      name: "Clone",
+      since: "0.31.0",
+      class: "task",
+      props: UrlProps,
+      children: none,
+      references: urlReferences,
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["repository"],
+      outputs: () => ({}),
+      paths: () => ({ target: { root: "working", path: "repo" } }),
+      question: {
+        choices: [
+          { key: "delete", label: "Delete", personOnly: true, destructive: true },
+          { key: "use", label: "Use", does: "It uses the folder there." },
+        ],
+        ask: (_p, input) => {
+          expectTypeOf(input.paths).toEqualTypeOf<{ readonly target: string }>()
+          return Effect.succeed(
+            Option.some({ subject: input.paths.target, heading: "There", message: "It is." }),
+          )
+        },
+      },
+      run: () => Stream.empty,
+      instruction: () => [],
+    })
+    type Input = Parameters<typeof clone.run>[1]
+    expectTypeOf<Input["answer"]>().toEqualTypeOf<Option.Option<"delete" | "use">>()
+    type Ask = NonNullable<typeof clone.question>["ask"]
+    expectTypeOf<Parameters<Ask>[1]>().toEqualTypeOf<QuestionInput<"target">>()
+    expectTypeOf<"elsewhere">().not.toExtend<keyof QuestionInput<"target">["paths"]>()
+    // A task that asks nothing is told no choice of its own: always None, as the engine refuses any answer.
+    expectTypeOf<TaskInput["answer"]>().toEqualTypeOf<Option.Option<string>>()
+    expectTypeOf<"existingFolder">().not.toExtend<keyof TaskInput>()
+    expectTypeOf<"makesRepository">().not.toExtend<keyof TaskBlock<object, never, never>>()
+    // Only a choice the person alone gives may be destructive: one an agent may give says what it does.
+    expectTypeOf({
+      key: "drop",
+      label: "Drop",
+      does: "It drops the folder.",
+      destructive: true,
+    } as const).not.toExtend<Choice<"drop">>()
+    expectTypeOf({
+      key: "drop",
+      label: "Drop",
+      personOnly: true,
+      destructive: true,
+    } as const).toExtend<Choice<"drop">>()
+  })
+
+  it("a run that reads a block its task names in no prop, or reads a required prop's as maybe none", () => {
+    const PullProps = Schema.Struct({
+      title: Schema.optionalKey(Schema.String),
+      repository: BlockId,
+      gitAuthId: Schema.optionalKey(BlockId),
+    })
+    const pull = defineTask({
+      name: "Pull",
+      since: "0.31.0",
+      class: "task",
+      props: PullProps,
+      children: none,
+      references: { repository: "repository", gitAuthId: "git-credential" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({}),
+      run: (_p, input) => {
+        // The parser refuses a block without a required prop, and the task waits for the block it names.
+        expectTypeOf(input.repository).toEqualTypeOf<RepositoryRef>()
+        return Stream.empty
+      },
+      instruction: () => [],
+    })
+    type Input = Parameters<typeof pull.run>[1]
+    expectTypeOf<Input["repository"]>().toEqualTypeOf<RepositoryRef>()
+    expectTypeOf<Option.Option<RepositoryRef>>().not.toExtend<Input["repository"]>()
+    // An optional prop's block, while the prop is written.
+    expectTypeOf<Pick<Input, "gitCredential">>().toEqualTypeOf<{
+      readonly gitCredential?: GitCredentialRef
+    }>()
+    // UrlProps names a repository in an optional prop, and no git credential.
+    const fetch = defineTask({
+      name: "Fetch",
+      since: "0.31.0",
+      class: "task",
+      props: UrlProps,
+      children: none,
+      references: urlReferences,
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    })
+    type FetchInput = Parameters<typeof fetch.run>[1]
+    expectTypeOf<Pick<FetchInput, "repository">>().toEqualTypeOf<{
+      readonly repository?: RepositoryRef
+    }>()
+    expectTypeOf<"gitCredential">().not.toExtend<keyof FetchInput>()
+    // A task whose props name no repository and no git credential block gets neither: not even an optional key.
+    defineTask({
+      name: "Say",
+      since: "0.31.0",
+      class: "task",
+      props: Schema.Struct({ after: Schema.optionalKey(BlockId) }),
+      children: none,
+      references: { after: "run" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: [],
+      outputs: () => ({}),
+      run: (_p, input) => {
+        // @ts-expect-error A task that names no repository block gets no repository.
+        expectTypeOf(input.repository).not.toBeNever()
+        // @ts-expect-error A task that names no git credential block gets no git credential.
+        expectTypeOf(input.gitCredential).not.toBeNever()
+        return Stream.empty
+      },
+      instruction: () => [],
+    })
+    // A task that names no block gets none.
+    expectTypeOf<"repository" | "gitCredential">().not.toExtend<keyof TaskInput>()
+    expectTypeOf<"repository">().not.toExtend<keyof TaskInput<"target">>()
+  })
+
+  it("a required prop that names a git credential block", () => {
+    const PushProps = Schema.Struct({ gitAuthId: BlockId })
+    const push = {
+      name: "Push",
+      since: "0.31.0",
+      class: "task",
+      props: PushProps,
+      children: none,
+      references: { gitAuthId: "git-credential" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    } as const
+    // Its block's values may hold no credential, and the run then uses the environment's tokens.
+    // @ts-expect-error A required prop can't name a git credential block.
+    defineTask(push)
+    // The same prop, optional, gives the credential while it is written and its block's values hold one.
+    const optional = defineTask({
+      ...push,
+      props: Schema.Struct({ gitAuthId: Schema.optionalKey(BlockId) }),
+    })
+    expectTypeOf<Pick<Parameters<typeof optional.run>[1], "gitCredential">>().toEqualTypeOf<{
+      readonly gitCredential?: GitCredentialRef
+    }>()
+  })
+
+  it("a repository or a git credential named by a list of blocks, or inside a prop", () => {
+    // A run gets one block of each, so only a prop that names one block names it.
+    const ListProps = Schema.Struct({ after: Schema.optionalKey(Schema.Array(BlockId)) })
+    type ListRefs = References<typeof ListProps.Type>
+    expectTypeOf<{ after: "run" }>().toExtend<ListRefs>()
+    expectTypeOf<{ after: "repository" }>().not.toExtend<ListRefs>()
+    expectTypeOf<{ after: "git-credential" }>().not.toExtend<ListRefs>()
+    type Nested = NestedReference<{ readonly from: BlockId }>
+    const ids = (value: { readonly from: BlockId }) => [value.from]
+    expectTypeOf({ capability: "run", ids } as const).toExtend<Nested>()
+    expectTypeOf({ capability: "repository", ids } as const).not.toExtend<Nested>()
+    expectTypeOf({ capability: "git-credential", ids } as const).not.toExtend<Nested>()
+  })
+
+  it("a question's check that asks for a service its block doesn't, or answers with anything but a question", () => {
+    class Disk extends Context.Service<Disk, { readonly read: Effect.Effect<string> }>()("Disk") {}
+    type Ask = TaskQuestion<object, never, "keep", never>["ask"]
+    expectTypeOf<() => Effect.Effect<Option.Option<Question>, never, Disk>>().not.toExtend<Ask>()
+    expectTypeOf<() => Effect.Effect<Option.Option<Question>, never, Disk>>().toExtend<
+      TaskQuestion<object, never, "keep", Disk>["ask"]
+    >()
+    // It can't fail: one that can't tell says None.
+    expectTypeOf<() => Effect.Effect<Option.Option<Question>, Error, never>>().not.toExtend<Ask>()
+    expectTypeOf<
+      () => Effect.Effect<Option.Option<{ heading: string }>, never, never>
+    >().not.toExtend<Ask>()
+  })
+
   it("a shown prop the block does not have, and a markdown one it does not show or that is not text", () => {
     type Props = typeof UrlProps.Type
     type Shown = NonNullable<FormBlock<Props, "url" | "envFrom">["shown"]>
@@ -579,33 +827,70 @@ describe("what the compiler rejects", () => {
     }>().not.toExtend<Shown>()
   })
 
-  it("a preview on a form or a credential block, or one that is no pair of texts or asks for a service", () => {
-    expectTypeOf<"preview">().toExtend<keyof DisplayBlock<object>>()
-    expectTypeOf<"preview">().toExtend<keyof TaskBlock<object, never, never>>()
-    expectTypeOf<"preview">().not.toExtend<keyof FormBlock<object>>()
-    expectTypeOf<"preview">().not.toExtend<keyof CredentialBlock<object>>()
-    type Of = NonNullable<DisplayBlock<object>["preview"]>
-    expectTypeOf<() => { file: string; template: string }>().toExtend<Of>()
-    expectTypeOf<() => { file: string; template: number }>().not.toExtend<Of>()
-    expectTypeOf<() => { template: string }>().not.toExtend<Of>()
-    // The block names the file; only the engine renders it.
-    expectTypeOf<() => Effect.Effect<Preview>>().not.toExtend<Of>()
-    expectTypeOf<NonNullable<TaskBlock<object, never, never>["preview"]>>().toEqualTypeOf<Of>()
+  it("view data on a credential block, or a read that fails, gives what its schema does not, or asks a service its block does not", () => {
+    class Disk extends Context.Service<Disk, { readonly list: Effect.Effect<string> }>()("Disk") {}
+    type Listed = { readonly folders: ReadonlyArray<string> }
+    expectTypeOf<"viewData">().toExtend<keyof DisplayBlock<object>>()
+    expectTypeOf<"viewData">().toExtend<keyof FormBlock<object>>()
+    expectTypeOf<"viewData">().toExtend<keyof TaskBlock<object, never, never>>()
+    expectTypeOf<"viewData">().not.toExtend<keyof CredentialBlock<object>>()
+    // Each class's is the same declaration, with the block's services.
+    type Of = NonNullable<FormBlock<object, never, Listed, Disk>["viewData"]>
+    expectTypeOf<Of>().toEqualTypeOf<ViewData<object, Listed, Disk>>()
+    expectTypeOf<
+      NonNullable<TaskBlock<object, never, Disk, never, never, never, string, Listed>["viewData"]>
+    >().toEqualTypeOf<Of>()
+    type Read = Of["read"]
+    const listed = { folders: ["prod"] }
+    expectTypeOf<() => Effect.Effect<Listed, never, Disk>>().toExtend<Read>()
+    expectTypeOf<() => Effect.Effect<Listed>>().toExtend<Read>()
+    // A read says what went wrong in its data: it never fails.
+    expectTypeOf<() => Effect.Effect<Listed, TaskFailed, Disk>>().not.toExtend<Read>()
+    expectTypeOf<() => Effect.Effect<{ readonly folders: number }>>().not.toExtend<Read>()
+    class Network extends Context.Service<Network, { readonly get: Effect.Effect<string> }>()(
+      "Network",
+    ) {}
+    expectTypeOf<() => Effect.Effect<Listed, never, Network>>().not.toExtend<Read>()
+    expectTypeOf(Effect.succeed(listed)).toExtend<ReturnType<Read>>()
+    // Its schema encodes it as JSON, as findings' does.
+    expectTypeOf(Schema.Struct({ folders: Schema.Array(Schema.String) })).toExtend<Of["schema"]>()
+    expectTypeOf(Schema.Struct({ at: Schema.Date })).not.toExtend<
+      ViewData<object, { readonly at: Date }, never>["schema"]
+    >()
+    // Its templates are its props' texts, read before trust.
+    expectTypeOf<(p: object) => ReadonlyArray<string>>().toExtend<NonNullable<Of["templates"]>>()
+    expectTypeOf<() => Effect.Effect<ReadonlyArray<string>>>().not.toExtend<
+      NonNullable<Of["templates"]>
+    >()
   })
 
-  it("a display that previews without naming the props it keeps as written, if only as []", () => {
+  it("a value a read of view data gets in clear, a secret it could hand every client", () => {
+    expectTypeOf<ViewInput["values"]>().toEqualTypeOf<ReadonlyMap<string, FieldValue>>()
+    expectTypeOf<ViewInput["outputs"]>().toEqualTypeOf<
+      ReadonlyMap<BlockId, ReadonlyMap<string, string>>
+    >()
+    // A run's values are redacted, as they hold secrets in clear underneath: a read gets none of them.
+    expectTypeOf<TaskValues>().not.toExtend<ViewInput["values"]>()
+    expectTypeOf<ViewInput>().not.toHaveProperty("env")
+  })
+
+  it("a display with view data that does not name the props it keeps as written, if only as []", () => {
     type Props = { readonly text: string; readonly file: string }
-    type Base = Omit<DisplayBlock<Props>, "preview" | "asWritten">
-    type Previews = Base & { readonly preview: (p: Props) => Preview }
-    expectTypeOf<Previews>().not.toExtend<DisplayBlock<Props>>()
-    expectTypeOf<Previews & { readonly asWritten: readonly [] }>().toExtend<DisplayBlock<Props>>()
-    expectTypeOf<Previews & { readonly asWritten: readonly ["text"] }>().toExtend<
-      DisplayBlock<Props>
+    type Base = Omit<DisplayBlock<Props>, "viewData" | "asWritten">
+    type Reads = Base & {
+      readonly viewData: ViewData<Props, { readonly text: string }, never>
+    }
+    expectTypeOf<Reads>().not.toExtend<DisplayBlock<Props, { readonly text: string }>>()
+    expectTypeOf<Reads & { readonly asWritten: readonly [] }>().toExtend<
+      DisplayBlock<Props, { readonly text: string }>
     >()
-    expectTypeOf<Previews & { readonly asWritten: readonly ["nope"] }>().not.toExtend<
-      DisplayBlock<Props>
+    expectTypeOf<Reads & { readonly asWritten: readonly ["text"] }>().toExtend<
+      DisplayBlock<Props, { readonly text: string }>
     >()
-    // One that shows no preview may keep props as written, or name none.
+    expectTypeOf<Reads & { readonly asWritten: readonly ["nope"] }>().not.toExtend<
+      DisplayBlock<Props, { readonly text: string }>
+    >()
+    // One that reads none may keep props as written, or name none.
     expectTypeOf<Base>().toExtend<DisplayBlock<Props>>()
     expectTypeOf<Base & { readonly asWritten: readonly ["text"] }>().toExtend<DisplayBlock<Props>>()
   })
@@ -648,9 +933,9 @@ describe("writtenTrue", () => {
 })
 
 describe("BEFORE_TRUST", () => {
-  it("lets the engine call every function a block declares before trust, but the two that get services: checkResumed and run", () => {
+  it("lets the engine call every function a block declares before trust, but the four that get services: checkResumed, a question's ask, view data's read, and run", () => {
     const afterTrust = Object.entries(BEFORE_TRUST).filter(([, allowed]) => !allowed)
-    expect(afterTrust.map(([name]) => name)).toEqual(["checkResumed", "run"])
+    expect(afterTrust.map(([name]) => name)).toEqual(["checkResumed", "ask", "read", "run"])
   })
 })
 

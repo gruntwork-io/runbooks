@@ -11,7 +11,6 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Cause, Effect, Exit, Fiber, FiberMap, Layer, ManagedRuntime, Option, Result } from "effect"
-import { renderPreview } from "@runbooks/core/preview"
 import { RenderError } from "@runbooks/core/errors"
 import { LIMITS } from "@runbooks/core/protocol"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -68,7 +67,35 @@ const runtimeOver = (worker = WORKER) =>
     ),
   )
 
-/** The strict render of `template` with `variables`, as a preview's is. */
+/**
+ * The bounds TemplateInline renders its file within: the engine's time
+ * for a render a block shows, and the most characters it shows.
+ */
+const PREVIEW = { timeLimitMillis: LIMITS.previewTimeLimitMillis, maxChars: 262_144 }
+
+/**
+ * What a render of `template` within `bounds` gave: its text, cut, and
+ * the whole text's length; that it took too long; or its failure.
+ */
+const previewOf = (
+  template: string,
+  bounds: { readonly timeLimitMillis: number; readonly maxChars: number } = PREVIEW,
+) =>
+  Effect.gen(function* () {
+    const renderer = yield* BoilerplateRenderer
+    return yield* renderer.renderPreview(template, {}, bounds).pipe(
+      Effect.map(({ text, length }) => ({ _tag: "Rendered" as const, text, length })),
+      Effect.catch((error) =>
+        Effect.succeed(
+          error.tookTooLong === true
+            ? ({ _tag: "TookTooLong" } as const)
+            : ({ _tag: "Failed", message: error.message } as const),
+        ),
+      ),
+    )
+  })
+
+/** The strict render of `template` with `variables`, as a run's is. */
 const renderWith = (template: string, variables: Record<string, unknown> = {}) =>
   Effect.gen(function* () {
     const renderer = yield* BoilerplateRenderer
@@ -103,19 +130,10 @@ describe("a template's render, in a worker thread of its own", () => {
     let ticks = 0
     const timer = setInterval(() => ticks++, 10)
     const started = performance.now()
-    const view = await shared.runPromise(
-      Effect.gen(function* () {
-        const renderer = yield* BoilerplateRenderer
-        return yield* renderPreview(renderer.renderPreview, {
-          file: "endless.txt",
-          template: ENDLESS,
-          variables: {},
-        })
-      }),
-    )
+    const view = await shared.runPromise(previewOf(ENDLESS))
     const took = performance.now() - started
     clearInterval(timer)
-    expect(view).toEqual({ _tag: "TookTooLong", file: "endless.txt" })
+    expect(view).toEqual({ _tag: "TookTooLong" })
     expect(took).toBeGreaterThanOrEqual(LIMITS.previewTimeLimitMillis)
     expect(took).toBeLessThan(LIMITS.previewTimeLimitMillis + 1_000)
     // A 10 ms timer, had the render held this thread, would not have ticked at all.
@@ -126,27 +144,21 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(workers.length).toBe(before + 1)
   }, 20_000)
 
-  // Each block keeps only its latest render, so one waits behind at most one
-  // render of each other block: a preview queued behind an endless one is
+  // Each block keeps only its latest read, so one waits behind at most one
+  // render of each other block: a render queued behind an endless one is
   // not cut for that wait.
   it("times a render from when it has the worker, so one queued behind a render cut at its limit renders", async () => {
     // A worker that has loaded, whatever the tests before left.
     await shared.runPromise(renderWith("warm"))
     const before = workers.length
     const views = await shared.runPromise(
-      Effect.gen(function* () {
-        const renderer = yield* BoilerplateRenderer
-        const preview = (file: string, template: string) =>
-          renderPreview(renderer.renderPreview, { file, template, variables: {} })
-        return yield* Effect.all(
-          [preview("endless.txt", ENDLESS), preview("after.txt", 'still {{ "renders" }}')],
-          { concurrency: "unbounded" },
-        )
+      Effect.all([previewOf(ENDLESS), previewOf('still {{ "renders" }}')], {
+        concurrency: "unbounded",
       }),
     )
     expect(views).toEqual([
-      { _tag: "TookTooLong", file: "endless.txt" },
-      { _tag: "Rendered", file: "after.txt", text: "still renders" },
+      { _tag: "TookTooLong" },
+      { _tag: "Rendered", text: "still renders", length: 13 },
     ])
     // The cut render's worker ended, and the queued one rendered in a fresh one.
     expect(workers.length).toBe(before + 1)
@@ -166,24 +178,15 @@ describe("a template's render, in a worker thread of its own", () => {
     )
     const runtime = runtimeOver(slow)
     try {
-      const view = await runtime.runPromise(
-        Effect.gen(function* () {
-          const renderer = yield* BoilerplateRenderer
-          return yield* renderPreview(renderer.renderPreview, {
-            file: "a.txt",
-            template: 'still {{ "renders" }}',
-            variables: {},
-          })
-        }),
-      )
-      expect(view).toEqual({ _tag: "Rendered", file: "a.txt", text: "still renders" })
+      const view = await runtime.runPromise(previewOf('still {{ "renders" }}'))
+      expect(view).toEqual({ _tag: "Rendered", text: "still renders", length: 13 })
     } finally {
       await runtime.dispose()
       fs.rmSync(folder, { recursive: true, force: true })
     }
   }, 20_000)
 
-  // The whole text stays in the worker: only what a preview keeps crosses to this thread.
+  // The whole text stays in the worker: only what a block shows crosses to this thread.
   it("posts back at most the characters asked for, with the whole text's length", async () => {
     const worker = new threads.Worker(WORKER, {
       workerData: { folder: VENDORED, whenMissing: FETCH, maxMemoryBytes: 1024 * 1024 * 1024 },
@@ -247,33 +250,15 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(working.millis).toBeLessThanOrEqual(Math.ceil(working.wall))
   }, 20_000)
 
-  it("gives a preview its text cut at the engine's bound, and how much of the whole text it left out", async () => {
-    const [bounded, view] = await shared.runPromise(
-      Effect.gen(function* () {
-        const renderer = yield* BoilerplateRenderer
-        return [
-          yield* renderer.renderPreview(
-            MILLION,
-            {},
-            {
-              timeLimitMillis: LIMITS.previewTimeLimitMillis,
-              maxChars: 10,
-            },
-          ),
-          yield* renderPreview(renderer.renderPreview, {
-            file: "million.txt",
-            template: MILLION,
-            variables: {},
-          }),
-        ] as const
-      }),
+  it("gives a render its text cut at the bound it asks for, and the whole text's length", async () => {
+    const [bounded, shown] = await shared.runPromise(
+      Effect.all([previewOf(MILLION, { ...PREVIEW, maxChars: 10 }), previewOf(MILLION)]),
     )
-    expect(bounded).toEqual({ text: "x".repeat(10), length: 1_000_000, millis: expect.any(Number) })
-    expect(view).toEqual({
+    expect(bounded).toEqual({ _tag: "Rendered", text: "x".repeat(10), length: 1_000_000 })
+    expect(shown).toEqual({
       _tag: "Rendered",
-      file: "million.txt",
-      text: "x".repeat(LIMITS.maxPreviewChars),
-      cut: 1_000_000 - LIMITS.maxPreviewChars,
+      text: "x".repeat(PREVIEW.maxChars),
+      length: 1_000_000,
     })
   }, 20_000)
 
@@ -284,21 +269,10 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "warm" }))).toBe("warm")
     const before = workers.length
     const view = await shared.runPromise(
-      Effect.gen(function* () {
-        const renderer = yield* BoilerplateRenderer
-        return yield* renderPreview(
-          (template, variables, bounds) =>
-            renderer.renderPreview(template, variables, {
-              ...bounds,
-              timeLimitMillis: OUT_OF_MEMORY_LIMIT_MILLIS,
-            }),
-          { file: "huge.txt", template: OUT_OF_MEMORY, variables: {} },
-        )
-      }),
+      previewOf(OUT_OF_MEMORY, { ...PREVIEW, timeLimitMillis: OUT_OF_MEMORY_LIMIT_MILLIS }),
     )
     expect(view).toEqual({
       _tag: "Failed",
-      file: "huge.txt",
       message: expect.stringContaining("as Go does when it runs out of memory"),
     })
     // The runtime ends the worker as it fails the render, and does not wait for its end.

@@ -18,7 +18,8 @@
  *   say it needs input; use the login a credential block found and see
  *   it signed in, or failed and saying why; see a
  *   blocked block's blockers, a block's configuration errors, a display
- *   block drawn without any, a hidden block not shown. A `skip` step is not
+ *   block drawn without any, and what one reads for its view read and
+ *   kept, a hidden block not shown. A `skip` step is not
  *   looked at, as the CLI does not look at it. Then the step's assertions,
  *   and the test case's. A test case with no steps takes every block, and
  *   passes one the window hides, as the CLI passes a hidden block it was
@@ -251,11 +252,16 @@ async function kindOf(frame: Locator) {
   }
 }
 
-/** The blocks whose frames show no configuration error and that wait for trust: a task, form or credential. */
+/**
+ * The blocks whose frames show no configuration error and that wait for
+ * trust: a task, form or credential, and a display block that reads view
+ * data, whose frame says so (`data-view-data`).
+ */
 function waitingForTrust(page: Page) {
-  const frames = KINDS.filter((kind) => kind !== "display").map(
-    (kind) => `section[data-class="${kind}"]`,
-  )
+  const frames = [
+    ...KINDS.filter((kind) => kind !== "display").map((kind) => `section[data-class="${kind}"]`),
+    'section[data-class="display"][data-view-data]',
+  ]
   return page
     .locator(frames.join(", "))
     .filter({ hasNot: page.getByRole("list", { name: "Configuration errors" }) })
@@ -333,6 +339,9 @@ async function take(page: Page, step: Step) {
       if (kind === "display" && step.expect === "success") {
         // Drawn: its view shows its text, as a frame with no view would not.
         await expect(frame).toHaveText(/\S/)
+        // And what it reads for its view, once trusted, was read and kept.
+        if ((await frame.getAttribute("data-view-data")) !== null)
+          await expect(frame).toHaveAttribute("data-view-data", "Read")
         return
       }
       if (kind === "credential" && step.expect === "success") {

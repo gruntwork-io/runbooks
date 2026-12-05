@@ -180,9 +180,9 @@ const script = defineTask({
 
 /**
  * A task that makes its repository's folder, `path` in the working folder,
- * anew (`makesRepository`), as GitClone's clone does: with `delete` it
- * deletes one already there first. Its `answer` output is what the run was
- * told to do with a folder there, or `none`.
+ * and asks, as GitClone's clone does, what to do with one already there
+ * (`question`): with `delete` it deletes it first. Its `answer` output is
+ * the answer the run was told, or `none`.
  */
 const fresh = defineTask({
   name: "Fresh",
@@ -192,18 +192,32 @@ const fresh = defineTask({
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
-  provides: ["run", "repository"],
+  provides: ["run"],
   effects: [],
   outputs: () => ({ answer: { sensitive: false } }),
   paths: (p) => ({ target: { root: "working", path: p.path } }),
   repository: "target",
-  makesRepository: () => true,
+  question: {
+    choices: [
+      { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+      { key: "use", label: "Use existing", does: "It uses the folder already there, as it is." },
+    ],
+    ask: (_p, { paths }) =>
+      Effect.gen(function* () {
+        if (!(yield* (yield* FileSystem).exists(paths.target))) return Option.none()
+        return Option.some({
+          subject: paths.target,
+          heading: "The folder is already there",
+          message: "Delete it and clone in its place, or use it as it is.",
+        })
+      }),
+  },
   run: (_p, input) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const fs = yield* FileSystem
         const folder = input.paths.target
-        const answer = Option.getOrElse(input.existingFolder, () => "none")
+        const answer = Option.getOrElse(input.answer, () => "none")
         if (answer === "delete") yield* fs.rm(folder, { recursive: true, force: true })
         yield* fs.mkdir(folder, { recursive: true })
         return Stream.make({ _tag: "Output" as const, key: "answer", value: answer })
@@ -662,7 +676,7 @@ tests:
     expect(seen.runs).toBe(1)
   })
 
-  it("fails a step whose run meets its folder already there and says nothing, naming existing_folder, and runs it as existing_folder says", async () => {
+  it("fails a step whose run meets its block's question and doesn't answer it, naming the choices, and runs it as its answer says", async () => {
     const mdx = [
       "# Twice",
       '<Fresh id="first" path="repo" />',
@@ -682,10 +696,10 @@ tests:
       - block: first
         assertions: [{ type: output_equals, block: first, output: answer, value: none }]
       - block: again
-        existing_folder: delete
+        answer: delete
         assertions: [{ type: output_equals, block: again, output: answer, value: delete }]
       - block: kept
-        existing_folder: use
+        answer: use
         assertions: [{ type: output_equals, block: kept, output: answer, value: use }]
 `,
     )
@@ -697,7 +711,7 @@ tests:
       ["again", "fail", false],
     ])
     expect(unsaid?.steps[1]?.message).toMatch(
-      /^.*\/repo is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is\.$/,
+      /^Expected success, got fail: The folder is already there: \/.*\/repo\. The step doesn't answer it: give it answer: delete or use\.$/,
     )
     expect(said?.outcome).toBe("passed")
   })

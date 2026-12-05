@@ -33,6 +33,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { prerequisites } from "./block.ts"
 import {
   LOOKUP_SCRIPT,
@@ -248,9 +249,8 @@ const withSession = <A>(
         yield* client.TrustSession({ session, hash: trust.hash })
         const target = (block: string) => ({ session, block: blockId(block) })
         const wait = (block: string) =>
-          Effect.map(
-            client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-            (ended) => ended.block.status,
+          Effect.map(client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }), (ended) =>
+            statusOf(ended.block),
           )
         const start = (block: string) =>
           Effect.flatMap(client.RunBlock(target(block)), (result) =>
@@ -297,7 +297,10 @@ const block = (attributes: string, yaml: string) =>
 
 /** A log's lines as the stream and the text after its timestamp. */
 const logOf = (view: BlockView) =>
-  (view.log?.lines ?? []).map(({ stream, text }) => [stream, text.replace(/^\[[^\]]*\] /, "")])
+  (asTask(view).log?.lines ?? []).map(({ stream, text }) => [
+    stream,
+    text.replace(/^\[[^\]]*\] /, ""),
+  ])
 
 const TOOLS = `
 tools:
@@ -321,7 +324,7 @@ describe("a check", () => {
       ["stderr", "The required tools are installed. Optional tools to install or update: gh."],
     ])
     // What it found of each tool, which its view marks.
-    expect(view.findings).toEqual({
+    expect(asTask(view).findings).toEqual({
       tools: {
         git: { status: "found", path: "/usr/bin/git" },
         tofu: { status: "found", path: "/usr/bin/tofu", version: "1.8.2" },
@@ -376,7 +379,7 @@ tools:
     })
     expect(outputs).toEqual({})
     // Its outputs are withdrawn, and what it found of each tool is still its view's.
-    expect(view.findings).toEqual({
+    expect(asTask(view).findings).toEqual({
       tools: {
         git: { status: "found", path: "/usr/bin/git" },
         tofu: { status: "wrongVersion", path: "/usr/bin/tofu", version: "1.8.2" },
@@ -477,7 +480,7 @@ describe("its words", () => {
         Effect.gen(function* () {
           const before = yield* s.block("tools")
           yield* s.start("tools")
-          const whileRunning = (yield* s.block("tools")).status
+          const whileRunning = statusOf(yield* s.block("tools"))
           yield* s.client.WaitForBlock({
             session: s.session,
             block: blockId("tools"),
@@ -487,7 +490,7 @@ describe("its words", () => {
         }),
       computer(USUAL, { delayMs: 300 }),
     )
-    expect(view.labels).toEqual({
+    expect(asTask(view).labels).toEqual({
       run: "Check the tools",
       running: "Checking the tools",
       again: "Check again",
@@ -504,9 +507,9 @@ describe("what a check gives", () => {
     ].join("\n\n")
     const [before, outputs, after] = await withSession(runbook, (s) =>
       Effect.gen(function* () {
-        const waiting = (yield* s.block("uses")).status
+        const waiting = statusOf(yield* s.block("uses"))
         yield* s.run("tools")
-        return [waiting, yield* s.outputs, (yield* s.block("uses")).status] as const
+        return [waiting, yield* s.outputs, statusOf(yield* s.block("uses"))] as const
       }),
     )
     expect(before).toMatchObject({ _tag: "Blocked" })
@@ -554,7 +557,7 @@ describe("where it looks", () => {
       (s) =>
         Effect.gen(function* () {
           const before = yield* s.run("before")
-          const waiting = (yield* s.block("after")).status
+          const waiting = statusOf(yield* s.block("after"))
           yield* s.run("install")
           return [before, waiting, yield* s.run("after"), yield* s.run("own")] as const
         }),
@@ -612,7 +615,7 @@ describe("PATH read again before each check", () => {
     )
     expect(seen.lookedWhileReading).toBe(0)
     expect(seen.first).toEqual({ _tag: "Done", outcome: "success" })
-    expect(seen.view.findings).toEqual({
+    expect(asTask(seen.view).findings).toEqual({
       tools: {
         git: { status: "found", path: "/usr/bin/git" },
         tofu: { status: "found", path: "/usr/bin/tofu", version: "1.8.2" },
@@ -623,12 +626,12 @@ describe("PATH read again before each check", () => {
     expect(asks).toBe(2)
   })
 
-  it("looks on the PATH from before when PATH couldn't be read again, and says so in its log and its view; the tools decide how it ends", async () => {
+  it("looks on the PATH from before when PATH couldn't be read again, which the engine says under the block and in its log; the tools decide how it ends", async () => {
     const live: LiveEnvironment = {
       now: Effect.succeed({}),
       freshPath: Effect.succeed(Option.some({ message: WORDS })),
     }
-    const said = `${WORDS} The check used the PATH from before.`
+    const said = `${WORDS} The run used the PATH from before.`
     const [passed, passedView] = await withSession(
       block('id="tools" title="Tools"', "tools:\n  - git"),
       (s) => Effect.all([s.run("tools"), s.block("tools")]),
@@ -637,13 +640,15 @@ describe("PATH read again before each check", () => {
     )
     expect(passed).toEqual({ _tag: "Done", outcome: "success" })
     expect(logOf(passedView)).toEqual([
-      ["stderr", `[WARN]  ${said}`],
+      ["stderr", said],
       ["stdout", "[INFO]  git: found at /usr/bin/git"],
       ["stdout", "[INFO]  git is installed."],
     ])
-    expect(passedView.findings).toEqual({
+    expect(asTask(passedView).notices).toEqual([
+      { heading: "The run used the PATH from before", message: WORDS },
+    ])
+    expect(asTask(passedView).findings).toEqual({
       tools: { git: { status: "found", path: "/usr/bin/git" } },
-      pathNotRead: said,
     })
     // gh is in a folder the PATH from before doesn't have.
     const [warned, warnedView] = await withSession(
@@ -653,10 +658,8 @@ describe("PATH read again before each check", () => {
       live,
     )
     expect(warned).toEqual({ _tag: "Done", outcome: "warning" })
-    expect(warnedView.findings).toMatchObject({
-      tools: { gh: { status: "missing" } },
-      pathNotRead: said,
-    })
+    expect(asTask(warnedView).findings).toMatchObject({ tools: { gh: { status: "missing" } } })
+    expect(asTask(warnedView).notices).toEqual(asTask(passedView).notices)
   })
 
   it("looks on the PATH it has, with nothing to say, where the entry point reads none, as the CLI's", async () => {
@@ -666,8 +669,11 @@ describe("PATH read again before each check", () => {
       LATER,
     )
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(view.findings).toEqual({ tools: { git: { status: "found", path: "/usr/bin/git" } } })
+    expect(asTask(view).findings).toEqual({
+      tools: { git: { status: "found", path: "/usr/bin/git" } },
+    })
     expect(logOf(view)[0]).toEqual(["stdout", "[INFO]  git: found at /usr/bin/git"])
+    expect(asTask(view).notices).toBeUndefined()
   })
 })
 
@@ -685,11 +691,11 @@ describe("beside an exclusive task", () => {
       (s) =>
         Effect.gen(function* () {
           yield* s.start("migrate")
-          const held = (yield* s.block("tools")).status
+          const held = statusOf(yield* s.block("tools"))
           const refused = yield* Effect.flip(s.start("tools"))
           yield* s.stop("migrate")
           yield* s.start("tools")
-          const holding = (yield* s.block("seed")).status
+          const holding = statusOf(yield* s.block("seed"))
           yield* s.client.WaitForBlock({
             session: s.session,
             block: blockId("tools"),
@@ -741,7 +747,7 @@ tools:
           const { shown } = yield* s.client.GetSession({ session: s.session })
           const { blocks } = yield* s.client.GetDocument({ session: s.session })
           return [
-            (yield* s.block("tools")).status,
+            statusOf(yield* s.block("tools")),
             shown.find(({ index }) => index === 1),
             blocks[1],
           ] as const
@@ -874,7 +880,6 @@ describe("its time limits", () => {
     cwd: "/work/s",
     env: { PATH: Redacted.make("/usr/bin") },
     envSources: new Map(),
-    pathNotRead: Option.none(),
   }
   const timed = <A, E>(run: Effect.Effect<A, E, ProcessSpawner>, on: Computer, after: number) =>
     Effect.runPromise(

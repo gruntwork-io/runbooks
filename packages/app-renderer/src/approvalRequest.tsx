@@ -8,7 +8,7 @@
  * holds it: the engine withdraws one that no longer holds (`Approval`).
  *
  * An agent's run of a task with a next run names its version
- * (`Approval.nextRunVersion`), and the request draws that next run
+ * (`RunApproval.nextRunVersion`), and the request draws that next run
  * (`nextRun.tsx`), in place of the body above Run, so the person approves
  * what they read. While the window shows another, the request says why
  * (a status, so a screen reader reads it), and Approve does nothing: it
@@ -60,8 +60,10 @@ export function ApprovalRequest({
     )
   }
   const off = answering !== "open"
+  // A run's request may name its next run and its answer to the block's question; a credential action's names neither.
+  const run = approval.action === "run" ? approval : undefined
   // A run of a next run this window doesn't show can't be approved here.
-  const changed = approval.nextRunVersion !== undefined && nextRun === null
+  const changed = run?.nextRunVersion !== undefined && nextRun === null
   const changedId = useId()
   return (
     <section className="block-approval" aria-label="An agent's request">
@@ -69,13 +71,9 @@ export function ApprovalRequest({
         <strong>{asked(approval.action)}</strong>
       </p>
       <p>{consequence(approval.action)}</p>
-      {approval.existingFolder === "use" ? (
-        <p>
-          If the folder it makes is already there, it uses that folder as it is, and doesn't make it
-          again.
-        </p>
-      ) : null}
-      {approval.nextRunVersion === undefined ? null : changed ? (
+      {/* The answer the agent's run names to its block's question, in the block's words. */}
+      {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
+      {run?.nextRunVersion === undefined ? null : changed ? (
         <p id={changedId} role="status">
           What it would run changed since the agent asked, so it can't be approved. The request
           goes, and the agent can ask again.

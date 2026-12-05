@@ -5,7 +5,7 @@ import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask, type TaskInput, TaskFailed } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -35,6 +35,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { gitClientOver, makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { gitClone } from "./block.ts"
 import { FIELD } from "./fields.ts"
 import { runGitClone } from "./run.ts"
@@ -65,9 +66,7 @@ const reads = defineTask({
   outputs: () => ({}),
   paths: () => ({}),
   run: (_p, input) =>
-    Stream.fromEffectDrain(
-      Effect.sync(() => branchesRead.push(Option.flatMap(input.repository, (ref) => ref.branch))),
-    ),
+    Stream.fromEffectDrain(Effect.sync(() => branchesRead.push(input.repository.branch))),
   instruction: () => [],
 })
 
@@ -401,6 +400,9 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
   return { spawner, spawns, killed: (): ReadonlyArray<ReadonlyArray<string>> => killed }
 }
 
+/** A task's view, which GitClone's is. */
+type TaskView = Extract<BlockView, { readonly class: "task" }>
+
 interface Session {
   readonly client: EngineClient
   readonly session: SessionId
@@ -425,7 +427,8 @@ interface Session {
   ) => Effect.Effect<RunResult, unknown>
   /** The block once it has ended, or waits for nothing. */
   readonly wait: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
-  readonly view: (block: string) => Effect.Effect<BlockView, unknown>
+  /** A task's view: each block a test looks at is a GitClone. */
+  readonly view: (block: string) => Effect.Effect<TaskView, unknown>
   readonly stop: (block: string) => Effect.Effect<unknown, unknown>
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly set: (
@@ -485,9 +488,8 @@ const withSession = <A>(
         if (options.untrusted === undefined) yield* trustIt
         const target = (block: string) => ({ session, block: blockId(block) })
         const wait = (block: string) =>
-          Effect.map(
-            client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-            (ended) => ended.block.status,
+          Effect.map(client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }), (ended) =>
+            statusOf(ended.block),
           )
         const start = (block: string) =>
           Effect.flatMap(client.RunBlock(target(block)), (result) =>
@@ -509,14 +511,16 @@ const withSession = <A>(
               ...(choice === undefined
                 ? {}
                 : {
-                    existingFolder:
-                      path === undefined ? { choice, ahead: true as const } : { choice, path },
+                    answer:
+                      path === undefined
+                        ? { choice, ahead: true as const }
+                        : { choice, subject: path },
                   }),
             }),
           wait,
-          view: (block) => client.GetBlock(target(block)),
+          view: (block) => Effect.map(client.GetBlock(target(block)), asTask),
           stop: (block) => Effect.andThen(client.CancelBlock(target(block)), wait(block)),
-          status: (block) => Effect.map(client.GetBlock(target(block)), (view) => view.status),
+          status: (block) => Effect.map(client.GetBlock(target(block)), statusOf),
           set: (block, values) => client.SetValues({ ...target(block), values }),
           // With agent access on, as the person turns it on.
           agentSet: (block, values) =>
@@ -832,7 +836,7 @@ describe("GitClone's form", () => {
   it("asks for a clone's URL, with the prefilled values as defaults, the rest in Additional Settings", async () => {
     const view = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRef="v1.2.0" prefilledRepoPath="modules/vpc" prefilledLocalPath="infra-live" />`,
-      (s) => s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      (s) => Effect.map(s.client.GetBlock({ session: s.session, block: blockId("c") }), asTask),
     )
     expect(view.fields?.map((f) => [f.name, f.default, f.section])).toEqual([
       ["source", "clone", undefined],
@@ -858,7 +862,7 @@ describe("GitClone's form", () => {
     const sections = (props: string) =>
       withSession(`<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${props}/>`, (s) =>
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
-      ).then((view) => view.sections)
+      ).then((view) => asTask(view).sections)
     const folded = (collapsed: boolean) => [
       { name: "Additional Settings", collapsed, foldable: true as const },
     ]
@@ -874,7 +878,7 @@ describe("GitClone's form", () => {
       withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
       ).then((view) =>
-        view.fields?.map((f) => [f.name, f.type === "string" ? f.placeholder : undefined]),
+        asTask(view).fields?.map((f) => [f.name, f.type === "string" ? f.placeholder : undefined]),
       )
     expect(await placeholders("clone")).toEqual([
       ["source", undefined],
@@ -894,7 +898,7 @@ describe("GitClone's form", () => {
     const tips = (source: string) =>
       withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
-      ).then((view) => view.fields?.map((f) => [f.name, f.descriptionAsTip]))
+      ).then((view) => asTask(view).fields?.map((f) => [f.name, f.descriptionAsTip]))
     expect(await tips("clone")).toEqual([
       ["source", true],
       ["gitUrl", true],
@@ -912,7 +916,7 @@ describe("GitClone's form", () => {
   it("starts on the local source with prefilledRepoDir, and asks only for the checkout", async () => {
     const view = await withSession(
       '<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" />',
-      (s) => s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      (s) => Effect.map(s.client.GetBlock({ session: s.session, block: blockId("c") }), asTask),
     )
     expect(view.fields?.map((f) => [f.name, f.default])).toEqual([
       ["source", "local"],
@@ -925,7 +929,7 @@ describe("GitClone's form", () => {
       `<GitClone id="c" title="Clone" source="clone" hideSourceSelect prefilledUrl="${REPO_URL}" />`,
       (s) =>
         Effect.all([
-          s.client.GetBlock({ session: s.session, block: blockId("c") }),
+          Effect.map(s.client.GetBlock({ session: s.session, block: blockId("c") }), asTask),
           s.set("c", { source: "local" }),
         ]),
     )
@@ -949,7 +953,9 @@ describe("GitClone's form", () => {
       runbook,
       (s) =>
         Effect.gen(function* () {
-          const { fields } = yield* s.client.GetBlock({ session: s.session, block: blockId("c") })
+          const { fields } = asTask(
+            yield* s.client.GetBlock({ session: s.session, block: blockId("c") }),
+          )
           const end = yield* s.run("c")
           return [
             fields?.find((field) => field.name === "gitUrl"),
@@ -990,7 +996,7 @@ describe("GitClone's form", () => {
         }),
       { ...REMOTE, hangs: true },
     )
-    expect(block.labels).toEqual({ run: "Clone", running: "Cloning" })
+    expect(asTask(block).labels).toEqual({ run: "Clone", running: "Cloning" })
     expect(running).toEqual({ _tag: "Running" })
   })
 
@@ -1005,7 +1011,7 @@ describe("GitClone's form", () => {
           const labelsOf = (id: string) =>
             Effect.map(
               s.client.GetBlock({ session: s.session, block: blockId(id) }),
-              (view) => view.labels,
+              (view) => asTask(view).labels,
             )
           const local = yield* labelsOf("local")
           yield* s.set("c", { [FIELD.source]: "local" })
@@ -1265,7 +1271,7 @@ describe("a clone", () => {
           yield* s.client.CancelBlock({ session: s.session, block: blockId("c") })
           return [
             { answer, path: `${s.working}/infra` },
-            { existingFolder: view.existingFolder, status: view.status, actions: view.actions },
+            { question: view.question, status: view.status, actions: view.actions },
             s.spawns.length,
             yield* s.fs.readFile(`${s.working}/infra/old.txt`),
             yield* s.view("c"),
@@ -1273,17 +1279,75 @@ describe("a clone", () => {
         }),
       REMOTE,
     )
-    expect(asked.answer).toEqual({ _tag: "ExistingFolder", path: asked.path })
+    expect(asked.answer).toEqual({ _tag: "Asked", subject: asked.path })
     expect(question).toEqual({
-      existingFolder: { path: asked.path, inWorkingFolder: "infra", origin: "person" },
+      question: {
+        subject: asked.path,
+        // Today's words, the folder by its place in the working folder.
+        subjectLabel: "session/infra",
+        heading: "Local path already exists",
+        message:
+          "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
+        choices: [
+          { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+          {
+            key: "use",
+            label: "Use existing",
+            does: "If the folder it makes is already there, it uses that folder as it is, and doesn't make it again.",
+          },
+        ],
+        origin: "person",
+      },
       status: { _tag: "Idle" },
       actions: ["run", "cancel", "setValues", "confirmValues"],
     })
     expect(spawns).toBe(0)
     expect(kept).toBe("old")
-    expect(after.existingFolder).toBeUndefined()
+    expect(after.question).toBeUndefined()
     expect(after.status).toEqual({ _tag: "Idle" })
     expect(after.actions).toEqual(["run", "setValues", "confirmValues"])
+  })
+
+  it("shows the folder it asks about, and its label, with each invisible character marked, so a Local Path with U+202E can't reverse the path above Delete & Clone; a Delete & Clone naming it unmarked is asked again and deletes nothing", async () => {
+    const [asking, answers, kept] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath={"ok\u202eevil"} />`,
+      (s) =>
+        Effect.gen(function* () {
+          const folder = `${s.working}/ok\u202eevil`
+          yield* s.fs.mkdir(folder, { recursive: true })
+          yield* s.fs.writeFile(`${folder}/old.txt`, "old")
+          const marked = `${s.working}/ok[U+202E]evil`
+          const asked = yield* s.ask("c")
+          const view = yield* s.view("c")
+          return [
+            { marked, asked, subject: view.question?.subject, label: view.question?.subjectLabel },
+            [yield* s.ask("c", "delete", folder), s.spawns.length],
+            yield* s.fs.readFile(`${folder}/old.txt`),
+          ] as const
+        }),
+      REMOTE,
+    )
+    expect(asking.asked).toEqual({ _tag: "Asked", subject: asking.marked })
+    expect(asking.subject).toBe(asking.marked)
+    expect(asking.label).toBe("session/ok[U+202E]evil")
+    expect(answers).toEqual([{ _tag: "Asked", subject: asking.marked }, 0])
+    expect(kept).toBe("old")
+  })
+
+  it("gives the folder it asks about no label where the path's text can't: a \\ in its name on macOS or Linux, so the window shows the whole path", async () => {
+    const [path, question] = await withSession(
+      String.raw`<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a\b" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const folder = String.raw`${s.working}/a\b`
+          yield* s.fs.mkdir(folder, { recursive: true })
+          expect(yield* s.ask("c")).toEqual({ _tag: "Asked", subject: folder })
+          return [folder, (yield* s.view("c")).question] as const
+        }),
+      REMOTE,
+    )
+    expect(question?.subject).toBe(path)
+    expect(question).not.toHaveProperty("subjectLabel")
   })
 
   it("never deletes on a late Delete & Clone: after a Cancel, a Reset, a change of Local Path or Git URL, or a first Delete & Clone that finished, it asks again", async () => {
@@ -1297,7 +1361,7 @@ describe("a clone", () => {
               yield* s.fs.mkdir(folder, { recursive: true })
               yield* s.fs.writeFile(`${folder}/precious.txt`, "precious")
             }
-            expect(yield* s.ask("c")).toEqual({ _tag: "ExistingFolder", path: infra })
+            expect(yield* s.ask("c")).toEqual({ _tag: "Asked", subject: infra })
             const target = { session: s.session, block: blockId("c") }
             switch (late) {
               case "cancel":
@@ -1324,14 +1388,17 @@ describe("a clone", () => {
             for (const folder of ["infra", "keep", "keepme"])
               if (yield* s.fs.exists(`${s.working}/${folder}/precious.txt`)) there.push(folder)
             return [
-              { ...asked, path: "path" in asked ? asked.path.slice(s.working.length) : "" },
+              {
+                ...asked,
+                subject: "subject" in asked ? asked.subject.slice(s.working.length) : "",
+              },
               there,
             ] as const
           }),
         REMOTE,
       )
       const asks = { localPath: "/keep", gitUrl: "/keepme" }[late as string] ?? "/infra"
-      expect({ late, answer }).toEqual({ late, answer: { _tag: "ExistingFolder", path: asks } })
+      expect({ late, answer }).toEqual({ late, answer: { _tag: "Asked", subject: asks } })
       expect({ late, kept }).toEqual({ late, kept: ["infra", "keep", "keepme"] })
     }
   })
@@ -1345,7 +1412,7 @@ describe("a clone", () => {
         Effect.gen(function* () {
           yield* s.fs.mkdir(`${s.working}/a/infra`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/a/infra/old.txt`, "old")
-          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
           swapped = true
           expect((yield* s.ask("c", "delete", `${s.working}/a/infra`))._tag).toBe("Started")
           return [yield* s.wait("c"), yield* s.fs.exists(`${s.working}/a/infra/old.txt`), s.working]
@@ -1519,7 +1586,7 @@ describe("a clone", () => {
         Effect.gen(function* () {
           yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
-          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
           expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
           const status = yield* s.wait("c")
           const left = {
@@ -1562,7 +1629,7 @@ describe("a clone", () => {
           yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
           yield* s.fs.writeFile(`${s.working}/infra/main.tf`, "kept")
-          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
           expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
           return [yield* s.wait("c"), yield* s.fs.readFile(`${s.working}/infra/main.tf`)] as const
         }),
@@ -1593,7 +1660,7 @@ describe("a clone", () => {
         Effect.gen(function* () {
           yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/infra/old.txt`, "old")
-          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
           expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
           return [
             yield* s.wait("c"),
@@ -1768,19 +1835,16 @@ describe("a clone", () => {
   it("never deletes a folder already there without the person's choice: a run told nothing fails, saying how to choose", async () => {
     const fs = testFileSystem({ "/work/s/infra/old.txt": "old" }, ["/work/s", "/work/s/infra"])
     const git = fakeGit(fs, REMOTE)
-    const input: TaskInput<"clone"> = {
+    const input: Parameters<typeof runGitClone>[0] = {
       env: {},
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
-      repository: Option.none(),
-      gitCredential: Option.none(),
       values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
       outputs: new Map(),
       files: new Map(),
       envSources: new Map(),
-      pathNotRead: Option.none(),
-      existingFolder: Option.none(),
+      answer: Option.none(),
     }
     const exit = await Effect.runPromiseExit(
       Stream.runCollect(runGitClone(input)).pipe(
@@ -3370,22 +3434,19 @@ describe("the token a clone sends", () => {
   ) => {
     const fs = testFileSystem({}, ["/work/s"])
     const git = fakeGit(fs, { remotes: { [url]: {} } })
-    const input: TaskInput<"clone"> = {
+    const input: Parameters<typeof runGitClone>[0] = {
       env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
-      repository: Option.none(),
-      gitCredential:
-        credential === undefined
-          ? Option.none()
-          : Option.some({ block: blockId("git"), ...credential, token: Redacted.make(TOKEN) }),
+      ...(credential === undefined
+        ? {}
+        : { gitCredential: { block: blockId("git"), ...credential, token: Redacted.make(TOKEN) } }),
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),
       envSources: new Map(),
-      pathNotRead: Option.none(),
-      existingFolder: Option.none(),
+      answer: Option.none(),
     }
     return Effect.runPromise(
       Stream.runCollect(runGitClone(input)).pipe(

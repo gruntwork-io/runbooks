@@ -1,3 +1,5 @@
+import { cutText } from "../cut-text.ts"
+
 /**
  * The characters a reader doesn't see, or that change how the text around
  * them reads, so the text a person reads is not the text that runs
@@ -52,6 +54,14 @@ const markOf = (run: string, character: string): string => {
 }
 
 /**
+ * A mark `markedInvisible` or `markedOneLine` writes, `[U+202E]` or
+ * `[U+200B ×1,000]`, as a regular expression's source that compiles with no
+ * flags, as a form field's `regex` rule compiles one: so a value an agent
+ * copied, marks and all, from what it was given can be told by them.
+ */
+export const MARK_PATTERN = String.raw`\[U\+[0-9A-F]{4,6}(?: ×[0-9][0-9,]*)?\]`
+
+/**
  * The marks one text gets, at most, written out or drawn (app-renderer's
  * `ScriptText`): past them the rest of the text is cut, and the text says
  * so, so a text marked stays near the size of what it keeps, whatever it
@@ -97,6 +107,29 @@ export function markedInvisible(text: string): string {
  */
 export function markedOneLine(text: string): string {
   return marked(text, ONE_LINE_RUN)
+}
+
+/**
+ * The longest start of `text` that `mark` (`markedInvisible` or
+ * `markedOneLine`) writes in at most `max` characters: so a text cut to
+ * fit once marked is never cut inside a mark, as a mark is longer than the
+ * character it names, nor in half a character (`cutText`). A longer start
+ * never marks shorter, so it is found by halving.
+ */
+export function startMarkedWithin(
+  text: string,
+  max: number,
+  mark: (text: string) => string,
+): string {
+  const fits = (start: string) => mark(start).length <= max
+  if (fits(text)) return text
+  let [low, high] = [0, text.length]
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (fits(cutText(text, mid))) low = mid
+    else high = mid - 1
+  }
+  return cutText(text, low)
 }
 
 /** Where an invisible character is in a text, as the repo's scan names one: `line:column U+XXXX`. */

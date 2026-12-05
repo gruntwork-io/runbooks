@@ -23,7 +23,7 @@
  * text.
  */
 import { Redacted, Result, Schema, SchemaIssue } from "effect"
-import type { BlockId } from "@runbooks/blocks-core/contract"
+import type { BlockId, ViewInput } from "@runbooks/blocks-core/contract"
 import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
@@ -35,6 +35,7 @@ import {
   type Operand,
   type TemplateAction,
   templateActions,
+  valueAt,
   type ValueNames,
 } from "./valueTemplate.ts"
 
@@ -50,6 +51,16 @@ export interface FillSources {
   ) => FieldValue | Redacted.Redacted<FieldValue> | undefined
   readonly output: (block: BlockId, key: string) => OutputValue | undefined
 }
+
+/**
+ * What a text a read of view data shows reads (`ViewInput`): its values and
+ * outputs, each as every client may see it, a sensitive one `<redacted>`.
+ */
+export const viewFillSources = (input: Pick<ViewInput, "values" | "outputs">): FillSources => ({
+  input: ([name, ...keys]) =>
+    name === undefined ? undefined : valueAt(input.values.get(name), keys),
+  output: (block, key) => input.outputs.get(block)?.get(key),
+})
 
 export interface Filled<A> {
   readonly value: A

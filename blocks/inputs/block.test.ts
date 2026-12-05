@@ -20,6 +20,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asForm, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { inputs } from "./block.ts"
 
 // Inputs through the engine, as a client drives it: the real parser, the
@@ -144,8 +145,8 @@ const withSession = <A>(
           warnings: document.warnings,
           runs,
           shown: (block) =>
-            Effect.map(view(block), ({ instruction }) => {
-              const [part] = instruction ?? []
+            Effect.map(view(block), (shown) => {
+              const [part] = asTask(shown).instruction ?? []
               return part?.kind === "text" ? part.markdown : undefined
             }),
           set: (block, values) => Effect.asVoid(client.SetValues({ ...target(block), values })),
@@ -155,12 +156,12 @@ const withSession = <A>(
               client.RunBlock(target(block)),
               Effect.map(
                 client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-                (ended) => ended.block.status,
+                (ended) => statusOf(ended.block),
               ),
             ),
-          status: (block) => Effect.map(view(block), ({ status }) => status),
+          status: (block) => Effect.map(view(block), statusOf),
           fields: (block) =>
-            Effect.map(view(block), ({ fields }) =>
+            Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
               (fields ?? []).map((field) => [field.name, field.value ?? null]),
             ),
         })
@@ -768,7 +769,7 @@ describe("Inputs", () => {
         const region = () =>
           Effect.map(
             s.client.GetBlock({ session: s.session, block: blockId("config") }),
-            ({ fields }) => fields?.[0],
+            (view) => asForm(view).fields?.[0],
           )
         expect(yield* s.status("config")).toEqual({
           _tag: "Blocked",

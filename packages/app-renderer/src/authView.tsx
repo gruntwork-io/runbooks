@@ -63,7 +63,8 @@ import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
 
-type State = NonNullable<BlockView["credential"]>
+/** A credential block's lifecycle state: only a credential block has one. */
+type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
 type Identity = Extract<State, { readonly _tag: "Ready" }>["identity"]
 type Method = Extract<State, { readonly _tag: "SignedOut" }>["methods"][number]
 type Action = Extract<ViewRequest, { readonly _tag: "ActOnCredential" }>["action"]

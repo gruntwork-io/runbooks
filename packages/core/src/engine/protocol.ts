@@ -22,9 +22,8 @@ import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } fro
 import {
   BlockClass,
   BlockId,
-  ExistingFolderChoice,
-  Gone,
   MachineEffect,
+  MAX_CHOICE_KEY_CHARS,
   RunbookPath,
   ShowCondition,
   TaskLabels,
@@ -63,6 +62,14 @@ export { CliInstallError } from "../errors/index.ts"
 
 /** The window's walk reads its allowlist from the core (`MarkdownPart`). */
 export { MarkdownPart } from "../document/tree.ts"
+
+/**
+ * A block's id, as a summary or view names it, and the status of a block
+ * with a lifecycle (`BlockSummary.status`), which a window reads by name:
+ * it reaches the block contract through this module only.
+ */
+export { BlockId } from "@runbooks/blocks-core/contract"
+export { BlockStatus } from "@runbooks/blocks-core/status"
 
 /**
  * The window makes the URL of a file in a runbook's assets/ folder with the
@@ -177,6 +184,31 @@ export const LIMITS = {
    * as JSON. The engine keeps none over it, and says so in the run's log.
    */
   maxFindingsChars: 65_536,
+  /**
+   * The notices a block's view holds at once (`BlockView.notices`), the
+   * newest: past it, the oldest goes. The engine posts two kinds, a
+   * resumed run's gone, as the session is trusted, and a run's PATH not
+   * read again, as the run starts, after it clears the ones the block
+   * held: so a block holds one at a time.
+   */
+  maxNotices: 4,
+  /**
+   * The characters of a notice's heading and of its message (`NoticeView`),
+   * as of a question's texts (`maxQuestionChars`). The engine cuts a longer
+   * one, with an ellipsis.
+   */
+  maxNoticeChars: 4_096,
+  /**
+   * The characters of each text of a block's question (`QuestionView`):
+   * its subject, heading and message. The engine cuts a longer heading or
+   * message. It never cuts a subject, which a reply names: a question
+   * whose subject is longer is its block's fault, so the run that met it
+   * runs nothing of the block's and fails, naming this limit, and no
+   * answer is taken for it. 4,096 is Linux's longest path.
+   */
+  maxQuestionChars: 4_096,
+  /** The characters of a choice's key (`ChoiceView.key`, `Answer.choice`): the block contract's own limit. */
+  maxChoiceKeyChars: MAX_CHOICE_KEY_CHARS,
   /** The events a session keeps for `Events` to replay. Older ones are dropped. */
   keptEvents: 10_000,
   /**
@@ -231,20 +263,35 @@ export const LIMITS = {
    */
   maxScriptChars: 1_048_576,
   /**
-   * The levels a form's folders go (`BlockView.folders`), the root's the
-   * first, when its block sets no fewer: today's DirPicker walks a saved
-   * path this deep.
+   * The characters of a block's view data as JSON (`ViewDataView`'s
+   * `Read`), as `JSON.stringify` writes it: the bound is on those, not on
+   * the text the data holds. JSON writes a quote, a backslash, a line
+   * break or a tab as two characters, and any other control character as
+   * six, so a block's 256 KB text fits only while its escapes and the rest
+   * of its data do too. The engine keeps none over it (`TooLarge`).
    */
-  maxFolderLevels: 32,
-  /** The folders one level sends, the first in its order: `FolderLevel.truncated` says it held more. */
-  maxFoldersPerLevel: 1_000,
+  maxViewDataChars: 524_288,
   /**
-   * The characters of a preview's template, and of its text (`PreviewView`):
-   * 256 KB, counted in characters as the protocol's other bounds are. A
-   * longer template is not rendered; a longer text is cut, saying so.
+   * The characters of every block's view data in a session together, each
+   * `Read` as JSON as `maxViewDataChars` counts it, in UTF-16 code units as
+   * a string's length counts them, not bytes: sixteen blocks at their most.
+   * A read whose data would take the session past it is not kept
+   * (`SessionFull`), and its block's earlier data goes; no other block's
+   * is dropped for it.
    */
-  maxPreviewChars: 262_144,
-  /** How long one preview's render may take: one that takes longer is stopped. */
+  maxSessionViewDataChars: 8_388_608,
+  /**
+   * How long one read of a block's view data may take, from its start to
+   * its result: one that takes longer is stopped (`TookTooLong`). A block
+   * bounds its own work tighter where it can.
+   */
+  viewDataTimeLimitMillis: 10_000,
+  /** The least time between the starts of two reads of one block's view data: four a second at most. */
+  viewDataEveryMillis: 250,
+  /**
+   * How long one render of a template that a block shows may take, a file
+   * it shows rendered or a field's value: one that takes longer is stopped.
+   */
   previewTimeLimitMillis: 2_000,
   /**
    * The most a SetValues or a RunBlock waits for the renders of the
@@ -254,8 +301,6 @@ export const LIMITS = {
    * meanwhile hold it no longer.
    */
   maxRenderWaitMillis: 4_000,
-  /** The least time between two renders of one block's preview: four a second at most. */
-  previewEveryMillis: 250,
   /**
    * The invisible characters a script of a task's next run lists
    * (`NextRunScript.invisible`): the first in the script. `invisibleCut`
@@ -407,7 +452,7 @@ export class CallerMiddleware extends RpcMiddleware.Service<
 const Visible = <S extends Schema.Top>(value: S) =>
   Schema.Union([Schema.TaggedStruct("Shown", { value }), Schema.TaggedStruct("Hidden", {})])
 
-export const OutputView = Visible(Schema.String)
+export const OutputView = Visible(Schema.String).annotate({ identifier: "OutputView" })
 export type OutputView = typeof OutputView.Type
 
 /**
@@ -615,7 +660,7 @@ const fieldViewFields = {
    * entered in its place. Absent for a sensitive field, and for a typed
    * value that renders nothing. At most `LIMITS.maxValues` parts in all,
    * as a value holds no more: each is read, and may be rendered, on its
-   * own. A field's renders have one preview's time between them
+   * own. A field's renders have one render's time between them
    * (`previewTimeLimitMillis`) until a value or an output moves; a part
    * whose render that time ran out for is `Failed`, and the field's
    * `error` says so.
@@ -660,7 +705,7 @@ export const FieldView = Schema.Union([
     /** What the window calls one entry of `schema`'s, such as "Account". */
     schemaInstanceLabel: Schema.optionalKey(Schema.String),
   }),
-])
+]).annotate({ identifier: "FieldView" })
 export type FieldView = typeof FieldView.Type
 
 export const LogLine = Schema.Struct({
@@ -736,39 +781,42 @@ export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
  * those changes or the block can no longer start, once `CancelBlock` or
  * `ResetBlock` withdraws it, once agent access is turned off, and once the
  * session closes. A session saves none, so none is resumed.
+ *
+ * A task's run's (`RunApproval`) may say what the person approves beyond
+ * the run; a credential action's (`CredentialApproval`) is the action
+ * alone.
  */
-export const Approval = Schema.Struct({
+export const RunApproval = Schema.Struct({
   approval: ApprovalId,
   block: BlockId,
-  action: Schema.Literals(["run", ...APPROVED_CREDENTIAL_ACTIONS]),
+  action: Schema.Literal("run"),
   /**
    * For a run of a task that has a next run (`ShownView.nextRun`): the
    * version it was asked against. A change to the next run changes its
    * version and withdraws the approval, as a change to what it was asked
    * against does, so the person approves only what a window draws at this
-   * version, and the agent asks again. Absent for any other approval.
+   * version, and the agent asks again. Absent for a task with none.
    */
   nextRunVersion: Schema.optionalKey(NextRunVersion),
   /**
-   * For a run the agent said to `use` its folder for, if it is already
-   * there (`RunBlock`'s `existingFolder`), so the person approves that. An
-   * agent's `delete` is `Forbidden`, so no approval says it. Absent for
-   * any other approval.
+   * For a run whose RunBlock answered the block's question
+   * (`RunBlock.answer`), in reply or sent ahead: the choice, and what it
+   * does in its block's words (`Choice.does` in the block contract), so
+   * the person approves that. A choice only a person gives is `Forbidden`
+   * to an agent, so no approval names one. Absent for a run that answers
+   * nothing.
    */
-  existingFolder: Schema.optionalKey(Schema.Literal("use")),
-}).check(
-  Schema.makeFilter(
-    (approval: {
-      readonly action: string
-      readonly nextRunVersion?: string
-      readonly existingFolder?: string
-    }) =>
-      (approval.nextRunVersion !== undefined || approval.existingFolder !== undefined) &&
-      approval.action !== "run"
-        ? "Expected a next run's version, or what to do with an existing folder, on a run's approval only."
-        : undefined,
-  ),
-)
+  answer: Schema.optionalKey(Schema.Struct({ choice: Schema.String, does: Schema.String })),
+})
+
+/** A credential block's action that waits for the person (`Approval`). */
+export const CredentialApproval = Schema.Struct({
+  approval: ApprovalId,
+  block: BlockId,
+  action: Schema.Literals(APPROVED_CREDENTIAL_ACTIONS),
+})
+
+export const Approval = Schema.Union([RunApproval, CredentialApproval])
 export type Approval = typeof Approval.Type
 
 /** What a client may ask of a block now. The engine refuses anything else. */
@@ -782,98 +830,181 @@ export const BlockAction = Schema.Literals([
 ])
 export type BlockAction = typeof BlockAction.Type
 
+/** A text of a block's question (`QuestionView`), at most `LIMITS.maxQuestionChars`. */
+const QuestionText = Schema.String.check(Schema.isMaxLength(LIMITS.maxQuestionChars))
+
+/** What an answer, or a Cancel, names its question by: a question's subject, never empty. */
+const Subject = QuestionText.check(Schema.isMinLength(1))
+
+/** A text of a notice (`NoticeView`), at most `LIMITS.maxNoticeChars`. */
+const NoticeText = Schema.String.check(Schema.isMaxLength(LIMITS.maxNoticeChars))
+
 /**
- * The folder a task's run would make that is already there
- * (`TaskBlock.makesRepository` in the block contract), as the block asks
- * the person what to do with it (`BlockSummary.existingFolder`).
+ * A warning under a block's description (`BlockView.notices`; `Notice` in
+ * the block contract), its heading over its message, each of which the
+ * engine cuts to `LIMITS.maxNoticeChars`. The engine redacts each, then
+ * writes each invisible character as a mark, `[U+202E]`: the heading's
+ * tabs and line breaks too, as it is one line; the message keeps them. A
+ * client shows them as they are.
  */
-export const ExistingFolder = Schema.Struct({
-  path: AbsolutePath,
+const NoticeView = Schema.Struct({ heading: NoticeText, message: NoticeText }).annotate({
+  identifier: "NoticeView",
+})
+
+/** A choice's key, as a block's question offers it and an answer names it. */
+const ChoiceKey = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(LIMITS.maxChoiceKeyChars),
+)
+
+/**
+ * One answer a block's question offers (`Choice` in the block contract), in
+ * its words: a button, drawn red when `destructive`. An answer names its
+ * `key` (`Answer.choice`). Either only the person gives it, and only such
+ * a choice may be destructive, or it says what it does, the words an
+ * agent's run that names it is approved with.
+ */
+export const ChoiceView = Schema.Union([
+  Schema.Struct({
+    key: ChoiceKey,
+    label: Schema.String,
+    /** Only the person gives it: an agent's answer that names it is Forbidden, `personOnlyChoice`. */
+    personOnly: Schema.Literal(true),
+    destructive: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    key: ChoiceKey,
+    label: Schema.String,
+    /** What it does, in its block's words, whatever the question is about. Never destructive. */
+    does: Schema.String,
+  }),
+]).annotate({ identifier: "ChoiceView" })
+export type ChoiceView = typeof ChoiceView.Type
+
+/**
+ * What a task asks before its run starts (`TaskBlock.question` in the block
+ * contract), in its words, as the block asks it
+ * (`BlockSummary.question`): GitClone's, when the folder its clone makes
+ * is already there. `subject` is what it is about, such as that folder's
+ * absolute path: a reply names it as it is here. Each text is at most
+ * `LIMITS.maxQuestionChars`, and a subject is never cut. The engine
+ * redacts each, then writes each invisible character as a mark,
+ * `[U+202E]`: the subject's, its label's and the heading's tabs and line
+ * breaks too, as each is one line; the message keeps them. A client shows
+ * them as they are.
+ */
+export const QuestionView = Schema.Struct({
+  subject: QuestionText,
   /**
-   * The folder's label in the session's working folder, which a run's
-   * folder is always in (`labelInside`): `infra-live`. A window shows it
-   * as today's did, `session/infra-live`, the whole `path` on hover.
-   * Absent where the path's text can't give one, as a `\` in a folder's
-   * name on macOS or Linux, and for the working folder itself: a window
-   * then shows the whole `path`.
+   * A shorter name for `subject`, which a window shows in its place, the
+   * whole `subject` on hover: GitClone's folder in the session's working
+   * folder, `session/infra-live`. Cut as `heading` is. Absent: a window
+   * shows `subject`.
    */
-  inWorkingFolder: Schema.optionalKey(Schema.String),
+  subjectLabel: Schema.optionalKey(QuestionText),
+  heading: QuestionText,
+  /** Plain text. A window draws `subject` above it. */
+  message: QuestionText,
+  /** In the order a window draws them, each `key` once. */
+  choices: Schema.NonEmptyArray(ChoiceView),
   /**
-   * Who asked for the run that met the folder. An agent's question is
+   * Who asked for the run that met the question. An agent's question is
    * also its approval: the person's answer starts the run the agent asked
    * for, so a window says an agent asked. It goes when agent access is
    * turned off, as an approval does.
    */
   origin: Origin,
 })
-export type ExistingFolder = typeof ExistingFolder.Type
+export type QuestionView = typeof QuestionView.Type
 
-const choice = ExistingFolderChoice.annotate({
+const choice = ChoiceKey.annotate({
   description:
-    "delete: delete the folder and run (the person's only: an agent's is Forbidden, deletesFolder). use: use the folder as it is, as the run's result.",
+    "The key of one of the choices the block's question offers (get_block's question.choices). An agent's choice that is personOnly is Forbidden; one the block doesn't offer is Refused NotOffered.",
 })
 
 /**
- * An answer to the question the block asks (`ExistingFolder.path`): `path`
- * is the folder the question the client answers showed, as a run's
- * `nextRunVersion` is the next run it showed. It holds only while the block
- * asks about that folder, and the run would make it now.
+ * What a run says to the block's question (`RunBlock.answer`): a reply to
+ * the question it asks now, naming its `subject` as a run's
+ * `nextRunVersion` names the next run it showed; or an answer sent ahead,
+ * `ahead: true`, for whatever the run meets, as the test CLI sends a test
+ * step's `answer:`. An ahead answer skips the question and every check a
+ * reply gets: it is the sender's own explicit answer, given before
+ * anything was seen. So it is spelled out, never what a reply that left
+ * out its `subject` means: one with neither fails to decode.
  */
-export const ExistingFolderReply = Schema.Struct({
-  choice,
-  path: AbsolutePath.annotate({
-    description:
-      "The folder the block asks about (get_block's existingFolder.path): the answer is to that question only. If the block no longer asks it, the block asks again about the folder in the run's way, or, with none in the way, the run is Refused ExistingFolderGone.",
+export const Answer = Schema.Union([
+  Schema.Struct({
+    choice,
+    subject: Subject.annotate({
+      description:
+        "What the question the block asks is about (get_block's question.subject): the answer is to that question only. If the block no longer asks it, the block asks again about what the run meets, or, with nothing to ask, the run is Refused QuestionGone.",
+    }),
   }),
-})
-export type ExistingFolderReply = typeof ExistingFolderReply.Type
-
-/**
- * What a run says to do with the folder it makes, if it is already there
- * (`RunBlock`'s `existingFolder`): a reply to the block's question
- * (`ExistingFolderReply`), or an answer sent ahead, `ahead: true`, for
- * whatever folder the run meets, as the test CLI sends its
- * `existing_folder`. An ahead answer skips the question and every check a
- * reply gets: it is the sender's own explicit answer, given before any
- * folder was seen. So it is spelled out, never what a reply that left out
- * its `path` means: one with neither fails to decode.
- */
-export const ExistingFolderAnswer = Schema.Union([
-  ExistingFolderReply,
   Schema.Struct({
     choice,
     ahead: Schema.Literal(true).annotate({
       description:
-        "Answer ahead, with no question asked: for whatever folder the run meets, unseen. It skips the question and its checks, so send it only as your own explicit answer for any folder there; to answer the question the block asks, send its path instead.",
+        "Answer ahead, with no question asked: for whatever the run meets, unseen. It skips the question and its checks, so send it only as your own explicit answer to any question the block may ask; to answer the question the block asks, send its subject instead.",
     }),
   }),
 ])
-export type ExistingFolderAnswer = typeof ExistingFolderAnswer.Type
+export type Answer = typeof Answer.Type
 
-export const BlockSummary = Schema.Struct({
+/** What a block's summary starts with, whatever its class. */
+/**
+ * `shown`, a union on a block's class, once it has a member for every
+ * block class (`BlockClass`). A class without one fails the typecheck
+ * here, naming it: a new class gets its own summary, view and place in
+ * the document, and then each client's choice by class fails until it
+ * handles the class.
+ */
+const everyClass = <S extends { readonly Type: { readonly class: BlockClass } }>(
+  shown: S &
+    ([Exclude<BlockClass, S["Type"]["class"]>] extends [never]
+      ? unknown
+      : { readonly "a block class with no member": Exclude<BlockClass, S["Type"]["class"]> }),
+): S => shown
+
+const summaryHead = <C extends BlockClass>(blockClass: C) => ({
   /** Normalized: hyphens become underscores. */
   block: BlockId,
   /** The MDX tag as written, which may be an alias. */
   tag: Schema.String,
-  class: BlockClass,
+  class: Schema.Literal(blockClass),
   /** Its `title`, filled as `ShownView.title` is. */
   title: Schema.optionalKey(Schema.String),
-  /** Absent for a display block, which has no lifecycle. */
-  status: Schema.optionalKey(BlockStatus),
-  approval: Schema.optionalKey(Approval),
+})
+
+/**
+ * What a block's summary ends with, whatever its class. Each member of
+ * `BlockSummary` and `BlockView` spreads it, so `actions` carries an
+ * identifier (`Actions`): a JSON Schema of a summary or a view holds it
+ * once, in its `$defs`, and each member refers to it. The rest of what
+ * every member has, its head's keys and `hidden`, is shorter than a
+ * reference to it.
+ */
+const summaryTail = {
+  actions: Schema.Array(BlockAction).annotate({ identifier: "Actions" }),
   /**
-   * Present while a task waits for the person to say what to do with the
-   * folder its run makes, which is already there. A RunBlock whose
-   * `existingFolder` names this `path` answers it: `delete` (a person's
-   * only) or `use`. CancelBlock withdraws it, and the block is as it was
-   * before. It goes too, as an approval does, once the block would no
-   * longer start as it was asked: it ran, was reset or reloaded, a value
-   * or an output it reads changed, or it is blocked or hidden. An agent's
-   * goes when agent access is turned off. While it is here, the block's
-   * actions hold `cancel`. A session saves none.
+   * Present while the block is hidden: its `ShownView.hidden`, by its id,
+   * so an agent or the test CLI reading one block knows it without the
+   * document's places. A hidden task's actions lack `run`. No event
+   * carries it: a flip is logged as its place's `ShownChanged`, and a
+   * task's actions as its `BlockActionsChanged`.
    */
-  existingFolder: Schema.optionalKey(ExistingFolder),
-  actions: Schema.Array(BlockAction),
+  hidden: Schema.optionalKey(Schema.Literal(true)),
+}
+
+/** Where a form, task or credential block is in its lifecycle. A display block has none. */
+const lifecycle = { status: BlockStatus }
+
+const DisplaySummary = Schema.Struct({ ...summaryHead("display"), ...summaryTail })
+
+/**
+ * What a form or a task has, and a display or credential block never: it
+ * has no fields of its own that hold its run.
+ */
+const needsInput = {
   /**
    * Present while the block's own fields, empty or invalid, are all that
    * keep it from running, or a form from being submitted: a RunBlock is
@@ -886,19 +1017,58 @@ export const BlockSummary = Schema.Struct({
    */
   runNeedsInput: Schema.optionalKey(
     Schema.Literal(true).annotate({
+      // Once in a tool's `$defs`, as a form and a task both carry it.
+      identifier: "RunNeedsInput",
       description:
         "Present while the block's own fields, empty or invalid, are all that hold its run, or a form's submit. Its `actions` still lack `run`, and run_block is refused with NeedsInput, naming the fields, until they are filled.",
     }),
   ),
-  /**
-   * Present while the block is hidden: its `ShownView.hidden`, by its id,
-   * so an agent or the test CLI reading one block knows it without the
-   * document's places. A hidden task's actions lack `run`. No event
-   * carries it: a flip is logged as its place's `ShownChanged`, and a
-   * task's actions as its `BlockActionsChanged`.
-   */
-  hidden: Schema.optionalKey(Schema.Literal(true)),
+}
+
+const FormSummary = Schema.Struct({
+  ...summaryHead("form"),
+  ...lifecycle,
+  ...needsInput,
+  ...summaryTail,
 })
+
+const TaskSummary = Schema.Struct({
+  ...summaryHead("task"),
+  ...lifecycle,
+  /** Present while an agent's run of it waits for the person's approval. */
+  approval: Schema.optionalKey(RunApproval),
+  /**
+   * Present while the task waits for the person to answer the question its
+   * run asked before it started. A RunBlock whose `answer` names this
+   * `subject` and one of its `choices` answers it, and starts the run.
+   * CancelBlock withdraws it, and the block is as it was before. It goes
+   * too, as an approval does, once the block would no longer start as it
+   * was asked: it ran, was reset or reloaded, a value or an output it
+   * reads changed, or it is blocked or hidden. An agent's goes when agent
+   * access is turned off. While it is here, the block's actions hold
+   * `cancel`. A session saves none.
+   */
+  question: Schema.optionalKey(QuestionView),
+  ...needsInput,
+  ...summaryTail,
+})
+
+const CredentialSummary = Schema.Struct({
+  ...summaryHead("credential"),
+  ...lifecycle,
+  /** Present while an agent's action on it waits for the person's approval. */
+  approval: Schema.optionalKey(CredentialApproval),
+  ...summaryTail,
+})
+
+/**
+ * A block of the session, as `SessionView.blocks` lists it: a union on its
+ * class, each holding only what a block of that class has. A display
+ * block has no status, and only a task has a question.
+ */
+export const BlockSummary = everyClass(
+  Schema.Union([DisplaySummary, FormSummary, TaskSummary, CredentialSummary]),
+)
 export type BlockSummary = typeof BlockSummary.Type
 
 /** A file a run wrote, changed or removed. */
@@ -926,7 +1096,7 @@ export const InstructionStep = Schema.Union([
 ])
 
 /** What instruction mode shows in place of running a block: the contract's `Instruction`. */
-export const Instruction = Schema.Array(InstructionStep)
+export const Instruction = Schema.Array(InstructionStep).annotate({ identifier: "Instruction" })
 export type Instruction = typeof Instruction.Type
 
 /** One line of a file, without its line ending, in a diff of the text the session holds against the text on disk. */
@@ -991,108 +1161,113 @@ export const FilesOnDisk = Schema.Struct({
   files: Schema.NonEmptyArray(FileOnDisk),
   /** Present when the diff passed `LIMITS.maxDiffChars`: the lines and files after it are left out. */
   truncated: Schema.optionalKey(Schema.Literal(true)),
-}).check(
-  Schema.makeFilter((onDisk: { readonly files: ReadonlyArray<FileOnDisk> }) =>
-    diffChars(onDisk.files) <= LIMITS.maxDiffChars
-      ? undefined
-      : `Expected at most ${LIMITS.maxDiffChars} characters of paths, reasons and lines.`,
-  ),
-)
+})
+  .check(
+    Schema.makeFilter((onDisk: { readonly files: ReadonlyArray<FileOnDisk> }) =>
+      diffChars(onDisk.files) <= LIMITS.maxDiffChars
+        ? undefined
+        : `Expected at most ${LIMITS.maxDiffChars} characters of paths, reasons and lines.`,
+    ),
+  )
+  .annotate({ identifier: "FilesOnDisk" })
 export type FilesOnDisk = typeof FilesOnDisk.Type
 
-/**
- * One level of a form's folders (`FormBlock.folders` in the block
- * contract): the folders in the root, or in the folder the field's path
- * names below the level before.
- */
-export const FolderLevel = Schema.Union([
-  Schema.TaggedStruct("Listed", {
-    /**
-     * Each folder's name, sorted by UTF-16 code unit as today's app sorts
-     * them, none whose name starts with `.`, and no symbolic link. At most
-     * `LIMITS.maxFoldersPerLevel`, the first in that order.
-     */
-    folders: Schema.Array(Schema.String).check(Schema.isMaxLength(LIMITS.maxFoldersPerLevel)),
-    /** Present when the folder held more than `folders` lists. */
-    truncated: Schema.optionalKey(Schema.Literal(true)),
-  }),
-  /** The folder could not be listed: it is not there, or not readable. */
-  Schema.TaggedStruct("Unreadable", { message: Schema.String }),
-  /** The folder's real path leaves the root's folder, through a symbolic link: it is not listed. */
-  Schema.TaggedStruct("Outside", { message: Schema.String }),
-])
-export type FolderLevel = typeof FolderLevel.Type
+/** A block's view data's JSON: at most `LIMITS.maxViewDataChars` characters. */
+const ViewDataJson = Schema.Json.check(
+  Schema.makeFilter((data: Schema.Json) =>
+    JSON.stringify(data).length <= LIMITS.maxViewDataChars
+      ? undefined
+      : `Expected view data of at most ${LIMITS.maxViewDataChars} characters as JSON.`,
+  ),
+)
 
 /**
- * A form's folders, listed for the path its field held (`path`): the root's
- * level, then one for each folder the path names that the level before
- * lists, as far as the block's depth and `LIMITS.maxFolderLevels` allow. A
- * folder with no folders in it adds no level below the root, and a level
- * not `Listed` is the last. The engine lists them again each time the
- * field changes, and drops a listing for a path it no longer holds.
+ * What a block's latest read for its view gave, encoded with its block's
+ * schema, which its view decodes: JSON of at most `LIMITS.maxViewDataChars`
+ * characters. An agent's session view and events give it without its
+ * `data` (platform-node's mcp/agentViews.ts).
  */
-export const FolderView = Schema.Struct({
-  path: Schema.String,
-  levels: Schema.NonEmptyArray(FolderLevel).check(Schema.isMaxLength(LIMITS.maxFolderLevels)),
-})
-export type FolderView = typeof FolderView.Type
+export const ViewDataRead = Schema.TaggedStruct("Read", { data: ViewDataJson })
 
 /**
- * What a block of each class may carry beside what every block does: a
- * page (`DocumentBlock.page`), a place in a task as its own form
- * (`nestedIn`), previews, `finishesSession`, `messages`, an icon and labels
- * (`BlockView.labels`). A block that carries more is refused.
+ * What a display, form or task block reads for its view (`ViewData` in the
+ * block contract), as the engine has it now: only in a trusted session, for
+ * a block that declares it and has no configuration errors. A reset of the
+ * block drops it, and the engine reads it again; a reload keeps it, by the
+ * block's id, until the read after it ends. Not saved. Every client is sent
+ * it as the block gave it, nothing in it redacted: a block is compiled in,
+ * and what it gives is trusted, so it gives no secret (a read gets each
+ * sensitive value `<redacted>`). `ShownChanged` says when it changes.
  */
-function carriedBy(blockClass: BlockClass): {
-  readonly page: boolean
-  readonly nested: boolean
-  readonly previews: boolean
-  readonly finishesSession: boolean
-  readonly messages: boolean
-  readonly icon: boolean
-  readonly labels: boolean
-} {
-  const none = {
-    page: false,
-    nested: false,
-    previews: false,
-    finishesSession: false,
-    messages: false,
-    icon: false,
-    labels: false,
-  }
-  switch (blockClass) {
-    case "display":
-      return { ...none, page: true, previews: true }
-    case "form":
-      return { ...none, nested: true }
-    case "task":
-      return {
-        ...none,
-        previews: true,
-        finishesSession: true,
-        messages: true,
-        icon: true,
-        labels: true,
-      }
-    case "credential":
-      return none
-  }
-}
+export const ViewDataView = Schema.Union([
+  /**
+   * A field its templates read is empty, or a block whose outputs they read
+   * is not done: it is read once none is.
+   */
+  Schema.TaggedStruct("Waiting", { by: Schema.NonEmptyArray(Blocker) }),
+  /**
+   * Its first read since the session was trusted, the block was reset, or
+   * it last waited, is under way. A later read keeps what the one before
+   * it gave until it ends.
+   */
+  Schema.TaggedStruct("Reading", {}),
+  ViewDataRead,
+  /** Its latest read gave more than `LIMITS.maxViewDataChars` characters of JSON, which the engine did not keep. */
+  Schema.TaggedStruct("TooLarge", {}),
+  /**
+   * Its latest read gave data that would take the session's view data,
+   * every other block's `Read` and this, past
+   * `LIMITS.maxSessionViewDataChars` characters as JSON: the engine kept
+   * neither it nor the block's earlier data, and dropped no other block's
+   * for it. It stays until the block reads again: when its props or what
+   * it reads change, when it is reset, or in a new session. That read is
+   * kept if it fits.
+   */
+  Schema.TaggedStruct("SessionFull", {}),
+  /**
+   * Its latest read gave what its block's schema cannot encode as JSON: a
+   * fault in the block, of which the engine kept nothing.
+   */
+  Schema.TaggedStruct("Unencodable", {}),
+  /**
+   * Its latest read died or threw, before or after it made its effect: a
+   * fault in the block, of which the engine kept nothing. The session's log
+   * says why, redacted, once for each message, for the block's author: no
+   * client is sent it.
+   */
+  Schema.TaggedStruct("ReadFailed", {}),
+  /** Its latest read took over `LIMITS.viewDataTimeLimitMillis`, and was stopped. */
+  Schema.TaggedStruct("TookTooLong", {}),
+]).annotate({ identifier: "ViewDataView" })
+export type ViewDataView = typeof ViewDataView.Type
 
-export const BlockView = Schema.Struct({
-  ...BlockSummary.fields,
+/**
+ * `ViewDataView` with what a read gave (`Read`) decoded with its block's
+ * schema, `V`: what a block's view gets (blocks/viewMap.ts).
+ */
+export type ViewDataDecoded<V> =
+  | Exclude<ViewDataView, { readonly _tag: "Read" }>
+  | { readonly _tag: "Read"; readonly data: V }
+
+/**
+ * What a block's view holds beside its summary (`BlockView`), each on the
+ * classes that have it. Those more than one class has, and whose schemas
+ * are longer than a reference to them, carry an identifier (`Sequence`,
+ * `Outputs`, `Sections`, and those their own schemas carry), as
+ * `FieldView`'s do: a JSON Schema of a view holds each once.
+ */
+const viewKeys = {
   /**
    * The last event this view reflects, as a session's view has it
    * (`SessionView.sequence`). A view at or after a `SetValuesResult.sequence`
    * shows the values entered, or what changed them since. Absent while the
    * session has logged none.
    */
-  sequence: Schema.optionalKey(Sequence),
+  sequence: Schema.optionalKey(Sequence.annotate({ identifier: "Sequence" })),
   /**
    * A task's or credential block's instruction, from its props and what it
-   * reads now, built before trust as the contract has it. Absent for a form
-   * or display block, and for one whose configuration has errors.
+   * reads now, built before trust as the contract has it. Absent for one
+   * whose configuration has errors.
    */
   instruction: Schema.optionalKey(Instruction),
   /**
@@ -1100,8 +1275,8 @@ export const BlockView = Schema.Struct({
    * block's (`TaskBlock.labels` in the block contract), for its props and
    * the values it reads now: what its run button says, before a run and
    * once one has ended (`again`), and what its status line says while one
-   * goes. Absent for every other block: the window says "Run" and
-   * "Running".
+   * goes. Absent for a task whose block has none: the window says "Run"
+   * and "Running".
    */
   labels: Schema.optionalKey(TaskLabels),
   log: Schema.optionalKey(LogPage),
@@ -1110,7 +1285,7 @@ export const BlockView = Schema.Struct({
    * while it is done; and for a task whose rerun was cancelled after it was
    * done, that done run's (`CancelBlock`, `keptOutputs`). Empty otherwise.
    */
-  outputs: Schema.Record(Schema.String, OutputView),
+  outputs: Schema.Record(Schema.String, OutputView).annotate({ identifier: "Outputs" }),
   /**
    * Present for a task that declares outputs, whose latest run was
    * cancelled after a done run: it is no longer done, and its `outputs`
@@ -1128,7 +1303,7 @@ export const BlockView = Schema.Struct({
    * The form's sections, in order, for a form that has any: each its name,
    * which its fields give (`FieldView.section`), and whether it starts folded.
    */
-  sections: Schema.optionalKey(Schema.Array(Section)),
+  sections: Schema.optionalKey(Schema.Array(Section).annotate({ identifier: "Sections" })),
   /**
    * A credential block's state: absent until its lifecycle starts, and
    * while its detection waits for the block a source names, which its
@@ -1171,26 +1346,76 @@ export const BlockView = Schema.Struct({
    */
   filesOnDisk: Schema.optionalKey(FilesOnDisk),
   /**
-   * A form's folders to pick its path from (`FolderView`), once the
-   * session is trusted and its root is there: the repository it waits
-   * for, once that is done. Absent until the first listing comes.
+   * What the block reads for its view (`ViewDataView`), as
+   * `ShownView.viewData` has it: here for an agent, whose get_block shows
+   * it. Absent as there.
    */
-  folders: Schema.optionalKey(FolderView),
+  viewData: Schema.optionalKey(ViewDataView),
   /**
-   * Present once a resumed session started the task over because what its
-   * done run left is gone, as its block's check found
-   * (`TaskBlock.checkResumed` in the block contract): a GitClone's
-   * repository, gone from disk. It says what, in the block's words, until
-   * the block runs again or is reset. Not saved: the session's next resume
-   * has the block as it was left, not done.
+   * The warnings under the task's description, oldest first, at most
+   * `LIMITS.maxNotices` (`Notice` in the block contract). The engine posts
+   * them: what a resumed run's check found gone, in the block's words, as
+   * it starts the block over (`TaskBlock.checkResumed`: a GitClone's
+   * repository, gone from disk); and, in the engine's words, that a run's
+   * PATH is the one from before, as the run starts (`TaskBlock.freshPath`).
+   * They go when the block's next run starts, it is reset, or a reload
+   * starts it over. Not saved: the session's next resume shows none.
+   * Absent when it has none. `NoticesChanged` says when they change.
    */
-  gone: Schema.optionalKey(Gone),
-}).check(
-  Schema.makeFilter((view: { readonly class: BlockClass; readonly labels?: TaskLabels }) =>
-    view.labels !== undefined && !carriedBy(view.class).labels
-      ? "Expected labels on a task only."
-      : undefined,
+  notices: Schema.optionalKey(
+    Schema.NonEmptyArray(NoticeView).check(Schema.isMaxLength(LIMITS.maxNotices)),
   ),
+}
+
+/**
+ * A block as `GetBlock` gives it: its summary (`BlockSummary`), and what
+ * its view draws. A union on its class, each holding only what a block of
+ * that class has: a run's log, files, findings, labels and notices are a
+ * task's; a form's fields a form's or a task's; a sign-in's state a
+ * credential block's; view data a display, form or task block's. A
+ * display block publishes no outputs.
+ */
+export const BlockView = everyClass(
+  Schema.Union([
+    Schema.Struct({
+      ...DisplaySummary.fields,
+      ...Struct.pick(viewKeys, ["sequence", "filesOnDisk", "viewData"]),
+    }),
+    Schema.Struct({
+      ...FormSummary.fields,
+      ...Struct.pick(viewKeys, [
+        "sequence",
+        "outputs",
+        "fields",
+        "sections",
+        "filesOnDisk",
+        "viewData",
+      ]),
+    }),
+    Schema.Struct({
+      ...TaskSummary.fields,
+      ...Struct.pick(viewKeys, [
+        "sequence",
+        "instruction",
+        "labels",
+        "log",
+        "outputs",
+        "keptOutputs",
+        "fields",
+        "sections",
+        "files",
+        "filesTruncated",
+        "findings",
+        "filesOnDisk",
+        "viewData",
+        "notices",
+      ]),
+    }),
+    Schema.Struct({
+      ...CredentialSummary.fields,
+      ...Struct.pick(viewKeys, ["sequence", "instruction", "outputs", "credential", "filesOnDisk"]),
+    }),
+  ]),
 )
 export type BlockView = typeof BlockView.Type
 
@@ -1211,37 +1436,6 @@ export type BlockView = typeof BlockView.Type
  */
 export const MarkdownTrees = Schema.Record(Schema.String, TreeNode)
 export type MarkdownTrees = typeof MarkdownTrees.Type
-
-const PreviewText = Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewChars))
-
-/**
- * The file a display or task block shows rendered before a run (`preview`
- * in the block contract), as the engine last rendered it. `file` is its
- * name, filled as the text a block shows is. A sensitive value in either
- * is `<redacted>`.
- */
-export const PreviewView = Schema.Union([
-  /** A field it reads is empty, or a block whose outputs it reads is not done: it renders once none is. */
-  Schema.TaggedStruct("Waiting", { file: Schema.String, by: Schema.Array(Blocker) }),
-  /** Its first render since it last waited, or since the session was trusted, is under way. */
-  Schema.TaggedStruct("Rendering", { file: Schema.String }),
-  /**
-   * The text. One over `LIMITS.maxPreviewChars` is cut there, and `cut`
-   * says how many characters it left out.
-   */
-  Schema.TaggedStruct("Rendered", {
-    file: Schema.String,
-    text: PreviewText,
-    cut: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-  }),
-  /** The template could not be rendered: boilerplate's message, which holds no sensitive value. */
-  Schema.TaggedStruct("Failed", { file: Schema.String, message: PreviewText }),
-  /** The render took over `LIMITS.previewTimeLimitMillis`, and was stopped. */
-  Schema.TaggedStruct("TookTooLong", { file: Schema.String }),
-  /** The template is over `LIMITS.maxPreviewChars`, so it is not rendered. */
-  Schema.TaggedStruct("TooLarge", { file: Schema.String }),
-])
-export type PreviewView = typeof PreviewView.Type
 
 /**
  * Where an invisible character is in a text (`INVISIBLE_CHARACTER`, the
@@ -1487,8 +1681,8 @@ export type NextRun = typeof NextRun.Type
  * (`ShownProps` in the block contract), or one whose view is sent its
  * forms' values (`values`), or one that has a show condition or is
  * written inside a block that has one (`hidden`), or, in a trusted
- * session, one that previews a file (`preview`), or a task that runs a
- * script (`nextRun`). Any other block shows them as `DocumentBlock` has
+ * session, one whose view data the engine reads (`viewData`), or a task
+ * that runs a script (`nextRun`). Any other block shows them as `DocumentBlock` has
  * them, which never changes while the document doesn't.
  */
 export const ShownView = Schema.Struct({
@@ -1533,11 +1727,11 @@ export const ShownView = Schema.Struct({
    */
   hidden: Schema.optionalKey(Schema.Literal(true)),
   /**
-   * The file the block previews (`PreviewView`), for a block that declares
-   * `preview`, without configuration errors, in a trusted session: before
-   * trust a render could run the template's code, so there is none.
+   * What the block reads for its view (`ViewDataView`), for a block that
+   * declares it, without configuration errors, in a trusted session: before
+   * trust a read could run the runbook's code, so there is none.
    */
-  preview: Schema.optionalKey(PreviewView),
+  viewData: Schema.optionalKey(ViewDataView),
   /**
    * What the task's next run would run (`NextRun`), for a task whose props
    * give it a script, trusted or not. A sensitive value in its `env` is
@@ -1749,15 +1943,25 @@ export const Page = Schema.Struct({
 })
 export type Page = typeof Page.Type
 
-/** What a window is shown of every block in the document, whatever its configuration. */
+/**
+ * A block's place in `DocumentView.blocks`. Every member of `DocumentBlock`
+ * has one, and a nested form its task's too, so it carries an identifier:
+ * a JSON Schema of the document holds it once, in its `$defs`.
+ */
+const Index = Schema.Int.annotate({ identifier: "Index" })
+
+/**
+ * What a window is shown of every block in the document, whatever its
+ * class or configuration. Of these, only the schemas longer than a
+ * reference to them carry an identifier (`Index`, `Span`).
+ */
 const placedBlock = {
   /** Its place in `DocumentView.blocks`. The tree's `block` node for it holds the same index. */
-  index: Schema.Int,
+  index: Index,
   /** The MDX tag as written, which may be an alias. */
   tag: Schema.String,
   /** The registry block the tag resolves to. */
   block: Schema.String,
-  class: BlockClass,
   /** Normalized, as `BlockSummary.block`. Absent only for a display block written without one. */
   id: Schema.optionalKey(BlockId),
   /**
@@ -1766,15 +1970,8 @@ const placedBlock = {
    * written. Absent: `id` is as written.
    */
   idAsWritten: Schema.optionalKey(Schema.String),
-  /**
-   * For a task whose block names one, for an alias its block's
-   * (`TaskBlock.icon`): the picture its frame draws while it hasn't run, a
-   * misconfigured one's too, as what is wrong is its props, not its block.
-   * Absent for every other block.
-   */
-  icon: Schema.optionalKey(IconName),
   /** Where the block is written in the runbook. */
-  span: Span,
+  span: Span.annotate({ identifier: "Span" }),
   /**
    * Shared props the block's frame shows: its header, and whether it folds
    * once done. The title and description are as written: one that reads
@@ -1783,148 +1980,209 @@ const placedBlock = {
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   autoCollapse: Schema.optionalKey(Schema.Boolean),
-  /**
-   * For a page of the runbook, its block's page (`DisplayBlock.page`): the
-   * block is a page block written at the top of the runbook. A misconfigured
-   * one is a page too, as its block and where it is written make it, not
-   * its props: an untitled one is named by its noun and its number, and
-   * an author who fixes its title renumbers no page. Absent for every
-   * other block, a page block written inside another (`nestedPage`) among
-   * them.
-   */
-  page: Schema.optionalKey(Page),
 }
 
-/** An id comes as written only beside an id it differs from, and a page is a display block's. */
-const placedProblem = (block: {
-  readonly class: BlockClass
-  readonly id?: BlockId
-  readonly idAsWritten?: string
-  readonly icon?: IconName
-  readonly page?: Page
-}) =>
+/**
+ * For a page of the runbook, its block's page (`DisplayBlock.page`): the
+ * block is a page block written at the top of the runbook. A misconfigured
+ * one is a page too, as its block and where it is written make it, not its
+ * props: an untitled one is named by its noun and its number, and an
+ * author who fixes its title renumbers no page. Absent for every other
+ * display block, a page block written inside another (`nestedPage`) among
+ * them. Only a display block has the key.
+ */
+const pageKey = { page: Schema.optionalKey(Page.annotate({ identifier: "Page" })) }
+
+/**
+ * For a task whose block names one, for an alias its block's
+ * (`TaskBlock.icon`): the picture its frame draws while it hasn't run, a
+ * misconfigured one's too, as what is wrong is its props, not its block.
+ * Absent for a task whose block names none. Only a task has the key.
+ */
+const iconKey = { icon: Schema.optionalKey(IconName) }
+
+/**
+ * The keys a configured block carries beside every block's, for the
+ * classes that have each (`DocumentBlock`).
+ */
+const configuredKeys = {
+  /**
+   * For a form that is a task's own, written in the task's markdown
+   * children: the task's index. The window draws it inside the task, with
+   * no header and no Submit, since the task's run is what uses its values.
+   * Such a form is no progress step: its task is.
+   */
+  nestedIn: Index,
+  /**
+   * For a task whose run finishes the session, for an alias its block's
+   * (`TaskBlock.finishesSession`): only a clean success makes it a done
+   * step, as only one finishes the session.
+   */
+  finishesSession: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * For a task that names its messages, for an alias its block's
+   * (`TaskBlock.messages`): which of its props says how its run stands,
+   * by status. Their text is in `props`, or filled in `ShownView.props`,
+   * and their trees in `markdown`.
+   */
+  messages: Schema.optionalKey(TaskMessages),
+  /**
+   * For a block that declares view data, for an alias its block's: what a
+   * read of it may do, in the trust prompt's words after "may"
+   * (`ViewData.does` in the block contract). The engine reads it only in a
+   * trusted session (`ShownView.viewData`), so the block waits for trust, a
+   * display one too, and the trust prompt lists it.
+   */
+  viewDataDoes: Schema.optionalKey(Schema.String),
+  /**
+   * The block's own props, encoded with its own schema after alias locks:
+   * what the author wrote. Sent whole for a display block, and for a task
+   * with no form of its own. Any other block's props can hold a default
+   * the engine hides (a sensitive field's, a secret sign-in field's), so
+   * its view draws from `BlockView.fields` or `BlockView.credential`
+   * instead, and is sent only the props its block shows (`ShownProps` in
+   * the block contract), picked, when the author wrote one. A block whose
+   * shown props read values draws `ShownView.props`.
+   */
+  props: Schema.optionalKey(Schema.Json),
+  /**
+   * For a block that names markdown props, a display block's or those it
+   * shows, their trees as written (`MarkdownTrees`), which its view
+   * draws, or `ShownView`'s when its props read values. Only with
+   * `props`, which hold their text.
+   */
+  markdown: Schema.optionalKey(MarkdownTrees.annotate({ identifier: "MarkdownTrees" })),
+  /**
+   * The files a task runs as scripts (the `File` sources of its block's
+   * `scripts(props)`), in its block's order: names only, never their text,
+   * which `GetScriptFiles` reads. Absent for a task with none. An inline
+   * script, such as Command's `command`, is in `props`.
+   */
+  scriptFiles: Schema.optionalKey(Schema.Array(RunbookPath)),
+  /**
+   * When it shows (`ShowCondition`): a display block's, from its props, or
+   * a task's `showWhenBlock`. Whether it holds now is `ShownView.hidden`.
+   * In instruction mode nothing runs, so a window shows every block, the
+   * condition said above it (`describeShowCondition`). Absent: always.
+   */
+  showWhen: Schema.optionalKey(ShowCondition.annotate({ identifier: "ShowCondition" })),
+}
+
+/**
+ * What its block declares it may do to the machine, for an alias its
+ * block's: what trusting the session lets it do, which the trust prompt
+ * lists. A display or form block declares nothing (`effects: []` in the
+ * block contract).
+ */
+const effectsKey = { effects: Schema.Array(MachineEffect).annotate({ identifier: "Effects" }) }
+const noEffects = { effects: Schema.Tuple([]) }
+
+/**
+ * An id comes as written only beside an id it differs from. Every block of
+ * the document may have one, whatever its class, so it is checked on the
+ * union, not left to a member.
+ */
+const asWrittenProblem = (block: { readonly id?: BlockId; readonly idAsWritten?: string }) =>
   block.idAsWritten !== undefined && (block.id === undefined || block.idAsWritten === block.id)
     ? "Expected idAsWritten only beside an id it differs from."
-    : block.icon !== undefined && !carriedBy(block.class).icon
-      ? "Expected an icon on a task only."
-      : block.page !== undefined && !carriedBy(block.class).page
-        ? "Expected a page to be a display block."
-        : undefined
+    : undefined
 
-export const DocumentBlock = Schema.Union([
-  Schema.TaggedStruct("Configured", {
-    ...placedBlock,
+/**
+ * Whether it is a progress step: a form, task or credential block, but a
+ * task's own form (`nestedIn`). A display block never is, nor is a
+ * misconfigured one.
+ */
+const stepKey = <B extends boolean>(step: B) => ({ step: Schema.Literal(step) })
+
+/** A misconfigured block's errors, which both its members have, so they carry an identifier. */
+const errorsKey = {
+  errors: Schema.NonEmptyArray(ConfigError).annotate({ identifier: "ConfigErrors" }),
+}
+
+/** A configured block's `markdown` is of its `props`. */
+const markdownWithProps = Schema.makeFilter(
+  (block: { readonly props?: Schema.Json; readonly markdown?: MarkdownTrees }) =>
+    block.markdown !== undefined && block.props === undefined
+      ? "Expected markdown trees only with the props they are of."
+      : undefined,
+)
+
+/**
+ * A block of the document as a window draws it: configured, by its class,
+ * each class with only the keys it carries; or misconfigured, with its
+ * errors in place of a view.
+ */
+export const DocumentBlock = everyClass(
+  Schema.Union([
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("display"),
+      ...pageKey,
+      ...stepKey(false),
+      ...noEffects,
+      ...Struct.pick(configuredKeys, ["viewDataDoes", "props", "markdown", "showWhen"]),
+    }).check(markdownWithProps),
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("form"),
+      ...stepKey(true),
+      ...noEffects,
+      ...Struct.pick(configuredKeys, ["viewDataDoes", "props", "markdown"]),
+    }).check(markdownWithProps),
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("form"),
+      ...stepKey(false),
+      ...noEffects,
+      ...Struct.pick(configuredKeys, ["nestedIn", "viewDataDoes", "props", "markdown"]),
+    }).check(markdownWithProps),
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("task"),
+      ...iconKey,
+      ...stepKey(true),
+      ...effectsKey,
+      ...Struct.pick(configuredKeys, [
+        "finishesSession",
+        "messages",
+        "viewDataDoes",
+        "props",
+        "markdown",
+        "scriptFiles",
+        "showWhen",
+      ]),
+    }).check(markdownWithProps),
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("credential"),
+      ...stepKey(true),
+      ...effectsKey,
+      ...Struct.pick(configuredKeys, ["props", "markdown"]),
+    }).check(markdownWithProps),
     /**
-     * Whether it is a progress step: a form, task or credential block. A
-     * display block never is, and neither is a misconfigured one, nor a
-     * task's own form (`nestedIn`).
+     * The block's configuration has errors: the parser's, then those the
+     * engine found when the session opened, as a form it could not read. Its
+     * status is `Misconfigured`, and a window shows these in place of its view.
      */
-    step: Schema.Boolean,
-    /**
-     * For a form that is a task's own, written in the task's markdown
-     * children: the task's index. The window draws it inside the task, with
-     * no header and no Submit, since the task's run is what uses its values.
-     */
-    nestedIn: Schema.optionalKey(Schema.Int),
-    /**
-     * What its block declares it may do to the machine, for an alias its
-     * block's: what trusting the session lets it do, which the trust prompt
-     * lists. Empty for a display or form block. A misconfigured block never
-     * runs, so it has none.
-     */
-    effects: Schema.Array(MachineEffect),
-    /**
-     * For a task whose run finishes the session, for an alias its block's
-     * (`TaskBlock.finishesSession`): only a clean success makes it a done
-     * step, as only one finishes the session. Absent for every other block.
-     */
-    finishesSession: Schema.optionalKey(Schema.Literal(true)),
-    /**
-     * For a task that names its messages, for an alias its block's
-     * (`TaskBlock.messages`): which of its props says how its run stands,
-     * by status. Their text is in `props`, or filled in `ShownView.props`,
-     * and their trees in `markdown`. Absent for every other block.
-     */
-    messages: Schema.optionalKey(TaskMessages),
-    /**
-     * For a display or task block that declares `preview`, for an alias its
-     * block's: it shows a file rendered (`ShownView.preview`), which the
-     * engine renders only in a trusted session. So the block waits for
-     * trust, a display one too, and the trust prompt asks for it. Absent
-     * for every other block.
-     */
-    previews: Schema.optionalKey(Schema.Literal(true)),
-    /**
-     * The block's own props, encoded with its own schema after alias locks:
-     * what the author wrote. Sent whole for a display block, and for a task
-     * with no form of its own. Any other block's props can hold a default
-     * the engine hides (a sensitive field's, a secret sign-in field's), so
-     * its view draws from `BlockView.fields` or `BlockView.credential`
-     * instead, and is sent only the props its block shows (`ShownProps` in
-     * the block contract), picked, when the author wrote one. A block whose
-     * shown props read values draws `ShownView.props`.
-     */
-    props: Schema.optionalKey(Schema.Json),
-    /**
-     * For a block that names markdown props, a display block's or those it
-     * shows, their trees as written (`MarkdownTrees`), which its view
-     * draws, or `ShownView`'s when its props read values. Only with
-     * `props`, which hold their text.
-     */
-    markdown: Schema.optionalKey(MarkdownTrees),
-    /**
-     * The files a task runs as scripts (the `File` sources of its block's
-     * `scripts(props)`), in its block's order: names only, never their text,
-     * which `GetScriptFiles` reads. Absent for a block with none. An inline
-     * script, such as Command's `command`, is in `props`.
-     */
-    scriptFiles: Schema.optionalKey(Schema.Array(RunbookPath)),
-    /**
-     * When it shows (`ShowCondition`): a display block's, from its props, or
-     * a task's `showWhenBlock`. Whether it holds now is `ShownView.hidden`.
-     * In instruction mode nothing runs, so a window shows every block, the
-     * condition said above it (`describeShowCondition`). Absent: always.
-     */
-    showWhen: Schema.optionalKey(ShowCondition),
-  }).check(
-    Schema.makeFilter(
-      (block: {
-        readonly class: BlockClass
-        readonly id?: BlockId
-        readonly idAsWritten?: string
-        readonly icon?: IconName
-        readonly step: boolean
-        readonly nestedIn?: number
-        readonly props?: Schema.Json
-        readonly markdown?: MarkdownTrees
-        readonly finishesSession?: true
-        readonly messages?: TaskMessages
-        readonly previews?: true
-        readonly page?: Page
-      }) =>
-        block.nestedIn !== undefined && (!carriedBy(block.class).nested || block.step)
-          ? "Expected a form nested in a task to be a form that is no step."
-          : block.markdown !== undefined && block.props === undefined
-            ? "Expected markdown trees only with the props they are of."
-            : block.finishesSession !== undefined && !carriedBy(block.class).finishesSession
-              ? "Expected finishesSession on a task only."
-              : block.messages !== undefined && !carriedBy(block.class).messages
-                ? "Expected messages on a task only."
-                : block.previews !== undefined && !carriedBy(block.class).previews
-                  ? "Expected previews on a display or task block only."
-                  : placedProblem(block),
-    ),
-  ),
-  /**
-   * The block's configuration has errors: the parser's, then those the
-   * engine found when the session opened, as a form it could not read. Its
-   * status is `Misconfigured`, and a window shows these in place of its view.
-   */
-  Schema.TaggedStruct("Misconfigured", {
-    ...placedBlock,
-    errors: Schema.NonEmptyArray(ConfigError),
-  }).check(Schema.makeFilter(placedProblem)),
-])
+    Schema.TaggedStruct("Misconfigured", {
+      ...placedBlock,
+      class: Schema.Literal("display"),
+      ...pageKey,
+      ...errorsKey,
+    }),
+    Schema.TaggedStruct("Misconfigured", {
+      ...placedBlock,
+      class: Schema.Literal("task"),
+      ...iconKey,
+      ...errorsKey,
+    }),
+    Schema.TaggedStruct("Misconfigured", {
+      ...placedBlock,
+      class: Schema.Literals(["form", "credential"]),
+      ...errorsKey,
+    }),
+  ]).check(Schema.makeFilter(asWrittenProblem)),
+)
 export type DocumentBlock = typeof DocumentBlock.Type
 
 /**
@@ -1956,8 +2214,11 @@ export type DocumentView = typeof DocumentView.Type
 // Results: expected outcomes, as closed unions
 // ---------------------------------------------------------------------------
 
+/** The runbook opened in a session (`OpenResult`): the session as it is now. */
+export const Opened = Schema.TaggedStruct("Opened", { session: SessionView })
+
 export const OpenResult = Schema.Union([
-  Schema.TaggedStruct("Opened", { session: SessionView }),
+  Opened,
   /**
    * The runbook has an error that refuses it (`RunbookErrorCode`): it does
    * not parse, would run code, uses a block this version lacks, or needs
@@ -2023,20 +2284,25 @@ export const Refusal = Schema.Union([
    */
   Schema.TaggedStruct("NextRunChanged", {}),
   /**
-   * The run answered the question about a folder (`existingFolder.path`)
-   * when no folder is in its way now: that folder is gone, or the run now
-   * makes another folder, which isn't there. Nothing started, and the
-   * block's question, if it had one, goes. Run it again: it asks about
-   * any folder in its way then.
+   * The run replied to the block's question (`Answer.subject`) when the
+   * run would meet no question now: what it was about changed, as a
+   * GitClone's folder that is gone. Nothing started, and the block's
+   * question, if it had one, goes. Run it again: it asks whatever the run
+   * meets then.
    */
-  Schema.TaggedStruct("ExistingFolderGone", {}),
+  Schema.TaggedStruct("QuestionGone", {}),
   /**
-   * The run answered the question about a folder (`existingFolder.path`),
-   * and the file system didn't say in time whether that folder is still
-   * in the run's way. Nothing started, and the block's question stays:
-   * answer it again.
+   * The run replied to the block's question (`Answer.subject`), and the
+   * block's check didn't say in time whether the question still holds.
+   * Nothing started, and the block's question stays: answer it again.
    */
-  Schema.TaggedStruct("ExistingFolderUnchecked", {}),
+  Schema.TaggedStruct("QuestionUnchecked", {}),
+  /**
+   * The run's answer names a choice the block's question doesn't offer.
+   * `offered` lists the keys it does, empty for a block that asks none.
+   * Nothing started, and the block's question, if it has one, stays.
+   */
+  Schema.TaggedStruct("NotOffered", { offered: Schema.Array(Schema.String) }),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -2052,15 +2318,14 @@ export const RunResult = Schema.Union([
   Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
   Schema.TaggedStruct("Refused", { reason: Refusal }),
   /**
-   * Nothing started: the folder the run makes is already there, and the
-   * RunBlock didn't say what to do with it (`existingFolder`), or answered
-   * a question the block no longer asks about it: one about another
-   * folder, or one cancelled, reset, or answered by another client. The
-   * block asks the person (`BlockSummary.existingFolder`). Answered only
-   * once nothing refuses the run, and before an agent's run is asked
-   * approval.
+   * Nothing started: the run meets the block's question, about `subject`,
+   * and the RunBlock didn't answer it (`answer`), or replied to a question
+   * the block no longer asks: one about another subject, or one cancelled,
+   * reset, or answered by another client. The block asks the person
+   * (`BlockSummary.question`). Answered only once nothing refuses the run,
+   * and before an agent's run is asked approval.
    */
-  Schema.TaggedStruct("ExistingFolder", { path: AbsolutePath }),
+  Schema.TaggedStruct("Asked", { subject: QuestionText }),
 ])
 export type RunResult = typeof RunResult.Type
 
@@ -2158,9 +2423,9 @@ export type SetValuesResult = typeof SetValuesResult.Type
 
 /**
  * What CancelBlock did: `cancelled` what it names, or, with nothing to
- * cancel, `notRunning`; or, sent for a question about a folder
- * (`CancelBlock.existingFolder`), `notAsked`: the block asks no question
- * about that folder now, and nothing changed.
+ * cancel, `notRunning`; or, sent for a question about a subject
+ * (`CancelBlock.subject`), `notAsked`: the block asks no question about
+ * that subject now, and nothing changed.
  */
 export const CancelResult = Schema.Literals(["cancelled", "notRunning", "notAsked"])
 export type CancelResult = typeof CancelResult.Type
@@ -2506,8 +2771,8 @@ export const ForbiddenReason = Schema.Literals([
   "watchReloads",
   /** `CloseSession` of a session a person opened: an agent closes only one an agent opened. */
   "openedByPerson",
-  /** `RunBlock` with `existingFolder.choice` `delete`: only a person deletes a folder. */
-  "deletesFolder",
+  /** `RunBlock` with an answer whose choice only a person gives (`ChoiceView`'s `personOnly`). */
+  "personOnlyChoice",
 ])
 export type ForbiddenReason = typeof ForbiddenReason.Type
 
@@ -2546,6 +2811,13 @@ const StartError = Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbi
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
+
+/**
+ * What a block shows changed, as a value or an output its text reads
+ * did: `shown` replaces its block's `SessionView.shown`. It names the
+ * block by its place, since a display block may have no id.
+ */
+export const ShownChanged = Schema.TaggedStruct("ShownChanged", { shown: ShownView })
 
 export const EngineEvent = Schema.Union([
   /** The session's trust, or the hash it is for, changed. */
@@ -2596,8 +2868,8 @@ export const EngineEvent = Schema.Union([
    * what the session takes. A done or failed task can't run while a block
    * it waits for runs, or an `exclusive` block, and can again once that
    * block ends; a task hidden or shown again loses or gains `run`, and one
-   * an agent's run awaits approval for, or that asks what to do with an
-   * existing folder (`existingFolder`), gains `cancel`. It comes too when
+   * an agent's run awaits approval for, or that asks a question before its
+   * run (`question`), gains `cancel`. It comes too when
    * `BlockSummary.runNeedsInput` comes or goes while the actions stay, as
    * a done task's whose field is empty once a block it waits for is not
    * done. A change that moves the status too comes as that
@@ -2623,22 +2895,17 @@ export const EngineEvent = Schema.Union([
   }),
   Schema.TaggedStruct("OutputsWithdrawn", { block: BlockId }),
   Schema.TaggedStruct("FieldsChanged", { block: BlockId, fields: Schema.Array(FieldView) }),
-  /**
-   * What a block shows changed, as a value or an output its text reads
-   * did: `shown` replaces its block's `SessionView.shown`. It names the
-   * block by its place, since a display block may have no id.
-   */
-  Schema.TaggedStruct("ShownChanged", { shown: ShownView }),
+  ShownChanged,
   /** What a run just touched. The block's view keeps the run's list. */
   Schema.TaggedStruct("FilesChanged", { block: BlockId, files: Schema.Array(FileChange) }),
   /** The block's `filesOnDisk` changed, came or went: its view has it. */
   Schema.TaggedStruct("FilesOnDiskChanged", { block: BlockId }),
   /**
-   * A form's folders were listed again, or went, as its root did: its view
-   * has them (`BlockView.folders`). The event names the block only, as the
-   * log keeps its events by count, not size, and a listing can be large.
+   * The block's notices changed (`BlockView.notices`): one was posted, or
+   * they went. Its view has them. A reload that starts the block over
+   * says so with its `DocumentChanged` alone.
    */
-  Schema.TaggedStruct("FoldersChanged", { block: BlockId }),
+  Schema.TaggedStruct("NoticesChanged", { block: BlockId }),
   /**
    * The credential block's lifecycle moved, as lifecycle.ts `TRANSITIONS`
    * allows; its first move is to Detecting.
@@ -2656,15 +2923,15 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("ApprovalRequested", { approval: Approval }),
   Schema.TaggedStruct("ApprovalResolved", { approval: ApprovalId, approved: Schema.Boolean }),
   /**
-   * The block's `existingFolder` (`BlockSummary.existingFolder`) came,
-   * changed, or, absent here, went: answered with a run, withdrawn with
-   * CancelBlock, or no longer holding. It changes when a run meets another
-   * folder in its way, or the same folder for another asker (`origin`), as
-   * an agent's run meets the person's question.
+   * The block's question (`BlockSummary.question`) came, changed, or,
+   * absent here, went: answered with a run, withdrawn with CancelBlock, or
+   * no longer holding. It changes when a run meets another subject, or the
+   * same one for another asker (`origin`), as an agent's run meets the
+   * person's question.
    */
-  Schema.TaggedStruct("ExistingFolderChanged", {
+  Schema.TaggedStruct("QuestionChanged", {
     block: BlockId,
-    existingFolder: Schema.optionalKey(ExistingFolder),
+    question: Schema.optionalKey(QuestionView),
   }),
   Schema.TaggedStruct("Warning", { warning: ConfigWarning }),
   /**
@@ -3524,24 +3791,24 @@ export class RunBlock extends Rpc.make("RunBlock", {
     ...block,
     nextRunVersion: Schema.optionalKey(NextRunVersion),
     /**
-     * For a task that makes its repository's folder: what to do with that
-     * folder if it is already there, `delete` it and run, or `use` it as
-     * the run's result (`ExistingFolderAnswer`). With a `path`, it answers
-     * the block's `existingFolder` about that folder, and only while the
-     * block asks it and the run would make that folder now; otherwise the
-     * block asks again (`RunResult.ExistingFolder`), or, with no folder in
-     * the way, the run is refused `ExistingFolderGone`. With `ahead: true`
-     * in place of a `path`, it is sent ahead, with no question and none of
-     * its checks, and done only if the run finds a folder there: the
-     * sender's own explicit answer, as the test CLI's `existing_folder` is.
-     * Without `existingFolder`, a run that meets the folder starts nothing
-     * (`RunResult.ExistingFolder`). An agent's `delete` is `Forbidden`
-     * (`deletesFolder`), whatever the block: only a person deletes a folder.
+     * For a task that asks a question before its run (`TaskBlock.question`
+     * in the block contract): one of the choices it offers (`Answer`).
+     * With a `subject`, it replies to the block's question about that
+     * subject, and only while the block asks it and the run would meet it
+     * now; otherwise the block asks again (`RunResult.Asked`), or, with
+     * nothing to ask, the run is refused `QuestionGone`. With `ahead: true`
+     * in place of a `subject`, it is sent ahead, with no question and none
+     * of its checks, and done only if the run meets what the question is
+     * about: the sender's own explicit answer, as a test step's `answer:`
+     * is. Without `answer`, a run that meets the question starts nothing
+     * (`RunResult.Asked`). A choice the block doesn't offer is refused
+     * `NotOffered`; an agent's choice only a person gives is `Forbidden`
+     * (`personOnlyChoice`).
      */
-    existingFolder: Schema.optionalKey(
-      ExistingFolderAnswer.annotate({
+    answer: Schema.optionalKey(
+      Answer.annotate({
         description:
-          "What to do with the folder the run makes if it is already there. Only the person deletes a folder: an agent's delete is Forbidden.",
+          "An answer to the question the block asks before its run (get_block's question): a reply naming its subject, or one sent ahead.",
       }),
     ),
   },
@@ -3552,8 +3819,8 @@ export class RunBlock extends Rpc.make("RunBlock", {
 /**
  * Stops a task's run, and answers once what it started has ended or had its
  * grace. A run awaiting approval is withdrawn: `cancelled`. So is the
- * block's `existingFolder`, which leaves the block as it was: `cancelled`;
- * with `existingFolder`, only that question goes. A stopped run
+ * block's question, which leaves the block as it was: `cancelled`; with
+ * `subject`, only that question goes. A stopped run
  * fails with `TaskCancelled`: the block is no longer done, whatever it was
  * before, and its view has the cancelled run's log, files and findings. A
  * run that replaced a done one keeps that run's outputs published
@@ -3565,19 +3832,18 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
   payload: {
     ...block,
     /**
-     * The folder of the question the client withdraws
-     * (`BlockSummary.existingFolder.path`), as a run's answer names it:
-     * then it withdraws that question only, and nothing else. When the
-     * block asks no question about that folder now, as once another
-     * client answered it and the run started, nothing changes:
-     * `notAsked`. A window's Cancel on the question sends it, so a Cancel
-     * pressed on a question that went never stops the run that took its
-     * place.
+     * The subject of the question the client withdraws
+     * (`BlockSummary.question.subject`), as a reply names it: then it
+     * withdraws that question only, and nothing else. When the block asks
+     * no question about that subject now, as once another client answered
+     * it and the run started, nothing changes: `notAsked`. A window's
+     * Cancel on the question sends it, so a Cancel pressed on a question
+     * that went never stops the run that took its place.
      */
-    existingFolder: Schema.optionalKey(
-      AbsolutePath.annotate({
+    subject: Schema.optionalKey(
+      Subject.annotate({
         description:
-          "Withdraw only the block's question about this folder (get_block's existingFolder.path), and nothing else: notAsked if the block no longer asks it.",
+          "Withdraw only the block's question about this subject (get_block's question.subject), and nothing else: notAsked if the block no longer asks it.",
       }),
     ),
   },
@@ -3587,7 +3853,7 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
 
 /**
  * Back to idle: start over, create another. Withdraws the block's outputs,
- * a run awaiting approval, and its `existingFolder`.
+ * a run awaiting approval, and its question.
  */
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
@@ -3613,8 +3879,8 @@ export class ReloadFiles extends Rpc.make("ReloadFiles", {
 
 /**
  * Returns once the block is not running, awaiting approval or waiting for
- * the person to say what to do with an existing folder
- * (`BlockSummary.existingFolder`), or after `timeoutMillis`.
+ * the person to answer its question (`BlockSummary.question`), or after
+ * `timeoutMillis`.
  */
 export class WaitForBlock extends Rpc.make("WaitForBlock", {
   payload: {
@@ -3754,8 +4020,8 @@ export const LoginPathState = Schema.Union([
    * a read that fails, after one that ended well or as the first, until a
    * read ends well; main counts them from 1 (`failure`), so the window
    * tells a read that fails again, in the same failure, from a new one.
-   * `message` says why the latest read failed, in the words a block whose
-   * run waited for it gives (`PathNotRead`).
+   * `message` says why the latest read failed, in the words the notice
+   * under a block whose run waited for it gives (`BlockView.notices`).
    */
   Schema.TaggedStruct("NotRead", {
     failure: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),

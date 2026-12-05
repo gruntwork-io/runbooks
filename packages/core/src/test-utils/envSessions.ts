@@ -31,6 +31,7 @@ import {
   BlockId,
   defineTask,
   endWithExitCode,
+  type GitCredentialRef,
   type RunEnv,
   type TaskEvent,
   type TaskInput,
@@ -64,6 +65,7 @@ import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
 import { TOY_REGISTRY } from "./toyRegistry.ts"
+import { statusOf } from "./views.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
@@ -134,8 +136,11 @@ const leave = (input: TaskInput<string>, files: ReadonlyArray<string>) =>
 const declared = (names: ReadonlyArray<string> | undefined) =>
   Object.fromEntries((names ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]))
 
+/** A run's input, with the git credential it was given, for a `Clone` that names one. */
+type Input = TaskInput<string> & { readonly gitCredential?: GitCredentialRef }
+
 interface Noted {
-  readonly inputs: Map<string, TaskInput<string>>
+  readonly inputs: Map<string, Input>
   /** The values each `Run`'s latest `paths` call was given. */
   readonly pathsValues: Map<string, TaskValues>
   readonly printed: Map<string, ReadonlyArray<string>>
@@ -308,7 +313,7 @@ export interface EnvSession {
   readonly envOf: (label: string) => Record<string, string>
   /** The variables the engine set for the block's latest run: where it writes its files, and `$REPO_FILES`. */
   readonly runFilesOf: (label: string) => Record<string, string>
-  readonly inputOf: (label: string) => TaskInput<string> | undefined
+  readonly inputOf: (label: string) => Input | undefined
   /** The values a `Run` block's latest `paths` call was given. */
   readonly pathsValuesOf: (label: string) => TaskValues | undefined
   /** How many times a `Script` block has written its files. */
@@ -389,9 +394,8 @@ export const withEnvSession = <A>(
           if (started._tag !== "Started") throw new Error(`${block}: ${JSON.stringify(started)}`)
         })
       const wait = (block: string) =>
-        Effect.map(
-          engine.waitForBlock({ ...target(block), timeoutMillis: 15_000 }),
-          (ended) => ended.block.status,
+        Effect.map(engine.waitForBlock({ ...target(block), timeoutMillis: 15_000 }), (ended) =>
+          statusOf(ended.block),
         )
       const envGiven = (label: string) => {
         const input = noted.inputs.get(label)
@@ -430,7 +434,7 @@ export const withEnvSession = <A>(
         wait,
         stop: (block) => Effect.andThen(engine.cancelBlock(target(block)), wait(block)),
         reset: (block) => engine.resetBlock(target(block)),
-        status: (block) => Effect.map(engine.getBlock(target(block)), (view) => view.status),
+        status: (block) => Effect.map(engine.getBlock(target(block)), statusOf),
         set: (block, values) => engine.setValues({ ...target(block), values }),
         submit: (block) => engine.runBlock(target(block)),
         outputs: engine.getOutputs({ session }),

@@ -12,7 +12,8 @@
  * not: a script cannot use it either. Ported from today's
  * src/domain/prerequisites/{check,lookup}.ts. Today's check read PATH
  * again only when a tool was missing; the engine now reads it before every
- * check (`TaskBlock.freshPath`), and the run's input says when it couldn't.
+ * check (`TaskBlock.freshPath`), and when it couldn't, the engine says so,
+ * in a notice under the block's description: the run is told nothing.
  */
 import { Clock, Effect, Option, Redacted, Result, Stream } from "effect"
 import {
@@ -31,7 +32,6 @@ import {
   checkOutcome,
   checkOutputs,
   checkTool,
-  pathNotReadText,
   type ProbeOutcome,
   summary,
 } from "./results.ts"
@@ -183,14 +183,11 @@ function lookupFailed(run: Exclude<BashRun, { readonly _tag: "Ran" }>): TaskFail
  * Every requirement met passes; only optional ones unmet is a warning;
  * a required one unmet fails, with the summary as its message. A check
  * that passes or warns gives each output it declares. Whatever its end, it
- * gives what it found of each tool, for its view (`checkFindings`). When
- * PATH couldn't be read again before it (`TaskInput.pathNotRead`), it
- * says so first in its log, as a warning, and in what it found: the tools
- * decide how it ends, as they would have on that PATH.
+ * gives what it found of each tool, for its view (`checkFindings`).
  */
 export const runCheck = (
   list: ToolList,
-  input: Pick<TaskInput, "cwd" | "env" | "pathNotRead">,
+  input: Pick<TaskInput, "cwd" | "env">,
 ): Stream.Stream<TaskEvent<string, CheckFindings>, TaskFailed, ProcessSpawner> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -223,15 +220,8 @@ export const runCheck = (
       const outcome = checkOutcome(list, results)
       const summed = summary(list, results).text
       const at = new Date(yield* Clock.currentTimeMillis)
-      const notRead = Option.map(input.pathNotRead, pathNotReadText)
       // A warning's summary is the Warning's message, which the engine writes to the log itself.
-      const entries = [
-        ...Option.match(notRead, {
-          onNone: () => [],
-          onSome: (text) => [{ level: "WARN", text } as const],
-        }),
-        ...checkLog(list, checked),
-      ]
+      const entries = checkLog(list, checked)
       const log = (outcome === "warn" ? entries.slice(0, -1) : entries).map(
         ({ level, text }): TaskEvent<string, CheckFindings> => ({
           _tag: "Log",
@@ -247,13 +237,7 @@ export const runCheck = (
         }),
       )
       // What it found of each tool, for its view, which the engine sends however the check ends.
-      const found = {
-        _tag: "Findings",
-        findings: Option.match(notRead, {
-          onNone: () => checkFindings(results),
-          onSome: (text) => ({ ...checkFindings(results), pathNotRead: text }),
-        }),
-      } as const
+      const found = { _tag: "Findings", findings: checkFindings(results) } as const
       return Stream.concat(
         Stream.fromIterable([...log, found]),
         outcome === "fail"

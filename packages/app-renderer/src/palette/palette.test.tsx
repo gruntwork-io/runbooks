@@ -676,7 +676,7 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
-const PartView: View<Schema.Json, Schema.Json> = ({ props, children }) => (
+const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) => (
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 

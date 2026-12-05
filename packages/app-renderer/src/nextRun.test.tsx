@@ -609,7 +609,7 @@ describe("a Run of the next run its frame drew", () => {
     ])
   })
 
-  it("sends the version of the next run the frame drew with each answer to a folder already there that runs", async () => {
+  it("sends the version of the next run the frame drew with each answer to its block's question that runs", async () => {
     const user = userEvent.setup()
     for (const [name, choice] of [
       ["Delete & Run", "delete"],
@@ -624,9 +624,15 @@ describe("a Run of the next run its frame drew", () => {
               { _tag: "Done", outcome: "success" },
               {
                 actions: ["run", "cancel", "reset"],
-                existingFolder: {
-                  path: "/work/s/infra",
-                  inWorkingFolder: "infra",
+                question: {
+                  subject: "/work/s/infra",
+                  subjectLabel: "session/infra",
+                  heading: "The folder is already there",
+                  message: "Delete it and run, or use it as it is.",
+                  choices: [
+                    { key: "delete", label: "Delete & Run", personOnly: true, destructive: true },
+                    { key: "use", label: "Use existing", does: "It uses the folder as it is." },
+                  ],
                   origin: "person",
                 },
               },
@@ -650,7 +656,7 @@ describe("a Run of the next run its frame drew", () => {
           "greet",
           {
             _tag: "RunBlock",
-            existingFolder: { choice, path: "/work/s/infra" },
+            answer: { choice, subject: "/work/s/infra" },
             nextRunVersion: VERSION,
           },
         ],

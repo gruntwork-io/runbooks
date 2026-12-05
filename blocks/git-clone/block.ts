@@ -16,10 +16,11 @@
  *   folder itself (`repository`), and a `prefilledLocalPath` or
  *   `prefilledRepoDir` that does is a configuration error, found when the
  *   runbook opens.
- * - A clone makes its folder anew (`makesRepository`): when the folder is
- *   already there, the engine asks the person to delete it and clone, use
- *   it as it is, or cancel, before the run starts. A local checkout takes
- *   the folder that is there, and asks nothing.
+ * - A clone makes its folder anew. When the folder is already there, it
+ *   asks (`question`) before the run starts: Delete & Clone, which only
+ *   the person gives, deletes it and clones in its place; Use existing
+ *   uses it as it is; the window's Cancel leaves both. A local checkout
+ *   takes the folder that is there, and asks nothing.
  * - A clone may adopt a checkout anywhere on the person's machine
  *   (`adoptCheckout`): it clones the checkout's commits into its folder in
  *   the working folder, with no network, and points the clone's origin
@@ -52,6 +53,7 @@ import {
   defineTask,
   inlineCode,
   type Instruction,
+  type ReferencedBy,
   type RootedPath,
   requiredTitle,
   type TaskValues,
@@ -60,6 +62,8 @@ import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { labelInside } from "@runbooks/core/relative-path"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
@@ -212,6 +216,12 @@ const GitCloneProps = Schema.Struct({
   ),
 })
 export type GitCloneProps = typeof GitCloneProps.Type
+
+/** The prop that names another block: `gitAuthId`, the git credential the clone sends. */
+const references = { gitAuthId: "git-credential" } as const
+
+/** What GitClone's run gets of the block its props name, as `defineTask` gives it. */
+export type GitCloneReferenced = ReferencedBy<GitCloneProps, typeof references>
 
 const startingSource = (p: GitCloneProps): Source =>
   p.source ??
@@ -400,6 +410,26 @@ const instructionOf = (p: GitCloneProps): Instruction => {
   ]
 }
 
+/**
+ * The question a clone asks when its folder is already there, about that
+ * folder, in today's words: "Local path already exists". The window shows
+ * the folder above the message, as `session/<folder>` in the working
+ * folder (`labelInside`), the whole path on hover, or the whole path where
+ * its text gives no label.
+ */
+const folderThere = (folder: string, working: string) =>
+  Effect.gen(function* () {
+    if (!(yield* (yield* FileSystem).exists(folder))) return Option.none()
+    const label = labelInside(working, folder)
+    return Option.some({
+      subject: folder,
+      ...(label === undefined ? {} : { subjectLabel: `session/${label}` }),
+      heading: "Local path already exists",
+      message:
+        "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
+    })
+  })
+
 export const gitClone = defineTask({
   name: "GitClone",
   // It first shipped in v0.5.0 (9a47e6f4).
@@ -407,16 +437,27 @@ export const gitClone = defineTask({
   class: "task",
   props: GitCloneProps,
   children: { kind: "none" },
-  references: { gitAuthId: "git-credential" },
+  references,
   runbookFiles: () => [],
-  provides: ["run", "repository"],
+  provides: ["run"],
   effects: ["process", "network", "repository"],
   icon: "git-branch",
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
   repository: "clone",
-  makesRepository: (_p, values) => sourceOf(values) === "clone",
+  question: {
+    choices: [
+      { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+      {
+        key: "use",
+        label: "Use existing",
+        does: "If the folder it makes is already there, it uses that folder as it is, and doesn't make it again.",
+      },
+    ],
+    ask: (_p, { values, paths, roots }) =>
+      sourceOf(values) === "clone" ? folderThere(paths.clone, roots.working) : Effect.succeedNone,
+  },
   run: (_p, input) => runGitClone(input),
   // What a clone found, for the view's done summary: its files and its folder.
   findings: CloneFindings,

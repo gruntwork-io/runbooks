@@ -102,7 +102,7 @@ Each rule names the check that fails when it is broken, what that check covers, 
 - The core and the blocks use no computed `import()`, no `import.meta`, and import no test file. Lint rules `no-computed-import`, `no-import-meta-in-core-or-blocks`, `no-test-import-in-core-or-blocks`.
 - Nothing memoizes by hand: the React Compiler does. Lint (`no-restricted-imports`) bans importing `useMemo`, `useCallback`, `memo` and React's default export in `packages/app-renderer/`, `packages/core/` and `blocks/`, not in `packages/ui/`; the `react-compiler` rules keep components compilable everywhere.
 - The window runs its effects with `Effect.runFork`. Lint (`no-restricted-properties`) bans `Effect.runPromise` in `packages/app-renderer/`; `Effect.runSync` and `Effect.runPromiseExit` pass it, and no check covers them.
-- Classes are a closed set; blocks are an open set. A choice by class names every class in a `switch` (whose `default`, if it has one, takes `never`, as the window's do), so a fifth class fails the typecheck there until it says what the fifth does. `scripts/fifth-class.test.ts` adds a fifth class to a copy of the packages and typechecks it: it fails in the parser, the engine, the test CLI and the window, and at the choices that once fell to an else (`classTakes` in `packages/core/src/document/parse.ts`, `carriedBy` in `packages/core/src/engine/protocol.ts`, `asksOf` in `packages/cli/src/testFile.ts`, `shownPropsOf` and `markdownPropsOf` in `blocks/core/registry.ts`). No check finds a new compare with one class that leaves the rest to an else, or a `default` that takes a fifth class unseen.
+- Classes are a closed set; blocks are an open set. A choice by class names every class in a `switch` (whose `default`, if it has one, takes `never`, as the window's do), so a fifth class fails the typecheck there until it says what the fifth does. `scripts/fifth-class.test.ts` adds a fifth class to a copy of the packages and typechecks it: it fails in the parser, the engine, the test CLI and the window, and at the choices that once fell to an else (`classTakes` in `packages/core/src/document/parse.ts`, `asksOf` in `packages/cli/src/testFile.ts`, `shownPropsOf` and `markdownPropsOf` in `blocks/core/registry.ts`), and at `providesOf` there. The protocol's `BlockSummary`, `BlockView` and `DocumentBlock` (`packages/core/src/engine/protocol.ts`) are unions on class, each member holding only what its class has; a class with no member of its own fails the typecheck at each. No check finds a new compare with one class that leaves the rest to an else, or a `default` that takes a fifth class unseen.
 - No unused file, export or dependency: knip (`knip.json`), which `bun run knip` runs twice. The first run's entries are the programs, the tests and the scripts, so it reports an export nothing imports. The second, `knip --production --files`, starts only from the programs (the entries marked `!`, and what `electron.vite.app.config.ts` builds), so it reports a file in `packages/` or `blocks/` that only a test reaches; it leaves out the test support, `packages/<package>/src/test-utils/` and `packages/<package>/src/integration/` among it. Knip reports no entry as unused and no unused export of one, so of the files a package declares in `tsconfig.packages.json`, only the two contracts, `blocks/fakes.ts` and the UI kit are entries, and `scripts/packages.test.ts` fails on any other. A new program goes in `entry`, marked `!`.
 - No invisible character written literally: write it as an escape. `scripts/source/invisible-characters.test.ts`, over every tracked file git calls text. No check reads a file with a NUL byte in its first 8,000 bytes, such as one in UTF-16, or a submodule's files.
 - No file comes back to the released app's folders: `scripts/source/old-tree-gone.test.ts` fails on a file tracked in electron, src, cli, web or test at the repository's root.
@@ -124,6 +124,15 @@ A block is a value of one of four classes (`BlockClass` in `blocks/core/contract
 | credential | environment under a named scope | `blocks/aws-auth/` | AzureAuth, GoogleAuth, GitAuth |
 
 Iframe and TemplateInline are choosers (`defineChooser`): their props pick the class. GitHubAuth and GitLabAuth (of GitAuth), and GitHubPullRequest and GitLabMergeRequest (of GitPullRequest), are aliases: a registry line each, exported from `blocks/git-auth/block.ts` and `blocks/git-pull-request/block.ts`.
+
+What a block shows or asks beyond its class goes through four channels, which the engine and every client run the same way for any block, naming none:
+
+- `findings`: what a task's run found, for its view, as JSON only its schema reads (Prerequisites' tools).
+- `question`: what a task's run asks before it starts, with its choices (GitClone's folder already there).
+- notices: a warning under a block (`Notice`), which the engine posts from `checkResumed` or `freshPath`.
+- `viewData`: what a display, form or task block reads for its view with its services, after trust, as JSON only its schema reads (DirPicker's folders, TemplateInline's file).
+
+What another block may name it for is `provides`, plus what two members give: a task's `repository` gives the repository a later block works in, and a credential block's `gitCredential` gives the git credential a later block's git uses (`providesOf` in `blocks/core/registry.ts`). A new block's feature goes on a channel, or on a member any block may declare that the engine reads without naming the block. No check stops a member only one block uses.
 
 ### Adding a block
 
@@ -169,5 +178,6 @@ When fixing a bug caused by a repeated pattern, search for all instances before 
 - **Don't use npm/yarn**: use bun.
 - **Don't name a block outside its folder** and its registry lines.
 - **Don't add a block without its docs page, fixtures and tests.**
+- **Don't return a secret from a block's `viewData` read**: what it returns isn't redacted, and every client gets it, an agent and the window alike. A read gets each sensitive value as `<redacted>`; a secret it reads some other way, such as from a file, stays out of what it returns.
 - **Don't skip pre-commit hooks**: fix spelling or update `docs/cspell.json`.
 - On feature branches, don't preserve backward compatibility with earlier versions of the same feature branch.

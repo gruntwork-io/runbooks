@@ -15,6 +15,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asDisplay } from "@runbooks/core/test-utils/views"
 import { admonition } from "./block.ts"
 
 // Admonition through the engine, as a window sees it: the real parser and
@@ -107,7 +108,7 @@ describe("Admonition", () => {
         confirmationText: "I understand",
       },
     })
-    expect(shown.status).toBeUndefined()
+    expect(asDisplay(shown)).not.toHaveProperty("status")
     expect(shown.actions).toEqual([])
   })
 

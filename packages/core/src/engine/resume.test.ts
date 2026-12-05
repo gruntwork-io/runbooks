@@ -64,6 +64,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
   Caller,
@@ -173,7 +174,9 @@ const checksAsked: string[] = []
  * A `<Clone>` whose run makes its repository's folder and gives it as
  * `path`, and which checks a resumed run (`TaskBlock.checkResumed`): the
  * folder gone from the machine's files is gone. The check of one whose
- * `url` ends in `broken.git` dies. Each check says it started (`checksAsked`).
+ * `url` ends in `broken.git` dies, and of one in `thrown.git` throws as it
+ * is asked, before it makes an effect. Each other check says it started
+ * (`checksAsked`).
  */
 const checked = defineTask({
   ...TOY_REGISTRY.Clone,
@@ -186,8 +189,9 @@ const checked = defineTask({
         return { _tag: "Output", key: "path", value: input.paths.target } as const
       }),
     ),
-  checkResumed: (p, { repository }) =>
-    Effect.gen(function* () {
+  checkResumed: (p, { repository }) => {
+    if (p.url.endsWith("thrown.git")) throw new CheckBroke()
+    return Effect.gen(function* () {
       checksAsked.push(p.url)
       if (p.url.endsWith("broken.git")) return yield* Effect.die(new CheckBroke())
       if (p.url.endsWith("slow.git"))
@@ -202,7 +206,8 @@ const checked = defineTask({
         heading: "This block's repository is gone",
         message: `Nothing is at ${at}.`,
       })
-    }),
+    })
+  },
 })
 
 /** The repository each `<Branched>` check was given, in order. */
@@ -375,7 +380,15 @@ const open = Effect.gen(function* () {
           event._tag === "CredentialChanged" ? Effect.succeed(event.state) : Effect.die(event),
         ),
       ),
-    block: (block: string) => engine.getBlock({ ...target(block), logLimit: 1_000 }),
+    /** The view of a block the test made a task, with up to 1,000 lines of its log. */
+    task: (block: string) =>
+      Effect.map(engine.getBlock({ ...target(block), logLimit: 1_000 }), asTask),
+    /** The view of a block the test made a form. */
+    form: (block: string) => Effect.map(engine.getBlock(target(block)), asForm),
+    /** The view of a block the test made a credential block. */
+    credential: (block: string) => Effect.map(engine.getBlock(target(block)), asCredential),
+    /** The status of a block the test made a form, task or credential block. */
+    status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
     /** Closes the session, and gives every event it logged. */
     close: Effect.andThen(
       engine.closeSession({ session }),
@@ -430,8 +443,8 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        const form = yield* rb.block("form")
-        const deploy = yield* rb.block("deploy")
+        const form = yield* rb.form("form")
+        const deploy = yield* rb.task("deploy")
         return { view: rb.view, form, deploy, events: yield* rb.close }
       }),
     )
@@ -479,7 +492,7 @@ describe("resuming a session", () => {
         // A second block of the form's id: misconfigured, and not the block the id names.
         on.files[RUNBOOK] = [formOf("region"), formOf("zone"), DEPLOY].join("\n\n")
         expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
-        expect((yield* rb.block("form")).status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(yield* rb.status("form")).toEqual({ _tag: "Done", outcome: "success" })
         yield* rb.close
       }),
     )
@@ -488,10 +501,10 @@ describe("resuming a session", () => {
       Effect.gen(function* () {
         const rb = yield* open
         yield* rb.trust
-        return yield* rb.block("form")
+        return yield* rb.status("form")
       }),
     )
-    expect(resumed.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(resumed).toEqual({ _tag: "Done", outcome: "success" })
   })
 
   it("saves no value a block's env gave its process, only the outputs it read", async () => {
@@ -504,7 +517,7 @@ describe("resuming a session", () => {
         const rb = yield* open
         yield* rb.trust
         yield* rb.run("deploy")
-        expect((yield* rb.run("use")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf((yield* rb.run("use")).block)).toEqual({ _tag: "Done", outcome: "success" })
       }),
     )
     const saved = on.database
@@ -546,7 +559,7 @@ describe("resuming a session", () => {
           values: {},
           parts: { bucket: [{ key: "outputs.deploy.url", value: "logs" }] },
         })
-        return { set, form: yield* rb.block("form") }
+        return { set, form: yield* rb.form("form") }
       }),
     )
     expect(first.set.rejected).toEqual({})
@@ -554,7 +567,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return yield* rb.block("form")
+        return yield* rb.form("form")
       }),
     )
     for (const form of [first.form, resumed]) {
@@ -625,7 +638,7 @@ describe("resuming a session", () => {
         })
         // Submitted, so a run reads what the person entered.
         yield* rb.run("form")
-        const form = yield* rb.block("form")
+        const form = yield* rb.form("form")
         const { shown } = yield* engine.getSession({ session: rb.view.session })
         return { set, form, use: shown.find((view) => view.index === 1), events: yield* rb.close }
       }),
@@ -667,10 +680,10 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        const before = yield* rb.block("form")
+        const before = yield* rb.form("form")
         // Once deploy runs and its url is no secret, neither is what was typed in its place.
         yield* rb.run("deploy")
-        return { before, after: yield* rb.block("form") }
+        return { before, after: yield* rb.form("form") }
       }),
       { registry },
     )
@@ -729,7 +742,7 @@ describe("resuming a session", () => {
           },
         })
         expect(set.rejected).toEqual({})
-        return yield* rb.block("form")
+        return yield* rb.form("form")
       }),
     )
     for (const name of ["Other", "Out"])
@@ -749,7 +762,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { view: rb.view, form: yield* rb.block("form"), deploy: yield* rb.block("deploy") }
+        return { view: rb.view, form: yield* rb.form("form"), deploy: yield* rb.task("deploy") }
       }),
     )
     expect(resumed.view.trust.trusted).toBe(false)
@@ -767,12 +780,12 @@ describe("resuming a session", () => {
       Effect.gen(function* () {
         const rb = yield* open
         const before = {
-          form: yield* rb.block("form"),
-          deploy: (yield* rb.block("deploy")).status,
+          form: yield* rb.form("form"),
+          deploy: yield* rb.status("deploy"),
           refused: yield* rb.start("deploy"),
         }
         yield* rb.trust
-        return { view: rb.view, before, after: (yield* rb.run("deploy")).block.status }
+        return { view: rb.view, before, after: statusOf((yield* rb.run("deploy")).block) }
       }),
     )
     expect(resumed.view.trust.trusted).toBe(false)
@@ -813,7 +826,7 @@ describe("resuming a session", () => {
         const where = (yield* (yield* Engine).getDocument({ session: rb.view.session })).blocks[0]
         return {
           where: where?._tag === "Configured" ? where.class : where?._tag,
-          zone: valuesOf((yield* rb.block("zone")).fields),
+          zone: valuesOf((yield* rb.form("zone")).fields),
         }
       }),
     )
@@ -841,8 +854,8 @@ describe("resuming a session", () => {
         const rb = yield* open
         return {
           view: rb.view,
-          deploy: (yield* rb.block("deploy")).status,
-          check: (yield* rb.block("check")).status,
+          deploy: yield* rb.status("deploy"),
+          check: yield* rb.status("check"),
         }
       }),
     )
@@ -863,7 +876,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { view: rb.view, form: yield* rb.block("form"), deploy: yield* rb.block("deploy") }
+        return { view: rb.view, form: yield* rb.form("form"), deploy: yield* rb.task("deploy") }
       }),
     )
     expect(resumed.view.resumed?.problems).toEqual([
@@ -898,7 +911,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { view: rb.view, form: yield* rb.block("form"), deploy: yield* rb.block("deploy") }
+        return { view: rb.view, form: yield* rb.form("form"), deploy: yield* rb.task("deploy") }
       }),
     )
     expect(resumed.view.resumed?.problems).toEqual([
@@ -919,7 +932,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { view: rb.view, form: yield* rb.block("form"), deploy: yield* rb.block("deploy") }
+        return { view: rb.view, form: yield* rb.form("form"), deploy: yield* rb.task("deploy") }
       }),
     )
     expect(resumed.view.resumed?.problems).toEqual([
@@ -941,7 +954,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { view: rb.view, form: yield* rb.block("form") }
+        return { view: rb.view, form: yield* rb.form("form") }
       }),
       { cipher: { key: 2 } },
     )
@@ -960,7 +973,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { view: rb.view, form: yield* rb.block("form") }
+        return { view: rb.view, form: yield* rb.form("form") }
       }),
       unencrypted,
     )
@@ -984,7 +997,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { noisy: (yield* rb.block("noisy")).log, wide: (yield* rb.block("wide")).log }
+        return { noisy: (yield* rb.task("noisy")).log, wide: (yield* rb.task("wide")).log }
       }),
     )
     expect(resumed.noisy?.offset).toBe(600 - MAX_SAVED_LOG_LINES)
@@ -1018,8 +1031,8 @@ describe("resuming a session", () => {
         yield* rb.start("hang")
       }),
     )
-    const statusNow = Effect.flatMap(open, (rb) => rb.block("hang"))
-    expect((await start(on, statusNow)).status).toEqual({
+    const statusNow = Effect.flatMap(open, (rb) => rb.status("hang"))
+    expect(await start(on, statusNow)).toEqual({
       _tag: "Failed",
       error: new TaskCancelled({}),
     })
@@ -1027,7 +1040,7 @@ describe("resuming a session", () => {
     const [saved] = on.database.events()
     if (saved === undefined) throw new Error("The run was not saved.")
     on.database.put({ ...saved, payload: testCiphertext('{"_tag":"Running"}') })
-    expect((await start(on, statusNow)).status).toEqual({
+    expect(await start(on, statusNow)).toEqual({
       _tag: "Failed",
       error: new TaskFailed({ message: "Runbooks stopped before the run ended." }),
     })
@@ -1046,7 +1059,7 @@ describe("resuming a session", () => {
         yield* rb.run("bad")
       }),
     )
-    const both = Effect.flatMap(open, (rb) => Effect.all([rb.block("ok"), rb.block("bad")]))
+    const both = Effect.flatMap(open, (rb) => Effect.all([rb.task("ok"), rb.task("bad")]))
     const [ok, bad] = await start(on, both)
     expect(ok.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(ok.findings).toEqual({ count: "2" })
@@ -1097,7 +1110,7 @@ describe("resuming a session", () => {
     }
     rewrite("small", '"findings":{"count":"02"}')
     rewrite("large", `"findings":{"count":"2","note":"${"x".repeat(LIMITS.maxFindingsChars)}"}`)
-    const both = Effect.flatMap(open, (rb) => Effect.all([rb.block("small"), rb.block("large")]))
+    const both = Effect.flatMap(open, (rb) => Effect.all([rb.task("small"), rb.task("large")]))
     const [small, large] = await start(on, both)
     expect(small.findings).toEqual({ count: "2" })
     expect(large.status).toEqual({ _tag: "Done", outcome: "success" })
@@ -1125,10 +1138,10 @@ describe("resuming a session", () => {
         const rb = yield* open
         yield* rb.trust
         for (const id of ids) yield* rb.run(id)
-        return yield* Effect.all(ids.map((id) => rb.block(id)))
+        return yield* Effect.all(ids.map((id) => rb.task(id)))
       }),
     )
-    const views = Effect.flatMap(open, (rb) => Effect.all(ids.map((id) => rb.block(id))))
+    const views = Effect.flatMap(open, (rb) => Effect.all(ids.map((id) => rb.task(id))))
     const [writes, fails, many, none] = await start(on, views)
     // Each path once, with its latest change, in the order the run first touched it.
     expect(writes?.files).toEqual([
@@ -1136,7 +1149,7 @@ describe("resuming a session", () => {
       { path: "/work/out/old.tf", change: "deleted" },
     ])
     expect(writes?.filesTruncated).toBeUndefined()
-    expect(fails?.status?._tag).toBe("Failed")
+    expect(fails?.status._tag).toBe("Failed")
     expect(fails?.files).toEqual([{ path: "/work/out/half.tf", change: "created" }])
     expect(none?.files).toBeUndefined()
     expect(none?.filesTruncated).toBeUndefined()
@@ -1446,7 +1459,7 @@ describe("resuming a session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { form: yield* rb.block("form"), deploy: (yield* rb.block("deploy")).status }
+        return { form: yield* rb.form("form"), deploy: yield* rb.status("deploy") }
       }),
     )
     expect(valuesOf(resumed.form.fields).region).toEqual({ _tag: "Shown", value: "eu-west-1" })
@@ -1473,7 +1486,7 @@ describe("resuming a session", () => {
     } as const
     const statuses = Effect.gen(function* () {
       const rb = yield* open
-      return [(yield* rb.block("form")).status, (yield* rb.block("read")).status]
+      return [yield* rb.status("form"), yield* rb.status("read")]
     })
 
     // Typed, never submitted: the reader gets the field as it starts, empty, which it waits on.
@@ -2095,7 +2108,10 @@ describe("the saved sessions", () => {
     expect(view.session).toBe(first.session)
     expect(view.name).toBe(first.name)
     expect(view.resumed?.finishedAt).toBeDefined()
-    expect(valuesOf(found.form.fields).region).toEqual({ _tag: "Shown", value: "eu-west-1" })
+    expect(valuesOf(asForm(found.form).fields).region).toEqual({
+      _tag: "Shown",
+      value: "eu-west-1",
+    })
     expect(found.open.map(({ session }) => session)).toEqual([first.session])
     expect(
       on.database
@@ -2204,7 +2220,7 @@ describe("the saved sessions", () => {
     expect(found.fresh.name).not.toBe(found.old.name)
     expect(found.fresh.trust.trusted).toBe(false)
     expect(found.fresh.resumed).toBeUndefined()
-    expect(valuesOf(found.form.fields).region).toBeUndefined()
+    expect(valuesOf(asForm(found.form).fields).region).toBeUndefined()
     expect(found.open.map(({ session }) => session)).toEqual([found.fresh.session])
     expect(
       on.database
@@ -3178,7 +3194,7 @@ describe("a launch", () => {
         )
         return {
           first,
-          region: valuesOf(form.fields).region,
+          region: valuesOf(asForm(form).fields).region,
           app: sessionOf(yield* launch({ launchedFrom: "/work/app" })),
           // Open already: its view, no other session.
           again: sessionOf(yield* launch({ launchedFrom: "/work/infra" })),
@@ -3417,7 +3433,7 @@ describe("a finished session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { view: rb.view, form: yield* rb.block("form"), done: yield* rb.block("done") }
+        return { view: rb.view, form: yield* rb.form("form"), done: yield* rb.status("done") }
       }),
     )
     expect(second.view.session).not.toBe(first.session)
@@ -3428,7 +3444,7 @@ describe("a finished session", () => {
     // Nothing of the finished session comes back: not its trust, values or runs.
     expect(second.view.trust.trusted).toBe(false)
     expect(valuesOf(second.form.fields).region).toBeUndefined()
-    expect(second.done.status).toEqual(UNTRUSTED)
+    expect(second.done).toEqual(UNTRUSTED)
 
     const third = await start(
       on,
@@ -3455,13 +3471,13 @@ describe("a finished session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return { view: rb.view, done: yield* rb.block("done") }
+        return { view: rb.view, done: yield* rb.status("done") }
       }),
     )
     expect(again.view.session).toBe(first)
     expect(again.view.resumed?.problems).toEqual([])
     expect(again.view.previousFinished).toBeUndefined()
-    expect(again.done.status).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(again.done).toEqual({ _tag: "Done", outcome: "warning" })
   })
 
   it("keeps the exit code that made a run a warning, which the window explains", async () => {
@@ -3478,7 +3494,7 @@ describe("a finished session", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return yield* rb.block("done")
+        return yield* rb.task("done")
       }),
     )
     expect(again.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
@@ -3526,7 +3542,7 @@ describe("resuming a credential", () => {
         const rb = yield* open
         yield* rb.until("cloud", "Ready")
         yield* rb.set("form", { region: "us-" })
-        const resumed = yield* rb.block("cloud")
+        const resumed = yield* rb.credential("cloud")
         expect(resumed.status).toEqual({ _tag: "Done", outcome: "success" })
         expect(resumed.instruction).toEqual([
           { kind: "text", markdown: "Signs in to eu-west-1.", tree: expect.anything() },
@@ -3696,7 +3712,7 @@ describe("resuming a credential", () => {
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return yield* rb.block("cloud")
+        return yield* rb.credential("cloud")
       }),
       { providers: { cloud: inSavedValues }, calls },
     )
@@ -4187,38 +4203,45 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     '<Run id="after" command="deploy" dependsOn="lost" />',
   ].join("\n\n")
 
-  /** Runs each `<Checked>`, and gives the folder each made, by block. */
-  const runAll = Effect.gen(function* () {
-    const rb = yield* open
-    yield* rb.trust
-    const made: Record<string, string> = {}
-    for (const block of ["broken", "kept", "lost"]) {
-      yield* rb.run(block)
-      const path = (yield* rb.block(block)).outputs.path
-      if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
-      made[block] = path.value
-    }
-    return made
-  })
+  /** Runs each of `blocks`, each a `<Checked>`, and gives the folder each made, by block. */
+  const runAll = (blocks: ReadonlyArray<string> = ["broken", "kept", "lost"]) =>
+    Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      const made: Record<string, string> = {}
+      for (const block of blocks) {
+        yield* rb.run(block)
+        const path = (yield* rb.task(block)).outputs.path
+        if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
+        made[block] = path.value
+      }
+      return made
+    })
 
-  /** Waits until the session withdraws `block`'s outputs. */
-  const withdrawn = (session: SessionId, block: string) =>
+  /** Waits until the session sends `tag` about `block`. */
+  const eventAbout = (
+    session: SessionId,
+    tag: "OutputsWithdrawn" | "NoticesChanged",
+    block: string,
+  ) =>
     Effect.flatMap(Engine, (engine) =>
       engine.events({ session }).pipe(
-        Stream.filter(
-          ({ event }) => event._tag === "OutputsWithdrawn" && event.block === blockId(block),
-        ),
+        Stream.filter(({ event }) => event._tag === tag && event.block === blockId(block)),
         Stream.runHead,
         Effect.timeoutOrElse({
           duration: Duration.seconds(5),
-          orElse: () => Effect.die(new Error(`${block}'s outputs were not withdrawn`)),
+          orElse: () => Effect.die(new Error(`no ${tag} about ${block}`)),
         }),
       ),
     )
 
+  /** Waits until the session withdraws `block`'s outputs. */
+  const withdrawn = (session: SessionId, block: string) =>
+    eventAbout(session, "OutputsWithdrawn", block)
+
   it("starts over a done run whose check finds what it left gone, and says what until the block runs again; keeps one still there, and one whose check broke", async () => {
     const { on, disk } = machineWithDisk(RUNBOOK_CHECKED)
-    const made = await start(on, runAll)
+    const made = await start(on, runAll())
     await Effect.runPromise(
       Effect.all([
         disk.rm(made.broken ?? "", { recursive: true }),
@@ -4230,25 +4253,29 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       Effect.gen(function* () {
         const rb = yield* open
         yield* withdrawn(rb.view.session, "lost")
+        // Clients hear that it says something.
+        yield* eventAbout(rb.view.session, "NoticesChanged", "lost")
         const views = {
-          broken: yield* rb.block("broken"),
-          kept: yield* rb.block("kept"),
-          lost: yield* rb.block("lost"),
-          after: yield* rb.block("after"),
+          broken: yield* rb.task("broken"),
+          kept: yield* rb.task("kept"),
+          lost: yield* rb.task("lost"),
+          after: yield* rb.task("after"),
         }
         const repositories = yield* (yield* Engine).getRepositories({ session: rb.view.session })
         yield* rb.run("lost")
-        return { views, repositories, ran: yield* rb.block("lost") }
+        return { views, repositories, ran: yield* rb.task("lost") }
       }),
     )
     const { views } = resumed
     expect(views.lost.status).toEqual({ _tag: "Idle" })
     expect(views.lost.actions).toEqual(["run"])
     expect(views.lost.outputs).toEqual({})
-    expect(views.lost.gone).toEqual({
-      heading: "This block's repository is gone",
-      message: `Nothing is at ${made.lost}.`,
-    })
+    expect(views.lost.notices).toEqual([
+      {
+        heading: "This block's repository is gone",
+        message: `Nothing is at ${made.lost}.`,
+      },
+    ])
     // The block that waits for it waits again, and its repository is no longer the session's.
     expect(views.after.status).toMatchObject({ _tag: "Blocked" })
     expect(resumed.repositories.map(({ block }) => block)).toEqual([
@@ -4257,37 +4284,64 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     ])
     for (const view of [views.broken, views.kept]) {
       expect(view.status).toEqual({ _tag: "Done", outcome: "success" })
-      expect(view.gone).toBeUndefined()
+      expect(view.notices).toBeUndefined()
     }
     expect(resumed.ran.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(resumed.ran.gone).toBeUndefined()
+    expect(resumed.ran.notices).toBeUndefined()
+  })
+
+  it("keeps a done run whose check throws as it is asked, before it makes an effect, as one whose check dies", async () => {
+    const { on, disk } = machineWithDisk(
+      [
+        '<Checked id="thrown" url="https://example.com/acme/thrown.git" />',
+        '<Checked id="lost" url="https://example.com/acme/lost.git" />',
+      ].join("\n\n"),
+    )
+    const made = await start(on, runAll(["thrown", "lost"]))
+    await Effect.runPromise(
+      Effect.all([
+        disk.rm(made.thrown ?? "", { recursive: true }),
+        disk.rm(made.lost ?? "", { recursive: true }),
+      ]),
+    )
+    const views = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* withdrawn(rb.view.session, "lost")
+        return { thrown: yield* rb.task("thrown"), lost: yield* rb.task("lost") }
+      }),
+    )
+    expect(views.thrown.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(views.thrown.notices).toBeUndefined()
+    expect(views.lost.status).toEqual({ _tag: "Idle" })
   })
 
   it("says what is gone until the block is reset, and saves it as started over with nothing said of it: the next resume has it not done, and checks nothing of it", async () => {
     const { on, disk } = machineWithDisk(RUNBOOK_CHECKED)
-    const made = await start(on, runAll)
+    const made = await start(on, runAll())
     await Effect.runPromise(disk.rm(made.lost ?? "", { recursive: true }))
     const [before, after] = await start(
       on,
       Effect.gen(function* () {
         const rb = yield* open
         yield* withdrawn(rb.view.session, "lost")
-        const said = yield* rb.block("lost")
+        const said = yield* rb.task("lost")
         yield* rb.reset("lost")
-        return [said, yield* rb.block("lost")] as const
+        return [said, yield* rb.task("lost")] as const
       }),
     )
-    expect(before.gone).toBeDefined()
-    expect(after.gone).toBeUndefined()
+    expect(before.notices).toBeDefined()
+    expect(after.notices).toBeUndefined()
     const lost = await start(
       on,
       Effect.gen(function* () {
         const rb = yield* open
-        return yield* rb.block("lost")
+        return yield* rb.task("lost")
       }),
     )
     expect(lost.status).toEqual({ _tag: "Idle" })
-    expect(lost.gone).toBeUndefined()
+    expect(lost.notices).toBeUndefined()
   })
 
   it("says what is gone of a block a reload keeps, at its new place, and nothing of a block of that id the reload changed, replaced, or dropped and brought back", async () => {
@@ -4304,7 +4358,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const paths: string[] = []
         for (const block of ["kept", "changed", "replaced", "dropped"]) {
           yield* rb.run(block)
-          const path = (yield* rb.block(block)).outputs.path
+          const path = (yield* rb.task(block)).outputs.path
           if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
           paths.push(path.value)
         }
@@ -4320,7 +4374,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const { session } = rb.view
         for (const block of ["kept", "changed", "replaced", "dropped"])
           yield* withdrawn(session, block)
-        const said = yield* rb.block("kept")
+        const said = yield* rb.task("kept")
         // Another block first, so `kept` moves; `changed` names another repository; `replaced` is a Run.
         yield* disk.writeFile(
           RUNBOOK,
@@ -4333,25 +4387,25 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         )
         const reloaded = yield* engine.reloadRunbook(session, "read")
         const after = {
-          kept: yield* rb.block("kept"),
-          changed: yield* rb.block("changed"),
-          replaced: yield* rb.block("replaced"),
+          kept: yield* rb.task("kept"),
+          changed: yield* rb.task("changed"),
+          replaced: yield* rb.task("replaced"),
         }
         yield* disk.writeFile(
           RUNBOOK,
           ["kept", "changed", "replaced", "dropped"].map((id) => checkedOf(id)).join("\n\n"),
         )
         const back = yield* engine.reloadRunbook(session, "read")
-        return { said, reloaded, after, back, dropped: yield* rb.block("dropped") }
+        return { said, reloaded, after, back, dropped: yield* rb.task("dropped") }
       }),
     )
     expect([seen.reloaded, seen.back]).toEqual([{ _tag: "Reloaded" }, { _tag: "Reloaded" }])
-    expect(seen.said.gone).toBeDefined()
-    expect(seen.after.kept.gone).toEqual(seen.said.gone)
+    expect(seen.said.notices).toBeDefined()
+    expect(seen.after.kept.notices).toEqual(seen.said.notices)
     expect(seen.after.replaced.tag).toBe("Run")
-    expect(seen.after.replaced.gone).toBeUndefined()
-    expect(seen.after.changed.gone).toBeUndefined()
-    expect(seen.dropped.gone).toBeUndefined()
+    expect(seen.after.replaced.notices).toBeUndefined()
+    expect(seen.after.changed.notices).toBeUndefined()
+    expect(seen.dropped.notices).toBeUndefined()
   })
 
   /**
@@ -4397,7 +4451,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* rb.trust
         yield* rb.run("kept")
         yield* rb.run("lost")
-        const path = (yield* rb.block("lost")).outputs.path
+        const path = (yield* rb.task("lost")).outputs.path
         return path?._tag === "Shown" ? path.value : ""
       }),
     )
@@ -4412,23 +4466,23 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const untrusted = {
           trusted: rb.view.trust.trusted,
           asked: yield* askedSoFar,
-          lost: yield* rb.block("lost"),
+          lost: yield* rb.task("lost"),
         }
         yield* rb.trust
         yield* withdrawn(rb.view.session, "lost")
-        return { untrusted, asked: yield* askedAtLeast(2), lost: yield* rb.block("lost") }
+        return { untrusted, asked: yield* askedAtLeast(2), lost: yield* rb.task("lost") }
       }),
     )
     expect(resumed.untrusted.trusted).toBe(false)
     expect(resumed.untrusted.asked).toEqual([])
     expect(resumed.untrusted.lost.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(resumed.untrusted.lost.gone).toBeUndefined()
+    expect(resumed.untrusted.lost.notices).toBeUndefined()
     expect([...resumed.asked].sort()).toEqual([
       "https://example.com/acme/kept.git",
       "https://example.com/acme/lost.git",
     ])
     expect(resumed.lost.status).toEqual({ _tag: "Idle" })
-    expect(resumed.lost.gone).toBeDefined()
+    expect(resumed.lost.notices).toBeDefined()
   })
 
   it("checks each run once: trusting the session again checks nothing more", async () => {
@@ -4445,7 +4499,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* rb.trust
         yield* rb.run("kept")
         yield* rb.run("lost")
-        const path = (yield* rb.block("lost")).outputs.path
+        const path = (yield* rb.task("lost")).outputs.path
         return path?._tag === "Shown" ? path.value : ""
       }),
     )
@@ -4482,7 +4536,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const rb = yield* open
         yield* rb.trust
         yield* rb.run("lost")
-        const path = (yield* rb.block("lost")).outputs.path
+        const path = (yield* rb.task("lost")).outputs.path
         return path?._tag === "Shown" ? path.value : ""
       }),
     )
@@ -4502,22 +4556,24 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
           ['<Run id="first" command="deploy" />', lost, deploy].join("\n\n"),
         )
         const reloaded = yield* engine.reloadRunbook(session, "read")
-        const kept = yield* rb.block("lost")
+        const kept = yield* rb.task("lost")
         const { trust } = yield* engine.getSession({ session })
         yield* engine.trustSession({ session, hash: trust.hash })
         const asked = yield* askedAtLeast(1)
         yield* settle
-        return { reloaded, kept, asked, lost: yield* rb.block("lost") }
+        return { reloaded, kept, asked, lost: yield* rb.task("lost") }
       }),
     )
     expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
     expect(seen.kept.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(seen.asked).toEqual(["https://example.com/acme/lost.git"])
     expect(seen.lost.status).toEqual({ _tag: "Idle" })
-    expect(seen.lost.gone).toEqual({
-      heading: "This block's repository is gone",
-      message: `Nothing is at ${made}.`,
-    })
+    expect(seen.lost.notices).toEqual([
+      {
+        heading: "This block's repository is gone",
+        message: `Nothing is at ${made}.`,
+      },
+    ])
   })
 
   it("checks no run of a block a reload started over or dropped before the person trusted the session", async () => {
@@ -4536,7 +4592,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const paths: string[] = []
         for (const block of ["changed", "dropped"]) {
           yield* rb.run(block)
-          const path = (yield* rb.block(block)).outputs.path
+          const path = (yield* rb.task(block)).outputs.path
           if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
           paths.push(path.value)
         }
@@ -4558,13 +4614,13 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const reloaded = yield* engine.reloadRunbook(session, "read")
         const { trust } = yield* engine.getSession({ session })
         yield* engine.trustSession({ session, hash: trust.hash })
-        return { reloaded, asked: yield* askedSoFar, changed: yield* rb.block("changed") }
+        return { reloaded, asked: yield* askedSoFar, changed: yield* rb.task("changed") }
       }),
     )
     expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
     expect(seen.asked).toEqual([])
     expect(seen.changed.status).toEqual({ _tag: "Idle" })
-    expect(seen.changed.gone).toBeUndefined()
+    expect(seen.changed.notices).toBeUndefined()
   })
 
   it("checks a run once though a reload before trust adds a second block of its id", async () => {
@@ -4657,7 +4713,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         const paths: string[] = []
         for (const block of ["reset", "kept"]) {
           yield* rb.run(block)
-          const path = (yield* rb.block(block)).outputs.path
+          const path = (yield* rb.task(block)).outputs.path
           if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
           paths.push(path.value)
         }
@@ -4679,12 +4735,12 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         yield* engine.trustSession({ session, hash: trust.hash })
         // `kept` is checked: by then, any check of `reset` has started too.
         yield* askedAtLeast(1)
-        return { asked: yield* askedSoFar, reset: yield* rb.block("reset") }
+        return { asked: yield* askedSoFar, reset: yield* rb.task("reset") }
       }),
     )
     expect(seen.asked).toEqual(["https://example.com/acme/kept.git"])
     expect(seen.reset.status).toEqual({ _tag: "Idle" })
-    expect(seen.reset.gone).toBeUndefined()
+    expect(seen.reset.notices).toBeUndefined()
   })
 
   it("keeps a run that started, or a reset, before the check answered: the answer is about a run the block no longer has", async () => {
@@ -4716,12 +4772,12 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         // Each answer is applied in its check's fiber after `answered`, and
         // the answer the test expects changes nothing it could wait for.
         yield* settle
-        return { ran: yield* rb.block("ran"), reset: yield* rb.block("reset") }
+        return { ran: yield* rb.task("ran"), reset: yield* rb.task("reset") }
       }),
     )
     expect(after.ran.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(after.ran.gone).toBeUndefined()
+    expect(after.ran.notices).toBeUndefined()
     expect(after.reset.status).toEqual({ _tag: "Idle" })
-    expect(after.reset.gone).toBeUndefined()
+    expect(after.reset.notices).toBeUndefined()
   })
 })

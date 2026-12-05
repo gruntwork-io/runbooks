@@ -13,11 +13,12 @@
  * - once the window stopped following the session, since a trust given then
  *   would never show;
  * - for a runbook with no block that waits for trust, as one of display
- *   blocks only, none of which previews a file.
+ *   blocks only, none of which reads view data.
  *
- * A block that previews a file (`DocumentBlock.previews`) waits for trust,
- * a display one too: the engine renders its template only once trusted.
- * The prompt lists it with what it may do, rendering that file among them.
+ * A block that reads view data (`DocumentBlock.viewDataDoes`) waits for
+ * trust, a display one too: the engine reads it only once trusted, as
+ * TemplateInline's file rendered or DirPicker's folders listed. The prompt
+ * lists it with what it may do, what its read does among them.
  *
  * It lists the blocks of the runbook the page draws, and its button trusts
  * that runbook's hash (`DocumentView.hash`). Once the engine said the
@@ -29,6 +30,7 @@ import { Effect } from "effect"
 import { AlertTriangle } from "lucide-react"
 import { useContext } from "react"
 import type { DocumentBlock, DocumentView } from "@runbooks/core/protocol"
+import { viewDataDoesOf } from "./byClass.ts"
 import {
   FollowingContext,
   useEnded,
@@ -65,7 +67,7 @@ function allows(effect: MachineEffect): string {
 
 /**
  * Whether `block` waits for trust: every class with a lifecycle does, and a
- * block that previews a file, whose template the engine renders only then.
+ * block that reads view data, which the engine reads only then.
  */
 function waitsForTrust(block: Configured): boolean {
   switch (block.class) {
@@ -74,20 +76,18 @@ function waitsForTrust(block: Configured): boolean {
     case "credential":
       return true
     case "display":
-      return block.previews === true
+      return block.viewDataDoes !== undefined
     default: {
-      const unhandled: never = block.class
-      throw new Error(`The trust prompt has no reading of the class ${String(unhandled)}.`)
+      const unhandled: never = block
+      throw new Error(`The trust prompt has no reading of ${JSON.stringify(unhandled)}.`)
     }
   }
 }
 
-/** What trusting the session lets `block` do, after "may": its effects', then its preview's. */
+/** What trusting the session lets `block` do, after "may": its effects', then its view data's read's. */
 function allowsOf(block: Configured): ReadonlyArray<string> {
-  return [
-    ...block.effects.map(allows),
-    ...(block.previews === true ? ["render the file its template shows"] : []),
-  ]
+  const does = viewDataDoesOf(block)
+  return [...block.effects.map(allows), ...(does === undefined ? [] : [does])]
 }
 
 /** `phrases` as one: "a", "a and b", "a, b and c". */

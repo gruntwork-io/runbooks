@@ -38,7 +38,7 @@ export const Blocker = Schema.Union([
     block: BlockId,
     runsAlone: Schema.Literals(["running", "waiting"]),
   }),
-])
+]).annotate({ identifier: "Blocker" })
 export type Blocker = typeof Blocker.Type
 
 /** How a done block finished. A warning (exit 2) still satisfies `dependsOn` and `envFrom`. */
@@ -65,5 +65,5 @@ export const BlockStatus = Schema.Union([
   Schema.TaggedStruct("Failed", { error: Schema.Union([TaskError, CredentialError]) }),
   /** Its configuration has errors, which its document node holds. It never runs; the others do. */
   Schema.TaggedStruct("Misconfigured", {}),
-])
+]).annotate({ identifier: "BlockStatus" })
 export type BlockStatus = typeof BlockStatus.Type

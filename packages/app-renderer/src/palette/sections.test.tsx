@@ -126,7 +126,9 @@ describe("the runbook's sections", () => {
       hide: () => Effect.void,
       keepWidth: () => Effect.void,
     }
-    const Content: View<Schema.Json, Schema.Json> = ({ children }) => <section>{children}</section>
+    const Content: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
+      <section>{children}</section>
+    )
     const session = Schema.decodeUnknownSync(SessionSummary)({
       session: "s-1",
       name: "demo",

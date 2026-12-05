@@ -3,6 +3,7 @@ import { Context, Effect, Option, type Redacted, Schema, Stream } from "effect"
 import {
   type Alias,
   BlockId,
+  type Choice,
   defineChooser,
   defineCredential,
   defineDisplay,
@@ -14,11 +15,14 @@ import {
   blocksOf,
   type BlockTags,
   type PropsOf,
+  providesOf,
   type Registry,
   registryProblems,
   resolveTag,
   type ServicesOf,
   type TagsOfClass,
+  type ViewDataOf,
+  viewDataOf,
 } from "./registry.ts"
 
 class Clock extends Context.Service<Clock, { readonly now: Effect.Effect<number> }>()("Clock") {}
@@ -116,6 +120,57 @@ const shows = {
   shown: { props: ["command"] },
 } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, never, "command">
 
+class Disk extends Context.Service<
+  Disk,
+  { readonly folders: (at: string) => Effect.Effect<ReadonlyArray<string>> }
+>()("Disk") {}
+
+const Folders = Schema.Struct({ folders: Schema.Array(Schema.String) })
+
+/** A form whose view picks from the folders its read lists, with its block's Disk. */
+const lister = defineForm({
+  name: "Lister",
+  since: "0.31.0",
+  class: "form",
+  props: Schema.Struct({ root: Schema.String }),
+  children: none,
+  references: {},
+  runbookFiles: () => [],
+  provides: ["values"],
+  effects: [],
+  outputs: () => ({}),
+  fields: () => Effect.succeed({ fields: [], sections: [] }),
+  viewData: {
+    schema: Folders,
+    does: "list the folders in its root folder",
+    read: (p, input) =>
+      Effect.gen(function* () {
+        const disk = yield* Disk
+        return { folders: yield* disk.folders(`${input.roots.runbook}/${p.root}`) }
+      }),
+  },
+})
+
+/** A display block that shows its text as its read last gave it, with no service. */
+const echo = defineDisplay({
+  name: "Echo",
+  since: "0.31.0",
+  class: "display",
+  props: Schema.Struct({ text: Schema.String }),
+  children: none,
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+  asWritten: ["text"],
+  viewData: {
+    schema: Schema.Struct({ text: Schema.String }),
+    does: "show its text",
+    templates: (p) => [p.text],
+    read: (p) => Effect.succeed({ text: p.text }),
+  },
+})
+
 describe("the registry's types", () => {
   it("give each tag's props, through an alias too", () => {
     expectTypeOf<PropsOf<Toy["Note"]>>().toEqualTypeOf<{ readonly title: string }>()
@@ -132,9 +187,41 @@ describe("the registry's types", () => {
     expectTypeOf<TagsOfClass<Toy, "task">>().toEqualTypeOf<"Shell">()
   })
 
-  it("collect the services the blocks need", () => {
+  it("collect the services the blocks need, a read of view data's too", () => {
     expectTypeOf<ServicesOf<Toy>>().toEqualTypeOf<Clock>()
     expectTypeOf<ServicesOf<{ Shows: typeof shows }>>().toEqualTypeOf<Clock>()
+    expectTypeOf<ServicesOf<{ Lister: typeof lister }>>().toEqualTypeOf<Disk>()
+    expectTypeOf<ServicesOf<Toy & { Lister: typeof lister; Echo: typeof echo }>>().toEqualTypeOf<
+      Clock | Disk
+    >()
+    // A block that reads none for its view, or needs no service to, adds none.
+    expectTypeOf<ServicesOf<{ Note: typeof note; Echo: typeof echo }>>().toBeNever()
+  })
+
+  it("give what each block reads for its view, never for one that reads none", () => {
+    expectTypeOf<ViewDataOf<typeof lister>>().toEqualTypeOf<typeof Folders.Type>()
+    expectTypeOf<ViewDataOf<typeof echo>>().toEqualTypeOf<{ readonly text: string }>()
+    expectTypeOf<ViewDataOf<Toy["Note"]>>().toBeNever()
+    expectTypeOf<ViewDataOf<Toy["Shell"]>>().toBeNever()
+    expectTypeOf<ViewDataOf<Toy["Pick"]>>().toBeNever()
+    const pickEcho = defineChooser({
+      name: "Pick",
+      since: "0.31.0",
+      variants: [{ ...echo, name: "Pick" }, pickAsked],
+      choose: () => pickAsked,
+    })
+    expectTypeOf<ViewDataOf<typeof pickEcho>>().toEqualTypeOf<{ readonly text: string }>()
+  })
+})
+
+describe("viewDataOf", () => {
+  it("gives a display, form or task block's view data, and none for a block that reads none", () => {
+    expect(viewDataOf(lister)?.does).toBe("list the folders in its root folder")
+    expect(viewDataOf(echo)?.templates?.({ text: "{{ .inputs.name }}" })).toEqual([
+      "{{ .inputs.name }}",
+    ])
+    expect(viewDataOf(note)).toBeUndefined()
+    expect(viewDataOf(shell)).toBeUndefined()
   })
 })
 
@@ -235,28 +322,94 @@ describe("registryProblems", () => {
     ])
   })
 
-  it("names a task that provides a repository without naming its path, or the reverse, or says when it makes one it names no path for", () => {
+  it("gives `repository` to a task that names the path it makes one in, and to no other", () => {
     const clone = {
       ...shell,
       name: "Clone",
-      provides: ["run", "repository"],
       paths: () => ({ target: { root: "working", path: "repo" } }),
       repository: "target",
-      makesRepository: () => true,
     } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, "target">
+    expect(providesOf(clone)).toEqual(["run", "repository"])
+    expect(providesOf({ ...clone, repository: undefined })).toEqual(["run"])
+    expect(providesOf(shell)).toEqual(["run"])
+    // A task lists only what it gives on its own: `repository` comes from the member.
+    expectTypeOf<readonly ["run", "repository"]>().not.toExtend<typeof shell.provides>()
+    // No agreement to check: a task can't list it without the member, or the reverse.
+    expect(registryProblems({ Clone: clone, Shell: shell })).toEqual([])
+  })
+
+  it("takes a task whose run gets the blocks its props name, a required one's as a value", () => {
+    // `AnyBlock` takes any props, so it takes a run of any input, whatever its block names.
+    const push = defineTask({
+      name: "Push",
+      since: "0.31.0",
+      class: "task",
+      props: Schema.Struct({ repository: BlockId, gitAuthId: Schema.optionalKey(BlockId) }),
+      children: none,
+      references: { repository: "repository", gitAuthId: "git-credential" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({ at: { sensitive: false } }),
+      run: (_p, input) =>
+        Stream.make({ _tag: "Output", key: "at", value: input.repository.path } as const),
+      instruction: () => [],
+    })
+    const registry = { Push: push, Shell: shell } satisfies Registry
+    expect(registryProblems(registry)).toEqual([])
+  })
+
+  it("names a task whose question offers one choice twice, each choice once", () => {
+    const keep = { key: "keep", label: "Keep", does: "It keeps what is there." } as const
+    const wipe = { key: "wipe", label: "Wipe", personOnly: true, destructive: true } as const
+    const asks = (choices: readonly [Choice<string>, ...Array<Choice<string>>]) => ({
+      ...shell,
+      question: { choices, ask: () => Effect.succeedNone },
+    })
     const broken = {
-      Clone: clone,
-      Lost: { ...clone, name: "Lost", repository: undefined },
-      Stray: { ...clone, name: "Stray", provides: ["run"] },
+      Asks: { ...asks([wipe, keep]), name: "Asks" },
+      Twice: { ...asks([wipe, keep, { ...keep, label: "Keep it" }, wipe, wipe]), name: "Twice" },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
-      "Lost: provides repository, so it names the path it makes it in",
-      "Lost: says when it makes its repository, but names no repository path",
-      "Stray: names a repository path, but does not provide repository",
+      "Twice: its question offers keep more than once",
+      "Twice: its question offers wipe more than once",
     ])
   })
 
-  it("names a credential block that provides a git credential without mapping its values to one, or the reverse", () => {
+  it("names a task whose question offers a choice longer than an answer may name, 64 characters", () => {
+    const keyed = (name: string, key: string) => ({
+      ...shell,
+      name,
+      question: {
+        choices: [{ key, label: "Go", does: "It goes." }] as const,
+        ask: () => Effect.succeedNone,
+      },
+    })
+    const blocks = {
+      Fits: keyed("Fits", "k".repeat(64)),
+      Long: keyed("Long", "k".repeat(65)),
+    } satisfies Registry
+    expect(registryProblems(blocks)).toEqual([
+      `Long: its question's choice ${"k".repeat(20)}… is longer than 64 characters, the most an answer names`,
+    ])
+  })
+
+  it("names a task whose question offers a choice with an empty key, which no answer can name", () => {
+    const keyed = (name: string, key: string) => ({
+      ...shell,
+      name,
+      question: {
+        choices: [{ key, label: "Go", does: "It goes." }] as const,
+        ask: () => Effect.succeedNone,
+      },
+    })
+    const blocks = { Named: keyed("Named", "go"), Empty: keyed("Empty", "") } satisfies Registry
+    expect(registryProblems(blocks)).toEqual([
+      "Empty: its question offers a choice with an empty key, which no answer can name",
+    ])
+  })
+
+  it("gives `git-credential` to a credential block that maps its values to one, and to no other", () => {
     const unmapped = defineCredential({
       name: "Login",
       since: "0.31.0",
@@ -265,7 +418,7 @@ describe("registryProblems", () => {
       children: none,
       references: {},
       runbookFiles: () => [],
-      provides: ["env", "git-credential"],
+      provides: ["env"],
       effects: ["network"],
       scope: "git",
       provider: "git",
@@ -291,15 +444,13 @@ describe("registryProblems", () => {
           token,
         })),
     }
-    const broken = {
-      Login: login,
-      Unmapped: { ...unmapped, name: "Unmapped" },
-      Stray: { ...login, name: "Stray", provides: ["env"] },
-    } satisfies Registry
-    expect(registryProblems(broken)).toEqual([
-      "Unmapped: provides git-credential, so it maps its values to one (gitCredential)",
-      "Stray: maps its values to a git credential, but does not provide git-credential",
-    ])
+    expect(providesOf(login)).toEqual(["env", "git-credential"])
+    expect(providesOf(unmapped)).toEqual(["env"])
+    // A credential block lists only `env`: `git-credential` comes from the member.
+    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<typeof unmapped.provides>()
+    expect(registryProblems({ Login: login, Unmapped: { ...unmapped, name: "Unmapped" } })).toEqual(
+      [],
+    )
   })
 
   it("names a block that shows props from a schema that is no struct, which a view's are picked from", () => {
@@ -350,7 +501,12 @@ describe("registryProblems", () => {
       effects: [],
       markdown: ["title"],
       asWritten: ["text"],
-      preview: (p) => ({ file: "snippet.txt", template: p.text }),
+      viewData: {
+        schema: Schema.Struct({ file: Schema.String, template: Schema.String }),
+        does: "render the file its template shows",
+        templates: (p) => [p.text],
+        read: (p) => Effect.succeed({ file: "snippet.txt", template: p.text }),
+      },
     })
     const broken = {
       Snippet: snippet,

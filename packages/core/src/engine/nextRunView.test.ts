@@ -24,6 +24,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
   type Approval,
@@ -270,7 +271,7 @@ const commandsFor = (session: SessionId) =>
         return events
       }),
       reset: (block: string) => engine.resetBlock(target(block)),
-      status: (block: string) => Effect.map(engine.getBlock(target(block)), (view) => view.status),
+      status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
       document: engine.getDocument({ session }),
       close: engine.closeSession({ session }),
     }

@@ -12,6 +12,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asDisplay, statusOf } from "@runbooks/core/test-utils/views"
 import { chapter } from "./block.ts"
 
 type TreeNode = DocumentView["tree"]
@@ -145,7 +146,7 @@ describe("Chapter", () => {
       page: { noun: "chapter" },
     })
     expect(block).not.toHaveProperty("markdown")
-    expect(shown.status).toBeUndefined()
+    expect(asDisplay(shown)).not.toHaveProperty("status")
     expect(shown.actions).toEqual([])
   })
 
@@ -194,8 +195,8 @@ describe("Chapter", () => {
       ["deploy", true],
       [undefined, false],
     ])
-    expect(prepare.status).toEqual({ _tag: "Idle" })
-    expect(deploy.status).toEqual({
+    expect(statusOf(prepare)).toEqual({ _tag: "Idle" })
+    expect(statusOf(deploy)).toEqual({
       _tag: "Blocked",
       by: [{ _tag: "WaitingFor", block: blockId("prepare"), capability: "run" }],
     })
@@ -296,7 +297,13 @@ describe("Chapter", () => {
       "</Chapter>",
     ].join("\n")
     const blocks = await opened(runbook, ({ document }) => Effect.succeed(document.blocks))
-    expect(blocks.map((b): ReadonlyArray<unknown> => [b.id, b._tag, b.page])).toEqual([
+    expect(
+      blocks.map((b): ReadonlyArray<unknown> => [
+        b.id,
+        b._tag,
+        b.class === "display" ? b.page : undefined,
+      ]),
+    ).toEqual([
       ["outer", "Configured", { noun: "chapter" }],
       ["inner", "Misconfigured", undefined],
       ["task", "Configured", undefined],

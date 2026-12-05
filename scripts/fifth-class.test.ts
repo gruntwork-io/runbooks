@@ -6,10 +6,12 @@
  * that class with only the members every block has in `AnyBlock`), and
  * typechecks the copy as `bun check` does the repository.
  *
- * It names only the choices that once fell to an implicit else, so a new
- * class would have taken one side unseen. A compare that only narrows a
- * block to reach a member of its class needs no case for a fifth: a block
- * of it has no such member, and the typecheck says so where one is read.
+ * It names the choices that once fell to an implicit else, so a new class
+ * would have taken one side unseen, and the others in the files its edits
+ * touch, where an error outside a named choice is a wrong edit. A compare
+ * that only narrows a block to reach a member of its class needs no case
+ * for a fifth: a block of it has no such member, and the typecheck says so
+ * where one is read.
  */
 import { describe, expect, it } from "bun:test"
 import {
@@ -47,21 +49,25 @@ const CLIENTS = [
   "packages/app-renderer/src/",
 ]
 
-/** Each choice by class that once had an implicit else, by its file and its declaration. */
+/**
+ * Each choice by class that once had an implicit else, by its file and its
+ * declaration, and each other in a file the edits touch, whose missing case
+ * would read as a wrong edit.
+ */
 const CHOICES = [
   // Which shared props a block takes, and whether it needs an id.
   ["packages/core/src/document/parse.ts", "classTakes"],
-  // What a block the engine sends may carry: a page, a nested form, previews and the like.
-  ["packages/core/src/engine/protocol.ts", "carriedBy"],
-  // What a test step may ask of a block: its fields' inputs, a repository's folder.
+  // What a test step may ask of a block: its fields' inputs, an answer to its question.
   ["packages/cli/src/testFile.ts", "asksOf"],
   // Which props a block only shows, and which of its props hold markdown.
   ["blocks/core/registry.ts", "shownPropsOf"],
   ["blocks/core/registry.ts", "markdownPropsOf"],
+  // What a block gives the blocks that name it: what it lists, and what its members add.
+  ["blocks/core/registry.ts", "providesOf"],
 ] as const
 
-/** The edits that add the class `fifth`, each to the file it is in. */
-const FIFTH_CLASS: ReadonlyArray<readonly [string, string, string]> = [
+/** The edits that add the class `fifth` to the block contract, each to the file it is in. */
+const FIFTH_CLASS_CONTRACT: ReadonlyArray<readonly [string, string, string]> = [
   [
     "blocks/core/contract.ts",
     'Schema.Literals(["display", "form", "task", "credential"])',
@@ -79,6 +85,37 @@ const FIFTH_CLASS: ReadonlyArray<readonly [string, string, string]> = [
     "  | CredentialBlock<any>\n  | FifthBlock<any>\n",
   ],
 ]
+
+/**
+ * The edits that give the class `fifth` its summary, view and place in the
+ * document in the protocol, which fails the typecheck without them
+ * (`everyClass`): a client can only meet the class through them.
+ */
+const FIFTH_CLASS_SHOWN: ReadonlyArray<readonly [string, string, string]> = [
+  [
+    "packages/core/src/engine/protocol.ts",
+    "Schema.Union([DisplaySummary, FormSummary, TaskSummary, CredentialSummary]),",
+    'Schema.Union([DisplaySummary, FormSummary, TaskSummary, CredentialSummary, Schema.Struct({ ...summaryHead("fifth"), ...summaryTail })]),',
+  ],
+  [
+    "packages/core/src/engine/protocol.ts",
+    '      ...Struct.pick(viewKeys, ["sequence", "instruction", "outputs", "credential", "filesOnDisk"]),\n    }),\n',
+    '      ...Struct.pick(viewKeys, ["sequence", "instruction", "outputs", "credential", "filesOnDisk"]),\n    }),\n    Schema.Struct({ ...summaryHead("fifth"), ...summaryTail }),\n',
+  ],
+  [
+    "packages/core/src/engine/protocol.ts",
+    "    /**\n     * The block's configuration has errors:",
+    '    Schema.TaggedStruct("Configured", { ...placedBlock, class: Schema.Literal("fifth"), step: Schema.Literal(true), effects: Schema.Tuple([]) }),\n    /**\n     * The block\'s configuration has errors:',
+  ],
+  [
+    "packages/core/src/engine/protocol.ts",
+    'class: Schema.Literals(["form", "credential"]),',
+    'class: Schema.Literals(["form", "credential", "fifth"]),',
+  ],
+]
+
+/** The edits that add the class `fifth`: to the block contract, and to what the protocol shows of a block. */
+const FIFTH_CLASS = [...FIFTH_CLASS_CONTRACT, ...FIFTH_CLASS_SHOWN]
 
 /**
  * The one error code the edits in `FIFTH_CLASS`, made right, leave in the
@@ -266,6 +303,8 @@ interface FifthClassOutcome {
   readonly quiet: ReadonlyArray<string>
   /** Each choice with no error. */
   readonly unseen: ReadonlyArray<string>
+  /** Every error after the edits. */
+  readonly errors: ReadonlyArray<CheckError>
 }
 
 function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>): FifthClassOutcome {
@@ -306,6 +345,7 @@ function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>):
           ? []
           : [`${file}: ${name}`],
       ),
+      errors,
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -342,6 +382,30 @@ describe("a fifth class", () => {
             `a fifth block class does not fail the typecheck at ${at}: switch on the block's class with every case listed`,
         )
         .join("\n"),
+    ).toEqual([])
+  }, 120_000)
+
+  it("fails the typecheck at the protocol's summary, view and place in the document of a block, until the class has its own", () => {
+    const { before, unapplied, errors } = addFifthClass(FIFTH_CLASS_CONTRACT)
+    expect(before).toEqual([])
+    expect(unapplied).toEqual([])
+    const protocol = readFileSync(path.join(ROOT, "packages/core/src/engine/protocol.ts"), "utf8")
+    const declared = ["BlockSummary", "BlockView", "DocumentBlock"].map((name) => ({
+      name,
+      ...linesOf(protocol, name),
+    }))
+    expect(
+      declared.flatMap(({ name, from, to }) =>
+        errors.some(
+          (error) =>
+            error.file === "packages/core/src/engine/protocol.ts" &&
+            error.line >= from &&
+            error.line <= to,
+        )
+          ? []
+          : [name],
+      ),
+      "a block class with no summary, view or place in the document must fail the typecheck there",
     ).toEqual([])
   }, 120_000)
 

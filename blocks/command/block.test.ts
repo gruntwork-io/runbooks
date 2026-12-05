@@ -27,6 +27,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { command } from "./block.ts"
 
 // Command through the engine, as a client drives it: the real parser,
@@ -84,8 +85,7 @@ const withSession = <A>(
         const { session, trust } = opened.session
         if (options.trusted !== false) yield* client.TrustSession({ session, hash: trust.hash })
         const target = (block: string) => ({ session, block: blockId(block) })
-        const status = (block: string) =>
-          Effect.map(client.GetBlock(target(block)), (view) => view.status)
+        const status = (block: string) => Effect.map(client.GetBlock(target(block)), statusOf)
         // A form is submitted, not started: it is done at once.
         const start = (block: string) =>
           Effect.flatMap(client.RunBlock(target(block)), (result) =>
@@ -94,9 +94,8 @@ const withSession = <A>(
         const run = (block: string) =>
           Effect.andThen(
             start(block),
-            Effect.map(
-              client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-              (ended) => ended.block.status,
+            Effect.map(client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }), (ended) =>
+              statusOf(ended.block),
             ),
           )
         return yield* use({
@@ -241,7 +240,7 @@ describe("a command", () => {
       (s) =>
         Effect.gen(function* () {
           yield* s.run("c")
-          const view = yield* s.client.GetBlock({ session: s.session, block: blockId("c") })
+          const view = asTask(yield* s.client.GetBlock({ session: s.session, block: blockId("c") }))
           return view.log?.lines.map(({ stream, text }) => [stream, text])
         }),
       {
@@ -268,7 +267,7 @@ describe("a command", () => {
       (s) =>
         Effect.gen(function* () {
           yield* s.run("c")
-          const view = yield* s.client.GetBlock({ session: s.session, block: blockId("c") })
+          const view = asTask(yield* s.client.GetBlock({ session: s.session, block: blockId("c") }))
           return view.log?.lines ?? []
         }),
       {
@@ -465,7 +464,7 @@ describe("stopping it", () => {
             block: blockId("c"),
             timeoutMillis: 10_000,
           })
-          return [block.status, s.spawns[0]!.killed(), scriptFolders(s.files)] as const
+          return [statusOf(block), s.spawns[0]!.killed(), scriptFolders(s.files)] as const
         }),
       { does: () => ({ exit: "never" }) },
     )
@@ -731,17 +730,17 @@ describe("across a reload", () => {
       (s) =>
         Effect.gen(function* () {
           expect(yield* s.run("deploy")).toEqual(success)
-          const ran = yield* s.view("deploy")
+          const ran = asTask(yield* s.view("deploy"))
           expect(ran.outputs).toEqual({ out: { _tag: "Shown", value: "1" } })
 
           yield* s.save(written("Deploy the VPC", "The VPC is up.", "deploy"))
-          const kept = yield* s.view("deploy")
+          const kept = asTask(yield* s.view("deploy"))
           expect(kept.title).toBe("Deploy the VPC")
           expect([kept.status, kept.log, kept.outputs]).toEqual([success, ran.log, ran.outputs])
           expect(s.spawns).toHaveLength(1)
 
           yield* s.save(written("Deploy the VPC", "The VPC is up.", "deploy --again"))
-          const changed = yield* s.view("deploy")
+          const changed = asTask(yield* s.view("deploy"))
           expect([changed.status, changed.log, changed.outputs]).toEqual([
             { _tag: "Idle" },
             undefined,

@@ -48,7 +48,7 @@ A block with `generateFile` needs an `id`, and one without needs none: see [Bloc
 | `outputPath` | `string` | No | `"template.txt"` | No | The file's path, relative to the folder it is written in, such as `config.yaml` or `docs/account.hcl`: the name the block shows above the file and, with `generateFile`, where Generate writes it, making any folders it needs. It may read values and outputs, as `{{ .inputs.Dir }}/app.yaml` does, and no other part of a template. It must be relative, with `/` between its folders, no `..` part and no folder named `.git`, and end in a file's name: one that isn't is a configuration error, and one a value fills to leave its folder fails Generate. |
 | `generateFile` | `false \| "false" \| true \| "true"` | No | `false` | No | Whether the block writes its file. Written as `generateFile`, `generateFile={true}` or `generateFile="true"`, the block is a step whose Generate writes it; absent, `{false}` or `"false"`, it only shows the file. Any other value, such as a `{{ }}` that reads one, is a configuration error: whether the block writes a file is the runbook's to say. |
 | `target` | `"generated" \| "worktree"` | No | `"generated"` | No | With `generateFile`, where Generate writes the file: `"generated"`, the session's generated folder, which the Files panel shows, or `"worktree"`, the repository `repository` names. |
-| `repository` | `string` | No |  | No | With `generateFile`: ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can't run until that block is done. |
+| `repository` | `string` | No |  | No | With `generateFile`: ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, Generate fails and writes nothing. |
 | `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
@@ -91,7 +91,21 @@ The block renders its template once you trust the runbook, and again each time a
 - A sensitive value, or a sensitive output, shows as `<redacted>` in the file and in its name. So a template that works on one, such as with `fromJson`, may fail here though Generate would write it.
 - A template that can't be rendered shows Boilerplate's error in place of the file.
 - A template over 262,144 characters isn't rendered, and a file over 262,144 characters is cut there, with a note that says how many characters it left out.
+- Runbooks keeps a block's data of up to 524,288 characters as JSON, which writes a quote, a backslash, a line break or a tab as two characters. So a file of 262,144 characters or fewer that holds many of them may still be too large to show: the block says so, and an agent's `viewData` is `{ "_tag": "TooLarge" }`. A session keeps up to 8,388,608 characters of its blocks' data together. Once the other blocks hold that much, the file isn't kept, and the block says so: `{ "_tag": "SessionFull" }`.
 - A render that takes over 2 seconds is stopped, and the block says it took too long: check the template for a loop that doesn't end.
+
+The trust prompt lists the block: it may render the file its template shows.
+
+## View data
+
+An [AI agent](/commands/mcp/) reads the file in `get_block`'s `viewData`, once the session is trusted. Once read, its `data` is one of:
+
+- `{ "_tag": "Rendered", "file": "README.md", "text": "..." }`, with `"cut"`, how many characters it left out, for a file over 262,144 characters.
+- `{ "_tag": "Failed", "file": "README.md", "message": "..." }`: Boilerplate's error.
+- `{ "_tag": "TookTooLong", "file": "README.md" }`.
+- `{ "_tag": "TooLarge", "file": "README.md" }`: a template over 262,144 characters.
+
+`file` is the `outputPath`, filled, or `template.txt` without one. Each character a reader doesn't see, such as one that reverses the text after it, is marked in `text`, `message` and `file` by its code point, as `[U+202E]`, here and in the window, so the file you read is the file **Generate** writes. A mark counts toward the 262,144 characters shown.
 
 ## Generating the file
 
@@ -122,7 +136,7 @@ The file stays inside its folder:
 The block shows its file as it does outside instruction mode. With `generateFile`, it also says where to save the file, and writes nothing. Instruction mode doesn't ask you to trust the runbook, so the file shows rendered only in a session you trusted before, outside instruction mode. In any other session:
 
 - A block with `generateFile` gives its template as written, and the path as written, for you to fill in and save.
-- A block without it says the file renders only in a session you trusted before, and shows its template as written.
+- A block without it says the file renders only in a session you trusted before, and shows its template as written, each character a reader doesn't see marked by its code point, as `[U+202E]`, as in a rendered file.
 
 ## Testing
 

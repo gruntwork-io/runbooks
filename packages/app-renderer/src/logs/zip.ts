@@ -13,6 +13,7 @@
 import { Effect } from "effect"
 import JSZip from "jszip"
 import type { BlockView } from "@runbooks/core/protocol"
+import { logOf } from "../byClass.ts"
 import type { LiveStore } from "../live.ts"
 import { downloadBlob, type LogFormat, logFile } from "./download.ts"
 import type { RunLogStore } from "./runLog.ts"
@@ -26,7 +27,7 @@ type BlockId = BlockView["block"]
  */
 export const blocksWithLogs = (live: LiveStore): ReadonlyArray<BlockId> =>
   [...live.get().blocks.values()]
-    .filter((view) => (view.log?.total ?? 0) > 0)
+    .filter((view) => (logOf(view)?.total ?? 0) > 0)
     .map((view) => view.block)
 
 /** A zip of the blocks' logs, and why a block's log is not in it. */

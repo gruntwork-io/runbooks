@@ -51,6 +51,7 @@ import {
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
 import { focusFrame, frameId, type Pages } from "./blockLink.tsx"
+import { approvalOf, pageOf } from "./byClass.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
@@ -74,12 +75,13 @@ function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray
   return (document.tree.children ?? []).flatMap((node) => {
     const index = node.type === "block" ? node["index"] : undefined
     const block = typeof index === "number" ? document.blocks[index] : undefined
-    if (block?.page === undefined) return []
+    const page = block === undefined ? undefined : pageOf(block)
+    if (block === undefined || page === undefined) return []
     const framed = framedBlocksIn({ type: "root", children: [node] }, document.blocks)
     return [
       {
         index: block.index,
-        noun: block.page.noun,
+        noun: page.noun,
         title: block.title,
         ids: new Set(framed.flatMap((each) => each.id ?? [])),
         steps: stepsAmong(framed),
@@ -174,16 +176,21 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const current = Math.min(at.page, pages.length - 1)
 
   // An agent's request the window has not seen shows the page of its block: an approval, or
-  // the question its run met about a folder, which the person's answer approves. Each is
-  // seen while it is pending, so a question that went and is asked again shows its page again.
-  const requests = [...views.values()].flatMap((view) => [
-    ...(view.approval === undefined
-      ? []
-      : [{ block: view.block, key: `approval ${view.approval.approval}` }]),
-    ...(view.existingFolder?.origin === "agent"
-      ? [{ block: view.block, key: `folder ${view.block} ${view.existingFolder.path}` }]
-      : []),
-  ])
+  // the question its run met, which the person's answer approves. Each is seen while it is
+  // pending, so a question that went and is asked again shows its page again.
+  const requests = [...views.values()].flatMap((view) => {
+    const approval = approvalOf(view)
+    // Only a task's run asks a question.
+    const question = view.class === "task" ? view.question : undefined
+    return [
+      ...(approval === undefined
+        ? []
+        : [{ block: view.block, key: `approval ${approval.approval}` }]),
+      ...(question?.origin === "agent"
+        ? [{ block: view.block, key: `question ${view.block} ${question.subject}` }]
+        : []),
+    ]
+  })
   const pending = new Set(requests.map((request) => request.key))
   const fresh = requests.filter((request) => !asked.has(request.key))
   if (fresh.length > 0 || [...asked].some((key) => !pending.has(key))) setAsked(pending)

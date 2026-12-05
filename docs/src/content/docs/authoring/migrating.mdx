@@ -381,6 +381,7 @@ Most block pages end with the block's full list of changes from earlier versions
 - A `{ block }` source in `detectCredentials` names a block that runs a script, such as a Command. One that names a sign-in block or an Inputs block is a configuration error.
 - A `defaultTab` that names no tab is a configuration error. Earlier versions opened the block's default tab.
 - In `<GoogleAuth>` and `<AzureAuth>`, a `prefix` that isn't upper-case letters, digits and `_`, ending in `_`, is a configuration error when the runbook opens. So is `<GoogleAuth>`'s `oauthClientId` without `oauthClientSecret`, and an empty `prefix` in `<AzureAuth>`.
+- Credentials that are about to expire reach no run. Five minutes before they expire, the block renews them where it can. Where it can't, it says "The login has expired or is about to", and the blocks that name it wait for it again. A run that starts before the block has moved, such as one started as the computer wakes from sleep, fails, saying so, with a link to the block. Earlier versions of `<AwsAuth>` and `<GoogleAuth>` turned the block red, but gave runs the credentials until the user signed in again, even once they had expired. See [Expiring credentials](/authoring/blocks/awsauth/#expiring-credentials).
 
 See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/googleauth/) and [AzureAuth](/authoring/blocks/azureauth/).
 
@@ -405,8 +406,8 @@ See [GitAuth](/authoring/blocks/gitauth/).
 
 - It needs `title`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions used `gitAuthId`.
 - A clone into a folder that is already there asks to **Delete & Clone**, **Use existing** or **Cancel**. Earlier versions offered **Delete & Clone** and **Cancel**. **Use existing** uses a checkout of the same repository as it is, as the clone's result.
-- In a runbook test, a step whose clone meets a folder already there, such as one an earlier step cloned, fails unless it says what to do with it: `existing_folder: delete` or `existing_folder: use`. Earlier versions ran git clone into it, which fails unless the folder is empty. See [Testing](/authoring/blocks/gitclone/#testing).
-- An AI agent can't delete a folder already there: its run asks you in the window, or it answers `use`. Earlier versions' `clone` action deleted it with `overwrite: true`. See [A folder that is already there](/commands/mcp/#a-folder-that-is-already-there).
+- In a runbook test, a step whose clone meets a folder already there, such as one an earlier step cloned, fails unless it says what to do with it: `answer: delete` or `answer: use`. Earlier versions ran git clone into it, which fails unless the folder is empty. See [Testing](/authoring/blocks/gitclone/#testing).
+- An AI agent can't delete a folder already there: its run asks you in the window, or it answers `use`. Earlier versions' `clone` action deleted it with `overwrite: true`. See [A block's question](/commands/mcp/#a-blocks-question).
 - A local checkout must be the top folder of a repository inside the session's working folder, named relative to it. A `prefilledRepoDir` outside it is a configuration error. A checkout anywhere else is adopted instead: the user sets **Adopt Checkout**, in a clone's **Additional Settings**, to its full path, and the block clones it into the working folder with no network. A runbook can't set it. See [Adopting a checkout](/authoring/blocks/gitclone/#adopting-a-checkout).
 - A repository with no commits fails the run.
 - A run stops, and fails, at 10 minutes, and a clone from **Git URL** at 2 GiB, 100,000 files and folders, or a path longer than the system opens. An adopted checkout's clone has only the time limit, as the person picked the checkout and can see its size. Earlier versions set no limit. See [Limits](/authoring/blocks/gitclone/#limits).
@@ -439,6 +440,7 @@ See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 - Each field's templates render within 2 seconds between them, or the field shows an error, and within 1 GiB of memory; a value holds at most 256 parts, and what you enter in a form at most 1,048,576 characters. Earlier versions set no bound.
 - Clicking a yellow chip, which waits for a block's output, goes to that block. The pencil beside it types a value in its place, which earlier versions did on the click.
 - A value typed in place of a yellow chip goes in a password box, hidden until its block runs, since the output it waits for may be a secret. Once the block has run and the output isn't one, the value shows. Earlier versions showed it.
+- `variant` is ignored, with a warning: remove it. A form written inside a Command or Check draws inside it with no **Submit**, as `variant="embedded"` drew it. A form written anywhere else has **Submit**, whatever its `variant`.
 
 See [Inputs](/authoring/blocks/inputs/).
 
@@ -463,7 +465,7 @@ See [DirPicker](/authoring/blocks/dirpicker/).
 ### Prerequisites
 
 - It needs `title`.
-- The check reads `PATH` again from your login shell before every check, not only when a tool is missing, and says below the tools when it couldn't. The window says so too, in a notice at the top, until a read ends well or you dismiss it. A block that installs a tool into a folder of its own writes that folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
+- The check reads `PATH` again from your login shell before every check, not only when a tool is missing, and says under the block's description when it couldn't. The window says so too, in a notice at the top, until a read ends well or you dismiss it. A block that installs a tool into a folder of its own writes that folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
 - An argument in `versionArgs` that reads a value is a configuration error.
 - An argument in `versionArgs` with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters is a configuration error. A line break is fine.
 

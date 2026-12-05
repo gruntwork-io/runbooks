@@ -6,11 +6,12 @@ import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
 import { cn } from "@runbooks/ui/cn"
 import {
   ApprovalId,
+  BlockId,
   BlockView,
   DocumentBlock,
   DocumentView,
   NextRunVersion,
-  PreviewView,
+  ViewDataView,
   SessionId,
   Settings,
   type ShownView,
@@ -35,6 +36,18 @@ const { buttonVariants } = await import("@runbooks/ui/button")
 const { Markdown, useShownFrames } = await import("./markdown.tsx")
 const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+
+/**
+ * Each status region on the page, drawn empty, then, once a screen reader
+ * would have them, the same regions with their words: each region's lines.
+ */
+const announced = async (): Promise<ReadonlyArray<ReadonlyArray<string | null>>> => {
+  const regions = screen.getAllByRole("status")
+  expect(regions.map((region) => region.textContent)).toEqual(regions.map(() => ""))
+  await inReact(() => Effect.runPromise(Effect.sleep(150)))
+  expect(screen.getAllByRole("status")).toEqual(regions)
+  return regions.map((region) => Array.from(region.querySelectorAll("p"), (p) => p.textContent))
+}
 afterEach(cleanup)
 
 // The frame the walk draws each block in, over document blocks as the
@@ -67,6 +80,7 @@ const OPENED_JSON = {
   warnings: [],
 }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
+const blockId = Schema.decodeSync(BlockId)
 
 const placed = (fields: Record<string, unknown>): DocumentBlock =>
   Schema.decodeUnknownSync(DocumentBlock)({
@@ -192,7 +206,7 @@ describe("a block's frame", () => {
   })
 
   it("gives a view the window's one-line drawing: each invisible character, tab and line break a mark", () => {
-    const Named: View<Schema.Json, Schema.Json> = ({ oneLine }) => (
+    const Named: View<Schema.Json, Schema.Json, Schema.Json> = ({ oneLine }) => (
       <p className="named">{oneLine("a\u202Eb\tc\nd")}</p>
     )
     const shown = renderToStaticMarkup(
@@ -215,7 +229,7 @@ describe("a block's frame", () => {
 
   /** The page with one display block drawn by a view that shows its props, or nothing. */
   const displayed = (block: DocumentBlock) => {
-    const Note: View<Schema.Json, Schema.Json> = ({ props, children }) =>
+    const Note: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) =>
       props === "gone" ? null : (
         <div className="note">
           {JSON.stringify(props)} {children}
@@ -266,7 +280,7 @@ describe("a block's frame", () => {
 
   it("draws a chooser's block with the view for its class, which the map holds under its name and class", () => {
     const named =
-      (name: string): View<Schema.Json, Schema.Json> =>
+      (name: string): View<Schema.Json, Schema.Json, Schema.Json> =>
       ({ props }) => <div className={name}>{JSON.stringify(props)}</div>
     const drawnWith = (block: DocumentBlock) =>
       renderToStaticMarkup(
@@ -322,7 +336,7 @@ describe("a block's frame", () => {
 
   it("gives a view what the person hid in its own runbook, and asks to hide a key there", () => {
     const asked: string[] = []
-    const Hides: View<Schema.Json, Schema.Json> = ({ hidden }) => {
+    const Hides: View<Schema.Json, Schema.Json, Schema.Json> = ({ hidden }) => {
       hidden.hide("billing")
       return <p>{`welcome ${hidden.has("welcome")}, intro ${hidden.has("intro")}`}</p>
     }
@@ -460,11 +474,11 @@ describe("a block's id", () => {
   })
 })
 
-/** A preview that waits for `by`, as the engine sends it. */
+/** View data that waits for `by`, as the engine sends it. */
 const waitingOn = (by: ReadonlyArray<unknown>) => {
-  const preview = Schema.decodeUnknownSync(PreviewView)({ _tag: "Waiting", file: "a.txt", by })
-  if (preview._tag !== "Waiting") throw new Error("not a waiting preview")
-  return preview
+  const viewData = Schema.decodeUnknownSync(ViewDataView)({ _tag: "Waiting", by })
+  if (viewData._tag !== "Waiting") throw new Error("not waiting view data")
+  return viewData
 }
 
 /** A block's view as the engine sends it, for `following`. */
@@ -485,6 +499,24 @@ const view = (
     outputs: {},
     ...fields,
   })
+
+/**
+ * GitClone's question about its folder, as the engine shows it, but for its
+ * subject, the subject's label and its asker.
+ */
+const FOLDER_QUESTION = {
+  heading: "Local path already exists",
+  message:
+    "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
+  choices: [
+    { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+    {
+      key: "use",
+      label: "Use existing",
+      does: "If the folder it makes is already there, it uses that folder as it is, and doesn't make it again.",
+    },
+  ],
+} as const
 
 /** A form's field, as the engine sends it. */
 const REGION = {
@@ -1405,16 +1437,23 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual(folded)
   })
 
-  it("says what a resumed session found gone of a block's run, its heading over its message, as a warning in the block", () => {
-    const gone = {
-      heading: "This block's repository is gone",
-      message:
-        "The repository at /work/infra is gone: there is no folder there. Clone it again, or select another checkout.",
-    }
+  it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first, and announces each", async () => {
+    const notices = [
+      {
+        heading: "This block's repository is gone",
+        message:
+          "The repository at /work/infra is gone: there is no folder there. Clone it again, or select another checkout.",
+      },
+      {
+        heading: "The run used the PATH from before",
+        message:
+          "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds.",
+      },
+    ] as const
     render(
       <FollowingContext
         value={followingViews(
-          view("repo", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, { gone }),
+          view("repo", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, { notices }),
         )}
       >
         <Markdown
@@ -1427,23 +1466,28 @@ describe("a block's frame, as the engine has the block", () => {
         />
       </FollowingContext>,
     )
-    const notice = screen.getByRole("region", { name: gone.heading })
-    expect(notice.className).toBe("block-gone")
-    expect(notice.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
-    expect([...notice.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
-      gone.heading,
-      gone.message,
-    ])
-    // Under the block's description, over its status.
+    for (const notice of notices) {
+      const said = screen.getByRole("region", { name: notice.heading })
+      expect(said.className).toBe("block-notice")
+      expect(said.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+      expect([...said.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
+        notice.heading,
+        notice.message,
+      ])
+    }
+    // Under the block's description, oldest first, over its status.
     const frame = screen.getByRole("region", { name: "<Example> block" })
     const said = frame.textContent ?? ""
-    expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(gone.heading))
-    expect(said.indexOf(gone.message)).toBeLessThan(said.indexOf("Cancelled"))
+    expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
+    expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
+    expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Cancelled"))
+    // A status region of its own, drawn empty, then given the notice's words, so a reader announces them.
+    expect(await announced()).toEqual(notices.map(({ heading, message }) => [heading, message]))
   })
 
-  it("says nothing gone of a block whose view has nothing gone", () => {
+  it("says nothing under a block whose view has no notices", () => {
     const shown = page(followingViews(view("repo", { _tag: "Idle" })), placed({ id: "repo" }))
-    expect(shown).not.toContain("block-gone")
+    expect(shown).not.toContain("block-notice")
   })
 
   it("does not fold a block that is not done, one that doesn't ask to, or a form", () => {
@@ -1457,7 +1501,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("draws each block's title and description, and a display block's props, as the engine filled them, and as written where it filled none", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ props }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props }) => (
       <div className="toy">{JSON.stringify(props)}</div>
     )
     const live = makeLiveStore()
@@ -1511,7 +1555,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("gives a display block's and a form's view the values the engine sent it, and none to another", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ props, values }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, values }) => (
       <div className="toy">{JSON.stringify([props, values ?? "none"])}</div>
     )
     const live = makeLiveStore()
@@ -1568,27 +1612,33 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
-  it("gives a display block's and a task's view the preview the engine sent it, and none to another", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ props, preview }) => (
-      <div className="toy">{JSON.stringify([props, preview ?? "none"])}</div>
+  it("gives a display, form or task block's view the view data the engine sent it, and none to another", () => {
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, viewData }) => (
+      <div className="toy">{JSON.stringify([props, viewData ?? "none"])}</div>
     )
+    const rendered = { _tag: "Rendered", file: "a.txt", text: "<redacted>" }
     const live = makeLiveStore()
     live.set({
-      blocks: new Map([view("gen", { _tag: "Idle" })].map((v) => [v.block, v])),
+      blocks: new Map(
+        [view("gen", { _tag: "Idle" }), view("pick", { _tag: "Idle" }, { class: "form" })].map(
+          (v) => [v.block, v],
+        ),
+      ),
       shown: new Map([
-        [0, { index: 0, preview: { _tag: "Rendered", file: "a.txt", text: "<redacted>" } }],
-        [2, { index: 2, preview: { _tag: "Rendering", file: "c.txt" } }],
+        [0, { index: 0, viewData: { _tag: "Read", data: rendered } }],
+        [2, { index: 2, viewData: { _tag: "Reading" } }],
+        [3, { index: 3, viewData: { _tag: "TookTooLong" } }],
       ]),
     })
     const following = { ...followingViews(), live }
     const shown = renderToStaticMarkup(
-      <ViewsContext value={{ Note: Toy, Run: Toy }}>
+      <ViewsContext value={{ Note: Toy, Run: Toy, Pick: Toy }}>
         <FollowingContext value={following}>
           <Markdown
             document={{
               tree: {
                 type: "root",
-                children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+                children: [0, 1, 2, 3].map((index) => ({ type: "block", index, children: [] })),
               },
               blocks: [
                 placed({ block: "Note", class: "display", step: false, props: { kind: "a" } }),
@@ -1606,6 +1656,13 @@ describe("a block's frame, as the engine has the block", () => {
                   class: "task",
                   props: { kind: "c" },
                 }),
+                placed({
+                  index: 3,
+                  id: "pick",
+                  block: "Pick",
+                  class: "form",
+                  props: { kind: "d" },
+                }),
               ],
             }}
             runbook={RUNBOOK}
@@ -1618,20 +1675,62 @@ describe("a block's frame, as the engine has the block", () => {
       JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">")),
     )
     expect(toys).toEqual([
-      [{ kind: "a" }, { _tag: "Rendered", file: "a.txt", text: "<redacted>" }],
+      [{ kind: "a" }, { _tag: "Read", data: rendered }],
       [{ kind: "b" }, "none"],
-      [{ kind: "c" }, { _tag: "Rendering", file: "c.txt" }],
+      [{ kind: "c" }, { _tag: "Reading" }],
+      [{ kind: "d" }, { _tag: "TookTooLong" }],
     ])
   })
 
+  it("says on the frame of a block that reads view data its latest read's state, None before one, and nothing on another's", () => {
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      shown: new Map([[0, { index: 0, viewData: { _tag: "Read", data: { entries: 3 } } }]]),
+    })
+    const following = { ...followingViews(), live }
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = () => <div className="toy" />
+    const note = (index: number, reads: boolean) =>
+      placed({
+        index,
+        block: "Note",
+        class: "display",
+        step: false,
+        props: {},
+        ...(reads ? { viewDataDoes: "count the files in the runbook's folder" } : {}),
+      })
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Note: Toy }}>
+        <FollowingContext value={following}>
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: [note(0, true), note(1, true), note(2, false)],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    const states = Array.from(
+      shown.matchAll(/<section[^>]*>/g),
+      ([tag]) => /data-view-data="([^"]*)"/.exec(tag)?.[1] ?? "absent",
+    )
+    expect(states).toEqual(["Read", "None", "absent"])
+  })
+
   it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none, and Cancel for one the engine offers a cancel", () => {
-    // As a preview that waits gives them (`PreviewView`).
+    // As view data that waits gives them (`ViewDataView`).
     const { by } = waitingOn([
       { _tag: "EmptyInput", block: "config", input: "id" },
       { _tag: "WaitingFor", block: "build", capability: "run" },
       { _tag: "WaitingFor", block: "gone", capability: "run" },
     ])
-    const Toy: View<Schema.Json, Schema.Json> = ({ blockers }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ blockers }) => (
       <div className="toy">{blockers === undefined ? "none" : blockers(by)}</div>
     )
     const shown = renderToStaticMarkup(
@@ -1676,7 +1775,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("gives a display block's view each of its markdown props drawn inline: the engine's filled trees, the written ones where it filled none, and none where its shown props have none", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ markdown }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ markdown }) => (
       <div className="toy">
         {Object.entries<ReactNode>(markdown).map(([name, drawn]) => (
           <span key={name} data-prop={name}>
@@ -1778,7 +1877,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("gives a task's view the markdown nested in a prop it shows, under its key, as the engine filled it or as written", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ markdown }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ markdown }) => (
       <div className="toy">
         {Object.entries<ReactNode>(markdown).map(([name, drawn]) => (
           <span key={name} data-key={name}>
@@ -2113,14 +2212,12 @@ describe("a task's default view", () => {
     )
   })
 
-  it("draws a form's own view in place of its markdown, which it gets, above its fields and Submit, with its fields and folders", () => {
-    const Picks: View<Schema.Json, Schema.Json> = ({ props, fields, folders, children }) => (
+  it("draws a form's own view in place of its markdown, which it gets, above its fields and Submit, with its fields", () => {
+    const Picks: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, fields, children }) => (
       <div className="picks">
-        {JSON.stringify(props)} {fields?.map((field) => field.name).join(",")}{" "}
-        {folders?.levels.length} {children}
+        {JSON.stringify(props)} {fields?.map((field) => field.name).join(",")} {children}
       </div>
     )
-    const folders = { path: "prod", levels: [{ _tag: "Listed", folders: ["dev", "prod"] }] }
     const configured = (props: Record<string, unknown>, more: Record<string, unknown> = {}) =>
       renderToStaticMarkup(
         <ViewsContext value={{ Example: Picks }}>
@@ -2147,9 +2244,9 @@ describe("a task's default view", () => {
           </FollowingContext>
         </ViewsContext>,
       )
-    const shown = configured({ props: { label: "Env" } }, { folders })
+    const shown = configured({ props: { label: "Env" } })
     expect(shown).toContain(
-      '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region 1 <p>Its markdown.</p></div>',
+      '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region <p>Its markdown.</p></div>',
     )
     // In this order: the view, the markdown in it, the field, Submit.
     const order = [
@@ -2163,7 +2260,7 @@ describe("a task's default view", () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
     // A form that writes none of the props it shows still draws its view, with none.
-    expect(configured({})).toContain('<div class="picks">{} region  <p>Its markdown.</p></div>')
+    expect(configured({})).toContain('<div class="picks">{} region <p>Its markdown.</p></div>')
   })
 
   it("draws a task's own form inside the task, with no header, status or Submit", () => {
@@ -2210,10 +2307,11 @@ describe("a task's default view", () => {
   })
 
   /**
-   * The window of one GitClone block that asks about /work/s/infra, for
-   * `origin`, with each request it sends. `answer` is what the engine
-   * answers each: by default, that it took it. `asked.again` has the block
-   * ask about `path` instead, for `origin` if given.
+   * The window of one GitClone block that asks its question about
+   * /work/s/infra, for `origin`, with each request it sends. `answer` is
+   * what the engine answers each: by default, that it took it.
+   * `asked.again` has the block ask about `path` instead, for `origin` if
+   * given.
    */
   const askingAbout = (
     origin: "person" | "agent",
@@ -2227,10 +2325,12 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset"],
           labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-          // The tests' working folder is /work/s. A \\ in a folder's name there gives no label.
-          existingFolder: {
-            path,
-            ...(path.includes("\\") ? {} : { inWorkingFolder: path.replace("/work/s/", "") }),
+          question: {
+            ...FOLDER_QUESTION,
+            subject: path,
+            // GitClone labels its folder in the working folder, /work/s here. A \\ in a folder's
+            // name there gives no label.
+            ...(path.includes("\\") ? {} : { subjectLabel: path.replace("/work/s/", "session/") }),
             origin: by,
           },
         },
@@ -2270,32 +2370,33 @@ describe("a task's default view", () => {
     return asked
   }
 
+  const region = () => screen.getByRole("region", { name: "Local path already exists" })
+
   /** The question's buttons, as the person reaches them. */
   const answers = () => {
     const named = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
     return [named("Delete & Clone"), named("Use existing"), named("Cancel")] as const
   }
 
-  it("asks what to do with a folder already there in place of its buttons, in its run's word, and sends each answer, naming the folder", async () => {
+  it("asks its block's question in place of its buttons, in its block's words, a button for each choice, and sends each answer, naming the subject", async () => {
     for (const [name, request] of [
-      ["Delete & Clone", { choice: "delete", path: "/work/s/infra" }],
-      ["Use existing", { choice: "use", path: "/work/s/infra" }],
+      ["Delete & Clone", { choice: "delete", subject: "/work/s/infra" }],
+      ["Use existing", { choice: "use", subject: "/work/s/infra" }],
       ["Cancel", undefined],
     ] as const) {
       const asked = askingAbout("person")
-      const question = screen.getByRole("region", { name: "A folder already there" })
-      // Today's: a warning icon, its title, and the folder in the session's working folder.
-      expect(question.querySelector("svg")).not.toBeNull()
-      expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
-      expect(question.querySelector("code")?.textContent).toBe("session/infra")
-      expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
-      // Today's words, in the block's word for its run, and what Use existing does.
-      for (const part of [
-        "The local path (session/infra) is not empty.",
-        "Delete it and clone? Any changes you've made to files in this directory will be lost.",
-        "Use existing keeps it as it is.",
+      const question = region()
+      // Today's warning icon, the heading, the subject's label on its own line, then the block's
+      // message.
+      expect(question.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+      expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
+        "Local path already exists",
+        "session/infra",
+        FOLDER_QUESTION.message,
       ])
-        expect(question.textContent).toContain(part)
+      expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
+      // The whole subject on hover.
+      expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
       expect(question.textContent).not.toContain("AI agent")
       // Its buttons stand in for the block's own: no Clone again or Reset beside them.
       const buttons = screen.getAllByRole("button").filter((b) => b.className !== "block-id")
@@ -2310,7 +2411,7 @@ describe("a task's default view", () => {
       await userEvent.setup().click(screen.getByRole("button", { name }))
       cleanup()
       expect([...asked]).toEqual([
-        `clone ${JSON.stringify(request === undefined ? { _tag: "CancelBlock", existingFolder: "/work/s/infra" } : { _tag: "RunBlock", existingFolder: request })}`,
+        `clone ${JSON.stringify(request === undefined ? { _tag: "CancelBlock", subject: "/work/s/infra" } : { _tag: "RunBlock", answer: request })}`,
       ])
     }
   })
@@ -2341,46 +2442,32 @@ describe("a task's default view", () => {
     // Taken: the engine withdraws the question, and until then its buttons stay off.
     expect(offs()).toEqual([true, true, true])
     await user.click(screen.getByRole("button", { name: "Delete & Clone" }))
-    // A question about another folder is open again.
+    // A question about another subject is open again.
     await asked.again("/work/s/other")
-    expect(
-      screen.getByRole("region", { name: "A folder already there" }).querySelector("code")
-        ?.textContent,
-    ).toBe("session/other")
+    expect(region().querySelector("code")?.textContent).toBe("session/other")
     expect(offs()).toEqual([false, false, false])
     expect([...asked]).toEqual([
-      'clone {"_tag":"RunBlock","existingFolder":{"choice":"delete","path":"/work/s/infra"}}',
-      'clone {"_tag":"RunBlock","existingFolder":{"choice":"use","path":"/work/s/infra"}}',
+      'clone {"_tag":"RunBlock","answer":{"choice":"delete","subject":"/work/s/infra"}}',
+      'clone {"_tag":"RunBlock","answer":{"choice":"use","subject":"/work/s/infra"}}',
     ])
   })
 
-  it("marks each invisible character, tab and line break in the folder's label, its whole path and its tooltip", async () => {
+  it("shows the subject's label and, on hover, the whole subject as the engine marked them, each mark as its text", async () => {
     const asked = askingAbout("person")
-    for (const [path, shown] of [
-      ["/work/s/in\u202Efra\tx\ny", "session/inU+202EfraU+0009xU+000Ay"],
-      ["/work/s/a\\b\u202E", "/work/s/a\\bU+202E"],
-    ] as const) {
-      await asked.again(path)
-      const code = screen
-        .getByRole("region", { name: "A folder already there" })
-        .querySelector("code")
-      expect(code?.textContent).toBe(shown)
-      expect(code?.querySelectorAll("mark.next-run-invisible").length).toBe(
-        path.endsWith("y") ? 3 : 1,
-      )
-      expect(code?.getAttribute("title")).toBe(
-        path.replace("\u202E", "[U+202E]").replace("\t", "[U+0009]").replace("\n", "[U+000A]"),
-      )
-    }
+    // As the engine sends a folder named with U+202E, a tab and a line break (`shownQuestion`).
+    await asked.again("/work/s/in[U+202E]fra[U+0009]x[U+000A]y")
+    const code = region().querySelector("code")
+    expect(code?.textContent).toBe("session/in[U+202E]fra[U+0009]x[U+000A]y")
+    expect(code?.getAttribute("title")).toBe("/work/s/in[U+202E]fra[U+0009]x[U+000A]y")
+    expect(code?.querySelectorAll("mark")).toHaveLength(0)
   })
 
-  it("shows the folder's whole path when the engine gives it no label in the working folder", async () => {
+  it("shows the whole subject when the question gives it no label", async () => {
     const asked = askingAbout("person")
     await asked.again("/work/s/a\\b")
-    const code = screen
-      .getByRole("region", { name: "A folder already there" })
-      .querySelector("code")
+    const code = region().querySelector("code")
     expect(code?.textContent).toBe("/work/s/a\\b")
+    expect(code?.getAttribute("title")).toBe("/work/s/a\\b")
   })
 
   it("starts with the focus on Cancel when the person's run asked, which Escape presses, Tab going back to Use existing and then Delete; an agent's question takes no focus", async () => {
@@ -2393,7 +2480,7 @@ describe("a task's default view", () => {
     await user.tab({ shift: true })
     expect(document.activeElement).toBe(remove)
     await user.keyboard("{Escape}")
-    expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","existingFolder":"/work/s/infra"}'])
+    expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","subject":"/work/s/infra"}'])
     cleanup()
     askingAbout("agent")
     expect(answers() as ReadonlyArray<Element | null>).not.toContain(document.activeElement)
@@ -2408,7 +2495,7 @@ describe("a task's default view", () => {
       expect(fireEvent.keyDown(pressed, { key: "Escape" })).toBe(false)
       expect(fireEvent.keyDown(pressed, { key: "Enter" })).toBe(true)
       cleanup()
-      expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","existingFolder":"/work/s/infra"}'])
+      expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","subject":"/work/s/infra"}'])
     }
   })
 
@@ -2420,25 +2507,78 @@ describe("a task's default view", () => {
     expect(document.querySelector(".block-said")?.textContent).toBe(again)
   })
 
-  it("opens again for the same folder asked by another: an agent's run meeting the person's question", async () => {
+  it("opens again for the same subject asked by another: an agent's run meeting the person's question", async () => {
     const asked = askingAbout("person")
     await userEvent.setup().click(screen.getByRole("button", { name: "Use existing" }))
     expect(answers().map((answer) => answer.disabled)).toEqual([true, true, true])
     await asked.again("/work/s/infra", "agent")
     expect(answers().map((answer) => answer.disabled)).toEqual([false, false, false])
-    expect(screen.getByRole("region", { name: "A folder already there" }).textContent).toContain(
-      "An AI agent asks to run this block.",
-    )
+    expect(region().textContent).toContain("An AI agent asks to run this block.")
   })
 
-  it("says an agent asked for the run when its run met the folder, as the person's answer approves it", () => {
+  it("says an agent asked for the run when its run met the question, naming each choice, as the person's answer approves it, and announces it", async () => {
     askingAbout("agent")
-    const question = screen.getByRole("region", { name: "A folder already there" })
-    expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
+    const words = [
       "Local path already exists",
       "An AI agent asks to run this block. Delete & Clone or Use existing approves its run, which runs on this machine with your credentials. Cancel denies it.",
-      "The local path (session/infra) is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
+      "session/infra",
+      FOLDER_QUESTION.message,
+    ]
+    expect(Array.from(region().querySelectorAll("p"), (p) => p.textContent)).toEqual(words)
+    // A status region of its own, drawn empty, then given the question's words, so a reader announces them.
+    expect(await announced()).toEqual([words])
+  })
+
+  it("announces the person's own question, a status region drawn empty, then given its words", async () => {
+    askingAbout("person")
+    expect(await announced()).toEqual([
+      ["Local path already exists", "session/infra", FOLDER_QUESTION.message],
     ])
+  })
+
+  it("draws a button for each choice in the block's order, only a destructive one in red, and names three or more in a list", () => {
+    const go = (key: string, label: string) => ({ key, label, does: `It ${key}s.` })
+    const host = document.createElement("div")
+    host.innerHTML = page(
+      followingViews(
+        view(
+          "pick",
+          { _tag: "Idle" },
+          {
+            actions: ["run"],
+            question: {
+              subject: "the pick",
+              heading: "Pick one",
+              message: "Each does its own thing.",
+              choices: [
+                go("keep", "Keep"),
+                { key: "drop", label: "Drop", personOnly: true, destructive: true },
+                go("merge", "Merge"),
+              ],
+              origin: "agent",
+            },
+          },
+        ),
+      ),
+      placed({ id: "pick" }),
+    )
+    const question = host.querySelector('section[aria-label="Pick one"]')
+    if (question === null) throw new Error("no question drawn")
+    expect(Array.from(question.querySelectorAll("button"), (b) => b.textContent)).toEqual([
+      "Keep",
+      "Drop",
+      "Merge",
+      "Cancel",
+    ])
+    expect(
+      Array.from(
+        question.querySelectorAll("button"),
+        (b) => b.className === cn(buttonVariants({ variant: "destructive", size: "sm" })),
+      ),
+    ).toEqual([false, true, false, false])
+    expect(question.textContent).toContain(
+      "An AI agent asks to run this block. Keep, Drop or Merge approves its run",
+    )
   })
 
   it("asks the engine for each action as the view asks for it", () => {
@@ -2781,13 +2921,13 @@ describe("a task's default view", () => {
   })
 
   it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ props, status, children }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, status, children }) => (
       <div className="toy">
         {JSON.stringify(props)} {status?._tag} {children}
       </div>
     )
     const drawn = (
-      Own: View<Schema.Json, Schema.Json>,
+      Own: View<Schema.Json, Schema.Json, Schema.Json>,
       props: Record<string, unknown> = {},
       more: Record<string, unknown> = {},
     ) =>
@@ -2841,14 +2981,14 @@ describe("a task's default view", () => {
     // A view that draws no children hides them.
     expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
     // A task's own form's fields are the frame's to draw, below the view: the view gets none.
-    const Fields: View<Schema.Json, Schema.Json> = ({ fields }) => (
+    const Fields: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
       <div className="fields">{String(fields?.length)}</div>
     )
     const withForm = drawn(Fields, {}, { fields: [REGION] })
     expect(withForm).toContain('<div class="fields">undefined</div>')
     expect(withForm).toContain('data-testid="field-region"')
     // What its latest run found, as the engine sent it, and none where it sent none.
-    const Found: View<Schema.Json, Schema.Json> = ({ findings }) => (
+    const Found: View<Schema.Json, Schema.Json, Schema.Json> = ({ findings }) => (
       <div className="found">{JSON.stringify(findings) ?? "none"}</div>
     )
     expect(drawn(Found, {}, { findings: { tools: ["git"] } })).toContain(
@@ -3007,7 +3147,7 @@ describe("the window asking the engine for a block", () => {
           followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
             document: OPENED,
             settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-          }).act(Schema.decodeSync(BlockView.fields.block)("setup"), request),
+          }).act(blockId("setup"), request),
         ),
       ).pipe(Effect.timeout("2 seconds")),
     )
@@ -3020,36 +3160,31 @@ describe("the window asking the engine for a block", () => {
     expect(said).toBeUndefined()
   })
 
-  it("sends what the person said to do with a folder already there with the run", async () => {
+  it("sends the person's answer to the block's question with the run", async () => {
     for (const choice of ["delete", "use"] as const) {
-      const existingFolder = { choice, path: "/work/s/infra" }
+      const answer = { choice, subject: "/work/s/infra" }
       expect(
-        (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", existingFolder })).asked,
-      ).toEqual([
-        { tag: "RunBlock", payload: { session: SESSION, block: "setup", existingFolder } },
-      ])
+        (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", answer })).asked,
+      ).toEqual([{ tag: "RunBlock", payload: { session: SESSION, block: "setup", answer } }])
     }
   })
 
-  it("sends a Cancel for the question about a folder naming it", async () => {
-    const { asked } = await asking("notAsked", {
-      _tag: "CancelBlock",
-      existingFolder: "/work/s/infra",
-    })
+  it("sends a Cancel for the block's question naming its subject", async () => {
+    const { asked } = await asking("notAsked", { _tag: "CancelBlock", subject: "/work/s/infra" })
     expect(asked).toEqual([
       {
         tag: "CancelBlock",
-        payload: { session: SESSION, block: "setup", existingFolder: "/work/s/infra" },
+        payload: { session: SESSION, block: "setup", subject: "/work/s/infra" },
       },
     ])
   })
 
-  it("never sends a view's answer ahead, for a folder no one saw: only a reply naming its folder", async () => {
+  it("never sends a view's answer ahead, for a question no one saw: only a reply naming its subject", async () => {
     // @ts-expect-error A view's request has no answer sent ahead.
-    const ahead: ViewRequest = { _tag: "RunBlock", existingFolder: { choice: "use", ahead: true } }
-    // @ts-expect-error Nor one that left out the folder's path.
-    const pathless: ViewRequest = { _tag: "RunBlock", existingFolder: { choice: "use" } }
-    for (const request of [ahead, pathless]) {
+    const ahead: ViewRequest = { _tag: "RunBlock", answer: { choice: "use", ahead: true } }
+    // @ts-expect-error Nor one that left out the subject.
+    const subjectless: ViewRequest = { _tag: "RunBlock", answer: { choice: "use" } }
+    for (const request of [ahead, subjectless]) {
       const { said, asked } = await asking({ _tag: "Started", run: "r-1" }, request)
       expect(asked).toEqual([])
       expect(said).toBeDefined()
@@ -3119,39 +3254,45 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again.",
     ],
-    // The folder the person answered about went from the run's way before the answer reached it.
+    // The question the person answered stopped holding before the answer reached it.
     [
-      { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } },
+      { _tag: "Refused", reason: { _tag: "QuestionGone" } },
       { _tag: "RunBlock" },
-      "It didn't run: the folder it asked about isn't in its way any more. Run it again.",
+      "It didn't run: the question it asked doesn't hold any more. Run it again.",
+    ],
+    // The block changed since the window drew its question.
+    [
+      { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["use"] } },
+      { _tag: "RunBlock", answer: { choice: "delete", subject: "/work/s/infra" } },
+      "It didn't run: its question doesn't offer that answer any more. Run it again.",
     ],
     [
       { _tag: "AwaitingApproval", approval: "a-1" },
       { _tag: "RunBlock" },
       "It runs once you approve it.",
     ],
-    // The disk didn't say in time whether the folder the reply names is still there.
+    // The block couldn't say in time whether the question the reply names still holds.
     [
-      { _tag: "Refused", reason: { _tag: "ExistingFolderUnchecked" } },
-      { _tag: "RunBlock", existingFolder: { choice: "use", path: "/work/s/infra" } },
-      "It didn't run: Runbooks couldn't tell in time whether the folder is still there. Answer again.",
+      { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } },
+      { _tag: "RunBlock", answer: { choice: "use", subject: "/work/s/infra" } },
+      "It didn't run: Runbooks couldn't tell in time whether its question still holds. Answer again.",
     ],
-    // The block asks what to do with the folder, in place of its buttons.
-    [{ _tag: "ExistingFolder", path: "/work/s/infra" }, { _tag: "RunBlock" }, undefined],
-    // An answer about a folder the block no longer asked about: it asks again.
+    // The block asks its question, in place of its buttons.
+    [{ _tag: "Asked", subject: "/work/s/infra" }, { _tag: "RunBlock" }, undefined],
+    // An answer about a subject the block no longer asked about: it asks again.
     [
-      { _tag: "ExistingFolder", path: "/work/s/infra" },
-      { _tag: "RunBlock", existingFolder: { choice: "delete", path: "/work/s/infra" } },
+      { _tag: "Asked", subject: "/work/s/infra" },
+      { _tag: "RunBlock", answer: { choice: "delete", subject: "/work/s/infra" } },
       "It didn't run: the question you answered had changed or gone by then, so it asks again.",
     ],
     ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was cancelled."],
     // The question's Cancel came after another answer took the question.
     [
       "notAsked",
-      { _tag: "CancelBlock", existingFolder: "/work/s/infra" },
-      "It no longer asked about that folder, so nothing was cancelled.",
+      { _tag: "CancelBlock", subject: "/work/s/infra" },
+      "It no longer asked that question, so nothing was cancelled.",
     ],
-    ["cancelled", { _tag: "CancelBlock", existingFolder: "/work/s/infra" }, undefined],
+    ["cancelled", { _tag: "CancelBlock", subject: "/work/s/infra" }, undefined],
     // A field's error shows on the field; a value not entered, here.
     [
       { errors: { region: "Region is required." }, rejected: {}, unreviewed: [] },
@@ -3203,7 +3344,7 @@ describe("the window asking the engine for a block", () => {
             followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
               document: OPENED,
               settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-            }).enter(Schema.decodeSync(BlockView.fields.block)("config"), { owner: "me" }),
+            }).enter(blockId("config"), { owner: "me" }),
           ),
         ).pipe(Effect.timeout("2 seconds")),
       )
@@ -3250,7 +3391,7 @@ describe("the window asking the engine for a block", () => {
             document: OPENED,
             settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
           })
-          const block = Schema.decodeSync(BlockView.fields.block)("config")
+          const block = blockId("config")
           // A form's values (`enter`), and an answer to an agent's request, wait their turn with a view's requests.
           const asks = [
             following.act(block, { _tag: "SetValues", values: { region: "e" } }),
@@ -3284,11 +3425,7 @@ describe("the window asking the engine for a block", () => {
             followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
               document: OPENED,
               settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-            }).resolve(
-              Schema.decodeSync(BlockView.fields.block)("setup"),
-              Schema.decodeSync(ApprovalId)("a-1"),
-              approve,
-            ),
+            }).resolve(blockId("setup"), Schema.decodeSync(ApprovalId)("a-1"), approve),
           ),
         ).pipe(Effect.timeout("2 seconds")),
       )
@@ -3336,7 +3473,7 @@ describe("the window asking the engine for a block", () => {
           followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
             document: OPENED,
             settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-          }).act(Schema.decodeSync(BlockView.fields.block)("setup"), { _tag: "ResetBlock" }),
+          }).act(blockId("setup"), { _tag: "ResetBlock" }),
         ),
       ).pipe(Effect.timeout("2 seconds")),
     )
@@ -3965,7 +4102,7 @@ describe("instruction mode", () => {
 
   it("runs nothing, even when a view asks as it draws", () => {
     const asked: string[] = []
-    const Asks: View<Schema.Json, Schema.Json> = ({ act }) => {
+    const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "RunBlock" })
       return <p>A view that asks.</p>
     }
@@ -4005,7 +4142,7 @@ describe("instruction mode", () => {
 
   it("takes a form's values, which its instruction reads, while it runs nothing", () => {
     const asked: string[] = []
-    const Enters: View<Schema.Json, Schema.Json> = ({ act }) => {
+    const Enters: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "SetValues", values: { region: "us-east-1" } })
       act({ _tag: "ResetBlock" })
       return <p>A form.</p>
@@ -4039,7 +4176,7 @@ describe("instruction mode", () => {
 
   /** The task `gen` in instruction mode, its own view `Own`, the engine having sent `shown` of it. */
   const instructedTask = (
-    Own: View<Schema.Json, Schema.Json>,
+    Own: View<Schema.Json, Schema.Json, Schema.Json>,
     shown: Omit<ShownView, "index"> | undefined,
     act: Following["act"] = () => Effect.never,
   ) => {
@@ -4076,65 +4213,57 @@ describe("instruction mode", () => {
     )
   }
 
-  /** A task's own view that draws the file it previews, and what it waits for. */
-  const Previews: View<Schema.Json, Schema.Json> = ({ preview, blockers }) =>
-    preview === undefined ? (
-      <p>No preview.</p>
+  /** A task's own view that draws its view data, a file's text, and what it waits for. */
+  const Previews: View<Schema.Json, Schema.Json, Schema.Json> = ({ viewData, blockers }) =>
+    viewData === undefined ? (
+      <p>No view data.</p>
     ) : (
       <div className="toy">
-        {preview._tag === "Rendered" ? preview.text : preview._tag}
-        {preview._tag === "Waiting" ? blockers?.(preview.by) : null}
+        {viewData._tag === "Read" ? JSON.stringify(viewData.data) : viewData._tag}
+        {viewData._tag === "Waiting" ? blockers?.(viewData.by) : null}
       </div>
     )
 
-  it("draws a task's own view of the file it previews above its instruction, as today's TemplateInline", () => {
+  it("draws a task's own view with its view data above its instruction, as today's TemplateInline draws its file", () => {
     const shown = instructedTask(Previews, {
-      preview: { _tag: "Rendered", file: "a.txt", text: "name = edge" },
+      viewData: { _tag: "Read", data: "name = edge" },
     })
-    expect(shown).toContain('<div class="toy">name = edge</div>')
+    expect(shown).toContain('<div class="toy">&quot;name = edge&quot;</div>')
     expect(shown.indexOf("name = edge")).toBeLessThan(shown.indexOf("Save the file above"))
     expect(shown).not.toContain(">Run</button>")
     const waiting = instructedTask(Previews, {
-      preview: {
-        _tag: "Waiting",
-        file: "a.txt",
-        by: waitingOn([{ _tag: "WaitingFor", block: "gone", capability: "run" }]).by,
-      },
+      viewData: waitingOn([{ _tag: "WaitingFor", block: "gone", capability: "run" }]),
     })
     expect(waiting).toContain('<code class="block-link">gone</code> to run successfully')
   })
 
-  it("sends nothing the view of a task's preview asks for but a form's values: no run, which is its Generate", () => {
+  it("sends nothing the view of a task with view data asks for but a form's values: no run, which is its Generate", () => {
     const asked: string[] = []
-    const Asks: View<Schema.Json, Schema.Json> = ({ act }) => {
+    const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "RunBlock" })
       act({ _tag: "ResetBlock" })
       act({ _tag: "CancelBlock" })
       act({ _tag: "SetValues", values: { name: "edge" } })
       return <p>A view that asks.</p>
     }
-    const shown = instructedTask(
-      Asks,
-      { preview: { _tag: "Rendering", file: "a.txt" } },
-      (block, request) => {
-        asked.push(`${request._tag} ${block}`)
-        return Effect.never
-      },
-    )
+    const shown = instructedTask(Asks, { viewData: { _tag: "Reading" } }, (block, request) => {
+      asked.push(`${request._tag} ${block}`)
+      return Effect.never
+    })
     expect(shown).toContain("A view that asks.")
     expect(asked).toEqual(["SetValues gen"])
   })
 
-  it("draws no view of a task that previews no file, only its instruction", () => {
+  it("draws no view of a task with no view data, only its instruction", () => {
     const shown = instructedTask(Previews, undefined)
-    expect(shown).not.toContain("No preview.")
+    expect(shown).not.toContain("No view data.")
     expect(shown).toContain("Save the file above as a.txt.")
     const titled = instructedTask(Previews, { title: "Generate the file" })
-    expect(titled).not.toContain("No preview.")
+    expect(titled).not.toContain("No view data.")
   })
 
   it("tells a block's own view whether the window is in instruction mode, a display's and a task's drawn above its instruction", () => {
-    const Says: View<Schema.Json, Schema.Json> = ({ instructionMode }) => (
+    const Says: View<Schema.Json, Schema.Json, Schema.Json> = ({ instructionMode }) => (
       <p className="toy">{instructionMode ? "instruction mode" : "not instruction mode"}</p>
     )
     const display = (on: boolean) =>
@@ -4154,9 +4283,9 @@ describe("instruction mode", () => {
       )
     expect(display(true)).toContain('<p class="toy">instruction mode</p>')
     expect(display(false)).toContain('<p class="toy">not instruction mode</p>')
-    expect(
-      instructedTask(Says, { preview: { _tag: "Rendered", file: "a.txt", text: "a" } }),
-    ).toContain('<p class="toy">instruction mode</p>')
+    expect(instructedTask(Says, { viewData: { _tag: "Read", data: "a" } })).toContain(
+      '<p class="toy">instruction mode</p>',
+    )
     const task = renderToStaticMarkup(
       <ViewsContext value={{ Run: Says }}>
         <FollowingContext value={followingViews(view("gen", { _tag: "Idle" }))}>
@@ -4176,7 +4305,7 @@ describe("instruction mode", () => {
 
   it("sends no Cancel and no credential action a view asks for", () => {
     const asked: string[] = []
-    const Asks: View<Schema.Json, Schema.Json> = ({ act }) => {
+    const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "CancelBlock" })
       act({ _tag: "ActOnCredential", action: { _tag: "Confirm" } })
       return <p>A view that asks.</p>
@@ -4252,7 +4381,11 @@ describe("instruction mode", () => {
           following.live.subscribe(() => Queue.offerUnsafe(changes, undefined))
           yield* Effect.acquireRelease(Effect.sync(following.start), (stop) => Effect.sync(stop))
           yield* Queue.take(changes)
-          const statusNow = () => following.live.get().blocks.get("deploy")?.status?._tag
+          // deploy is a task's view, which has a status.
+          const statusNow = () => {
+            const now = following.live.get().blocks.get("deploy")
+            return now?.class === "task" ? now.status._tag : undefined
+          }
           statuses.push(statusNow())
           main.end("WatchSettings", dies({ name: "Error", message: "the settings file vanished" }))
           // The watch's defect arrives before the run starts.

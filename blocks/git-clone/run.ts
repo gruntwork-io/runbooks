@@ -12,10 +12,10 @@
  *
  * - A clone: the URL is checked first, then the folder it goes in, which
  *   the engine resolved inside the working folder. For a folder already
- *   there the run does what the person chose (`TaskInput.existingFolder`):
- *   delete it and clone in its place, or use it as it is, when it is a
- *   checkout of the same repository (`useExisting`). With no choice, it
- *   fails, deleting nothing. The clone is one `git clone`, or a sparse
+ *   there the run does what its answer to the block's question says
+ *   (`TaskInput.answer`): delete it and clone in its place, or use it as
+ *   it is, when it is a checkout of the same repository (`useExisting`).
+ *   With no answer, it fails, deleting nothing. The clone is one `git clone`, or a sparse
  *   clone of one folder in several steps (`buildCloneSteps`), each
  *   streaming git's progress to the log.
  * - A local checkout: Git 2.38 or later, before any git runs in the
@@ -45,7 +45,7 @@
  */
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
-  type Gone,
+  type Notice,
   type ResumedRun,
   type RunEnv,
   type TaskEvent,
@@ -86,6 +86,7 @@ import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient, type GitEnvironment } from "@runbooks/core/services/GitClient"
 import { collectOutput, linesCut, wholeLines } from "@runbooks/core/services/ProcessSpawner"
+import type { GitCloneReferenced } from "./block.ts"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
 import type { CloneFindings } from "./findings.ts"
 
@@ -368,6 +369,12 @@ const isCloneUrl = (url: string): boolean => {
   return allowed && gitRemoteOwnerRepo(url) !== undefined
 }
 
+/** The keys of GitClone's question's choices (`gitClone.question`). */
+type CloneAnswer = "delete" | "use"
+
+/** What GitClone's run gets: its `clone` path, its question's answer and the git credential `gitAuthId` names. */
+type CloneInput = TaskInput<"clone", CloneAnswer, GitCloneReferenced>
+
 /**
  * The token the clone sends, and as whom, for an https `url`: the git
  * credential the block names, if it is for the URL's host; else a
@@ -375,11 +382,11 @@ const isCloneUrl = (url: string): boolean => {
  * `GITLAB_TOKEN` for `GITLAB_HOST` (gitlab.com when unset), from the run's
  * environment. The provider decides the user name, never the host.
  */
-const tokenFor = (url: string, input: TaskInput<"clone">) => {
+const tokenFor = (url: string, input: CloneInput) => {
   const remote = parseGitRemoteUrl(url)
   if (remote === undefined || remote.scpLike || remote.scheme !== "https") return undefined
   const host = remote.host
-  const named = Option.getOrUndefined(input.gitCredential)
+  const named = input.gitCredential
   if (named !== undefined && (named.provider === "github" || named.provider === "gitlab")) {
     const bound =
       named.provider === "github"
@@ -629,9 +636,7 @@ const removedAfter = (
     },
   )
 
-const clone = (
-  input: TaskInput<"clone">,
-): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
+const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const url = textOf(input.values, FIELD.gitUrl)
@@ -653,7 +658,7 @@ const clone = (
       const fs = yield* FileSystem
       const there = yield* fs.exists(folder)
       if (there) {
-        const choice = Option.getOrUndefined(input.existingFolder)
+        const choice = Option.getOrUndefined(input.answer)
         if (choice === undefined)
           return yield* failed(
             `${folder} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
@@ -1300,7 +1305,7 @@ const GONE_HEADING = "This block's repository is gone"
  */
 export const checkResumed = (
   resumed: ResumedRun,
-): Effect.Effect<Option.Option<Gone>, never, FileSystem | GitClient> =>
+): Effect.Effect<Option.Option<Notice>, never, FileSystem | GitClient> =>
   Effect.gen(function* () {
     if (Option.isNone(resumed.repository)) return Option.none()
     const folder = resumed.repository.value.path
@@ -1332,6 +1337,6 @@ export const checkResumed = (
 
 /** A clone, or a local checkout, as the form's source says. */
 export const runGitClone = (
-  input: TaskInput<"clone">,
+  input: CloneInput,
 ): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
   sourceOf(input.values) === "local" ? checkout(input) : clone(input)
