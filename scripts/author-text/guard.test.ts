@@ -32,7 +32,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { App } = await import("@runbooks/app-renderer/app")
 const { makeWindowCommands } = await import("@runbooks/app-renderer/windowCommands")
-const { render, cleanup } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render } = await import("@testing-library/react")
 const { createElement } = await import("react")
 
 const documents = await hostileDocuments(registry)
@@ -137,23 +137,38 @@ function drawn(
         session: opened.session.session,
         hash: opened.session.trust.hash,
       })
-      const view = render(
-        createElement(App, {
-          engine: client,
-          commands: makeWindowCommands(client, []),
-          version: "0.0.0",
-        }),
-      )
+      // The window's own commands, as the app has them: the palette lists the runbook's pages and sections.
+      const commands = makeWindowCommands(client)
+      const view = render(createElement(App, { engine: client, commands, version: "0.0.0" }))
       // Settled: the page has held the same text for a moment.
-      let seen = ""
-      let still = 0
-      for (let waited = 0; waited < SETTLE_MILLIS && still < STILL_MILLIS; waited += 50) {
-        yield* Effect.sleep(50)
-        const now = view.container.textContent ?? ""
-        still = now === seen ? still + 50 : 0
-        seen = now
+      const settle = Effect.gen(function* () {
+        let seen = ""
+        let still = 0
+        for (let waited = 0; waited < SETTLE_MILLIS && still < STILL_MILLIS; waited += 50) {
+          yield* Effect.sleep(50)
+          const now = globalThis.document.body.textContent ?? ""
+          still = now === seen ? still + 50 : 0
+          seen = now
+        }
+      })
+      yield* settle
+      const raw = new Set(rawIn(view.container, document.labels))
+      const shown = [shownIn(view.container)]
+      // The command palette is a portal outside the page: each list of choices it has, searched for by its noun, shows them all.
+      act(() => commands.setPalette(true))
+      yield* settle
+      const nouns = commands
+        .commands({ ...commands.now(), ...commands.published.get() })
+        .flatMap((command) => (command._tag === "Choices" ? [command.noun] : []))
+      for (const noun of nouns) {
+        const search = globalThis.document.body.querySelector("[cmdk-input]")
+        if (search !== null) fireEvent.change(search, { target: { value: noun } })
+        yield* settle
+        for (const place of rawIn(globalThis.document.body, document.labels))
+          raw.add(`the command palette: ${place}`)
+        shown.push(globalThis.document.body.textContent ?? "")
       }
-      const result = { raw: rawIn(view.container, document.labels), shown: shownIn(view.container) }
+      const result = { raw: [...raw], shown: shown.join("\n") }
       cleanup()
       return result
     }).pipe(Effect.scoped, Effect.provide(served)),
