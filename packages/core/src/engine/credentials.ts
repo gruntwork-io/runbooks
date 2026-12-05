@@ -35,7 +35,8 @@
  *   same bounded text with no secret in it.
  * - A person or agent moves the block with an action (`act`). `TAKEN_IN`
  *   says which states take which action; anything else is NotAllowed, and
- *   a method, level or target the state does not offer is NotOffered.
+ *   a method, level or target the state does not offer is NotOffered, which
+ *   echoes at most MAX_TYPED_TARGET characters of what the action named.
  * - At a level that takes a typed target (`Level.typed`), an id the level
  *   does not list goes to the provider's `targets` as `typed`, within the
  *   action and bounded as any call: the one target it answers is chosen,
@@ -142,6 +143,7 @@ import { stateDirOf } from "../credential/stateDir.ts"
 import type { CredentialStore } from "./credentialStore.ts"
 import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
+import { namedWord } from "../domain/exec/blockEnv.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { markedInvisible } from "../document/invisible.ts"
 import { markdownTree } from "../document/markdown.ts"
@@ -1623,11 +1625,22 @@ export function makeCredentials(
       )
     })
 
+  /**
+   * A method, level or id the action named that the block does not offer.
+   * What it named comes from a window or an agent, of any length, and the
+   * refusal is the reply: `value` is its first MAX_TYPED_TARGET characters,
+   * with each invisible one marked (`namedWord`), and "…" if there is more.
+   */
   const notOffered = (
     field: Extract<ActResult, { _tag: "NotOffered" }>["field"],
     value: string | null,
     offered: ReadonlyArray<string>,
-  ): ActResult => ({ _tag: "NotOffered", field, value, offered })
+  ): ActResult => ({
+    _tag: "NotOffered",
+    field,
+    value: value === null ? null : namedWord(value, MAX_TYPED_TARGET),
+    offered,
+  })
 
   const accepted: ActResult = { _tag: "Accepted" }
 
