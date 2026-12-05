@@ -374,7 +374,7 @@ interface UseScriptExecutionReturn {
   // What the plans the script wrote to $RUNBOOK_PLAN_DIR will change
   plan: PlanSummary | null
   /**
-   * The plan is restored from a run in an earlier session. A plan describes
+   * The plan is restored from an earlier run. A plan describes
    * the infrastructure as it was when it was made, so a restored one is always
    * out of date. Cleared when the block runs.
    */

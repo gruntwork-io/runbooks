@@ -25,7 +25,7 @@ import { UnitDetail } from "./UnitDetail"
 interface ViewPlanProps {
   /** What the plans the script wrote to $RUNBOOK_PLAN_DIR will change */
   plan: PlanSummary | null
-  /** The plan is restored from a run in an earlier session, so what it describes may have changed */
+  /** The plan is restored from an earlier run, so what it describes may have changed */
   fromEarlierRun?: boolean
   /** The run's log, to tell which units have lines in it */
   logs: readonly LogEntry[]

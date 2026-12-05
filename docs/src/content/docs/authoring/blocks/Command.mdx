@@ -642,6 +642,7 @@ When a script plans infrastructure changes with Terragrunt or OpenTofu, it can h
 - Click a unit to open it under its row. Its header counts what it changes by action, destroys first, then the outputs it changes, and each count is a tab. A tab lists its resources, with one that's imported or moved as well as changed under both tabs, with many instances of one resource (`role_assignment` × 24) folded into one entry, or its outputs, signed as OpenTofu signs them. Pick a resource to see its change in OpenTofu's plan notation, with `# forces replacement` on what forces a replace and why a resource is destroyed.
 - For a unit that failed, Terragrunt's error. For a unit that stopped early, a link to the unit that failed first.
 - **Show in logs** shows only the unit's lines in **View Logs**. It's there when the logs tag the unit's lines with `[unit]`, as `run --all` does.
+- A plan brought back by a [resumed session](/commands/sessions/#resuming-a-session) is badged **From an earlier run — run again to refresh** in the header, folded or not, since what it plans may have changed. Running the block again clears the badge.
 
 ![A Command block's View Plan panel: the plan for three units, with a destroy and a replacement first, and the attributes each update changes](../../../../assets/screenshots/blocks/command-view-plan.webp)
 
