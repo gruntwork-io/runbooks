@@ -18,7 +18,9 @@
  * answers `timedOut` a second before its method's limit; and `signOut`
  * deletes the file it wrote. A script can make any method answer any
  * error kind, one the app does not know included, and `faults` break the
- * secret rules on purpose, for the client's tests.
+ * secret rules on purpose, for the client's tests. A script may also read
+ * what its machine holds from the environment (`machine`): the choices a
+ * field lists, and what a sign-in's fields are refused for.
  */
 import path from "node:path"
 import { Clock, Effect, Layer, Option, Schema } from "effect"
@@ -96,6 +98,29 @@ export interface FakeTarget {
   readonly parent?: string
 }
 
+/**
+ * What a plugin finds on the machine it runs on, which a script reads from
+ * the plugin's environment: as the Google plugin lists gcloud's
+ * configurations as the gcloud method's field's choices, and refuses a
+ * configuration the machine lacks.
+ */
+export interface FakeMachine {
+  /** By method, then field: the choices `configure` lists in place of the field's own. */
+  readonly choices?: {
+    readonly [method: string]: {
+      readonly [field: string]: NonNullable<Wire.Field["choices"]>
+    }
+  }
+  /**
+   * What a sign-in's fields are refused for, before the field's own
+   * checks: the machine's words, or none when it takes them.
+   */
+  readonly refuses?: (
+    method: string,
+    fields: { readonly [name: string]: string },
+  ) => PluginRefusal | undefined
+}
+
 /** A way to break the secret rules or the declared names, for the credential client's tests. */
 export type FakeFault =
   /** `env` returns a name `configure` did not list. */
@@ -148,6 +173,12 @@ export interface FakeScript {
   readonly fieldChecks?: {
     readonly [field: string]: (value: string) => string | undefined
   }
+  /**
+   * What the plugin finds on its machine, from its process's environment
+   * (`FakeMachine`). A script that has none lists its fields' own choices
+   * and refuses nothing for a value the machine lacks.
+   */
+  readonly machine?: (environment: { readonly [name: string]: string }) => FakeMachine
   readonly methods: ReadonlyArray<FakeMethod>
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
@@ -300,6 +331,8 @@ interface Configured {
   readonly limits: { readonly [method: string]: number }
   /** Each setting the script lists that `configure` gave, with its value. */
   readonly settings: ReadonlyArray<readonly [setting: string, value: string]>
+  /** What the script found on its machine, as `configure` read it. */
+  readonly machine: FakeMachine | undefined
 }
 
 const refusal = (kind: Wire.ErrorKind, message: string, data?: PluginRefusal["data"]) =>
@@ -351,17 +384,19 @@ export const fakeCredentialPlugin =
             return yield* invalid(
               `settings.${refused[0]} is none of ${takes[refused[0]]?.join(", ")}.`,
             )
+          const machine = script.machine?.(environment)
           configured = {
             script,
             stateDir: wire.stateDir,
             limits: wire.callTimeoutsMillis,
             settings,
+            machine,
           }
           return {
             methods: script.methods.map((method) => ({
               name: method.name,
               label: method.label,
-              fields: method.fields,
+              fields: listedFields(method, machine),
               ...(method.oneOf === undefined ? {} : { oneOf: method.oneOf }),
               ...(method.unavailable === undefined ? {} : { unavailable: method.unavailable }),
             })),
@@ -514,6 +549,7 @@ export const fakeCredentialPlugin =
       const signIn = (
         script: FakeScript,
         limits: Configured["limits"],
+        machine: FakeMachine | undefined,
         params: unknown,
         notify: Parameters<PluginHandler["answer"]>[2],
       ) =>
@@ -526,7 +562,9 @@ export const fakeCredentialPlugin =
           for (const name of Object.keys(wire.fields))
             if (!method.fields.some((field) => field.name === name))
               return yield* invalid(`${method.name} has no field ${name}.`)
-          for (const field of method.fields) {
+          const machineRefusal = machine?.refuses?.(method.name, wire.fields)
+          if (machineRefusal !== undefined) return yield* Effect.fail(machineRefusal)
+          for (const field of listedFields(method, machine)) {
             const value = wire.fields[field.name]
             if (field.required && (value === undefined || value === ""))
               return yield* invalid(`${field.label} is required.`)
@@ -733,7 +771,7 @@ export const fakeCredentialPlugin =
               case "detect":
                 return yield* detect(config.script, params)
               case "signIn":
-                return yield* signIn(config.script, config.limits, params, notify)
+                return yield* signIn(config.script, config.limits, config.machine, params, notify)
               case "targets":
                 return yield* targets(config.script, params)
               case "select":
@@ -748,6 +786,22 @@ export const fakeCredentialPlugin =
           }),
       }
     })
+
+/** A method's fields, with the choices its machine lists in place of the script's. */
+const listedFields = (
+  method: FakeMethod,
+  machine: FakeMachine | undefined,
+): ReadonlyArray<Wire.Field> => {
+  const listed =
+    machine?.choices !== undefined && Object.hasOwn(machine.choices, method.name)
+      ? machine.choices[method.name]
+      : undefined
+  return method.fields.map((field) => {
+    const choices =
+      listed !== undefined && Object.hasOwn(listed, field.name) ? listed[field.name] : undefined
+    return choices === undefined ? field : { ...field, choices }
+  })
+}
 
 /**
  * The token a sign-in with `method` gives: the one its token field holds,
