@@ -1479,9 +1479,13 @@ describe("parseRunbook", () => {
       expect(messages).toHaveLength(4)
       for (const message of messages.slice(0, 3)) {
         expect(message).toContain("Pass the value in `env`")
+        expect(message).toContain(
+          "and read its variable in the script. A name in it is too long to show the entry.",
+        )
         expect(message).not.toContain("env={{")
       }
       expect(messages[3]).toContain('env={{ short: "{{ .inputs.short }}" }}')
+      expect(messages[3]).not.toContain("too long to show")
     })
 
     it("counts the references in scripts past the warnings it lists", () => {
