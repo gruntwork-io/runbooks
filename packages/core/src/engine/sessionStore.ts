@@ -255,6 +255,14 @@ export const SavedRun = Schema.Union([
   Schema.TaggedStruct("Submitted", {}),
   /** A form block reset after a Submit: not submitted, but its readers get its values live. */
   Schema.TaggedStruct("ResetAfterSubmit", {}),
+  /**
+   * A task that renders its output, reset after a run: the run is gone, and
+   * the files it wrote there are kept, as it may be run again over them.
+   */
+  Schema.TaggedStruct("Reset", {
+    ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
+  }),
   /** A run the app stopped on before it ended. */
   Schema.TaggedStruct("Running", {}),
   Schema.TaggedStruct("Done", {

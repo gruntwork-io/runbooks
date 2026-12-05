@@ -15,9 +15,13 @@ import {
   TaskFailed,
   type TaskEvent,
 } from "@runbooks/blocks-core/contract"
-import { FileSystem } from "../services/FileSystem.ts"
+import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import {
+  type MemorySessionDatabase,
+  memorySessionDatabase,
+} from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -166,11 +170,27 @@ const CONFIG = form('<Form id="cfg">', [
 
 const RUNBOOK_TEXT = [CONFIG, '<Writer id="gen" inputsId={["cfg"]} />'].join("\n\n")
 
-/** `program` against an engine over `runbook`, with `settings` as a person set them. */
+/** A machine whose files and sessions outlive one start of the engine, as the app's do. */
+interface Machine {
+  readonly files: FileSystemShape
+  readonly database: MemorySessionDatabase
+}
+
+/** A machine holding `runbook`. */
+const machineOf = (runbook: string): Machine => ({
+  files: testFileSystem({ [RUNBOOK]: runbook }, ["/rb"]),
+  database: memorySessionDatabase(),
+})
+
+/**
+ * `program` against an engine over `runbook`, with `settings` as a person set
+ * them: on a machine of its own, or one a test starts the engine on again.
+ */
 const withEngine = <A, E>(
   runbook: string,
   program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
   settings: SettingsChange = {},
+  machine: Machine = machineOf(runbook),
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
@@ -187,8 +207,8 @@ const withEngine = <A, E>(
       Effect.provide(testSettingsStore(settings)),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
-      Effect.provide(testSessionStore()),
-      Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"]))),
+      Effect.provide(testSessionStore({ database: machine.database })),
+      Effect.provide(Layer.succeed(FileSystem, machine.files)),
       Effect.provideService(Caller, { origin: "person" }),
     ),
   )
@@ -600,7 +620,64 @@ describe("a task's next files", () => {
     )
   })
 
-  it("are none while it runs, once it is reset, and in a session not trusted", async () => {
+  it("go on after a reset, from what the block wrote: they list the files it wrote the render no longer gives, and Generate removes them, as Update does", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "more" })
+        yield* rb.start()
+        yield* rb.wait
+        expect(yield* rb.exists("extra.txt")).toBe(true)
+        yield* rb.reset
+        // The block is idle again, and what it wrote is still there to compare with.
+        yield* rb.set({ extra: "" })
+        const next = yield* rb.rendered()
+        expect(rb.listed(next)).toEqual([["extra.txt", "deleted", ["deletion more"]]])
+        expect((yield* rb.start(next.version))._tag).toBe("Started")
+        yield* rb.wait
+        expect([yield* rb.exists("extra.txt"), yield* rb.read("main.txt")]).toEqual([
+          false,
+          "one\n",
+        ])
+      }),
+    )
+  })
+
+  it("keep what a reset kept when the app is closed and opened again: the saved session holds the files the block wrote", async () => {
+    const machine = machineOf(RUNBOOK_TEXT)
+    const written = await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "more" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.reset
+        // A person's edit, which the block that wrote the file must meet again.
+        yield* rb.write("extra.txt", "more\nmine\n")
+        return rb.session
+      }),
+      {},
+      machine,
+    )
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        expect(rb.session).toBe(written)
+        yield* rb.set({ extra: "" })
+        const next = yield* rb.rendered()
+        expect(rb.listed(next)).toEqual([
+          ["extra.txt", "deleted", ["deletion more", "deletion mine"]],
+        ])
+      }),
+      { agentAccess: true, confirmAgentRuns: false },
+      machine,
+    )
+  })
+
+  it("are none while it runs, and in a session not trusted", async () => {
     await withEngine(
       RUNBOOK_TEXT,
       Effect.gen(function* () {
@@ -628,9 +705,6 @@ describe("a task's next files", () => {
               : [],
         )
         expect(seen.slice(0, 4)).toEqual(["none", "Running", "Rendering", "Done"])
-        yield* rb.reset
-        expect(yield* rb.state).toBeUndefined()
-        expect(yield* Effect.flip(rb.getNextFiles)).toMatchObject({ _tag: "NoNextFiles" })
         const untrusted = yield* opened(false)
         expect(
           (yield* untrusted.getSession).shown.find((one) => one.index === 1)?.nextFiles,
@@ -824,7 +898,7 @@ describe("a task's next files", () => {
           // Nothing the agent did let it past: the person's Generate shows the edit, and writes over it once they have.
           const shown = yield* rb.rendered()
           expect(rb.listed(shown)).toEqual([
-            ["main.txt", "modified", ["deletion one", "deletion mine", "addition one"]],
+            ["main.txt", "modified", ["context one", "deletion mine"]],
           ])
           expect((yield* rb.start(shown.version))._tag).toBe("Started")
           yield* rb.wait

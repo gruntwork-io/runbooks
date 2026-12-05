@@ -675,6 +675,30 @@ interface Run {
 }
 
 /**
+ * What the latest run of a task that renders its output wrote, which its
+ * next run goes by: the files it touched, which it removes once the render
+ * no longer gives them, and what it wrote there (`Written`), which an
+ * agent's next run checks the output folder against. A run's own, until a
+ * reset takes the run away: the block then keeps it (`BlockRecord.wrote`),
+ * as the files are still there.
+ */
+interface Wrote {
+  /** The run it is of, which a render of the next files is keyed by. */
+  readonly run: string
+  readonly files: ReadonlyMap<string, FileChange["change"]>
+  readonly filesTruncated: boolean
+  readonly written: Written | undefined
+}
+
+/** What `run` wrote, as it stands: its files and `written` are the run's own, noted as it goes. */
+const wroteOf = (run: Run): Wrote => ({
+  run: run.id,
+  files: run.files,
+  filesTruncated: run.filesTruncated,
+  written: run.written,
+})
+
+/**
  * What a run of a task that renders its output wrote: its output folder,
  * and a digest (`digestFiles`) of each file there it touched (`touchedIn`),
  * as the render it wrote had it, one it removed as absent. The same digest
@@ -851,6 +875,13 @@ type ReadFailureToLog =
 interface BlockRecord {
   /** Its latest run: none while it is idle. */
   run: Run | undefined
+  /**
+   * For a task that renders its output, what its latest run wrote, kept
+   * once a reset takes the run away, until a run of it starts (`wroteAt`):
+   * a reset undoes the block's run, not the files it wrote, which a person
+   * may have changed since. Saved with the session.
+   */
+  wrote: Wrote | undefined
   /** Its form: none for a block without one. */
   form: BlockForm | undefined
   /**
@@ -947,6 +978,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
   const values = had?.form?.now
   return {
     run: kept?.run,
+    wrote: kept?.wrote,
     form:
       fresh === undefined
         ? undefined
@@ -1779,6 +1811,8 @@ interface SavedBlock {
   readonly form: Form | undefined
   readonly submitted: SubmitState | undefined
   readonly run: RunState | null | undefined
+  /** What a reset kept of the run it took away, as last saved. */
+  readonly wrote: Wrote | undefined
   readonly credential: CredentialState | undefined
   readonly env: CredentialEnv | undefined
 }
@@ -1790,6 +1824,7 @@ const NOTHING_SAVED: SavedBlock = {
   form: undefined,
   submitted: undefined,
   run: undefined,
+  wrote: undefined,
   credential: undefined,
   env: undefined,
 }
@@ -1915,6 +1950,27 @@ function savedRunOf(run: Run): SavedRun {
   }
 }
 
+/** What a reset kept of a run, as it is saved: the files it touched, and what it wrote there. */
+const savedResetOf = (wrote: Wrote): SavedRun => ({
+  _tag: "Reset",
+  ...savedFilesOf(
+    Array.from(wrote.files, ([file, change]) => ({ path: file, change })),
+    wrote.filesTruncated,
+  ),
+  ...(wrote.written === undefined ? {} : { written: wrote.written }),
+})
+
+/** What a resumed session takes back of a run a reset took away, under a new run id. */
+const restoredWrote = (saved: SavedRun): Wrote | undefined =>
+  saved._tag === "Reset"
+    ? {
+        run: crypto.randomUUID(),
+        files: new Map((saved.files ?? []).map(({ path: file, change }) => [file, change])),
+        filesTruncated: saved.filesTruncated === true,
+        written: saved.written,
+      }
+    : undefined
+
 /**
  * A task's run as a resumed session takes it back, under a new id. One the
  * app stopped on before it ended comes back failed. A form's submit and a
@@ -1952,6 +2008,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
   switch (saved._tag) {
     case "Submitted":
     case "ResetAfterSubmit":
+    case "Reset":
       return undefined
     // A run the app stopped on failed: it keeps nothing, as a run that fails does.
     case "Running":
@@ -2771,6 +2828,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
   /** The latest run of the block at `index`: none while it is idle. */
   const runAt = (index: number): Run | undefined => records.get(index)?.run
+  /**
+   * What the block at `index` last wrote: its latest run's, else what a
+   * reset kept of the run it took away. None for a block that wrote nothing.
+   */
+  const wroteAt = (index: number): Wrote | undefined => {
+    const run = runAt(index)
+    return run === undefined ? records.get(index)?.wrote : wroteOf(run)
+  }
   /** The form of the block at `index` as it is now: none for a block without one. */
   const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
   /** The `order` the next request asked of the person takes (`PersonRequest`). */
@@ -2850,12 +2915,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         case "ResetAfterSubmit":
           form.submit = { state: "reset", last: form.now }
           break
+        case "Reset":
         case "Running":
         case "Done":
         case "Failed":
           break
       }
-    if (slot.node.class === "task") record.run = restoredRun(slot, saved)
+    if (slot.node.class === "task") {
+      record.run = restoredRun(slot, saved)
+      record.wrote = restoredWrote(saved)
+    }
   }
 
   /**
@@ -3039,12 +3108,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             )
           const run = runAt(slot.index)
           const state = run?.state ?? null
-          if (slot.node.class === "task" && state !== last.run)
+          const wrote = run === undefined ? records.get(slot.index)?.wrote : undefined
+          if (slot.node.class === "task" && (state !== last.run || wrote !== last.wrote))
             write(
-              run === undefined
-                ? saver.drop(slot.id, "run")
-                : saver.put(slot.id, { kind: "run", payload: savedRunOf(run) }, files),
-              mark({ run: state }),
+              run !== undefined
+                ? saver.put(slot.id, { kind: "run", payload: savedRunOf(run) }, files)
+                : wrote !== undefined
+                  ? saver.put(slot.id, { kind: "run", payload: savedResetOf(wrote) }, files)
+                  : saver.drop(slot.id, "run"),
+              mark({ run: state, wrote }),
             )
           const credential = credentialSlotAt.get(slot.index)
           const login = credential === undefined ? undefined : credentials.stateOf(slot.index)
@@ -3960,9 +4032,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       : undefined
   }
 
-  /** Whether a run of `slot` now is an Update: a run of a task that renders its output, after one. */
+  /**
+   * Whether a run of `slot` now is an Update: a run of a task that renders
+   * its output, after one that wrote files, which a reset did not undo.
+   */
   const updatesRender = (slot: Slot): boolean =>
-    rendersOutput(slot.node) && runAt(slot.index) !== undefined
+    rendersOutput(slot.node) && wroteAt(slot.index) !== undefined
 
   /**
    * The task's next files as shown, their output folder read again: as
@@ -4027,7 +4102,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const overwritesChange = (slot: Slot, kept: KeptRender, runner: Runner): Effect.Effect<boolean> =>
     Effect.gen(function* () {
-      const last = runAt(slot.index)
+      const last = wroteAt(slot.index)
       const written = last?.written
       if (last === undefined || written === undefined || last.filesTruncated) return true
       const touched = new Set(touchedIn(kept.output, last.files))
@@ -4643,7 +4718,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (slot === undefined || !rendersOutput(node)) return undefined
     const task = Option.getOrUndefined(slot.runnable)?.node
     const run = runAt(node.index)
-    if (task === undefined || run === undefined || run.state._tag === "Running") return undefined
+    const wrote = wroteAt(node.index)
+    if (task === undefined || wrote === undefined || run?.state._tag === "Running") return undefined
     if (notReady(slot) !== undefined || hiddenAt(node.index)) return undefined
     const reads = readsFor(slot)
     const at: RunRoots = { roots, repository: repositoryFor(slot) }
@@ -4654,9 +4730,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       reads,
       paths: named,
       repository: Option.getOrUndefined(at.repository),
-      run: run.id,
+      run: wrote.run,
     })
-    return { key, block: task.block, props: task.props, reads, at, named, previous: run.files }
+    return { key, block: task.block, props: task.props, reads, at, named, previous: wrote.files }
   }
 
   /** Drops what the task at `index` keeps of its next files: its folder goes once the step ends. */
@@ -5851,6 +5927,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return yield* bugInRunbooks("a block was ready in an untrusted session")
       const { runner } = trust
       const previous = runAt(slot.index)
+      // What the block wrote before: its latest run's, or a reset's.
+      const wrote = wroteAt(slot.index)
       const at: RunRoots = { roots, repository: repositoryFor(slot) }
       const reads = readsFor(slot)
       // The names in its `env` that read a sensitive value, as its next run shows them `Hidden`.
@@ -5890,12 +5968,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (outputsOfRun(previous) !== undefined)
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
             recordAt(slot.index).run = run
+            // The run writes what it writes, which it now answers for.
+            recordAt(slot.index).wrote = undefined
             clearNotices(slot, emit)
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
             task(run, runnable, runScope, at, reads, sensitive, sources, runner, answer, fails, {
-              previous: previous?.files ?? new Map(),
+              previous: wrote?.files ?? new Map(),
               kept,
             }),
             runScope,
@@ -6909,6 +6989,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             blockRecord.viewData = undefined
             if (run === undefined) return
             if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
+            // The run goes, not the files it wrote: they are still in the output folder, and the
+            // block's next run goes by what it wrote and removes what it wrote, as an Update does.
+            if (Option.exists(slot.runnable, ({ node }) => node.block.renderOutput !== undefined))
+              blockRecord.wrote = wroteOf(run)
             blockRecord.run = undefined
           })
         }),
