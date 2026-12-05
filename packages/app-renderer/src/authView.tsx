@@ -437,6 +437,27 @@ function Targets({
           )
         }
       />
+      {state.needsSignIn === undefined ? null : (
+        <div className="auth-needs-sign-in">
+          <p className="form-error" role="alert">
+            <ProviderText text={state.needsSignIn.name} />
+            {" needs you to sign in again."}
+          </p>
+          {state.needsSignIn.message === undefined ? null : (
+            <ProviderWords text={state.needsSignIn.message} />
+          )}
+          <Buttons
+            buttons={[
+              [
+                `Sign in to ${state.needsSignIn.name}`,
+                { _tag: "SignInTo", level: level.name, id: state.needsSignIn.id },
+              ],
+            ]}
+            send={send}
+            lead={FILLED}
+          />
+        </div>
+      )}
       {level.typed === undefined || !typing ? null : (
         <form
           id={`${id}-typed`}
