@@ -88,6 +88,34 @@ describe("what the matrix's failure tells its reader", () => {
     expect(line).toContain("fixture")
   })
 
+  it("names each cell of a block that nothing covers, by its tag and interaction, while another cell is covered", () => {
+    const entry: LedgerEntry = {
+      tags: ["Added"],
+      covers: ["waits"],
+      file: "blocks/added/block.test.ts",
+      title: "waits for the block it names",
+    }
+    const problems = coverageProblems(
+      { ...registry, Added: registry.Command },
+      found,
+      [],
+      repoFiles,
+      [...LEDGER, entry],
+    )
+    expect(
+      problems
+        .filter((problem) => problem.startsWith("Added, "))
+        .map((problem) => problem.split(":")[0]),
+    ).toEqual([
+      "Added, reads",
+      "Added, formFeedsTask",
+      "Added, signInFeedsTask",
+      "Added, cli",
+      "Added, mcp",
+      "Added, window",
+    ])
+  })
+
   it("puts a fixture it couldn't read by its folder, and a ledger entry that doesn't hold under the ledger", () => {
     const unreadFixtures = [{ folder: "blocks/x/testdata/a", why: "its runbook doesn't open" }]
     const entry: LedgerEntry = {
