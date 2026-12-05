@@ -40,7 +40,7 @@ import { useDocument } from "./following.ts"
 import { Logo } from "./logo.tsx"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
 import { onMac } from "./palette/shortcut.ts"
-import { ProgressBar, ProgressCount, useProgress } from "./progress.tsx"
+import { ProgressBar, ProgressCount, StepPlace, useProgress } from "./progress.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import type { WindowCommands } from "./palette/windowCommands.ts"
 import { CopyButton } from "./sessions/copyButton.tsx"
@@ -192,9 +192,12 @@ export function RunbookTitle({
           text={folderOf(engine, session.session)}
         />
         {progress.total === 0 ? null : (
-          <div className="title-bar-steps">
-            <ProgressCount progress={progress} />
-          </div>
+          <>
+            <div className="title-bar-steps">
+              <ProgressCount progress={progress} />
+            </div>
+            <StepPlace progress={progress} />
+          </>
         )}
       </div>
       {progress.total === 0 ? null : <ProgressBar progress={progress} />}

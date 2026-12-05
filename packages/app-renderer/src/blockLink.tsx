@@ -9,6 +9,7 @@
  * hides (`pages.tsx`) shows its page first.
  */
 import { createContext, type ReactNode, useContext } from "react"
+import { tellJumped } from "./jumps.ts"
 
 /**
  * The runbook's pages, as a link sees them (`pages.tsx`): `show` shows the
@@ -55,7 +56,8 @@ export function focusFrame(frame: HTMLElement) {
 /**
  * Brings the frame of `block` to the middle of the window, as a link to it
  * does: `show` shows the hidden page that holds it first (`Pages.show`),
- * and the frame takes focus when `focus` says so.
+ * and the frame takes focus when `focus` says so. It tells the window it
+ * jumped there (`tellJumped`).
  */
 export function goToBlock(
   show: Pages["show"],
@@ -63,10 +65,12 @@ export function goToBlock(
   block: string,
   focus: boolean,
 ): void {
-  if (show(frameId(block), "center", focus)) return
-  scrollToBlock(document, block)
   const frame = document.getElementById(frameId(block))
-  if (focus && frame !== null) focusFrame(frame)
+  if (!show(frameId(block), "center", focus)) {
+    scrollToBlock(document, block)
+    if (focus && frame !== null) focusFrame(frame)
+  }
+  if (frame !== null) tellJumped(frame)
 }
 
 /**
