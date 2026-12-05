@@ -2676,32 +2676,51 @@ describe("signing in", () => {
   })
 
   // An action's text comes from a window or an agent, of any length: its refusal is the reply, so it
-  // may not hold the text whole. 1,100 characters hold the most a typed target takes, cut and marked.
-  it("echoes at most 1,100 characters of a method, level or target it does not offer, cut and marked", async () => {
+  // may not hold the text whole. What it holds is the first 1,024 UTF-16 code units, then "…".
+  it("echoes the first 1,024 UTF-16 code units of a method, level or target it does not offer, then …", async () => {
     const long = `${"i".repeat(100)}${"x".repeat(1_000_000)}`
-    const echoed = (result: { readonly _tag: string; readonly value?: string | null }) => {
-      const { _tag, value } = result
-      expect(_tag).toBe("NotOffered")
-      expect(typeof value).toBe("string")
-      expect(String(value).length).toBeLessThanOrEqual(1_100)
-      expect(String(value).startsWith("i".repeat(100))).toBe(true)
-      expect(String(value).endsWith("…")).toBe(true)
-    }
+    const cut = `${"i".repeat(100)}${"x".repeat(1_024 - 100)}…`
     await withCloud(
       '<GitLogin id="git" />',
       { git: () => ({ info: GIT_INFO, targets: () => Effect.succeed(HOSTS) }) },
       (rb) =>
         Effect.gen(function* () {
           yield* rb.until("git", "SignedOut")
-          echoed(yield* rb.act("git", { _tag: "SignIn", method: long, fields: {} }))
+          expect(yield* rb.act("git", { _tag: "SignIn", method: long, fields: {} })).toEqual({
+            _tag: "NotOffered",
+            field: "method",
+            value: cut,
+            offered: ["token"],
+          })
           yield* rb.act("git", { _tag: "SignIn", method: "token", fields: {} })
           yield* rb.until("git", "ChoosingTarget")
-          echoed(yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: long }))
-          echoed(yield* rb.act("git", { _tag: "ChooseTarget", level: long, id: "github.com" }))
+          expect(
+            yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: long }),
+          ).toMatchObject({ _tag: "NotOffered", field: "id", value: cut })
+          expect(
+            yield* rb.act("git", { _tag: "ChooseTarget", level: long, id: "github.com" }),
+          ).toMatchObject({ _tag: "NotOffered", field: "level", value: cut })
           // What the person cannot tell from the text is shown: a break and an override are marked.
           expect(
             yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: "a\u202Eb\nc" }),
           ).toMatchObject({ value: "a<U+202E>b<U+000A>c" })
+        }),
+    )
+  })
+
+  // An emoji is two UTF-16 code units: a cut between them would echo half a character.
+  it("cuts what a NotOffered echoes before a character past U+FFFF that the limit falls in", async () => {
+    const long = `${"x".repeat(1_023)}${"😀".repeat(10)}`
+    await withCloud(
+      '<GitLogin id="git" />',
+      { git: () => ({ info: GIT_INFO, targets: () => Effect.succeed(HOSTS) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          expect(yield* rb.act("git", { _tag: "SignIn", method: long, fields: {} })).toMatchObject({
+            _tag: "NotOffered",
+            value: `${"x".repeat(1_023)}…`,
+          })
         }),
     )
   })
