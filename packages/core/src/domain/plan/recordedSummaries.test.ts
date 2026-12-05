@@ -28,7 +28,10 @@ const Recorded = Schema.Array(
     files: Schema.Array(
       Schema.Struct({
         relativePath: Schema.String,
-        content: Schema.Struct({ json: Schema.Unknown }),
+        content: Schema.Union([
+          Schema.Struct({ json: Schema.Unknown }),
+          Schema.Struct({ error: Schema.String }),
+        ]),
       }),
     ),
     summary: Schema.optionalKey(Schema.Unknown),
@@ -45,7 +48,7 @@ const summarized = (files: (typeof Recorded.Type)[number]["files"]) =>
   summarizePlanDir(
     files.map((file) => ({
       relativePath: file.relativePath,
-      content: { json: resolved(file.content.json) },
+      content: "json" in file.content ? { json: resolved(file.content.json) } : file.content,
     })),
   )
 

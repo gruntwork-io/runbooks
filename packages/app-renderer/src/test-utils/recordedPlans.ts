@@ -19,12 +19,13 @@ const Recorded = Schema.Array(
 
 /**
  * A plan folder's files, as the summarizer takes them: each one's path in
- * the folder and its JSON. A plan of testdata/test-fixtures/terragrunt-plans
- * is `{ fixture: path }`, as `fixturePlan` gives it.
+ * the folder and its JSON, or why it couldn't be read. A plan of
+ * testdata/test-fixtures/terragrunt-plans is `{ fixture: path }`, as
+ * `fixturePlan` gives it.
  */
 export interface PlanDirFile {
   readonly relativePath: string
-  readonly content: { readonly json: unknown }
+  readonly content: { readonly json: unknown } | { readonly error: string }
 }
 
 /** A plan of testdata/test-fixtures/terragrunt-plans, by its path there, as the recording names it. */
