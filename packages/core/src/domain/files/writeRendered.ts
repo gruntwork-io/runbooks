@@ -12,7 +12,7 @@
  * system that ignores case (`sameAsWritten`), stays: it is the file just
  * written.
  */
-import { Effect, Stream } from "effect"
+import { Effect, Predicate, Stream } from "effect"
 import {
   PathOutsideRoot,
   type RenderedOutput,
@@ -81,6 +81,26 @@ const checkPlace = (
       })
   })
 
+/** Whether a write failed for want of permission: EACCES, or EPERM where a read-only attribute is one. */
+const isPermissionDenied = (cause: unknown): boolean =>
+  Predicate.isObject(cause) && (cause["code"] === "EACCES" || cause["code"] === "EPERM")
+
+/**
+ * Copies `from` over `to`. A file its owner may only read, as a template's
+ * 0444 file is kept, can't be opened for writing, so one there that the OS
+ * refuses is replaced: removed, then copied.
+ */
+const copyOver = (fs: FileSystemShape, from: string, to: string) =>
+  fs
+    .copyFile(from, to)
+    .pipe(
+      Effect.catchTag("FileWriteError", (error) =>
+        isPermissionDenied(error.cause)
+          ? Effect.andThen(fs.rm(to), fs.copyFile(from, to))
+          : Effect.fail(error),
+      ),
+    )
+
 /** Writes each file of the render into `into`, as a `File` event with its change. */
 const writeFiles = (
   fs: FileSystemShape,
@@ -105,7 +125,7 @@ const writeFiles = (
         const existed = yield* fs.exists(to)
         yield* Effect.andThen(
           fs.mkdir(parentOf(to), { recursive: true }),
-          fs.copyFile(entry.path, to),
+          copyOver(fs, entry.path, to),
         ).pipe(Effect.mapError(() => failed(`Runbooks could not write ${name}.`)))
         return { _tag: "File", path: to, change: existed ? "modified" : "created" }
       }),

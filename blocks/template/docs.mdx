@@ -80,7 +80,7 @@ An output is text: one that holds `{{ }}` is rendered as written, never as a tem
 
 Nothing writes a file until someone clicks **Generate**, or an agent runs the block. Opening the runbook, coming back to a session that generated before, or changing a value writes nothing.
 
-Each file comes out as the `boilerplate` CLI renders the template's file: a script the template folder holds as executable stays executable, and a binary file, such as an image, is copied byte for byte.
+Each file comes out as the `boilerplate` CLI renders the template's file: a file keeps its permission bits, so a script its owner may run stays runnable and a key only its owner may read stays so, and a binary file, such as an image, is copied byte for byte. Your umask clears what it clears for any file Runbooks writes. Update replaces a file that only its owner may read, without changing its bits.
 
 Once the block has generated, its button reads **Update**, and above it the block shows what Update would change in the output folder against what is there now. It checks again each time a value, or an output its files read, changes:
 

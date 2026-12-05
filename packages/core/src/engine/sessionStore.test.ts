@@ -1364,7 +1364,7 @@ describe("resuming a saved session", () => {
     const found = (folder: string, text: string): FileFact => ({
       _tag: "Found",
       hash: fileHash(Buffer.from(text)),
-      texts: [{ path: `${folder}/x`, text, bytes: Buffer.from(text), executable: false }],
+      texts: [{ path: `${folder}/x`, text, bytes: Buffer.from(text), mode: 0o644 }],
     })
     const parsed = parseRunbook(
       '<Bundle id="b" path="main" />',

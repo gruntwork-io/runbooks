@@ -189,15 +189,19 @@ export interface RunbookFile {
   /** All its bytes, as read: a binary file's, or a text's that `RunbookTexts` holds decoded. */
   readonly bytes: Uint8Array
   /**
-   * Whether its owner may run it, the bit git keeps and the hash covers: the
-   * others follow the umask, which differs from one clone to the next.
+   * Its permission bits (`0o777` at most), as the file system keeps them,
+   * `0o644` where it keeps none (Windows): what a run that copies the file
+   * gives the copy, as the `boilerplate` CLI keeps a template file's, so a
+   * key stays readable by its owner only. The hash covers only the owner's
+   * executable bit, the bit git keeps: the others follow the umask, which
+   * differs from one clone to the next.
    */
-  readonly executable: boolean
+  readonly mode: number
 }
 
 /**
- * Each file a block names in `runbookFiles` as bytes, with its executable
- * bit, keyed as `RunbookTexts` keys it.
+ * Each file a block names in `runbookFiles` as bytes, with its permission
+ * bits, keyed as `RunbookTexts` keys it.
  */
 export type RunbookFiles = ReadonlyMap<string, RunbookFile>
 
@@ -686,8 +690,8 @@ export interface TaskReads {
   /** The files it names, in `runbookFiles` or as scripts, as the engine read and hashed them when the runbook opened. */
   readonly files: RunbookTexts
   /**
-   * The same files, as bytes with their executable bit: what a run that
-   * copies them copies, so a binary file and a script's bit come out as
+   * The same files, as bytes with their permission bits: what a run that
+   * copies them copies, so a binary file and a script's bits come out as
    * they went in: Template's copy of its template.
    */
   readonly fileBytes: RunbookFiles

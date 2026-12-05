@@ -420,17 +420,17 @@ describe("a task's next files", () => {
     })
 
     it("giving lines until they reach `maxNextFilesLines`, a file whose lines would pass it without them, a later smaller file's still", async () => {
-      const lines = (count: number) => "x\n".repeat(count)
+      const rows = (count: number) => "x\n".repeat(count)
       const each = LIMITS.maxNextFilesLines / 5
       const next = await read({
         rendered: {
-          a0: lines(each),
-          a1: lines(each),
-          a2: lines(each),
-          a3: lines(each),
+          a0: rows(each),
+          a1: rows(each),
+          a2: rows(each),
+          a3: rows(each),
           // Past the room that is left, within one file's limit.
-          b: lines(each + 1),
-          c: lines(each),
+          b: rows(each + 1),
+          c: rows(each),
         },
       })
       expect(listed(next).map(([path, , tag]) => `${path} ${tag}`)).toEqual([

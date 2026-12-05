@@ -41,6 +41,18 @@ const changes = (events: ReadonlyArray<TaskEvent<never>>) =>
     event._tag === "File" ? [[nodePath.basename(event.path), event.change]] : [],
   )
 
+describe("writing a file over one there", () => {
+  it("replaces a file its owner may only read, as a template's 0444 file is kept, with the render's bits", async () => {
+    nodeFs.writeFileSync(at("render", "ro.txt"), "new\n")
+    nodeFs.chmodSync(at("render", "ro.txt"), 0o444)
+    nodeFs.writeFileSync(at("out", "ro.txt"), "old\n")
+    nodeFs.chmodSync(at("out", "ro.txt"), 0o444)
+    expect(changes(await run([]))).toEqual([["ro.txt", "modified"]])
+    expect(nodeFs.readFileSync(at("out", "ro.txt"), "utf8")).toBe("new\n")
+    expect(nodeFs.statSync(at("out", "ro.txt")).mode & 0o777).toBe(0o444)
+  })
+})
+
 describe("removing a file a run's render no longer gives", () => {
   it("removes it", async () => {
     nodeFs.writeFileSync(at("render", "new.txt"), "new\n")

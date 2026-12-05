@@ -495,7 +495,7 @@ class Parse {
       const ownBytes = fileBytes.get(named.index) ?? new Map<string, RunbookFile>()
       for (const file of fact.texts) {
         own.set(file.path, file.text)
-        ownBytes.set(file.path, { bytes: file.bytes, executable: file.executable })
+        ownBytes.set(file.path, { bytes: file.bytes, mode: file.mode })
       }
       texts.set(named.index, own)
       fileBytes.set(named.index, ownBytes)

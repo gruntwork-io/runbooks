@@ -14,6 +14,7 @@ const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.
 const GENERATE = nodePath.resolve(import.meta.dirname, "testdata/generate")
 const LINKED_DEFAULTS = nodePath.resolve(import.meta.dirname, "testdata/linked-defaults")
 const BITS = nodePath.resolve(import.meta.dirname, "testdata/bits")
+const MODES = nodePath.resolve(import.meta.dirname, "testdata/modes")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-template-cli-"),
 )
@@ -105,46 +106,16 @@ describe("runbooks test, on a runbook with a template", () => {
   })
 
   // Generate keeps each file's permission bits, as the boilerplate CLI does: a key stays
-  // readable by its owner only, and a file its owner may only read stays so.
+  // readable by its owner only, and a file its owner may only read stays so. The testdata's
+  // check script compares what Generate wrote, in the session's generated folder. Git holds
+  // only a file's executable bit, so the test sets the others on a copy of the testdata.
   it("generates each file with the permission bits its template file has", () => {
     const at = nodePath.join(folder, "modes")
-    const files: Record<string, readonly [mode: number, text: string]> = {
-      "runbook.mdx": [
-        0o644,
-        '<Template id="app" path="templates/app" />\n\n<Check id="modes" title="Check the modes" path="checks/modes.sh" />\n',
-      ],
-      "templates/app/boilerplate.yml": [0o644, "variables: []\n"],
-      "templates/app/plain.txt": [0o644, "plain\n"],
-      "templates/app/secret.key": [0o600, "key\n"],
-      "templates/app/read-only.txt": [0o444, "ro\n"],
-      "templates/app/run.sh": [0o755, "#!/bin/sh\n"],
-      "checks/modes.sh": [
-        0o755,
-        [
-          "#!/usr/bin/env bash",
-          "set -euo pipefail",
-          'mode() { test -n "$(find "generated/$2" -maxdepth 0 -perm "$1")" || { echo "$2 is not $1" >&2; exit 1; }; }',
-          "mode 644 plain.txt",
-          "mode 600 secret.key",
-          "mode 444 read-only.txt",
-          "mode 755 run.sh",
-          'echo "each file has its template file\'s mode"',
-          "",
-        ].join("\n"),
-      ],
-      "runbook_test.yml": [
-        0o644,
-        testFile(
-          "      - block: app\n        expect: success\n      - block: modes\n        expect: success\n",
-        ),
-      ],
-    }
-    for (const [file, [mode, text]] of Object.entries(files)) {
-      nodeFs.mkdirSync(nodePath.dirname(nodePath.join(at, file)), { recursive: true })
-      nodeFs.writeFileSync(nodePath.join(at, file), text, { mode })
-      nodeFs.chmodSync(nodePath.join(at, file), mode)
-    }
+    nodeFs.cpSync(MODES, at, { recursive: true })
+    nodeFs.chmodSync(nodePath.join(at, "templates/app/secret.key"), 0o600)
+    nodeFs.chmodSync(nodePath.join(at, "templates/app/read-only.txt"), 0o444)
     const { code, out } = runbooksTest(at)
+    expect(out).toContain("✓ modes")
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
   })

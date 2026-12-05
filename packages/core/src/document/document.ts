@@ -393,7 +393,7 @@ export type ParseResult =
        * reads a file again.
        */
       readonly texts: ReadonlyMap<number, RunbookTexts>
-      /** The same files as `texts`, as bytes with their executable bit, by the block's index. */
+      /** The same files as `texts`, as bytes with their permission bits, by the block's index. */
       readonly fileBytes: ReadonlyMap<number, RunbookFiles>
       /** The runbook's text, as parsed. */
       readonly source: string

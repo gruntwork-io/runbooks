@@ -14,7 +14,7 @@
  *   a form its `inputsId` names has too is that form's, read-only
  *   (`TaskBlock.inheritsFields`).
  * - It renders (`renderOutput`) those files, the bytes the person trusted
- *   with each one's executable bit (`TaskReads.fileBytes`), never the
+ *   with each one's permission bits (`TaskReads.fileBytes`), never the
  *   folder on disk, with the values it reads (each form its
  *   `inputsId` names, then its own) and the outputs its files read
  *   (`{{ .outputs.<id>.<key> }}`, which the engine waits for), into a
@@ -120,7 +120,7 @@ const encoder = new TextEncoder()
  * Each file of the template's folder and of each dependency's
  * (`dependencyFolders`), by its path in the runbook's folder, so a
  * dependency's template-url leads where it does there: its bytes as read,
- * a binary file's whole, with its executable bit (`TaskReads.fileBytes`).
+ * a binary file's whole, with its permission bits (`TaskReads.fileBytes`).
  * The CLI reads only a boilerplate.yml, so a template whose config is a
  * boilerplate.yaml gives it under that name. The CLI takes only a list of
  * strings as an enum's options, and the form has checked each value
@@ -143,12 +143,12 @@ function templateFiles(
   }
   const config = texts.get(renamed ? yamlAt : yml)
   const taken = config === undefined ? undefined : boilerplateOptionsConfig(config)
-  if (taken !== undefined) all.set(yml, { bytes: encoder.encode(taken), executable: false })
+  if (taken !== undefined) all.set(yml, { bytes: encoder.encode(taken), mode: DEFAULT_MODE })
   return all
 }
 
-/** The mode a copied file is made with: the umask decides the rest, as for any file a run makes. */
-const modeOf = (file: RunbookFile): number => (file.executable ? 0o755 : 0o644)
+/** The mode of a config the block writes itself: the umask decides the rest, as for any file a run makes. */
+const DEFAULT_MODE = 0o644
 
 /** The form the template's config gives, or why there is none. */
 function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropErrors> {
@@ -209,13 +209,14 @@ const renderTemplate = (
       const fs = yield* FileSystem
       const renderer = yield* BoilerplateRenderer
       // The runbook's files the block named, each at its path there: its template's and its
-      // dependencies', byte for byte with its executable bit.
+      // dependencies', byte for byte with its permission bits.
       const copy = yield* runFolder(fs, "runbooks-template-")
       for (const [file, read] of templateFiles(p, reads.files, reads.fileBytes)) {
         const at = joinedPath(copy, file)
         yield* Effect.andThen(
           fs.mkdir(parentOf(at), { recursive: true }),
-          fs.writeFile(at, Buffer.from(read.bytes), { mode: modeOf(read) }),
+          // The file's own bits, as the CLI keeps them: the umask clears what it does for any file a run makes.
+          fs.writeFile(at, Buffer.from(read.bytes), { mode: read.mode }),
         ).pipe(Effect.mapError(() => failed(`Runbooks could not copy the template's ${file}.`)))
       }
       yield* renderer

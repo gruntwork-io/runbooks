@@ -39,6 +39,8 @@ const DEMOS = ["testdata/feature-demos/admonition"] as const
 
 /** A block's testdata folder that is not a fixture of its own, and why. */
 export const LEFT_OUT: Readonly<Record<string, string>> = {
+  "blocks/template/testdata/modes":
+    "blocks/template/cli.test.ts's copy of it: its check wants the template's key and read-only file at modes 0600 and 0444, which git doesn't hold, so only a copy that test chmods passes",
   "blocks/command/testdata/stop":
     "packages/cli/src/main.test.ts's harness for stopping `runbooks test`: its script needs the SLEEPS_PIDS_FILE that test sets, and sleeps until a signal stops it",
 }

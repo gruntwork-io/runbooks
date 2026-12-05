@@ -11,9 +11,9 @@ const at = Schema.decodeSync(RunbookPath)
 const toHash = Schema.decodeSync(ContentHash)
 const hashOf = (text: string) => toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`)
 
-/** A file's text as a FileFact holds it: with its bytes, not executable. */
+/** A file's text as a FileFact holds it: with its bytes, and 0644 bits. */
 function textAt(path: string, text: string): FileText {
-  return { path, text, bytes: new TextEncoder().encode(text), executable: false }
+  return { path, text, bytes: new TextEncoder().encode(text), mode: 0o644 }
 }
 
 /** A file a block names, with `text`. */
@@ -260,7 +260,7 @@ describe("the head of a line diff", () => {
     [
       "a line changed in the middle",
       same.join("\n"),
-      same.map((line, at) => (at === 20 ? "other" : line)).join("\n"),
+      same.map((line, index) => (index === 20 ? "other" : line)).join("\n"),
     ],
     [
       "a line added at the start and one deleted at the end",

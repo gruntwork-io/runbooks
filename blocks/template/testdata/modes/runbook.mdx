@@ -1,0 +1,9 @@
+# Generate files with the modes they have
+
+The template holds a key only its owner may read, a file its owner may only read, a script its owner may run and a plain file.
+
+<Template id="app" path="templates/app" />
+
+Generate keeps each file's permission bits, as the `boilerplate` CLI does.
+
+<Check id="modes" title="Check the generated files' modes" path="checks/modes.sh" />
