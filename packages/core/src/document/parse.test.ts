@@ -1534,6 +1534,39 @@ describe("parseRunbook", () => {
         read.mockRestore()
       }
     })
+
+    /** `count` blocks that name `scripts/use.sh`, one per paragraph. */
+    const namingTheFile = (count: number) =>
+      Array.from({ length: count }, (_, n) => `<Sh id="b${n}" path="scripts/use.sh" />`).join(
+        "\n\n",
+      )
+
+    // What a file costs must not grow with the blocks that name it: 6,000
+    // blocks naming a MiB of references held 1.6 GB of warnings that the
+    // document never lists.
+    it("builds no more warnings for a script file than it lists, however many blocks name it, and counts the rest", () => {
+      const blocks = 40
+      const built = warningsBuilt(() =>
+        withScripts(namingTheFile(blocks), "{{ .inputs.a }}\n".repeat(150)),
+      )
+      // Those it lists, the one past them that places the count, and the count itself.
+      expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
+      const warnings = warningsOf(built.result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${blocks * 150 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    })
+
+    it("warns for the first blocks that name a file, and counts the references of the rest", () => {
+      // Three references a block: the 34th block holds the 101st, the last one built.
+      const blocks = 40
+      const warnings = warningsOf(withScripts(namingTheFile(blocks), "{{ .inputs.a }}\n".repeat(3)))
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${blocks * 3 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    })
   })
 
   describe("which errors refuse the runbook", () => {
