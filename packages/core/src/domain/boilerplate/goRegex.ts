@@ -17,6 +17,7 @@
 import { Option, Result } from "effect"
 import { RE2JS } from "re2js"
 import { MAX_PATTERN_CHARS, RegexRule } from "@runbooks/blocks-core/form"
+import { programBound } from "./programBound.ts"
 
 /**
  * The most instructions a pattern may compile to. A match takes time in
@@ -96,19 +97,27 @@ const reasonOf = (err: unknown): string => {
 }
 
 /**
- * `pattern` compiled, or why it can't be: RE2 refuses it, it is over
- * `MAX_PROGRAM_SIZE`, or it takes the document over `MAX_DOCUMENT_PROGRAM`.
- * Within a scope, the answer is remembered, so a later read gets the same.
+ * `pattern` compiled, or why it can't be: its text bounds it over
+ * `MAX_DOCUMENT_PROGRAM` instructions (`programBound`), so it isn't compiled,
+ * RE2 refuses it, it is over `MAX_PROGRAM_SIZE`, or it takes the document over
+ * `MAX_DOCUMENT_PROGRAM`. Within a scope, the answer is remembered, so a later
+ * read gets the same.
  */
 function compile(pattern: string, scope: PatternScope | undefined): Result.Result<RE2JS, string> {
   const known = scope?.compiled.get(pattern)
   if (known !== undefined) return known
+  const bound = programBound(pattern)
   const result =
     scope !== undefined && scope.spent >= MAX_DOCUMENT_PROGRAM
       ? Result.fail(
           `it isn't compiled: the patterns before it came to the ${MAX_DOCUMENT_PROGRAM} instructions a runbook may compile`,
         )
-      : compileCharging(pattern, scope)
+      : bound > MAX_DOCUMENT_PROGRAM
+        ? // What compiling it would cost is the budget of a whole document, and more: not charged, as not done.
+          Result.fail(
+            `it is too large: it would compile to as many as ${bound} instructions, more than the ${MAX_PROGRAM_SIZE} a pattern may (a repeat such as x{1000} is 1,000)`,
+          )
+        : compileCharging(pattern, scope)
   scope?.compiled.set(pattern, result)
   return result
 }
