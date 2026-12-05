@@ -4540,7 +4540,11 @@ describe("a level with no target", () => {
       [{ account: "111", role: null }],
       [{ account: "111", role: "ReadOnly" }],
     ])
-    expect(argsOf("cloud", "targets")).toEqual([["role", Option.some("111"), Option.none()]])
+    // The level is listed before each choice, so the block can show what it chooses from while it selects.
+    expect(argsOf("cloud", "targets")).toEqual([
+      ["role", Option.some("111"), Option.none()],
+      ["role", Option.some("111"), Option.none()],
+    ])
   })
 
   it("asks for a level that is not optional when the provider answers no target for it", async () => {
@@ -5057,6 +5061,25 @@ describe("a secret in the provider's words", () => {
 // Signing out
 // ---------------------------------------------------------------------------
 
+/** Two steps that name no credential block, one that runs until it is stopped and one that ends at once. */
+const UNRELATED = runbookOf(
+  '<Script id="other" label="other" ends={["never"]} />',
+  '<Script id="quick" label="quick" />',
+)
+
+/**
+ * Whether other blocks' commands are answered while a provider call of a
+ * credential block is under way: starts, stops and runs the unrelated
+ * steps, each within two seconds in all, or gives up.
+ */
+const sessionStaysOpen = (rb: EnvSession) =>
+  Effect.gen(function* () {
+    yield* rb.start("other")
+    expect(yield* rb.status("other")).toEqual({ _tag: "Running" })
+    yield* rb.stop("other")
+    expect(yield* rb.run("quick")).toEqual(done)
+  }).pipe(Effect.timeoutOption("2 seconds"), Effect.map(Option.isSome))
+
 describe("changing a ready block's target", () => {
   const CHANGEABLE_ROLES = [
     { id: "Admin", name: "Admin" },
@@ -5146,6 +5169,91 @@ describe("changing a ready block's target", () => {
     )
     expect(argsOf("cloud", "select")).toEqual([])
     expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+  })
+
+  it("keeps the login and the picker, saying why, when the provider refuses the choice, and Cancel goes back to the Ready it was", async () => {
+    const MFA = "AADSTS50076: you must use multi-factor authentication to access 'ReadOnly'."
+    await withCloud(
+      runbookOf(BLOCK, DEPLOY),
+      {
+        cloud: changing({ select: () => Effect.fail(credentialError("accessDenied", MFA)) }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const wasReady = yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", changeRole)
+          yield* rb.until("cloud", "ChoosingTarget")
+          expect(
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
+          ).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "role" },
+            options: CHANGEABLE_ROLES,
+            current: "Admin",
+            lastError: { kind: "accessDenied", message: MFA },
+          })
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
+          expect(yield* rb.run("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({
+            CLOUD_TOKEN: "tok-SECRET",
+            CLOUD_ACCOUNT: "111",
+          })
+        }),
+    )
+    expect(movesOf("cloud")).toEqual([
+      "Detecting",
+      "Ready",
+      "ChoosingTarget",
+      "ChoosingTarget",
+      "Ready",
+    ])
+  })
+
+  it("keeps the login and the level it was at, saying why, when the provider cannot list the next level, and a choice there goes on", async () => {
+    const ACCOUNTS = [
+      { id: "111", name: "acct-111" },
+      { id: "222", name: "acct-222" },
+    ]
+    let offline = true
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      {
+        cloud: changing({
+          targets: (level) =>
+            level === "account"
+              ? Effect.succeed(ACCOUNTS)
+              : offline
+                ? Effect.fail(credentialError("network", "Offline."))
+                : Effect.succeed(CHANGEABLE_ROLES),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          const wasReady = yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", { _tag: "ChangeTarget", level: "account" })
+          yield* rb.until("cloud", "ChoosingTarget")
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: "222" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "account" },
+            options: ACCOUNTS,
+            current: "111",
+            lastError: { kind: "network", message: "Offline." },
+          })
+          // The person tries again once the provider is back.
+          offline = false
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "account", id: "222" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "role" },
+            chosen: { account: { id: "222" } },
+          })
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
+        }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([])
   })
 
   it("goes back to the Ready it was on Cancel: the same state and values, and no call to the provider", async () => {
@@ -5456,6 +5564,225 @@ describe("changing a ready block's target", () => {
         }),
     )
   })
+
+  it("answers other blocks' commands while the provider lists the level, and the block stays Ready until it has", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const list = Effect.runSync(Deferred.make<ReadonlyArray<{ id: string; name: string }>>())
+    await withCloud(
+      runbookOf(BLOCK, UNRELATED),
+      {
+        cloud: changing({
+          targets: () => Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(list)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const wasReady = yield* rb.until("cloud", "Ready")
+          const listing = yield* Effect.forkChild(rb.act("cloud", changeRole))
+          yield* Deferred.await(asked)
+          const open = yield* sessionStaysOpen(rb)
+          expect((yield* credentialOf(rb, "cloud")).credential).toEqual(wasReady)
+          yield* Deferred.succeed(list, CHANGEABLE_ROLES)
+          expect(yield* Fiber.join(listing)).toEqual({ _tag: "Accepted" })
+          expect(open).toBe(true)
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            options: CHANGEABLE_ROLES,
+          })
+        }),
+    )
+  })
+
+  it("leaves the block Ready when a run that takes its login started while the provider listed the level", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const list = Effect.runSync(Deferred.make<ReadonlyArray<{ id: string; name: string }>>())
+    await withCloud(
+      runbookOf(BLOCK, '<Script id="job" label="job" ends={["never"]} envFrom={["cloud"]} />'),
+      {
+        cloud: changing({
+          targets: () => Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(list)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const wasReady = yield* rb.until("cloud", "Ready")
+          const listing = yield* Effect.forkChild(rb.act("cloud", changeRole))
+          yield* Deferred.await(asked)
+          yield* rb.start("job").pipe(Effect.timeoutOption("2 seconds"))
+          yield* Deferred.succeed(list, CHANGEABLE_ROLES)
+          expect(yield* Fiber.join(listing)).toEqual({ _tag: "InUse", by: [blockId("job")] })
+          expect((yield* credentialOf(rb, "cloud")).credential).toEqual(wasReady)
+          yield* rb.stop("job")
+        }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+  })
+
+  it("answers a Stop of another block while the provider never lists the level", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    await withCloud(
+      runbookOf(BLOCK, UNRELATED),
+      {
+        cloud: changing({
+          targets: () => Effect.andThen(Deferred.succeed(asked, undefined), Effect.never),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const listing = yield* Effect.forkChild(rb.act("cloud", changeRole))
+          yield* Deferred.await(asked)
+          const open = yield* sessionStaysOpen(rb)
+          yield* Fiber.interrupt(listing)
+          expect(open).toBe(true)
+        }),
+    )
+  })
+
+  describe("while the provider selects the target chosen", () => {
+    const READ_ONLY = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
+
+    /**
+     * A provider whose `select` holds the target at once, as one that has
+     * switched does, and answers when `give` is done; its `env` says which
+     * role it holds in its token.
+     */
+    const switching = (called: Deferred.Deferred<void>, give: Deferred.Deferred<void>) => {
+      let held = "Admin"
+      return changing({
+        select: (targets) =>
+          Effect.sync(() => {
+            held = targets.role ?? ""
+          }).pipe(
+            Effect.andThen(Deferred.succeed(called, undefined)),
+            Effect.andThen(Deferred.await(give)),
+            Effect.as(who(targets.account ?? "", targets.role)),
+          ),
+        env: Effect.sync(() => cloudEnv(`tok-${held}`)),
+      })
+    }
+
+    it("holds the block while the choice is selected, so a step that starts then waits for the login it will have", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: switching(called, give) }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.act("cloud", READ_ONLY)).toEqual({ _tag: "Accepted" })
+          yield* Deferred.await(called)
+          expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+          expect(yield* rb.submit("deploy")).toEqual({
+            _tag: "Refused",
+            reason: WAITING_FOR_CLOUD,
+          })
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+            identity: who("111", "ReadOnly"),
+          })
+          expect(yield* rb.run("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-ReadOnly" })
+        }),
+      )
+      expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "ChoosingTarget", "Ready"])
+    })
+
+    it("holds it for a choice of None as well", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      await withCloud(
+        runbookOf(BLOCK, DEPLOY),
+        {
+          cloud: cloud({
+            info: {
+              ...CLOUD_INFO,
+              levels: [
+                { name: "account", label: "Account", chosen: "afterSignIn" },
+                { name: "role", label: "Role", chosen: "afterSignIn", optional: true },
+              ],
+            },
+            detect: () => found(who("111")),
+            targets: () => Effect.succeed(CHANGEABLE_ROLES),
+            select: (targets) =>
+              Effect.andThen(
+                Deferred.succeed(called, undefined),
+                Effect.as(Deferred.await(give), who(targets.account ?? "", targets.role)),
+              ),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Ready")
+            expect(
+              yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: null }),
+            ).toEqual({ _tag: "Accepted" })
+            yield* Deferred.await(called)
+            expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+            yield* Deferred.succeed(give, undefined)
+            yield* rb.until("cloud", "Ready")
+          }),
+      )
+    })
+
+    it("shows the target the provider holds when Cancel comes while the picker's choice is selected, so a run gets what the block shows", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      await withCloud(runbookOf(BLOCK, DEPLOY), { cloud: switching(called, give) }, (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", changeRole)
+          yield* rb.until("cloud", "ChoosingTarget")
+          expect(yield* rb.act("cloud", READ_ONLY)).toEqual({ _tag: "Accepted" })
+          yield* Deferred.await(called)
+          const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+          // Cancel waits for the select to end.
+          expect(
+            Option.isNone(yield* Fiber.await(cancelling).pipe(Effect.timeoutOption("100 millis"))),
+          ).toBe(true)
+          yield* Deferred.succeed(give, undefined)
+          // The choice was taken, so Cancel came too late.
+          expect(yield* Fiber.join(cancelling)).toEqual({ _tag: "NotAllowed", state: "Ready" })
+          const shown = asCredential(yield* rb.view("cloud")).credential
+          if (shown?._tag !== "Ready") throw new Error(`Not Ready: ${shown?._tag}`)
+          expect(yield* rb.run("deploy")).toEqual(done)
+          expect(rb.envOf("deploy")).toMatchObject({
+            CLOUD_TOKEN: `tok-${shown.identity.targets.role?.id}`,
+          })
+        }),
+      )
+    })
+
+    it("goes back to the Ready it was when the choice Cancel waited for is refused", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      await withCloud(
+        runbookOf(BLOCK, DEPLOY),
+        {
+          cloud: changing({
+            select: () =>
+              Effect.andThen(
+                Deferred.succeed(called, undefined),
+                Effect.andThen(
+                  Deferred.await(give),
+                  Effect.fail(credentialError("accessDenied", "No access to ReadOnly.")),
+                ),
+              ),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            const wasReady = yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", changeRole)
+            yield* rb.until("cloud", "ChoosingTarget")
+            yield* rb.act("cloud", READ_ONLY)
+            yield* Deferred.await(called)
+            const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+            yield* Deferred.succeed(give, undefined)
+            expect(yield* Fiber.join(cancelling)).toEqual({ _tag: "Accepted" })
+            expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
+            expect(yield* rb.run("deploy")).toEqual(done)
+          }),
+      )
+    })
+  })
 })
 
 describe("Check again after a sign-in failed", () => {
@@ -5513,6 +5840,33 @@ describe("Check again on a Ready block", () => {
       }),
     )
     expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+  })
+
+  it("answers other blocks' commands while the provider reads the login", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    let envs = 0
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" account="111" />', UNRELATED),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          env: Effect.suspend(() =>
+            envs++ === 0
+              ? Effect.succeed(cloudEnv("tok-SECRET"))
+              : Effect.andThen(Deferred.succeed(asked, undefined), Effect.never),
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const checking = yield* Effect.forkChild(rb.act("cloud", { _tag: "CheckAgain" }))
+          yield* Deferred.await(asked)
+          const open = yield* sessionStaysOpen(rb)
+          yield* Fiber.interrupt(checking)
+          expect(open).toBe(true)
+        }),
+    )
   })
 
   it("signs the block out when the login is gone, as a run that read its values would", async () => {
@@ -6715,6 +7069,9 @@ describe("the credential store", () => {
           rereadTrust: Effect.void,
           resuming: new Map(),
           roles: () => [],
+          unlocked: (work) => work,
+          usersOf: () => [],
+          closing: () => false,
         })
         const started = credentials.enter(
           () => request,
@@ -6771,6 +7128,9 @@ describe("the credential store", () => {
           rereadTrust: Effect.void,
           resuming: new Map(),
           roles: () => [],
+          unlocked: (work) => work,
+          usersOf: () => [],
+          closing: () => false,
         })
         const request = block.request({ account: "111", role: "Admin" })
         const started = credentials.enter(
@@ -6895,6 +7255,25 @@ describe("an agent's credential action awaiting approval", () => {
         }),
       AGENTS,
     )
+  })
+
+  it("takes an agent's CheckAgain on a Ready block at once: it reads the login the block has and changes nothing", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          const before = yield* rb.until("cloud", "Ready")
+          const made = callsOf("cloud").length
+          expect(yield* asAgent(rb.act("cloud", { _tag: "CheckAgain" }))).toEqual({
+            _tag: "Accepted",
+          })
+          expect(asCredential(yield* rb.view("cloud")).credential).toEqual(before)
+          expect(callsOf("cloud").slice(made)).toEqual(["env"])
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([])
   })
 
   it("holds an agent's Confirm of a found login until the person approves it, and takes it then", async () => {

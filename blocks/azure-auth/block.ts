@@ -351,7 +351,11 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
     methodLooks: LOOKS,
-    offersChange: true,
+    // Today's app offers Change tenant with neither the tenant nor the subscription pinned. A
+    // pinned subscription with a free tenant would pick a pair that may not exist.
+    offersChange: subscription === undefined || tenant !== undefined,
+    // A service principal is in the one tenant it signed in to.
+    changeFixedFor: { tenant: ["servicePrincipal"] },
   }
 }
 

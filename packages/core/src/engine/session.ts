@@ -4794,6 +4794,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const store = makeCredentialStore(credentialSlots.map((slot) => slot.id))
   const credentials = makeCredentials(credentialSlots, {
     update,
+    unlocked: (work) =>
+      Effect.acquireUseRelease(
+        lock.release(1),
+        () => work,
+        () => lock.take(1),
+      ),
+    usersOf: (block) => {
+      const slot = slots.find((candidate) => candidate.id === block)
+      return slot === undefined ? [] : usersRunning(slot)
+    },
+    closing,
     sourceRun: sourceRunOf,
     sourceEnded: (block) =>
       Effect.scoped(

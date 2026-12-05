@@ -1353,6 +1353,25 @@ describe("the common auth view", () => {
       expect(screen.getByRole("alert").textContent).toBe(`Not signed in: ${PAGE(NOTE)}`)
     })
 
+    it("draws why a change of target did not go through in the picker's alert as plain text, marked and cut to a page", () => {
+      const choosing = (message: string) => ({
+        _tag: "ChoosingTarget",
+        level: { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
+        options: [{ id: "tenant-1", name: "Fake Contoso" }],
+        chosen: {},
+        identity: IDENTITY,
+        current: "tenant-1",
+        lastError: { _tag: "CredentialError", kind: "accessDenied", message },
+      })
+      drawn(choosing(HOSTILE))
+      expectDrawn(screen.getByRole("alert"), "Not changed: ", "")
+      // The picker stays, for another choice or Cancel.
+      expect(screen.getByRole("group", { name: "Choose the Tenant" })).toBeTruthy()
+      cleanup()
+      drawn(choosing(MEGABYTE))
+      expect(screen.getByRole("alert").textContent).toBe(`Not changed: ${PAGE(NOTE)}`)
+    })
+
     it("draws an unavailable block's error in its alert as plain text, marked and cut to a page", () => {
       const unavailable = (message: string) => ({
         _tag: "Unavailable",
