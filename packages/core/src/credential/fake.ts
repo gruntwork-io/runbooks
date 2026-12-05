@@ -161,12 +161,19 @@ export interface FakeScript {
     /** `signInTo` shows its prompts, then waits for the person until it is stopped, as a browser sign-in nobody finishes does. */
     readonly waits?: true
     /**
-     * `signInTo` signs in, then fails to put the chosen target back as the
-     * default: the sign-in is kept, and `env` answers `notSignedIn` until a
-     * `select`, as the plugin does after a restore that failed or a limit
-     * that dropped the call.
+     * `signInTo` signs in, then az's default can't be put back, and `env`
+     * answers `notSignedIn` until a `select`: `fails` answers the error the
+     * restore gave, `succeeds` is a sign-in that had no default to restore,
+     * which answers as it does when it has. Absent: the chosen target is
+     * the default after, and the block stays Ready.
      */
-    readonly dropsDefault?: true
+    readonly dropsDefault?: "succeeds" | "fails"
+    /**
+     * Targets a check hears nothing of before its deadline, as the plugin's
+     * 30 seconds run out: each is answered `unknown`, with the target's
+     * name when it has one, and "no answer within 30s".
+     */
+    readonly silent?: ReadonlyArray<string>
     /**
      * A regular expression, as source, that an id of the level matches: a
      * tenant's GUID. `reach` answers `unknown` for an id that does not, and
@@ -701,6 +708,13 @@ export const fakeCredentialPlugin =
               )
               if (target === undefined || !mayReach(script, state.login, wire.level, target.id))
                 return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
+              if (checks.silent?.some((silent) => lowerCase(silent) === lowerCase(id)) === true)
+                return {
+                  id,
+                  status: "unknown",
+                  name: target.name,
+                  message: "no answer within 30s",
+                }
               const status = refusalOf(script, state.login, wire.level, target.id)
               return status === undefined
                 ? { id, status: "reachable", name: target.name }
@@ -734,12 +748,13 @@ export const fakeCredentialPlugin =
           for (const kind of method?.prompts ?? []) yield* prompt(notify, kind, "FAKE-CODE")
           if (checks.waits === true) return yield* Effect.never
           signedInTo.add(lowerCase(target.id))
-          if (checks.dropsDefault === true) {
+          if (checks.dropsDefault !== undefined) {
             state.lost = true
-            return yield* refusal(
-              "internal",
-              "The sign-in worked, and putting the chosen account back as the default did not.",
-            )
+            if (checks.dropsDefault === "fails")
+              return yield* refusal(
+                "internal",
+                "The sign-in worked, and putting the chosen account back as the default did not.",
+              )
           }
           return {}
         })

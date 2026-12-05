@@ -910,34 +910,55 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(result).toEqual({ shown: 1, env: "notSignedIn" })
   })
 
-  it("can end a signInTo with the chosen target no longer the default: env waits for a choice", async () => {
-    const result = await withFake(
+  it.each([
+    ["fails", "internal"],
+    ["succeeds", undefined],
+  ] as const)(
+    "can end a signInTo that %s with the chosen target no longer the default: env waits for a choice",
+    async (dropsDefault, failure) => {
+      const result = await withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(
+              provider,
+              "token",
+              { token: TOKEN },
+              { pins: { tenant: HOME }, requirements: [] },
+            )
+            const ended = yield* Effect.result(Stream.runCollect(signInTo(provider, BILLING)))
+            const env = yield* Effect.flip(provider.env)
+            yield* provider.select({ tenant: HOME })
+            const after = yield* revealedEnv(provider)
+            return {
+              failed: Result.isFailure(ended) ? ended.failure.kind : undefined,
+              env,
+              tenant: after.find((v) => v.name === "FAKE_TENANT")?.value,
+            }
+          }),
+        { script: tenantsScript({ dropsDefault }) },
+      )
+      expect(result.failed).toBe(failure)
+      expect(result.env).toMatchObject({
+        kind: "notSignedIn",
+        message: "Choose a tenant and subscription first.",
+      })
+      expect(result.tenant).toBe(HOME)
+    },
+  )
+
+  it("answers a tenant it heard nothing of unknown, with its name and the plugin's words for the deadline", async () => {
+    const answers = await withFake(
       (provider) =>
         Effect.gen(function* () {
-          yield* signIn(
-            provider,
-            "token",
-            { token: TOKEN },
-            { pins: { tenant: HOME }, requirements: [] },
-          )
-          const failed = yield* Effect.flip(Stream.runCollect(signInTo(provider, BILLING)))
-          const env = yield* Effect.flip(provider.env)
-          yield* provider.select({ tenant: HOME })
-          const after = yield* revealedEnv(provider)
-          return {
-            failed: failed.kind,
-            env,
-            tenant: after.find((v) => v.name === "FAKE_TENANT")?.value,
-          }
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* reach(provider, [HOME, BILLING])
         }),
-      { script: tenantsScript({ dropsDefault: true }) },
+      { script: tenantsScript({ silent: [BILLING] }) },
     )
-    expect(result.failed).toBe("internal")
-    expect(result.env).toMatchObject({
-      kind: "notSignedIn",
-      message: "Choose a tenant and subscription first.",
-    })
-    expect(result.tenant).toBe(HOME)
+    expect(answers).toEqual([
+      { id: HOME, status: "reachable", name: "Home" },
+      { id: BILLING, status: "unknown", name: "Billing", message: "no answer within 30s" },
+    ])
   })
 })
 

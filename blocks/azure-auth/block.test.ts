@@ -2461,7 +2461,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
   it("finds the login and its choice again when a sign-in to a tenant ends with no default, and says the sign-in did not finish", async () => {
     const dropping: FakeScript = {
       ...AZURE_FAKE,
-      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: true },
+      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: "fails" },
     }
     const seen = await trusted(
       ROWS_NEEDING_BILLING,
@@ -2506,7 +2506,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
   it("asks for the choice again when a sign-in to a tenant ends with no default and the login can't be found again", async () => {
     const dropping: FakeScript = {
       ...AZURE_FAKE,
-      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: true },
+      reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, dropsDefault: "succeeds" },
       // Its own saved values find no login either, so nothing can put the choice back.
       refuse: { detect: { kind: "accessDenied", message: "No login in those values." } },
     }
