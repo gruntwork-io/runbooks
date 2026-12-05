@@ -288,7 +288,7 @@ export const TRANSITIONS: {
   RequirementNotMet: ["SigningIn", "Detecting", "SignedOut"],
   Ready: ["Ready", "Expired", "ChoosingTarget", "SigningInTo", "SignedOut"],
   /** Ends where it was: Ready, its login read again; or the login is gone. */
-  SigningInTo: ["SigningInTo", "Ready", "Expired", "SignedOut"],
+  SigningInTo: ["SigningInTo", "Ready", "SignedOut"],
   Expired: ["SigningIn", "Detecting", "SignedOut"],
   Unavailable: ["Detecting", "SignedOut"],
 }

@@ -238,6 +238,7 @@ import {
   savedLoginOf,
   type SourceRun,
 } from "./credentials.ts"
+import { roleIdOf } from "./roleIds.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import {
   type BaseEnvironment,
@@ -4391,6 +4392,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         events.push(...inOnePass(() => derivedOutputChanges()))
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
+        // Before the statuses below, which a role a run needs may change.
+        const asked = credentials.syncRows(emit)
         const reread = viewDataToRead()
         events.push(
           ...inOnePass(() => [
@@ -4410,6 +4413,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             result,
             logged: false,
             started,
+            asked: [],
             restarted,
             reread: [],
             last: lastLogged(),
@@ -4419,6 +4423,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           result,
           logged: events.length > 0,
           started,
+          asked,
           restarted,
           reread,
           last: lastLogged(),
@@ -4451,6 +4456,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ? Effect.void
           : credentials.begin(started, trust.runner.openProvider),
       ),
+      // Each target a Ready block lists a role for that has no answer yet is asked of its provider.
+      Effect.tap(({ asked }) => credentials.check(asked)),
       // Each block's read of its view data starts over, interrupting the one
       // before: once the session's scope has closed, each comes interrupted.
       Effect.tap(({ reread }) =>
@@ -4499,6 +4506,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     network: options.network,
     rereadTrust: options.rereadTrust,
     resuming: resume?.credentials ?? new Map(),
+    roles: (block) => {
+      const target = slots.find((candidate) => candidate.id === block)
+      const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
+      const reach = credential?.block.reach
+      if (credential === undefined || reach === undefined) return []
+      const sources = fillSourcesOf(credential.node, signInFormAt)
+      return reach
+        .roles(credential.node.props)
+        .map((role) => ({ role, id: roleIdOf(role, sources) }))
+    },
   })
 
   const isCurrent = (run: Run) => runAt(run.slot.index) === run

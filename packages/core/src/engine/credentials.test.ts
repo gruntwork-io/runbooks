@@ -5556,6 +5556,7 @@ describe("the credential store", () => {
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
           rereadTrust: Effect.void,
           resuming: new Map(),
+          roles: () => [],
         })
         const started = credentials.enter(
           () => request,
@@ -5611,6 +5612,7 @@ describe("the credential store", () => {
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
           rereadTrust: Effect.void,
           resuming: new Map(),
+          roles: () => [],
         })
         const request = block.request({ account: "111", role: "Admin" })
         const started = credentials.enter(
