@@ -19,7 +19,7 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { Engine } from "./engine.ts"
+import { Engine, MAX_REMOTE_RUNBOOKS } from "./engine.ts"
 import {
   Caller,
   LIMITS,
@@ -389,6 +389,42 @@ describe("trusting a runbook until it changes", () => {
       }),
     )
     expect(local.result.map((summary) => "remote" in summary)).toEqual([false])
+  })
+
+  it(`keeps the ${MAX_REMOTE_RUNBOOKS} remote runbooks opened last, the one opened first going past them`, async () => {
+    const on = machine()
+    const clones = Array.from({ length: MAX_REMOTE_RUNBOOKS + 1 }, (_, n) => `/rb/clone${n}.mdx`)
+    for (const clone of clones) on.files[clone] = "# Remote\n"
+    const [first = "", second = ""] = clones
+    const last = clones.at(-1) ?? ""
+    /** Launches `clone`, remote or not, and gives whether its session says it is remote, closed again. */
+    const launch = (clone: string, remote?: true) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const launched = yield* engine.launchRunbook({
+          path: clone,
+          ...(remote === undefined ? {} : { remote }),
+        })
+        if (launched._tag !== "Opened") throw new Error(`${clone} did not open.`)
+        const [listed] = yield* engine.listSessions
+        yield* engine.closeSession({ session: launched.session.session })
+        return listed?.remote === true
+      })
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        // Opened again later, a runbook is among those opened last.
+        for (const clone of [second, ...clones]) yield* launch(clone, true)
+        return yield* Effect.forEach([first, second, last], (clone) =>
+          Effect.map(launch(clone), (remote) => [clone, remote] as const),
+        )
+      }),
+    )
+    expect(result).toEqual([
+      [first, false],
+      [second, true],
+      [last, true],
+    ])
   })
 
   it("trusts nothing for a remembered trust it can't read, and says why", async () => {

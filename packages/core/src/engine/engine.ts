@@ -355,6 +355,13 @@ export interface EngineOptions<R extends Registry> {
   readonly envPrefixes?: ReadonlyMap<BlockId, string>
 }
 
+/**
+ * The remote runbook files the engine keeps while it runs, those opened
+ * last: one older is a clone main removed long since, whose prompt would
+ * only offer trust until it changes again.
+ */
+export const MAX_REMOTE_RUNBOOKS = 256
+
 const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
 /** Not a type guard: the payload is typed as a string whether or not a transport decoded it. */
