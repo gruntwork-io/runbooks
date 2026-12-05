@@ -1093,7 +1093,7 @@ function Blockers({
         waiting.push({
           key: `${block} tenant ${role}`,
           block,
-          reason: `to reach its ${role} tenant`,
+          reason: <TenantWaited block={block} role={role} />,
         })
         break
       }
@@ -1174,6 +1174,42 @@ function ValuesWaited({
       {link}
     </>
   )
+}
+
+/** Why a sign-in's row says a tenant can't be reached, after a comma; none for a row that says it can. */
+function whyUnreached(status: string): string | undefined {
+  switch (status) {
+    case "needsMfa":
+      return "which needs MFA"
+    case "needsSignIn":
+      return "which needs a sign-in"
+    case "noAccess":
+      return "which the sign-in has no access to"
+    case "unknown":
+      return "which couldn't be checked"
+    default:
+      return undefined
+  }
+}
+
+/**
+ * What a block waits for a sign-in to reach: the role's tenant, named as
+ * its row names the role, and why the sign-in cannot, from the row the
+ * sign-in's view holds. A role its row no longer lists is named alone.
+ */
+function TenantWaited({
+  block,
+  role,
+}: {
+  readonly block: BlockView["block"]
+  readonly role: string
+}) {
+  const view = useBlockView(block)
+  const state = view?.class === "credential" ? view.credential : undefined
+  const row =
+    state?._tag === "Ready" ? state.reach?.find((candidate) => candidate.role === role) : undefined
+  const why = row === undefined ? undefined : whyUnreached(row.status)
+  return `to reach the ${row?.label ?? role} tenant${why === undefined ? "" : `, ${why}`}`
 }
 
 /** A Cancel for `block`, which a blocked block waits for, while the engine offers its cancel. */
