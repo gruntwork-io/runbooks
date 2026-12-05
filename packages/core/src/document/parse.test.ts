@@ -15,6 +15,7 @@ import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import * as configErrorModule from "./configError.ts"
 import { type ConfigError, type ConfigWarning, MAX_WARNINGS } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
@@ -47,6 +48,23 @@ const SCOPED = {
  * characters, and far shorter than one that quotes a long name whole.
  */
 const MAX_QUOTING_MESSAGE = 1_000
+
+/**
+ * What `run` returns, and how many warnings it built. The spy builds the
+ * real one: a class can't be called without `new`, so it can't just wrap it.
+ */
+const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
+  const Original = configErrorModule.ConfigWarning
+  const spy = spyOn(configErrorModule, "ConfigWarning").mockImplementation(((
+    ...args: ConstructorParameters<typeof Original>
+  ) => Reflect.construct(Original, args)) as never)
+  try {
+    const result = run()
+    return { result, count: spy.mock.calls.length }
+  } finally {
+    spy.mockRestore()
+  }
+}
 
 const parse = (source: string, appVersion = "0.31.0") =>
   parseRunbook(source, SCOPED, { file: "demo/runbook.mdx", appVersion })
@@ -1404,6 +1422,23 @@ describe("parseRunbook", () => {
       expect(warnings).toHaveLength(MAX_WARNINGS + 1)
       expect(warnings.at(-1)?.message).toBe(
         "And 2 more references in scripts from here on, not listed one by one.",
+      )
+    })
+
+    // A file a block names may hold a MiB, and the parse runs when a runbook
+    // opens, before it is trusted: a warning built for each reference holds
+    // about 1.6 KB of a reference's 16 bytes.
+    it("builds no more warnings for a script file of 62,500 references than it lists, and counts the rest", () => {
+      const references = 62_500
+      const built = warningsBuilt(() =>
+        withScripts('<Sh id="c" path="scripts/use.sh" />', "{{ .inputs.a }}\n".repeat(references)),
+      )
+      // Those it lists, the one past them that places the count, and the count itself.
+      expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
+      const warnings = warningsOf(built.result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${references - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
       )
     })
   })
