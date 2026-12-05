@@ -381,6 +381,7 @@ function isUnavailable(kind: CredentialErrorKind): boolean {
     case "invalidParams":
     case "notSignedIn":
     case "expired":
+    case "interactionRequired":
     case "pinMismatch":
     case "requirementNotMet":
     case "accessDenied":

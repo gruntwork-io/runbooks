@@ -511,6 +511,9 @@ export class TaskBlocked extends Schema.TaggedError<TaskBlocked>()("TaskBlocked"
  * `providerFailed` when the provider could not run at all (not installed, a
  * hash mismatch, it exited or broke the protocol) and `unknown` for a kind
  * newer than this app. A client branches on `kind`, never on `message`.
+ * `interactionRequired` is a provider's answer that a target wants the
+ * person at it, as multi-factor authentication or consent: the error names
+ * the target (`CredentialError.interaction`).
  */
 export const CredentialErrorKind = Schema.Literals([
   "notConfigured",
@@ -526,6 +529,7 @@ export const CredentialErrorKind = Schema.Literals([
   "network",
   "tlsError",
   "toolMissing",
+  "interactionRequired",
   "internal",
   "providerFailed",
   "unknown",
@@ -1670,6 +1674,8 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   unmetMore: Schema.optionalKey(LeftOut),
   /** For `toolMissing`: the tool and where to get it. */
   tool: Schema.optionalKey(Schema.Struct({ name: Schema.String, installUrl: Schema.String })),
+  /** For `interactionRequired`: the target at `level` that wants the person. */
+  interaction: Schema.optionalKey(Schema.Struct({ level: Schema.String, id: Schema.String })),
   /**
    * For a detection that checks a login at several targets in turn, as
    * GitAuth's does at each git host: the targets whose login was refused,
