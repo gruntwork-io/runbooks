@@ -173,10 +173,25 @@ describe("redactSecrets: a token parameter and a URL's password", () => {
     expect(redactSecrets(text)).toBe(redacted)
   })
 
+  // A name's last word decides: `private_token` and `impersonated_token` are tokens, `tokens` and `token_count` are not.
+  it.each([
+    ["x-token=fakeopaque0042", "x-token=[REDACTED]"],
+    ["impersonated_token=fakeopaque0042", "impersonated_token=[REDACTED]"],
+    ["TOKEN=fakeopaque0042", "TOKEN=[REDACTED]"],
+  ])("redacts %s, a name that ends in the word token", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+
+  // Without URL_PASSWORD_PATTERN's scheme lookbehind, `a:b@c` and `user:name@example.com` are a password's.
   it.each([
     "https://registry.npmjs.org:443/@scope/pkg",
     "git@github.com:org/repo.git",
     "the token is fine",
+    "a:b@c",
+    "mail me at user:name@example.com",
+    "mytoken=fakeopaque0042",
+    "tokens=fakeopaque0042",
+    "token_count=12",
   ])("leaves %s alone", (text) => {
     expect(redactSecrets(text)).toBe(text)
   })
