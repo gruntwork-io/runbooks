@@ -3230,7 +3230,9 @@ describe("signing in", () => {
         expect(argsOf("cloud", "select")).toEqual([])
       })
 
-      it("leaves a run that reads the block's values while an id is refused to get them", async () => {
+      // A refused id leaves the block as it was, so a run reading its values is not made to fail. A
+      // run that is running holds the block's target now, so the choice is refused for that first.
+      it("refuses a choice while a run reads the block's values, and leaves the run to get them", async () => {
         const reading = Effect.runSync(Deferred.make<void>())
         const give = Effect.runSync(Deferred.make<void>())
         let envs = 0
@@ -3240,7 +3242,7 @@ describe("signing in", () => {
             cloud: typedCloud(
               () => Effect.fail(credentialError("invalidParams", "No role Nope.")),
               {
-                // The first is the sign-in's; the run's waits until the id is refused.
+                // The first is the sign-in's; the run's waits until the choice is refused.
                 env: Effect.suspend(() =>
                   envs++ === 0
                     ? Effect.succeed(cloudEnv("tok-SECRET"))
@@ -3257,12 +3259,17 @@ describe("signing in", () => {
               yield* rb.until("cloud", "Ready")
               const running = yield* Effect.forkChild(rb.run("deploy"))
               yield* Deferred.await(reading)
-              expect(yield* rb.act("cloud", role("Nope"))).toMatchObject({ _tag: "NotOffered" })
+              expect(yield* rb.act("cloud", role("Nope"))).toEqual({
+                _tag: "InUse",
+                by: [blockId("deploy")],
+              })
               yield* Deferred.succeed(give, undefined)
               expect(yield* Fiber.join(running)).toEqual(done)
               expect(rb.envOf("deploy")).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
+              expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
             }),
         )
+        expect(argsOf("cloud", "select")).toEqual([])
       })
 
       it.each([
@@ -4629,6 +4636,52 @@ describe("changing a ready block's target", () => {
     )
     expect(argsOf("cloud", "select")).toEqual([])
     expect(argsOf("cloud", "targets")).toHaveLength(1)
+  })
+
+  it("refuses a ChooseTarget on a Ready block while a run that takes its login is running, as a ChangeTarget is", async () => {
+    await withCloud(runbookOf(BLOCK, JOB), { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        const wasReady = yield* rb.until("cloud", "Ready")
+        yield* rb.start("job")
+        const choose = { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const
+        expect(yield* rb.act("cloud", choose)).toEqual({ _tag: "InUse", by: [blockId("job")] })
+        expect(yield* credentialOf(rb, "cloud")).toMatchObject({ credential: wasReady })
+        yield* rb.stop("job")
+        expect(yield* rb.act("cloud", choose)).toEqual({ _tag: "Accepted" })
+        expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+          identity: who("111", "ReadOnly"),
+        })
+      }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
+  })
+
+  // The block was signed out while a run that took its earlier login went on: a first choice
+  // after the new sign-in is not a change of a Ready block's target. Fails if ChooseTarget is
+  // refused while any run that names the block runs.
+  it("takes a first choice after a new sign-in while a run of the earlier login still runs", async () => {
+    await withCloud(
+      runbookOf(BLOCK, JOB),
+      {
+        cloud: changing({
+          signIn: () => Stream.make(signedIn(roleNotChosen)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("job")
+          yield* rb.act("cloud", { _tag: "SignOut" })
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+          yield* rb.until("cloud", "ChoosingTarget")
+          expect(
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
+          ).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "Ready")
+          yield* rb.stop("job")
+        }),
+    )
   })
 
   it("is not refused for a run that does not take the block's login", async () => {
@@ -6230,6 +6283,38 @@ describe("an agent's credential action awaiting approval", () => {
     )
     expect(approvals()).toEqual([`asked ChangeTarget ${approval}`, `denied ${approval}`])
     expect(argsOf("cloud", "targets")).toEqual([])
+  })
+
+  it("withdraws an agent's ChooseTarget on a Ready block the person has not approved once a run that uses the login starts", async () => {
+    let approval: ApprovalId | undefined
+    await withCloud(
+      runbookOf(
+        '<CloudLogin id="cloud" account="111" />',
+        '<Script id="job" label="job" ends={["never"]} envFrom={["cloud"]} />',
+      ),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          targets: () => Effect.succeed(ROLES),
+          select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          approval = awaiting(
+            yield* asAgent(
+              rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
+            ),
+          )
+          yield* rb.start("job")
+          expect(asCredential(yield* rb.view("cloud")).approval).toBeUndefined()
+          yield* rb.stop("job")
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([`asked ChooseTarget ${approval}`, `denied ${approval}`])
+    expect(argsOf("cloud", "select")).toEqual([])
   })
 
   /** Only the person types a target a level does not list: an agent's is refused so. */
