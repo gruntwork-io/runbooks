@@ -1596,6 +1596,42 @@ export interface CredentialRequest {
    * provider's labels alone.
    */
   readonly methodLooks?: { readonly [method: string]: MethodLook }
+  /**
+   * The levels the provider chooses before sign-in that the sign-in form
+   * asks, by level name, each with the block's words for it, as today's
+   * GitAuth asks its host above its tabs. The form asks such a level when
+   * the block doesn't pin it and pins every level before it, under which
+   * its targets are listed; the engine asks every other level once the
+   * person signs in. Never sent to the provider. Absent: the form asks
+   * none.
+   */
+  readonly levelLooks?: { readonly [level: string]: LevelLook }
+  /**
+   * What the person can do instead, in the block's words, after "No
+   * existing credentials found." when detection found no login, as
+   * today's GitAuth's "Sign in below, set GITLAB_TOKEN, or run 'glab auth
+   * login'.". Plain text. Never sent to the provider. Absent: "Sign in
+   * below."
+   */
+  readonly nothingFoundHint?: string
+}
+
+/** How the sign-in form asks a level the provider chooses before sign-in (`CredentialRequest.levelLooks`). */
+export interface LevelLook {
+  /** The picker's label: "GitLab host". */
+  readonly label: string
+  /**
+   * At a level that takes a typed target (the provider's `Level.typed`),
+   * the field the form always shows for one, as today's GitLab Instance
+   * URL. Left blank, the picker's target is the one chosen. Absent: the
+   * picker's typed choice opens a field labelled `label`.
+   */
+  readonly typed?: {
+    readonly label: string
+    readonly placeholder?: string
+    /** Markdown under the field. */
+    readonly help?: string
+  }
 }
 
 /**

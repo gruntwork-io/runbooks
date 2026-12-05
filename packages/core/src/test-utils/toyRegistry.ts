@@ -13,6 +13,7 @@ import {
   defineDisplay,
   defineForm,
   defineTask,
+  type LevelLook,
   type MethodLook,
   RunbookPath,
   type ViewInput,
@@ -515,8 +516,27 @@ const clone = defineTask({
 })
 
 const GitLoginProps = Schema.Struct({
+  /** Pins its provider. */
   provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])),
+  /** Detects from the environment, as GitAuth does from GITHUB_TOKEN. */
+  detect: Schema.optionalKey(Schema.Boolean),
+  /** Asks its host in the sign-in form (`levelLooks`), with its words for finding nothing. */
+  form: Schema.optionalKey(Schema.Boolean),
+  /** Pins its host. */
+  host: Schema.optionalKey(Schema.String),
 })
+
+/** GitLogin's look of its host level, as GitAuth's of a GitLab host. */
+const GIT_LEVEL_LOOKS: { readonly [level: string]: LevelLook } = {
+  host: {
+    label: "Git host",
+    typed: {
+      label: "Instance URL",
+      placeholder: "https://git.example.com",
+      help: "Leave blank for the host chosen above.",
+    },
+  },
+}
 
 /**
  * Credential: gives environment, and a git credential to blocks that name it
@@ -537,14 +557,20 @@ const gitLogin = defineCredential({
   provider: "git",
   envNames: ["GITHUB_TOKEN", "GITLAB_TOKEN"],
   outputs: () => ({ user: { sensitive: false } }),
-  request: () => ({
-    detect: [],
-    pins: {},
+  request: (p) => ({
+    detect: p.detect === true ? [{ kind: "env" as const, prefix: Option.none() }] : [],
+    pins: {
+      ...(p.provider === undefined ? {} : { provider: p.provider }),
+      ...(p.host === undefined ? {} : { host: p.host }),
+    },
     requirements: [],
     settings: {},
     methods: Option.none(),
     defaultMethod: Option.none(),
     methodDefaults: {},
+    ...(p.form === true
+      ? { levelLooks: GIT_LEVEL_LOOKS, nothingFoundHint: "Sign in below, or set GIT_TOKEN." }
+      : {}),
   }),
   instruction: () => [],
   gitCredential: (values) => {
