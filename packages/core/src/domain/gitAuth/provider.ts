@@ -47,6 +47,7 @@ import type { DeviceFlowStart, OAuthPollResult } from "../../services/GitHubClie
 import { DEFAULT_GITHUB_HOST, githubHostKind } from "../git/github-host.ts"
 import { hostToBaseUrl, tryNormalizeGitLabHost } from "../git/gitlab-host.ts"
 import {
+  configuredGhHost,
   githubEnvBindings,
   githubEnvCredentialForHost,
   oauthUnavailableMessage,
@@ -333,7 +334,19 @@ const providerTarget = (provider: GitProvider): Target => ({
   name: PROVIDER_LABELS[provider],
 })
 
-const hostTarget = (host: string): Target => ({ id: host, name: shownHost(host) })
+/**
+ * A host as a target, with where it was found (`Target.foundIn`): `env`,
+ * or the provider's CLI by its binary's name, as today's host picker
+ * badges it. None for a host found nowhere, such as the default.
+ */
+const hostTarget = (host: string, foundIn: ReadonlyArray<string> = []): Target => ({
+  id: host,
+  name: shownHost(host),
+  ...(foundIn.length === 0 ? {} : { foundIn }),
+})
+
+/** A provider's CLI, by the name its binary has, as `Target.foundIn` names it. */
+const CLI_BINARIES: Record<GitProvider, string> = { github: "gh", gitlab: "glab" }
 
 /**
  * Whether a source's GitLab host is an instance over plain http://, in any
@@ -932,12 +945,24 @@ export const makeGitProvider =
             provider === "github"
               ? [bindings.standard, bindings.enterprise]
               : [gitlabHost === undefined ? undefined : hostToBaseUrl(gitlabHost)]
+          const fromCli = yield* services.cliHosts(provider, environment)
           const known = [
             DEFAULT_HOSTS[provider],
             ...fromEnvironment.flatMap((each) => each ?? []),
-            ...(yield* services.cliHosts(provider, environment)),
+            ...fromCli,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
-          return [...new Set(known)].map(hostTarget)
+          // Where each was found, as today's picker badges it: `env` for the host the
+          // environment names (GH_HOST, GITLAB_HOST), not a default it binds a token to.
+          const named =
+            provider === "github" ? configuredGhHost(environment) : configuredEnvHost(environment)
+          const envHost = named === undefined ? undefined : normalizeHost(provider, named)
+          const cliNamed = new Set(fromCli.flatMap((each) => normalizeHost(provider, each) ?? []))
+          return [...new Set(known)].map((host) =>
+            hostTarget(host, [
+              ...(host === envHost ? ["env"] : []),
+              ...(cliNamed.has(host) ? [CLI_BINARIES[provider]] : []),
+            ]),
+          )
         })
 
       const select = (chosen: { readonly [level: string]: string | null }) =>
