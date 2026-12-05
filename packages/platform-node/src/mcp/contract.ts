@@ -9,6 +9,8 @@
  *   the payload's, as JSON Schema, refusing a key the payload does not have.
  *   A call whose arguments do not decode is refused before the engine sees
  *   it, with every problem at its path, and no value under `values` quoted.
+ *   So is one that holds a mark such as `[U+00AD]` (`refusedMarks`): the
+ *   text a tool gave in place of a character no reader sees.
  * - A result's `structuredContent` is `{ result }`, the command's success as
  *   the protocol encodes it, and its output schema is that, so a field or an
  *   event the protocol gains reaches the tools with no edit here. Its text

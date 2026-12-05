@@ -63,10 +63,8 @@ export function refusedMarks(args: unknown): ReadonlyArray<MarkRefusal> {
     if (typeof value === "string") {
       const message = refusalOf("Holds", value)
       if (message !== undefined) refusals.push({ path: pathOf(place), message })
-    } else if (Array.isArray(value)) {
-      for (let index = value.length - 1; index >= 0; index--)
-        pending.push({ value: value[index], parent: place, key: String(index) })
     } else if (typeof value === "object" && value !== null) {
+      // A list's entries are its indexes', which hold no mark.
       const entries = Object.entries(value)
       for (const [key] of entries) {
         const message = refusalOf("A name in it holds", key)

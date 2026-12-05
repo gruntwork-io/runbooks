@@ -1684,6 +1684,17 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
     })
   })
 
+  it("marks a typed error's text too: a session an agent names that is not open", async () => {
+    await withTools({ agentAccess: true }, async ({ mcp }) => {
+      const unknown = await call(mcp, "get_session", { session: h("no_such") })
+      expect(unknown.isError).toBe(true)
+      expect(unknown.structured).toEqual({
+        error: { _tag: "UnknownSession", session: marked("no_such") },
+      })
+      expect(unseen(readOf(unknown))).toEqual([])
+    })
+  })
+
   it("marks a sign-in block's answer to a target an agent names", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, SIGNIN))
