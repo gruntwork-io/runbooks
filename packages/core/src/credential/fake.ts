@@ -94,6 +94,8 @@ export interface FakeTarget {
   readonly id: string
   readonly name: string
   readonly parent?: string
+  /** What else names it, as a tenant's domain: `reach` and `signInTo` take it as they take the id. */
+  readonly domain?: string
 }
 
 /** A way to break the secret rules or the declared names, for the credential client's tests. */

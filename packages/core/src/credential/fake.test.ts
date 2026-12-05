@@ -853,7 +853,7 @@ describe("the fake's reach and signInTo", () => {
     expect(result.answers.map(({ id, status, name }) => [id, status, name])).toEqual([
       ["222222222222", "needsMfa", "Staging"],
       ["111111111111", "reachable", "Production"],
-      ["999", "noAccess", undefined],
+      ["999", "unknown", undefined],
     ])
     expect(result.answers[0]?.message).toBeString()
     expect(result.wrongLevel).toBe("invalidParams")
@@ -935,18 +935,25 @@ describe("the fake's reach and signInTo", () => {
 describe("the fake plugin's answers as the Azure plugin gives them", () => {
   const HOME = "00000000-0000-0000-0000-00000000a0a0"
   const BILLING = "00000000-0000-0000-0000-0000000b1111"
-  const GUID = "^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$"
+  /** A tenant's GUID, or its domain. */
+  const TENANT_ID =
+    "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$"
+  const BILLING_SUBSCRIPTION = "00000000-0000-0000-0000-0000000b5b5b"
   /** Tenants named by GUID: the home one, and billing, which wants the person until they sign in to it. */
   const tenantsScript = (more: Partial<NonNullable<FakeScript["reach"]>> = {}): FakeScript => ({
     ...FAKE_SCRIPT,
-    levels: [{ name: "tenant", label: "Tenant", chosen: "afterSignIn" }],
+    levels: [
+      { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
+      { name: "subscription", label: "Subscription", chosen: "afterSignIn", optional: true },
+    ],
     targets: {
       tenant: [
-        { id: HOME, name: "Home" },
-        { id: BILLING, name: "Billing" },
+        { id: HOME, name: "Home", domain: "home.example" },
+        { id: BILLING, name: "Billing", domain: "billing.example" },
       ],
+      subscription: [{ id: BILLING_SUBSCRIPTION, name: "Billing Subscription", parent: BILLING }],
     },
-    reach: { level: "tenant", idPattern: GUID, refused: { [BILLING]: "needsMfa" }, ...more },
+    reach: { level: "tenant", idPattern: TENANT_ID, refused: { [BILLING]: "needsMfa" }, ...more },
   })
   const TENANTS = tenantsScript()
   const reach = (provider: CredentialProvider, ids: ReadonlyArray<string>) =>
@@ -985,6 +992,75 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       [BILLING, "needsMfa"],
     ])
     expect(answers[1]?.message).toBe("ids[1] is not a tenant id")
+  })
+
+  it("answers a tenant named by its domain, in whatever case, with the id as it was asked", async () => {
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* reach(provider, ["Billing.Example", "home.example"])
+        }),
+      { script: TENANTS },
+    )
+    expect(answers.map(({ id, status, name }) => [id, status, name])).toEqual([
+      ["Billing.Example", "needsMfa", "Billing"],
+      ["home.example", "reachable", "Home"],
+    ])
+  })
+
+  it("answers a domain no tenant has, and a tenant it does not list, unknown, naming the domain", async () => {
+    const unlisted = "00000000-0000-0000-0000-0000000ffff0"
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* reach(provider, ["nothing.example", unlisted])
+        }),
+      { script: TENANTS },
+    )
+    expect(answers.map(({ id, status }) => [id, status])).toEqual([
+      ["nothing.example", "unknown"],
+      [unlisted, "unknown"],
+    ])
+    expect(answers[0]?.message).toBe("no tenant in this sign-in has the domain nothing.example")
+  })
+
+  it("signs in to a tenant named by its domain, which then answers reachable", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          yield* Stream.runCollect(signInTo(provider, "billing.example"))
+          return yield* reach(provider, [BILLING])
+        }),
+      { script: TENANTS },
+    )
+    expect(result[0]?.status).toBe("reachable")
+  })
+
+  it("answers interactionRequired to a listing of the subscriptions of a tenant that wants the person, naming the tenant, until they sign in to it", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          const home = yield* provider.targets("subscription", Option.some(HOME), Option.none())
+          const wants = yield* Effect.flip(
+            provider.targets("subscription", Option.some(BILLING), Option.none()),
+          )
+          yield* Stream.runCollect(signInTo(provider, BILLING))
+          const after = yield* provider.targets("subscription", Option.some(BILLING), Option.none())
+          return { home, wants, after }
+        }),
+      { script: tenantsScript() },
+    )
+    expect(result.home).toEqual([])
+    expect(result.wants).toMatchObject({
+      kind: "interactionRequired",
+      message: "Billing has no account in this sign-in: sign in to it to list its subscriptions.",
+      interaction: { level: "tenant", id: BILLING },
+    })
+    expect(result.after).toEqual([{ id: BILLING_SUBSCRIPTION, name: "Billing Subscription" }])
   })
 
   it("answers reach and signInTo with invalidParams at a level it does not check, and for a script that checks none", async () => {

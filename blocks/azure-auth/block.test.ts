@@ -2381,13 +2381,12 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" }, waits: true },
   }
 
-  /** Signs in with the browser and chooses Fabrikam and a subscription in it, which the plugin refuses until the person signs in to it. */
+  /** Signs in with the browser and chooses Fabrikam, whose subscriptions the plugin lists only once the person signs in to it. */
   const chooseFabrikam = (s: Opened) =>
     Effect.gen(function* () {
       yield* once(s, "azure", "SignedOut")
       yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
       yield* choose(s, "azure", "tenant", FABRIKAM)
-      yield* choose(s, "azure", "subscription", FABRIKAM_PROD)
     })
 
   /** A block that lists billing's tenant, which a step names and the fake refuses until the person signs in to it. */
@@ -2419,7 +2418,6 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       const before = yield* once(s, "azure", "Ready")
       yield* act(s, "azure", { _tag: "ChangeTarget", level: "tenant" })
       yield* choose(s, "azure", "tenant", FABRIKAM)
-      yield* choose(s, "azure", "subscription", FABRIKAM_PROD)
       return before
     })
 
@@ -2428,7 +2426,11 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       Effect.gen(function* () {
         yield* chooseFabrikam(s)
         const view = yield* needing(s)
-        return { view, selects: s.calls().filter((call) => call.method === "select") }
+        return {
+          view,
+          selects: s.calls().filter((call) => call.method === "select"),
+          listed: s.calls().filter((call) => call.method === "targets"),
+        }
       }),
     )
     expect(seen.view.credential).toMatchObject({
@@ -2447,9 +2449,33 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     })
     // Not Ready, so nothing that needs the login runs on a tenant it was not given.
     expect(seen.view.status).toEqual({ _tag: "Idle" })
-    expect(seen.selects.map((call) => call.params)).toEqual([
-      { targets: { tenant: FABRIKAM, subscription: FABRIKAM_PROD } },
-    ])
+    // The plugin refused to list its subscriptions, so nothing was committed.
+    expect(seen.selects).toEqual([])
+    expect(seen.listed.at(-1)?.params).toEqual({ level: "subscription", parent: FABRIKAM })
+  })
+
+  it("keeps the choice open the same way when the subscription is pinned and the commit is what the plugin refuses", async () => {
+    const seen = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${FABRIKAM_PROD}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* chooseFabrikam(s)
+          const view = yield* needing(s)
+          yield* act(s, "azure", { _tag: "SignInTo", level: "tenant", id: FABRIKAM })
+          const ready = yield* once(s, "azure", "Ready")
+          return { view, ready, selects: s.calls().filter((call) => call.method === "select") }
+        }),
+    )
+    expect(seen.view.credential).toMatchObject({
+      _tag: "ChoosingTarget",
+      level: { name: "tenant" },
+      needsSignIn: { id: FABRIKAM, name: "Fake Fabrikam" },
+    })
+    expect(seen.ready.outputs).toEqual(
+      shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
+    )
+    // Refused once, then taken once the person signed in.
+    expect(seen.selects).toHaveLength(2)
   })
 
   it("signs in to that tenant, the block not Ready meanwhile, then goes on to the choice at its next level", async () => {
