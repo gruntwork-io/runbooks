@@ -23,7 +23,6 @@ import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import * as nearestModule from "./nearest.ts"
-import { MAX_CANDIDATES } from "./nearest.ts"
 import { fileProblem, parseRunbook, writtenProps } from "./parse.ts"
 import * as templateReferencesModule from "./templateReferences.ts"
 
@@ -2463,8 +2462,8 @@ describe("parseRunbook", () => {
             '<Run id="a" command="ls" inputsId="config" env={{ F: "{{ .inputs.fieldd_7 }}" }} />',
           ].join("\n\n"),
         ).warnings.map(({ code, suggestion }) => [code, suggestion])
-      expect(suggestionFor(MAX_CANDIDATES)).toEqual([["unknownField", "field_7"]])
-      expect(suggestionFor(MAX_CANDIDATES + 1)).toEqual([["unknownField", undefined]])
+      expect(suggestionFor(500)).toEqual([["unknownField", "field_7"]])
+      expect(suggestionFor(501)).toEqual([["unknownField", undefined]])
     })
 
     // There the author changes it, though the block starts lines above.
