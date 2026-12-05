@@ -483,7 +483,8 @@ function countUnchanged(before: unknown, after: unknown, afterUnknown: unknown):
   for (const [key, value] of Object.entries(before)) {
     const next = after[key]
     if (value === null || value === undefined || next === null || next === undefined) continue
-    if (marked(afterUnknown, [key])) continue
+    // Not an object with something in it that's only known after apply.
+    if (marksAnyAt(afterUnknown, [key])) continue
     if (JSON.stringify(value) === JSON.stringify(next)) count++
   }
   return count
@@ -593,6 +594,7 @@ function resourceChange(
     change["after_unknown"],
   )
 
+  const shown = withinMaxAttributes(attributes)
   return {
     address,
     action,
@@ -600,12 +602,35 @@ function resourceChange(
     ...(importing && action !== "import" ? { importing: true } : {}),
     ...(actionReason ? { actionReason } : {}),
     ...(createBeforeDestroy ? { createBeforeDestroy: true } : {}),
-    attributes: attributes.slice(0, MAX_ATTRIBUTES),
-    ...(attributes.length > MAX_ATTRIBUTES
-      ? { omittedAttributes: attributes.length - MAX_ATTRIBUTES }
+    attributes: shown,
+    ...(attributes.length > shown.length
+      ? { omittedAttributes: attributes.length - shown.length }
       : {}),
     ...(unchangedAttributes > 0 ? { unchangedAttributes } : {}),
   }
+}
+
+/** Whether `path` is inside `parent`: `a.b` and `a[0]` are in `a`. */
+const isInside = (path: string, parent: string): boolean =>
+  path.startsWith(`${parent}.`) || path.startsWith(`${parent}[`)
+
+/**
+ * The first MAX_ATTRIBUTES attributes. A marker for a value that is null on
+ * one side, whose parts were all cut, is left out with them, so the count of
+ * those left out has it too: kept, it would print as nothing.
+ */
+function withinMaxAttributes(
+  attributes: readonly PlanAttributeChange[],
+): readonly PlanAttributeChange[] {
+  const kept = attributes.slice(0, MAX_ATTRIBUTES)
+  if (kept.length === attributes.length) return kept
+  const cut = attributes.slice(MAX_ATTRIBUTES)
+  return kept.filter(
+    (a) =>
+      !a.nullSide ||
+      kept.some((other) => isInside(other.path, a.path)) ||
+      !cut.some((other) => isInside(other.path, a.path)),
+  )
 }
 
 function countsOf(resources: readonly PlanResourceChange[]): PlanCounts {

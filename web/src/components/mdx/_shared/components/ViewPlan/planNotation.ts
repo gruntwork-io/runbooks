@@ -457,7 +457,7 @@ export function planLines(resource: PlanResourceChange): PlanLine[] {
     out.push(
       comment(
         NAME_COLUMN,
-        `# (${resource.omittedAttributes} more changed attributes: see the log)`,
+        `# (${resource.omittedAttributes} more changed ${resource.omittedAttributes === 1 ? "attribute" : "attributes"}: see the log)`,
       ),
     )
   }
