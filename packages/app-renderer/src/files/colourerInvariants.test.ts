@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test"
 import { CARD_TIME_MS, makeColourer, PAGE_TIME_MS, type SyntaxWorker } from "./colourer.ts"
 import { type ColourRequest, isRecord } from "./syntaxMessages.ts"
 import type { Token } from "./syntaxTokens.ts"
@@ -49,6 +49,17 @@ const uninstallClock = () => {
 beforeEach(installClock)
 afterEach(uninstallClock)
 
+// What the colourer sends the console when a worker fails, which a random
+// run does often: kept for the tests that read it, and out of the output.
+let sentToConsole: unknown[][] = []
+beforeEach(() => {
+  sentToConsole = []
+  spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+    sentToConsole.push(args)
+  })
+})
+afterEach(() => mock.restore())
+
 /** Lets the microtasks the colourer and the fakes queue run. */
 const flush = async () => {
   for (let i = 0; i < 5; i += 1) await Promise.resolve()
@@ -91,6 +102,8 @@ class FakeWorker implements SyntaxWorker {
   /** When it first answered each request, by id. */
   readonly repliedAt = new Map<number, number>()
   readonly requests: Posted[] = []
+  /** The `error` events it sent. */
+  readonly failures: MessageEvent[] = []
   readonly #message: Array<(event: MessageEvent) => void> = []
   readonly #error: Array<(event: MessageEvent) => void> = []
 
@@ -128,6 +141,7 @@ class FakeWorker implements SyntaxWorker {
   /** Sends the colourer an `error` event it may cancel, as a worker that failed does. */
   fail() {
     const failure = new MessageEvent("error", { cancelable: true })
+    this.failures.push(failure)
     for (const listener of this.#error) listener(failure)
   }
 
@@ -551,5 +565,44 @@ describe("the colourer, one case at a time", () => {
     await flush()
     expect(first).toBeUndefined()
     expect(workers[0]!.terminated).toBe(true)
+  })
+})
+
+describe("the colourer, when a worker can't start", () => {
+  it("sends the console the error its worker failed with", async () => {
+    const { colourer, workers } = colourerOver("error")
+    colourer.colour({}, "a\n", "hcl", () => {})
+    await flush()
+    expect(workers[0]!.failures).toHaveLength(1)
+    expect(sentToConsole).toHaveLength(1)
+    expect(sentToConsole[0]).toContain(workers[0]!.failures[0])
+  })
+
+  it("sends the console the error that stopped a worker being made", async () => {
+    const cause = new Error("refused")
+    const colourer = makeColourer(() => {
+      throw cause
+    })
+    colourer.colour({}, "a\n", "hcl", () => {})
+    await flush()
+    expect(sentToConsole).toHaveLength(1)
+    expect(sentToConsole[0]).toContain(cause)
+  })
+
+  it("sends the console a line when its worker says nothing in a card's time", async () => {
+    const { colourer } = colourerOver("never")
+    colourer.colour({}, "a\n", "hcl", () => {})
+    await flush()
+    await advance(CARD_TIME_MS)
+    expect(sentToConsole).toHaveLength(1)
+  })
+
+  it("sends the console nothing for a worker that starts and answers", async () => {
+    const { colourer, workers } = colourerOver()
+    colourer.colour({}, "a\n", "hcl", () => {})
+    await flush()
+    workers[0]!.say(coloured(workers[0]!.lastRequest()))
+    await advance(CARD_TIME_MS)
+    expect(sentToConsole).toEqual([])
   })
 })
