@@ -1,6 +1,6 @@
 # AwsAuth, filled in from a form
 
-With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this block in against the fake AWS provider (`blocks/aws-auth/fake.ts`), which knows the secret key `fake-aws-secret-0001`.
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this block in against the fake AWS provider (`blocks/aws-auth/fake.ts`), which knows the role session key `fake-aws-role-0001`: a login in account 111111111111 as role `Admin`.
 
 <Inputs id="account">
 ```yaml
@@ -30,5 +30,5 @@ variables:
 <Command
   id="deploy"
   envFrom={["aws"]}
-  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-secret-0001 || exit 7`}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-role-0001 || exit 7`}
 />

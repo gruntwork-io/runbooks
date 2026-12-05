@@ -37,6 +37,9 @@ const testdata = (name: string) =>
 /** The fake's secret access key: the static key's login (blocks/aws-auth/fake.ts). */
 const SECRET = "fake-aws-secret-0001"
 
+/** The fake's role session keys: they come with role Admin (blocks/aws-auth/fake.ts). */
+const ROLE_SESSION = "fake-aws-role-0001"
+
 /** A secret access key the fake knows no login for. */
 const WRONG_SECRET = "fake-aws-wrong-secret-7c3a"
 
@@ -130,8 +133,6 @@ test.describe("AwsAuth in the window", () => {
       "arn:aws:iam::111111111111:user/fake-dev",
       "account",
       "fake-production (111111111111)",
-      "role",
-      "Admin",
     ])
 
     // The run gets the key through envFrom, its script exiting 7 without one, and the region picked.
@@ -267,7 +268,7 @@ test.describe("AwsAuth in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("detect")],
-      env: { ...DEV_MODE, AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: SECRET },
+      env: { ...DEV_MODE, AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
     })
     await expectCleanRunbook(page)
     await trust(page)

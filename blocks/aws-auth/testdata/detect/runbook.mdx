@@ -1,12 +1,12 @@
 # AwsAuth, detected
 
-With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake AWS provider (`blocks/aws-auth/fake.ts`), which knows the secret key `fake-aws-secret-0001`.
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake AWS provider (`blocks/aws-auth/fake.ts`), which knows the secret key `fake-aws-secret-0001`, an IAM user with no role, and the role session key `fake-aws-role-0001`.
 
 `aws` looks in the environment, and pins nothing, so the person confirms the login it finds.
 
 <AwsAuth id="aws" title="Sign in to AWS" description="Use the **staging** keys." />
 
-`prod` reads only the `PROD_` variables, and pins its account and role, so a login that reaches them needs no confirmation.
+`prod` reads only the `PROD_` variables, and pins its account and role, so a login in them, such as a role session's keys, needs no confirmation. An IAM user's keys have no role, so it refuses them.
 
 <AwsAuth
   title="Sign in to AWS"

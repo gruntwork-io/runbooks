@@ -119,7 +119,7 @@ The block publishes identity, not keys. Its outputs are the values the signed-in
 | `AWS_REGION` | The region a run gets |
 | `AWS_CREDENTIAL_EXPIRATION` | When the credentials expire, if they do |
 
-Reference them with `{{ .outputs.aws.AWS_REGION }}`. The block shows who signed in, and the account and role, on its own card.
+Reference them with `{{ .outputs.aws.AWS_REGION }}`. The block shows who signed in, and the account and the role, on its own card. Keys that have no role, an IAM user's, show no role.
 
 ## Pre-selecting the account and role
 
@@ -133,7 +133,7 @@ Reference them with `{{ .outputs.aws.AWS_REGION }}`. The block shows who signed 
 />
 ```
 
-With both `ssoAccountId` and `ssoRoleName`, the block uses only credentials for that account and role. After an SSO sign-in it selects them without asking, and it refuses credentials that can't reach them. Without them, the user chooses an account, then a role, after an SSO sign-in.
+With both `ssoAccountId` and `ssoRoleName`, the block uses only credentials for that account and role. After an SSO sign-in it selects them without asking, and it refuses credentials that can't reach them. Keys that have no role, an IAM user's, can't be a role: the block refuses them, and says they have no role. Without the two props, the user chooses an account, then a role, after an SSO sign-in.
 
 ## Credential detection
 
@@ -204,7 +204,7 @@ tests:
 
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 
-Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AwsAuth blocks in against a fake AWS provider instead, which never contacts AWS. Its secret key is `fake-aws-secret-0001`: set it in a test's `env` as `AWS_SECRET_ACCESS_KEY`, or under the prefix the block reads, and the block finds it. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AwsAuth blocks in against a fake AWS provider instead, which never contacts AWS. Its secret key is `fake-aws-secret-0001`, an IAM user's, which has no role: set it in a test's `env` as `AWS_SECRET_ACCESS_KEY`, or under the prefix the block reads, and the block finds it. `fake-aws-role-0001` is a role session's in the same account, as `Admin`: use it for a block that pins a role. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 

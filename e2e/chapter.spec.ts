@@ -184,7 +184,7 @@ test.describe("Chapter in the window", () => {
       // The fake providers, and the variables blocks/chapter/testdata/sign-in's "signed in" test case gives.
       env: {
         RUNBOOKS_FAKE_CREDENTIALS: "1",
-        PROD_AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
+        PROD_AWS_SECRET_ACCESS_KEY: "fake-aws-role-0001",
         CI_ARM_CLIENT_SECRET: "fake-azure-secret-0001",
         PROD_GOOGLE_CREDENTIALS: "fake-google-key-0001",
         BOT_GITHUB_TOKEN: "fake-bot-token-0001",

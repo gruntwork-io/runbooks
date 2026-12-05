@@ -6,7 +6,7 @@ tests:
   - name: found
     env:
       AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
-      PROD_AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
+      PROD_AWS_SECRET_ACCESS_KEY: fake-aws-role-0001
     steps:
       - block: aws
         expect: success

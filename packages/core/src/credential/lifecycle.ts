@@ -204,7 +204,7 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("ChoosingTarget", {
     level: Level,
     options: Schema.Array(Target),
-    /** Levels chosen so far, by level name: null where an optional level has none. */
+    /** Levels chosen so far, by level name: null where the level has none. */
     chosen: Schema.Record(Schema.String, Schema.NullOr(Target)),
     identity: Schema.optionalKey(Identity),
   }),

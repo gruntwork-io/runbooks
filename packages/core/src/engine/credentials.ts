@@ -26,6 +26,13 @@
  *   over, at Detecting, as CheckAgain does: stopping the check can stop a
  *   plugin that held the found login. Ready always means every pinned
  *   level's target is the pin: the engine checks, not only the provider.
+ * - A provider's null in an identity's `targets` settles that level, at any
+ *   level: the identity has no target there, as an IAM user has no role.
+ *   The engine neither lists nor selects it, and a pin on it is a
+ *   `pinMismatch` that says the credentials have no such level. For a
+ *   level that is not optional it moves the level from `targets` to
+ *   `noTarget` in the identity it holds, so no client draws a row for it;
+ *   at an optional level a null is the person's choice of none, and stays.
  * - Every move goes through `move`, which refuses one `TRANSITIONS` does
  *   not list and keeps the credential store to its rule: it holds a
  *   block's values exactly while the block is Ready. It redacts the
@@ -467,22 +474,49 @@ function isUnavailable(kind: CredentialErrorKind): boolean {
   }
 }
 
+/**
+ * `identity` as the engine holds it and every client gets it: a provider's
+ * null at a level that is not optional settles it, with no target, and moves
+ * from `targets` to `noTarget`, so a card draws no row for the level. A
+ * null at an optional level is the person's choice of none, and stays.
+ */
+const settledIdentity = (levels: ReadonlyArray<Level>, identity: Identity): Identity => {
+  const optional = new Set(levels.flatMap((level) => (level.optional === true ? [level.name] : [])))
+  const settled = Object.entries(identity.targets).flatMap(([level, target]) =>
+    target === null && !optional.has(level) ? [level] : [],
+  )
+  if (settled.length === 0) return identity
+  return {
+    ...identity,
+    targets: Object.fromEntries(
+      Object.entries(identity.targets).filter(([level]) => !settled.includes(level)),
+    ),
+    noTarget: Arr.dedupe([...(identity.noTarget ?? []), ...settled]),
+  }
+}
+
+/** The target `identity` has at `level`: null if it has none there, settled; undefined if not chosen yet. */
+const targetAt = (identity: Identity, level: string): Target | null | undefined =>
+  identity.noTarget?.includes(level) === true ? null : identity.targets[level]
+
 /** The pinned levels whose target, in `identity`, is not the pin. */
 const unmetPins = (pins: CredentialRequest["pins"], identity: Identity) =>
-  Object.entries(pins).filter(([level, pin]) => identity.targets[level]?.id !== pin)
+  Object.entries(pins).filter(([level, pin]) => targetAt(identity, level)?.id !== pin)
 
+/** A pin at a level the login has no target at says so: these credentials have no such level. */
 const pinMismatch = (unmet: ReadonlyArray<readonly [string, string]>, identity: Identity) =>
   new CredentialError({
     kind: "pinMismatch",
     message: unmet
-      .map(
-        ([level, pin]) =>
-          `The block pins ${level} ${pin}; ${identity.principal} is at ${identity.targets[level]?.id ?? "no " + level}.`,
+      .map(([level, pin]) =>
+        identity.noTarget?.includes(level) === true
+          ? `The block pins ${level} ${pin}; these credentials have no ${level} level (${identity.principal}).`
+          : `The block pins ${level} ${pin}; ${identity.principal} is at ${targetAt(identity, level)?.id ?? "no " + level}.`,
       )
       .join(" "),
   })
 
-/** The target chosen at each level, by level name: null where an optional level has none. */
+/** The target chosen at each level, by level name: null where the level has none. */
 type Chosen = Readonly<Record<string, Target | null>>
 
 /** A level's target id: null for none, undefined for a level not chosen. */
@@ -1261,25 +1295,28 @@ export function makeCredentials(
    * Takes an identity the block may use, with the targets chosen so far:
    * selects each pinned level after sign-in they do not name, and stops to
    * choose one that is neither chosen nor pinned; checks the pins; then gets
-   * the values a run will have, and is Ready. No target counts as a choice
-   * only at an optional level: a provider's null anywhere else is not chosen.
+   * the values a run will have, and is Ready. A null the provider gave at
+   * any level settles it: the identity has no target there, and the level
+   * is neither listed nor selected.
    */
   const accept = (
     credential: Credential,
     opened: Opened,
-    identity: Identity,
+    given: Identity,
     source: string,
-    chosen: Chosen = identity.targets,
+    chosen: Chosen = given.targets,
   ): Effect.Effect<Move, CredentialError> =>
     Effect.gen(function* () {
       const { pins } = requestOf(credential)
       const { levels } = opened.info
+      const identity = settledIdentity(levels, given)
       const optional = new Set(
         levels.flatMap((level) => (level.optional === true ? [level.name] : [])),
       )
-      const picked: Record<string, Target | null> = Object.fromEntries(
-        Object.entries(chosen).filter(([name, target]) => target !== null || optional.has(name)),
-      )
+      const picked: Record<string, Target | null> = {
+        ...Object.fromEntries((identity.noTarget ?? []).map((name) => [name, null])),
+        ...chosen,
+      }
       for (const level of levels) {
         const pin = pins[level.name]
         if (
@@ -1304,9 +1341,22 @@ export function makeCredentials(
         }
       }
       const changed = Object.entries(picked).some(
-        ([name, target]) => idOf(identity.targets[name]) !== idOf(target),
+        ([name, target]) => idOf(targetAt(identity, name)) !== idOf(target),
       )
-      const selected = changed ? yield* bounded(opened.provider.select(idsOf(picked))) : identity
+      const selected = changed
+        ? settledIdentity(
+            levels,
+            yield* bounded(
+              opened.provider.select(
+                Object.fromEntries(
+                  Object.entries(idsOf(picked)).filter(
+                    ([name, id]) => id !== null || optional.has(name),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : identity
       const unmet = unmetPins(pins, selected)
       if (unmet.length > 0) return signedOut(credential, opened, pinMismatch(unmet, selected))
       const env = yield* bounded(opened.provider.env)
@@ -1516,7 +1566,8 @@ export function makeCredentials(
             ? signedOut(credential, opened)
             : { ...signedOut(credential, opened), nothingFound: true }
         const { identity, source } = found.value
-        if (confirmsDetected(requestOf(credential))) return { _tag: "Found", identity, source }
+        if (confirmsDetected(requestOf(credential)))
+          return { _tag: "Found", identity: settledIdentity(opened.info.levels, identity), source }
         return yield* accept(credential, opened, identity, source)
       }),
     )
