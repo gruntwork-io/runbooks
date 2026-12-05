@@ -150,9 +150,9 @@ describe("transport errors", () => {
     expect("offered" in refused).toBe(false)
   })
 
-  it("are too large for a line or a stream's items, and never for standard error", () => {
+  it("are too large for a line, a stream's items or the bytes it holds, and never for standard error", () => {
     const tooLarge = { _tag: "PluginTooLarge", plugin: "aws", max: 1 }
-    for (const limit of ["line", "streamItems"]) {
+    for (const limit of ["line", "streamItems", "streamBytes"]) {
       expect(decode(PluginTransportError)({ ...tooLarge, limit })).toMatchObject({ limit })
     }
     const stderr = Schema.decodeUnknownOption(PluginTransportError)({

@@ -110,6 +110,7 @@ import { appEngine, FAKE_CREDENTIALS, fakeCredentialsOn } from "./engine.ts"
 import { agentPort, serveAgentAccess } from "./agentAccess.ts"
 import { makeIpcServerProtocol } from "./ipcServer.ts"
 import {
+  firstLaunchNotice,
   launchOf,
   laterLaunch,
   followDropped,
@@ -255,6 +256,9 @@ const launch = launchOf(process.argv, startedIn(), launchContext)
 
 /** The runbooks later launches name, waiting to open. */
 const laterLaunches = Effect.runSync(makeLaterLaunches())
+
+/** Why `launch` did not open, for the window to take. */
+const firstLaunch = firstLaunchNotice()
 
 app.on("second-instance", (_event, argv, workingDirectory) => {
   const [appWindow] = BrowserWindow.getAllWindows()
@@ -489,6 +493,8 @@ if (firstInstance)
               show: () => {
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
+              // The window says it over the welcome screen: no box can show before the page does.
+              keepFirst: firstLaunch.keep,
               // A box on the window, as File > Custom CA Certificate… says it refused a file, one at a time.
               tell: oneBoxAtATime((notice) =>
                 appWindow.isDestroyed()
@@ -542,6 +548,8 @@ if (firstInstance)
                   cliInstaller: cli.installer,
                   // A form's Browse…: the OS's dialog over the window, for the person to pick a path.
                   pathPicker: dialogPathPicker({ window: appWindow, dialog }),
+                  // Why the app's own launch did not open, which the window takes once.
+                  firstLaunch: firstLaunch.service,
                   // File > Open from URL…'s clone, opened in place of the shown runbook.
                   remoteRunbooks: remoteRunbooksLayer({
                     later: laterLaunches,

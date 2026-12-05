@@ -32,7 +32,7 @@ The block shows one tab per sign-in method the AWS provider offers:
 | **AWS SSO** | The SSO start URL and region. The block shows a link to the AWS sign-in page and waits; then the user chooses an account and a role |
 | **Local Profile** | A local AWS profile, chosen from a list. A web identity profile, with `role_arn` and `web_identity_token_file`, assumes its role with the token in that file, read again at each sign-in |
 
-Each tab also has a **Default Region**, which `defaultRegion` fills in.
+Each tab also has a **Default Region**, which `defaultRegion` fills in. The user picks another from a list of AWS regions, each code beside its name, which a search narrows by either. A `defaultRegion` the list doesn't name shows as its code.
 
 Each tab's button, **Authenticate** on **Static Credentials**, **Sign in with SSO** on **AWS SSO** and **Use Selected Profile** on **Local Profile**, stays off until each field the tab needs holds a value.
 

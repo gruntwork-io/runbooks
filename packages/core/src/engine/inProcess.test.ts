@@ -41,6 +41,7 @@ import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { PathPicker } from "../domain/system/pathPicker.ts"
+import { FirstLaunch } from "../domain/system/firstLaunch.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -1240,6 +1241,49 @@ describe("the in-process transport", () => {
     )
   })
 
+  it("gives a person why the app's own launch did not open once, with main's FirstLaunch, and refuses an agent", async () => {
+    const notice = {
+      type: "error",
+      message: "Runbooks could not open /work/missing",
+      detail: "There is no file or folder there.",
+    } as const
+    let kept: typeof notice | null = notice
+    const main = FirstLaunch.of({
+      takeNotice: Effect.sync(() => {
+        const taken = kept
+        kept = null
+        return taken
+      }),
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        expect(yield* Effect.flip(agent.TakeLaunchNotice())).toEqual(
+          new Forbidden({ command: "TakeLaunchNotice", origin: "agent", reason: "personOnly" }),
+        )
+        // The agent's ask took nothing.
+        expect(yield* person.TakeLaunchNotice()).toEqual(notice)
+        expect(yield* person.TakeLaunchNotice()).toBeNull()
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          served({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }).pipe(
+            Layer.provide(Layer.succeed(FirstLaunch, main)),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it("gives no launch notice with no app's main", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        expect(yield* person.TakeLaunchNotice()).toBeNull()
+      }),
+    )
+  })
+
   it("lets a person answer an approval and refuses an agent", async () => {
     await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
       Effect.gen(function* () {
@@ -2265,6 +2309,7 @@ describe("agent access", () => {
       InstallCli: agent.InstallCli(),
       PickPath: agent.PickPath({ kind: "folder" }),
       GetCustomCa: agent.GetCustomCa(),
+      TakeLaunchNotice: agent.TakeLaunchNotice(),
     }
     return commands
   }
@@ -2424,6 +2469,7 @@ const UNUSED = {
   InstallCli: unused,
   PickPath: unused,
   GetCustomCa: unused,
+  TakeLaunchNotice: unused,
 }
 
 /** Stand-in `handlers`, served as `EngineHandlers` is, with the agent access check letting every caller through. */

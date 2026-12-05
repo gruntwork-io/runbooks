@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import { E2E_SPECS, STEP_0_E2E_SPECS } from "../baseline.ts"
 import {
@@ -9,6 +9,7 @@ import {
   exitCodeOf,
   INDEX,
   itemsOf,
+  playwrightRuns,
   proofsOf,
   staleLineOf,
   statementsOf,
@@ -16,7 +17,6 @@ import {
 } from "./e2eSpecs.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
-const E2E = path.join(ROOT, "e2e")
 const sorted = (items: Iterable<string>) => [...items].sort((a, b) => a.localeCompare(b))
 const textOf = (file: string) => readFileSync(path.join(ROOT, file), "utf8")
 
@@ -29,27 +29,21 @@ describe("the e2e specs' counterparts", () => {
   })
 
   it("credit and cite only tests in specs that `just app-test-e2e` runs", async () => {
-    const config: {
-      readonly default: { readonly testDir?: string; readonly testMatch?: string }
-    } = await import(path.join(E2E, "playwright.config.ts"))
-    const { testDir = ".", testMatch } = config.default
-    expect(typeof testMatch).toBe("string")
-    const runs = new Bun.Glob(testMatch ?? "")
     const recipe = /^app-test-e2e:.*\n((?: {4}.*\n)+)/m.exec(
       readFileSync(path.join(ROOT, "justfile"), "utf8"),
     )?.[1]
     expect(recipe).toContain("playwright test --config e2e/playwright.config.ts")
+    const runs = await playwrightRuns()
     const named = [...new Set(proofsOf(E2E_COUNTERPARTS).map(({ proof }) => proof.file))]
     expect(named.length).toBeGreaterThan(0)
-    const notRun = named.filter((file) => {
-      const full = path.join(ROOT, file)
-      return (
-        path.dirname(full) !== E2E ||
-        !existsSync(full) ||
-        !runs.match(path.relative(path.join(E2E, testDir), full))
-      )
-    })
-    expect(notRun).toEqual([])
+    expect(named.filter((file) => !runs(file))).toEqual([])
+  })
+
+  it("runs a spec only if it is in e2e/, is there, and the config's testMatch matches it", async () => {
+    const runs = await playwrightRuns()
+    expect(runs("e2e/finish.spec.ts")).toBe(true)
+    for (const file of ["e2e/fixtures.ts", "e2e/none.spec.ts", "blocks/finish/block.test.ts"])
+      expect(runs(file), file).toBe(false)
   })
 
   it("credit, for each old spec with a counterpart, tests that still assert what each credit says", () => {

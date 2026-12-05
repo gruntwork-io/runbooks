@@ -165,6 +165,15 @@ gate-e2e-specs:
 gate-fixtures *folders: fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
+# Print the block coverage matrix as markdown: each block in the registry by
+# the interactions an author relies on, each cell with the fixture or test
+# that covers it (baseline/gate/coverage.ts). Exits 1 while a fixture can't
+# be read, the ledger names a test that doesn't run and assert or isn't its
+# block's, a block covers no interaction but a client running it, or a cell
+# nothing covers.
+gate-coverage:
+    mise x bun -- bun baseline/gate/coverage.ts
+
 # Count the lines each of the baseline gate's toy blocks adds outside its
 # folder (baseline/gate/toyBlock.ts). Exits 1 if one's are more than two:
 # its line in blocks/index.ts, and one in blocks/views.ts or

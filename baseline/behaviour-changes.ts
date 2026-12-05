@@ -1,12 +1,15 @@
 /**
- * The thirty-six behaviour changes the rebuild makes on purpose
+ * The thirty-eight behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
  * of the tree until the new tree runs them: `git apply
- * baseline/behaviour-changes/*.patch`. The old app's e2e specs that relied on
- * the old behaviour are not patched: baseline/gate/e2eSpecs.ts names, for
- * each, the change and where e2e/ covers the new behaviour.
+ * baseline/behaviour-changes/*.patch`. The chapters demo's Finish title is
+ * in the tree already: the window opens the demo as the tree holds it, and
+ * today's Finish reads a title as the rebuilt one does. The old app's e2e
+ * specs that relied on the old behaviour are not patched:
+ * baseline/gate/e2eSpecs.ts names, for each, the change and where e2e/
+ * covers the new behaviour.
  *
  * `behaviour-changes.test.ts` checks that every patch still applies to
  * today's tree, so a later change to a fixture cannot leave its patch stale.
@@ -53,6 +56,8 @@ export type BehaviourChange =
   | "dirPickerAfterTrust"
   | "pathNotice"
   | "trustUntilChanged"
+  | "templateInputWait"
+  | "keyOfKeylessField"
 
 interface Change {
   readonly before: string
@@ -436,6 +441,32 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     unpinned:
       "No baseline fixture or old e2e spec checks the banner's \"Don't show me this again\": each trusts its runbook in the session it opens. packages/core/src/engine/rememberedTrust.test.ts tests the new behaviour in the engine, packages/core/src/test-utils/sessionDatabaseContract.ts how the sessions database keeps it, packages/app-renderer/src/trustPrompt.test.tsx the prompt, and e2e/trust.spec.ts drives it.",
   },
+  /**
+   * Template's "What changed" (blocks/template/docs.mdx). Today's Template
+   * waited only for the outputs its files read
+   * (web/src/components/mdx/Template/Template.tsx,
+   * `computeUnmetOutputDependencies`), so an empty field a file read as
+   * `{{ .inputs.X }}` rendered empty.
+   */
+  templateInputWait: {
+    before: "A Template renders an empty field its files read as {{ .inputs.X }} as empty",
+    after:
+      "Generate waits for the field to have a value, unless it has a default, as a Command waits for the values its env reads",
+  },
+  /**
+   * Today's app waited for a value at the path (web/src/lib/templateUtils.ts,
+   * `computeUnmetInputDependencies`), which a field that isn't a map never
+   * has. The engine refuses the read when the session opens
+   * (packages/core/src/engine/session.ts, `withKeyedReads`).
+   */
+  keyOfKeylessField: {
+    before:
+      "A block that reads a key of a field that isn't a map, such as {{ .inputs.region.name }} of a string field, waits forever",
+    after:
+      "A configuration error at the place it is written, naming the field, its form and its type; runbooks validate doesn't report it",
+    unpinned:
+      "No baseline fixture reads a key of a field (testdata/ has no {{ .inputs.X.Y }}), and no old e2e spec does. packages/core/src/engine/engine.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts test the error.",
+  },
 }
 
 /** Each patch, by file name in `behaviour-changes/`, and the changes it applies. */
@@ -443,8 +474,7 @@ export const PATCHES: Record<string, ReadonlyArray<BehaviourChange>> = {
   "runbook-execution-model.patch": ["runbookEnv", "cd"],
   "prerequisites.patch": ["runbookEnv", "requiredTitle"],
   "finish.patch": ["runbookEnv", "requiredTitle"],
-  "chapters.patch": ["requiredTitle"],
-  "demo2.patch": ["requiredTitle"],
+  "demo2.patch": ["requiredTitle", "templateInputWait"],
   "homepage-demo.patch": ["requiredTitle"],
   "run-order.patch": ["runbookEnv"],
   "show-when-block.patch": ["runbookEnv"],

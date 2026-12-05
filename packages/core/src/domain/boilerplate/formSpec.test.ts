@@ -697,6 +697,17 @@ describe("prefilled values", () => {
     ])
     expect(prefilledProblems(spec, undefined)).toEqual([])
   })
+
+  // Short enough that `nearest` compares it: a name past 60 characters is near none.
+  it("quote the field nearest with each control or invisible character named", () => {
+    const { spec: odd } = read('variables:\n  - { name: "Re\\egion" }')
+    expect(prefilledProblems(odd, { Region: "x" })).toEqual([
+      {
+        path: ["prefilledVariables", "Region"],
+        message: '"Region" is no field of the form (did you mean "Re<U+001B>gion"?)',
+      },
+    ])
+  })
 })
 
 describe("a boilerplate file", () => {

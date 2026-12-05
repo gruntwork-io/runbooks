@@ -101,7 +101,7 @@ The token is sent as an HTTP header that lasts as long as each git command: it i
 
 No token goes over plain HTTP, to another host, or with an SSH URL: an SSH clone uses the user's SSH keys and `~/.ssh/config`.
 
-No log line or message shows the token the clone sends. Where git's words echo it, such as a host's `remote:` lines, it shows as `[REDACTED]`, as an `Authorization` header's credentials and a GitHub or GitLab token known by its prefix, such as a GitHub token's `ghp_`, do.
+No log line or message shows the token the clone sends. Where git's words echo it, such as a host's `remote:` lines, it shows as `[REDACTED]`, as an `Authorization` header's credentials, the value of a `token=` parameter, the password in a URL's `user:password@` and a GitHub or GitLab token known by its prefix, such as a GitHub token's `ghp_`, do. So does one an invisible character splits, such as a U+200B.
 
 While the block `gitAuthId` or `envFrom` names isn't signed in, this one waits for it. If that block can't give the run its token as the run starts, such as a sign-in that has just expired, the run fails, and its message links to that block, which the link scrolls to. A clone git refuses fails in git's words, with no link.
 

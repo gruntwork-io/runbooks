@@ -391,6 +391,89 @@ describe("trusting a runbook until it changes", () => {
     expect(local.result.map((summary) => "remote" in summary)).toEqual([false])
   })
 
+  it("keeps the 256 remote runbooks opened last, the one opened first going past them", async () => {
+    const on = machine()
+    // One more than the 256.
+    const clones = Array.from({ length: 257 }, (_, n) => `/rb/clone${n}.mdx`)
+    for (const clone of clones) on.files[clone] = "# Remote\n"
+    const [first = "", second = ""] = clones
+    const last = clones.at(-1) ?? ""
+    /** Launches `clone`, remote or not, and gives whether its session says it is remote, closed again. */
+    const launch = (clone: string, remote?: true) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const launched = yield* engine.launchRunbook({
+          path: clone,
+          ...(remote === undefined ? {} : { remote }),
+        })
+        if (launched._tag !== "Opened") throw new Error(`${clone} did not open.`)
+        const [listed] = yield* engine.listSessions
+        yield* engine.closeSession({ session: launched.session.session })
+        return listed?.remote === true
+      })
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        // Opened again later, a runbook is among those opened last.
+        for (const clone of [second, ...clones]) yield* launch(clone, true)
+        return yield* Effect.forEach([first, second, last], (clone) =>
+          Effect.map(launch(clone), (remote) => [clone, remote] as const),
+        )
+      }),
+    )
+    expect(result).toEqual([
+      [first, false],
+      [second, true],
+      [last, true],
+    ])
+  })
+
+  it("keeps a remote runbook remote while a session on it is open, however many remote runbooks were launched since: trusting it remembers nothing", async () => {
+    const on = machine()
+    const others = Array.from({ length: 257 }, (_, n) => `/rb/clone${n}.mdx`)
+    for (const clone of others) on.files[clone] = "# Remote\n"
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const launch = (path: string) =>
+          Effect.gen(function* () {
+            const launched = yield* engine.launchRunbook({ path, remote: true })
+            if (launched._tag !== "Opened") throw new Error(`${path} did not open.`)
+            return launched.session.session
+          })
+        // The first stays open.
+        const first = yield* launch(RUNBOOK)
+        for (const clone of others) yield* engine.closeSession({ session: yield* launch(clone) })
+        const listed = yield* engine.listSessions
+        const trusted = yield* trust(first, true)
+        return { first, listed, trusted }
+      }),
+    )
+    expect(result.listed.map(({ session, remote }) => [session, remote])).toEqual([
+      [result.first, true],
+    ])
+    expect(result.trusted).toEqual({ _tag: "Trusted" })
+    expect(on.database.rememberedTrust()).toEqual([])
+  })
+
+  it("keeps every remote runbook that has a session open, past the bound, the last launched among them", async () => {
+    const on = machine()
+    const clones = Array.from({ length: 258 }, (_, n) => `/rb/clone${n}.mdx`)
+    for (const clone of clones) on.files[clone] = "# Remote\n"
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        for (const path of clones) yield* engine.launchRunbook({ path, remote: true })
+        return yield* engine.listSessions
+      }),
+    )
+    expect(result.map(({ path, remote }) => [path, remote])).toEqual(
+      clones.map((path) => [path, true]),
+    )
+  })
+
   it("trusts nothing for a remembered trust it can't read, and says why", async () => {
     const on = machine()
     on.database.putRememberedTrust({ runbook: RUNBOOK, hashes: "{", at: 0 })
@@ -507,6 +590,19 @@ describe("what changed since a person trusted a runbook until it changed", () =>
       ],
       more: 0,
     })
+  })
+
+  it(`names a path of exactly ${LIMITS.maxTrustChangePathChars} characters whole, and cuts one a character longer`, () => {
+    const max = LIMITS.maxTrustChangePathChars
+    const files = { ["a".repeat(max)]: "1", ["b".repeat(max + 1)]: "1" }
+    const then = hashes("a", files, "c")
+    const now = hashes("a", Object.fromEntries(Object.keys(files).map((key) => [key, "2"])), "d")
+    expect(trustChangesOf(RUNBOOK, then, now)).toEqual(
+      named([
+        ["a".repeat(max), "changed"],
+        [`${"b".repeat(max - 1)}…`, "changed"],
+      ]),
+    )
   })
 
   it("can't name a file when only the hash of them all changed", () => {

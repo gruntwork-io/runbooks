@@ -62,6 +62,7 @@
       // ui: packages/ui
       "@runbooks/ui/app-modal": ["./packages/ui/src/app-modal.tsx"],
       "@runbooks/ui/button": ["./packages/ui/src/button/index.ts"],
+      "@runbooks/ui/clipboard": ["./packages/ui/src/clipboard.ts"],
       "@runbooks/ui/cn": ["./packages/ui/src/cn.ts"],
       "@runbooks/ui/command": ["./packages/ui/src/command.tsx"],
       "@runbooks/ui/dialog": ["./packages/ui/src/dialog.tsx"],

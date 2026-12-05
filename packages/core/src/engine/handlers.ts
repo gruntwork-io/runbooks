@@ -7,10 +7,12 @@
  * nothing (`remoteRunbooks.ts`), `InstallCli` by the `CliInstaller` in
  * context, or else by its default, which installs nothing
  * (`cliInstaller.ts`), `PickPath` by the `PathPicker` in context, or else
- * by its default, which shows no dialog (`pathPicker.ts`), and the custom
- * CA by the `TrustedCustomCa` in context, or else by its default, which
- * reads the file through the `FileSystem` (`customCa.ts`), behind the agent
- * access check (`AgentAccessMiddleware`), which tells that store of each agent command
+ * by its default, which shows no dialog (`pathPicker.ts`),
+ * `TakeLaunchNotice` by the `FirstLaunch` in context, or else by its
+ * default, which gives none (`firstLaunch.ts`), and the custom CA by the
+ * `TrustedCustomCa` in context, or else by its default, which reads the
+ * file through the `FileSystem` (`customCa.ts`), behind the agent access check
+ * (`AgentAccessMiddleware`), which tells that store of each agent command
  * it lets through. Every transport serves this one layer: the in-process
  * transport here, and IPC and MCP (phase 3). A transport adds only
  * `CallerMiddleware`, which says who is calling.
@@ -21,6 +23,7 @@ import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { PathPicker } from "../domain/system/pathPicker.ts"
 import { TrustedCustomCa, trustedCustomCaView } from "../domain/system/customCa.ts"
+import { FirstLaunch } from "../domain/system/firstLaunch.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
 import { Engine, type EngineOptions } from "./engine.ts"
@@ -93,6 +96,11 @@ const handlers = EngineProtocol.toLayer(
     const pathPicker = Option.getOrElse(
       yield* Effect.serviceOption(PathPicker),
       () => PathPicker.none,
+    )
+    // Only the app's main opens a runbook its launch names, and keeps why one didn't.
+    const firstLaunch = Option.getOrElse(
+      yield* Effect.serviceOption(FirstLaunch),
+      () => FirstLaunch.none,
     )
     // Only the app's main trusts a custom CA, and provides what it trusts.
     // Every other engine reads the file the settings name, as asked.
@@ -192,6 +200,17 @@ const handlers = EngineProtocol.toLayer(
           return yield* pathPicker.pick(startIn === undefined ? { kind } : { kind, startIn })
         }),
       GetCustomCa: () => getCustomCa,
+      TakeLaunchNotice: () =>
+        Effect.gen(function* () {
+          const { origin } = yield* Caller
+          if (origin !== "person")
+            return yield* new Forbidden({
+              command: "TakeLaunchNotice",
+              origin,
+              reason: "personOnly",
+            })
+          return yield* firstLaunch.takeNotice
+        }),
     })
   }),
 )

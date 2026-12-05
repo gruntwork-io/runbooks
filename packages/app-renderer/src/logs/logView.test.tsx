@@ -63,6 +63,23 @@ beforeEach(() => {
 })
 afterEach(() => Reflect.set(Element.prototype, "scrollIntoView", scrollIntoView))
 
+// The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`): Bun's
+// navigator has none, and keeps the one a test gives it, as user-event replaces jsdom's.
+beforeEach(() => {
+  let held = ""
+  Object.defineProperty(navigator, "clipboard", {
+    value: {
+      writeText: (text: string) => {
+        held = text
+        return Promise.resolve()
+      },
+      readText: () => Promise.resolve(held),
+    },
+    configurable: true,
+  })
+})
+afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+
 /** The text of the line last scrolled into view. */
 const revealedLine = () => revealed.at(-1)?.textContent
 
@@ -1040,7 +1057,7 @@ describe("a task's log's Copy prompt for LLM", () => {
       async () => {
         const user = userEvent.setup()
         await user.click(button("Copy prompt for LLM"))
-        expect(await window.navigator.clipboard.readText()).toBe(
+        expect(await navigator.clipboard.readText()).toBe(
           `Here are the logs for step \`apply_vpc\` of the Gruntwork Runbook ${RUNBOOK}:\n\n` +
             "```\nCloning into 'repo'...\nfatal: repository not found\n```\n\n" +
             FAILED,
@@ -1056,9 +1073,9 @@ describe("a task's log's Copy prompt for LLM", () => {
     withLog(["see \u001b]8;;http://a\u001b\\docs\u001b]8;;\u001b\\ end"], async () => {
       const user = userEvent.setup()
       await user.click(button("Copy prompt for LLM"))
-      expect(await window.navigator.clipboard.readText()).toContain("```\nsee docs end\n```")
+      expect(await navigator.clipboard.readText()).toContain("```\nsee docs end\n```")
       await user.click(button("Copy logs"))
-      expect(await window.navigator.clipboard.readText()).toBe("see docs end")
+      expect(await navigator.clipboard.readText()).toBe("see docs end")
     }))
 
   it("holds the last lines of the whole log, not the window's page", () => {
@@ -1067,7 +1084,7 @@ describe("a task's log's Copy prompt for LLM", () => {
       await until(() => logBody().textContent?.startsWith("line 1\n") === true)
       const user = userEvent.setup()
       await user.click(button("Copy prompt for LLM"))
-      expect(await window.navigator.clipboard.readText()).toContain(
+      expect(await navigator.clipboard.readText()).toContain(
         "(Only the last 200 of 300 lines are shown.)\n\n```\nline 101\n",
       )
     })
@@ -1081,7 +1098,7 @@ describe("a task's log's Copy prompt for LLM", () => {
         await until(() => logBody().textContent?.startsWith("line 151\n") === true)
         const user = userEvent.setup()
         await user.click(button("Copy prompt for LLM"))
-        expect(await window.navigator.clipboard.readText()).toContain(
+        expect(await navigator.clipboard.readText()).toContain(
           "(Only the last 150 of 300 lines are shown.)\n\n```\nline 151\n",
         )
       },
@@ -1092,7 +1109,7 @@ describe("a task's log's Copy prompt for LLM", () => {
   it("says why it copied nothing when the clipboard takes nothing", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()
-      const { clipboard } = window.navigator
+      const { clipboard } = navigator
       const writeText: unknown = Reflect.get(clipboard, "writeText")
       Reflect.set(clipboard, "writeText", () => Promise.reject(new Error("Clipboard is busy.")))
       try {
@@ -1143,7 +1160,7 @@ describe("a task's log's wrap and copy", () => {
       await until(() => logBody().textContent?.startsWith("Error: one\n") === true)
       const user = userEvent.setup()
       await user.click(button("Copy logs"))
-      expect(await window.navigator.clipboard.readText()).toBe(
+      expect(await navigator.clipboard.readText()).toBe(
         ["Error: one", ...texts.slice(1)].join("\n"),
       )
       expect(button("Copy logs").querySelector(".lucide-check")).not.toBeNull()
@@ -1154,7 +1171,7 @@ describe("a task's log's wrap and copy", () => {
   it("says why it copied nothing when the clipboard takes nothing", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()
-      const { clipboard } = window.navigator
+      const { clipboard } = navigator
       const writeText: unknown = Reflect.get(clipboard, "writeText")
       Reflect.set(clipboard, "writeText", () =>
         Promise.reject(new Error("Write permission denied.")),
@@ -1242,13 +1259,15 @@ describe("a task's log download", () => {
         expect(json?.type).toBe("application/json;charset=utf-8")
         const entries: unknown[] = JSON.parse(await json!.text)
         expect(entries).toHaveLength(301)
+        // Each timed when the engine took its line, not by the time its text starts with.
         expect(entries[0]).toEqual({
-          timestamp: "2026-01-04T12:30:00Z",
+          timestamp: "2026-12-03T22:00:14.000Z",
           level: "INFO",
           message: "step 0",
           block_id: BLOCK,
         })
         expect(entries[300]).toEqual({
+          timestamp: "2026-12-03T22:00:14.000Z",
           level: "ERROR",
           message: "it broke\n  at the end",
           block_id: BLOCK,

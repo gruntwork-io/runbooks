@@ -14,18 +14,14 @@ import {
 } from "@radix-ui/react-tooltip"
 import { Effect } from "effect"
 import { CheckIcon, type LucideIcon } from "lucide-react"
-import { useEffect, useState } from "react"
-
-/** What a click came to: copied, or not, and why. */
-type Said = { readonly _tag: "Copied" } | { readonly _tag: "NotCopied"; readonly why: string }
+import { useState } from "react"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 
 /**
  * How long the button says what a click came to: as long as today's says it
  * copied, and long enough to read a sentence that says why it did not.
  */
-const SAID_FOR_MS: Record<Said["_tag"], number> = { Copied: 1500, NotCopied: 6000 }
-
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const SAID_FOR = { copiedForMs: 1500, notCopiedForMs: 6000 }
 
 export function CopyButton({
   what,
@@ -39,28 +35,16 @@ export function CopyButton({
   readonly text: Effect.Effect<string, string>
 }) {
   const [hovered, setHovered] = useState(false)
-  const [said, setSaid] = useState<Said | undefined>(undefined)
-  useEffect(() => {
-    if (said === undefined) return
-    const timer = setTimeout(() => setSaid(undefined), SAID_FOR_MS[said._tag])
-    return () => clearTimeout(timer)
-  }, [said])
+  const { result: said, copy: copyText, notCopied } = useCopyToClipboard(SAID_FOR)
 
   const label = `Copy ${what}`
   const copy = () => {
     Effect.runFork(
       text.pipe(
-        Effect.flatMap((value) =>
-          Effect.tryPromise({
-            try: () => navigator.clipboard.writeText(value),
-            catch: (error) => `The ${what} was not copied: ${reasonOf(error)}`,
-          }),
-        ),
         Effect.match({
-          onSuccess: (): Said => ({ _tag: "Copied" }),
-          onFailure: (why): Said => ({ _tag: "NotCopied", why }),
+          onSuccess: (value) => void copyText(value),
+          onFailure: notCopied,
         }),
-        Effect.flatMap((next) => Effect.sync(() => setSaid(next))),
       ),
     )
   }
@@ -83,7 +67,7 @@ export function CopyButton({
               ? label
               : said._tag === "Copied"
                 ? `${what.charAt(0).toUpperCase()}${what.slice(1)} copied`
-                : said.why}
+                : `The ${what} was not copied: ${said.reason}`}
           </TooltipContent>
         </TooltipPortal>
       </Tooltip>

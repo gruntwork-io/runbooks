@@ -58,6 +58,8 @@ interface Options {
   readonly started?: { readonly interval?: number; readonly expiresIn?: number }
   readonly cliTokens?: Readonly<Record<string, string>>
   readonly cliHosts?: Partial<Record<GitProvider, ReadonlyArray<string>>>
+  /** The host each CLI uses when none is named, as glab's config says. */
+  readonly cliDefaultHost?: Partial<Record<GitProvider, string>>
   /** glab's config.yml, which says the hosts glab reaches over http (`api_protocol`). */
   readonly glabConfig?: string
   readonly expired?: boolean
@@ -144,7 +146,10 @@ const open = async (options: Options = {}) => {
     cliHosts: (provider) =>
       Effect.sync(() => {
         seen.hosts.push(provider)
-        return options.cliHosts?.[provider] ?? []
+        return {
+          hosts: options.cliHosts?.[provider] ?? [],
+          defaultHost: Option.fromUndefinedOr(options.cliDefaultHost?.[provider]),
+        }
       }),
     runbooksGithubToken: false,
   }
@@ -861,7 +866,8 @@ describe("the git provider's sign-in", () => {
       GITLAB_HOST: ["gitlab.com", "shown", "env+output"],
       GIT_PROVIDER: ["gitlab", "shown", "output"],
     })
-    const http = await open({ settings: { providers: "gitlab" } })
+    // The block pins the instance, which it can over http:// only with allowPlainHttp.
+    const http = await open({ settings: { providers: "gitlab", host: "http://gitlab.local:8080" } })
     await kindOf(
       signInWith(
         http.provider,
@@ -1040,10 +1046,13 @@ describe("the git provider's sign-in", () => {
 })
 
 describe("the git provider's targets and login", () => {
-  it("lists the providers offered, then the hosts it knows under one: the default, the environment's and the CLI's", async () => {
+  it("lists the providers offered, then the hosts it knows under one, the default, the environment's and the CLI's, each with where it found it", async () => {
     const { provider } = await open({
-      environment: { GH_HOST: "acme.ghe.com" },
-      cliHosts: { github: ["github.com", "ghes.example.com"], gitlab: ["gitlab.corp.example"] },
+      environment: { GH_HOST: "acme.ghe.com", GITLAB_HOST: "gitlab.corp.example" },
+      cliHosts: {
+        github: ["github.com", "ghes.example.com", "ACME.ghe.com"],
+        gitlab: ["gitlab.corp.example"],
+      },
     })
     expect(
       await Effect.runPromise(provider.targets("provider", Option.none(), Option.none())),
@@ -1054,15 +1063,20 @@ describe("the git provider's targets and login", () => {
     expect(
       await Effect.runPromise(provider.targets("host", Option.some("github"), Option.none())),
     ).toEqual([
-      { id: "github.com", name: "github.com" },
-      { id: "acme.ghe.com", name: "acme.ghe.com" },
-      { id: "ghes.example.com", name: "ghes.example.com" },
+      { id: "github.com", name: "github.com", foundIn: ["gh"] },
+      { id: "acme.ghe.com", name: "acme.ghe.com", foundIn: ["env", "gh"], default: true },
+      { id: "ghes.example.com", name: "ghes.example.com", foundIn: ["gh"] },
     ])
     expect(
       await Effect.runPromise(provider.targets("host", Option.some("gitlab"), Option.none())),
     ).toEqual([
       { id: "https://gitlab.com", name: "gitlab.com" },
-      { id: "https://gitlab.corp.example", name: "gitlab.corp.example" },
+      {
+        id: "https://gitlab.corp.example",
+        name: "gitlab.corp.example",
+        foundIn: ["env", "glab"],
+        default: true,
+      },
     ])
     expect(await run(provider.targets("host", Option.none(), Option.none()))).toMatchObject({
       failure: { kind: "invalidParams" },
@@ -1070,6 +1084,116 @@ describe("the git provider's targets and login", () => {
     expect(await run(provider.targets("org", Option.none(), Option.none()))).toMatchObject({
       failure: { kind: "invalidParams" },
     })
+  })
+
+  /** The hosts listed under `under`, each as `[name, badges, whether it is the default]`. */
+  const listing = async (under: GitProvider, options: Options) =>
+    (
+      await Effect.runPromise(
+        (await open(options)).provider.targets("host", Option.some(under), Option.none()),
+      )
+    ).map((host) => [host.name, host.foundIn ?? [], host.default === true] as const)
+
+  it("marks the host today's picker starts on: the environment's, else the CLI's own default, else the public host", async () => {
+    // Nothing names one.
+    expect(await listing("gitlab", {})).toEqual([["gitlab.com", [], true]])
+    expect(await listing("github", {})).toEqual([["github.com", [], true]])
+    // The only login is a self-hosted instance, which the CLI uses by default: gitlab.com is not preselected.
+    expect(
+      await listing("gitlab", {
+        cliHosts: { gitlab: ["gitlab.corp.example"] },
+        cliDefaultHost: { gitlab: "gitlab.corp.example" },
+      }),
+    ).toEqual([
+      ["gitlab.com", [], false],
+      ["gitlab.corp.example", ["glab"], true],
+    ])
+    // The CLI's default is gitlab.com, though it is logged into another host too.
+    expect(
+      await listing("gitlab", {
+        cliHosts: { gitlab: ["gitlab.com", "gitlab.corp.example"] },
+        cliDefaultHost: { gitlab: "gitlab.com" },
+      }),
+    ).toEqual([
+      ["gitlab.com", ["glab"], true],
+      ["gitlab.corp.example", ["glab"], false],
+    ])
+    // The environment's host comes before the CLI's default.
+    expect(
+      await listing("gitlab", {
+        environment: { GITLAB_HOST: "gitlab.env.example" },
+        cliHosts: { gitlab: ["gitlab.corp.example"] },
+        cliDefaultHost: { gitlab: "gitlab.corp.example" },
+      }),
+    ).toEqual([
+      ["gitlab.com", [], false],
+      ["gitlab.env.example", ["env"], true],
+      ["gitlab.corp.example", ["glab"], false],
+    ])
+    expect(
+      await listing("github", {
+        environment: { GH_HOST: "ghes.example.com" },
+        cliHosts: { github: ["github.com"] },
+      }),
+    ).toEqual([
+      ["github.com", ["gh"], false],
+      ["ghes.example.com", ["env"], true],
+    ])
+    // A default the CLI names and does not list, or that is no host, leaves the public host.
+    expect(
+      await listing("gitlab", { cliDefaultHost: { gitlab: "gitlab.unlisted.example" } }),
+    ).toEqual([["gitlab.com", [], true]])
+    expect(
+      await listing("gitlab", {
+        cliHosts: { gitlab: ["gitlab.corp.example"] },
+        cliDefaultHost: { gitlab: "not a host" },
+      }),
+    ).toEqual([
+      ["gitlab.com", [], true],
+      ["gitlab.corp.example", ["glab"], false],
+    ])
+  })
+
+  it("lists the host a GITLAB_HOST over http:// names as the https one it is signed in at, badged env and the default, as today's picker lists the bare host", async () => {
+    expect(
+      await listing("gitlab", { environment: { GITLAB_HOST: "http://gitlab.plain.example" } }),
+    ).toEqual([
+      ["gitlab.com", [], false],
+      ["gitlab.plain.example", ["env"], true],
+    ])
+  })
+
+  it("refuses a token typed in for an http:// instance the CLI lists, as for one typed, sending it nowhere, and signs in at one only where the block pins it", async () => {
+    const plain = "http://gitlab.plain.example"
+    const token = "fake-gitlab-token-0001"
+    const listed = await open({ settings: { providers: "gitlab" }, cliHosts: { gitlab: [plain] } })
+    // The CLI lists it, as a hand-edited glab configuration may.
+    expect(await listing("gitlab", { cliHosts: { gitlab: [plain] } })).toContainEqual([
+      "http://gitlab.plain.example",
+      ["glab"],
+      false,
+    ])
+    const result = await run(
+      Stream.runDrain(
+        signInWith(listed.provider, "pat", { token }, pins({ provider: "gitlab", host: plain })),
+      ),
+    )
+    if (result._tag === "Success")
+      throw new Error("signed in at an http:// instance the block did not pin")
+    expect(result.failure.kind).toBe("invalidParams")
+    expect(result.failure.message).toBe(
+      "http://gitlab.plain.example is an http:// instance, and Runbooks sends a token you type in only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp.",
+    )
+    expect(Bun.inspect(result.failure)).not.toContain(token)
+    expect(listed.seen.checks).toEqual([])
+    // The block pins it, and has opted in.
+    const pinned = await open({ settings: { providers: "gitlab", host: plain } })
+    expect(
+      await kindOf(
+        signInWith(pinned.provider, "pat", { token }, pins({ provider: "gitlab", host: plain })),
+      ),
+    ).toBe("succeeded")
+    expect(pinned.seen.checks).toEqual([["gitlab", plain, token]])
   })
 
   it("lists only the pinned host", async () => {
