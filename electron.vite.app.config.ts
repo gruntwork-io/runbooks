@@ -43,8 +43,12 @@ const devServerNonce: Plugin = {
  * The syntax worker (packages/app-renderer/src/files/syntaxWorker.ts) runs
  * where there is no document. refractor decodes entities with
  * decode-named-character-reference, whose browser build makes an element
- * as it loads, and so stops the worker: its bundle takes the package's
- * build for a worker, which decodes from a table.
+ * as it loads, and so stops the worker: this takes the package's build for
+ * a worker, which decodes from a table. A build's worker bundle takes it
+ * from `worker.plugins`. The dev server serves the worker's packages from
+ * pre-bundles, which no plugin of the page reaches, so it takes it from
+ * `optimizeDeps`; the page's own copy of the package, in the same
+ * pre-bundles, is the table build too, there.
  */
 const workerBuilds = (): Plugin => ({
   name: "runbooks:worker-builds",
@@ -108,6 +112,7 @@ export default defineConfig({
     // The palette's version row (packages/app-renderer/src/main.tsx).
     define: { __RUNBOOKS_VERSION__: JSON.stringify(appVersion()) },
     worker: { plugins: () => [workerBuilds()] },
+    optimizeDeps: { rolldownOptions: { plugins: [workerBuilds()] } },
     build: {
       outDir: path.join(OUT, "renderer"),
       rolldownOptions: {
