@@ -1542,8 +1542,8 @@ describe("parseRunbook", () => {
       )
 
     // What a file costs must not grow with the blocks that name it: 6,000
-    // blocks naming a MiB of references held 1.6 GB of warnings that the
-    // document never lists.
+    // blocks naming a MiB of references built 606,000 warnings, about 1.3 GB,
+    // that the document never lists.
     it("builds no more warnings for a script file than it lists, however many blocks name it, and counts the rest", () => {
       const blocks = 40
       const built = warningsBuilt(() =>
