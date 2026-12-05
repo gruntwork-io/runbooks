@@ -998,3 +998,62 @@ describe("Inputs length and regex rules", () => {
     ).toEqual([["config", [["badProp", 5, expect.stringContaining("min is more than max")]]]])
   })
 })
+
+describe("Inputs regex rules on a value built to backtrack", () => {
+  // A backtracking engine takes time that grows with every character of
+  // these values (doubling, or by a power of the length); Go's RE2, which
+  // Boilerplate uses, takes time in proportion to the value. The engine
+  // counts no steps of a match, so time stands for work: 200 ms is about
+  // five times what opening a form takes, and each of these takes a
+  // backtracking engine seconds. A test's own timeout is long, so a slow
+  // engine fails on this bound and not on the runner's.
+  const LIMIT_MILLIS = 200
+  const HOSTILE: ReadonlyArray<{
+    readonly pattern: string
+    readonly value: string
+    /** Whether the pattern matches the value, somewhere in it. */
+    readonly matches: boolean
+  }> = [
+    { pattern: "^(a+)+$", value: `${"a".repeat(30)}!`, matches: false },
+    // The empty end of the value matches.
+    { pattern: "(a|a)*$", value: `${"a".repeat(30)}!`, matches: true },
+    { pattern: "(a|aa)+$", value: `${"a".repeat(5_000)}!`, matches: false },
+    { pattern: String.raw`^(\w+\s?)*$`, value: `${"a".repeat(10_000)}!`, matches: false },
+    // Nineteen a's, where it needs twenty.
+    { pattern: "(.*a){20}", value: `${"a".repeat(19)}${"b".repeat(400)}`, matches: false },
+  ]
+
+  const form = (pattern: string, withDefault?: string) =>
+    fenced('<Inputs id="config">', [
+      "variables:",
+      "  - name: X",
+      ...(withDefault === undefined ? [] : [`    default: "${withDefault}"`]),
+      "    validations:",
+      `      - regex(\`${pattern}\`)`,
+    ])
+
+  for (const { pattern, value, matches } of HOSTILE) {
+    const error = matches ? undefined : `Must match ${pattern}`
+    const which = `${pattern} against ${value.length} characters`
+
+    it(`opens a form whose default is built to backtrack, in time: ${which}`, async () => {
+      const start = performance.now()
+      const errors = await withSession(form(pattern, value), (s) => s.errors("config"))
+      expect(performance.now() - start).toBeLessThan(LIMIT_MILLIS)
+      expect(errors["X"]).toBe(error)
+    }, 60_000)
+
+    it(`checks a typed value built to backtrack, in time: ${which}`, async () => {
+      const { millis, found } = await withSession(form(pattern), (s) =>
+        Effect.gen(function* () {
+          const start = performance.now()
+          yield* s.set("config", { X: value })
+          const errors = yield* s.errors("config")
+          return { millis: performance.now() - start, found: errors["X"] }
+        }),
+      )
+      expect(millis).toBeLessThan(LIMIT_MILLIS)
+      expect(found).toBe(error)
+    }, 60_000)
+  }
+})
