@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it, jest } from "bun:test"
 import { Schema } from "effect"
 import type { ReactNode } from "react"
 import { BlockStatus } from "@runbooks/blocks-core/status"
@@ -13,10 +13,19 @@ import { type BrowseReply, BrowseRequest } from "./browse.ts"
 // lookup is lookup.test.ts's; the form they are drawn in, the frame's.
 const uninstall = installDom()
 afterAll(uninstall)
-const { cleanup, render, screen, waitFor, within: inside } = await import("@testing-library/react")
+const {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within: inside,
+} = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { GitCloneView } = await import("./View.tsx")
 afterEach(cleanup)
+afterEach(() => jest.useRealTimers())
 
 /** What the view's lookup came to (`ViewProps.lookup`), and what it sets in the form (`ViewProps.act`). */
 type LookedUp =
@@ -169,48 +178,72 @@ const answerOf = (account: Account, request: BrowseRequest): LookedUp => {
 /** What answers each request the view asks of its block's lookup: an account, or a test's own answers. */
 type Answers = Account | ((request: BrowseRequest) => LookedUp)
 
-/** A fake of the block's lookup: answers each request from `answers`, a turn later, and keeps each one asked. */
-const lookingUp = (answers: Answers) => {
+/** What a held request is answered with, from the request it was. */
+type Reply = (request: BrowseRequest) => LookedUp
+
+/**
+ * A fake of the block's lookup: answers each request from `answers`, a turn
+ * later, and keeps each one asked and each one the view stopped waiting
+ * for. A request `holds` names is not answered until the test says
+ * (`reply`), which may be after the view moved on.
+ */
+const lookingUp = (answers: Answers, holds: (request: BrowseRequest) => boolean) => {
   const asked: BrowseRequest[] = []
+  const stopped: BrowseRequest[] = []
+  const held: Array<{ readonly request: BrowseRequest; readonly done: (_: LookedUp) => void }> = []
   const lookup = (json: unknown, done: (outcome: LookedUp) => void) => {
     const request = Schema.decodeUnknownSync(BrowseRequest)(json)
     asked.push(request)
-    let live = true
-    queueMicrotask(() => {
-      if (live) done(typeof answers === "function" ? answers(request) : answerOf(answers, request))
-    })
+    if (holds(request)) held.push({ request, done })
+    else {
+      queueMicrotask(() => {
+        if (!stopped.includes(request))
+          done(typeof answers === "function" ? answers(request) : answerOf(answers, request))
+      })
+    }
     return () => {
-      live = false
+      stopped.push(request)
     }
   }
-  return { lookup, asked }
+  const reply = (matches: (request: BrowseRequest) => boolean, answer: Reply) =>
+    act(async () => {
+      for (const { request, done } of held) if (matches(request)) done(answer(request))
+    })
+  return { lookup, asked, stopped, reply }
+}
+
+interface DrawOptions {
+  readonly urlValue?: string
+  readonly refValue?: string
+  readonly prefilled?: string
+  readonly shown?: BlockStatus
+  readonly instructionMode?: boolean
+  /** The requests the lookup holds until the test answers them. */
+  readonly holds?: (request: BrowseRequest) => boolean
 }
 
 interface Drawn {
   readonly sent: ViewRequest[]
   readonly asked: BrowseRequest[]
+  /** The requests the view stopped waiting for, in the order it stopped. */
+  readonly stopped: BrowseRequest[]
+  /** Answers each held request `matches` finds, as a forge's answer that comes now, though the view stopped waiting for it. */
+  readonly reply: (matches: (request: BrowseRequest) => boolean, answer: Reply) => Promise<void>
+  /** Draws the view again as `options` say, as the frame does when the block's status changes. */
+  readonly redraw: (options: DrawOptions) => void
 }
 
 /** The view over `answers`, its form holding `urlValue` and `refValue`, its block as `shown` and the runbook's URL `prefilled`. */
-function draw(
-  answers: Answers,
-  {
+function draw(answers: Answers, options: DrawOptions = {}): Drawn {
+  const sent: ViewRequest[] = []
+  const { lookup, asked, stopped, reply } = lookingUp(answers, options.holds ?? (() => false))
+  const view = ({
     urlValue = "",
     refValue = "",
     prefilled,
     shown = IDLE,
     instructionMode = false,
-  }: {
-    readonly urlValue?: string
-    readonly refValue?: string
-    readonly prefilled?: string
-    readonly shown?: BlockStatus
-    readonly instructionMode?: boolean
-  } = {},
-): Drawn {
-  const sent: ViewRequest[] = []
-  const { lookup, asked } = lookingUp(answers)
-  render(
+  }: DrawOptions) => (
     <GitCloneView
       status={shown}
       oneLine={(text) => text}
@@ -225,9 +258,10 @@ function draw(
       )}
     >
       <p>Clone it.</p>
-    </GitCloneView>,
+    </GitCloneView>
   )
-  return { sent, asked }
+  const { rerender } = render(view(options))
+  return { sent, asked, stopped, reply, redraw: (next) => rerender(view(next)) }
 }
 
 const sentValues = (sent: ReadonlyArray<ViewRequest>) => sent.map((request) => request.values)
@@ -411,6 +445,196 @@ describe("the GitHub browser, for a list too long to list", () => {
     expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
       "secrets",
     ])
+  })
+})
+
+const ofRepositories = (path: string) => (request: BrowseRequest) =>
+  request._tag === "Repositories" && request.owner.path === path
+const ofRefs = (path: string) => (request: BrowseRequest) =>
+  request._tag === "Refs" && request.path === path
+const fromAccount =
+  (account: Account): Reply =>
+  (request) =>
+    answerOf(account, request)
+
+describe("the browsers, while a list is on the way", () => {
+  // The frame stops the ask of a list the view moved on from, and is told nothing after. An
+  // answer that lands between the view drawing the new list and that stop is still not its.
+  it("shows the repositories of the organization picked last, not those an answer for the one before brings", async () => {
+    const user = userEvent.setup()
+    const { reply } = draw(GITHUB, {
+      urlValue: "https://github.com/acme/infra",
+      prefilled: "https://github.com/acme/infra",
+      holds: (request) => request._tag === "Repositories",
+    })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /^Organization/, /^zeta$/)
+    await reply(ofRepositories("acme"), fromAccount(GITHUB))
+    const box = () => screen.getByRole("combobox", { name: /^Repository/ })
+    expect(box().textContent).toBe("Loading repositories...")
+    await reply(ofRepositories("zeta"), fromAccount(GITHUB))
+    await user.click(box())
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "site",
+    ])
+  })
+
+  it("shows the refs of the repository picked last, and takes its default branch, not what an answer for the one before brings", async () => {
+    const user = userEvent.setup()
+    const { reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    await pickIn(user, /^Repository/, /secrets/)
+    await reply(ofRefs("acme/infra"), fromAccount(GITHUB))
+    expect(screen.getByRole("combobox", { name: /^Ref/ }).textContent).toBe("Loading refs...")
+    expect(sentValues(sent)).not.toContainEqual({ ref: "main" })
+    await reply(ofRefs("acme/secrets"), fromAccount(GITHUB))
+    await waitFor(() => expect(sentValues(sent)).toContainEqual({ ref: "trunk" }))
+    await user.click(screen.getByRole("combobox", { name: /^Ref/ }))
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "trunkdefault",
+    ])
+  })
+
+  it("leaves the Ref alone when the refs of a repository come after another organization was picked", async () => {
+    const user = userEvent.setup()
+    const { reply, sent } = draw(GITHUB, { holds: (request) => request._tag === "Refs" })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /Select repository/, /infra/)
+    await pickIn(user, /^Organization/, /^zeta$/)
+    await reply(ofRefs("acme/infra"), fromAccount(GITHUB))
+    expect(sentValues(sent)).not.toContainEqual({ ref: "main" })
+    expect(screen.queryByRole("combobox", { name: /^Ref/ })).toBeNull()
+    expect(screen.getByRole("combobox", { name: /^Repository/ }).textContent).toContain(
+      "Select repository",
+    )
+  })
+
+  it("stops asking for a list the person moved on from, and for each list when the browser closes", async () => {
+    const user = userEvent.setup()
+    const { asked, stopped } = draw(GITHUB, {
+      holds: (request) => request._tag === "Repositories",
+    })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await pickIn(user, /^Organization/, /^zeta$/)
+    const requested = (path: string) =>
+      asked.filter((request) => ofRepositories(path)(request))[0] as BrowseRequest
+    expect(stopped).toContainEqual(requested("acme"))
+    expect(stopped).not.toContainEqual(requested("zeta"))
+    await user.click(screen.getByRole("button", { name: "Browse GitHub repositories" }))
+    expect(stopped).toContainEqual(requested("zeta"))
+  })
+
+  it("asks nothing of the forge for the repository the runbook names until the browser opens", async () => {
+    const user = userEvent.setup()
+    const { asked } = draw(GITHUB, {
+      urlValue: "https://github.com/acme/infra",
+      prefilled: "https://github.com/acme/infra",
+    })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    expect(asked.slice(0, 1)).toEqual([{ _tag: "Source" }])
+    expect(asked.length).toBeGreaterThan(1)
+    cleanup()
+    const closed = draw(GITHUB, {
+      urlValue: "https://github.com/acme/infra",
+      prefilled: "https://github.com/acme/infra",
+    })
+    await browserButton("Browse GitHub repositories")
+    await act(async () => {})
+    expect(closed.asked).toEqual([{ _tag: "Source" }])
+  })
+
+  it("starts again, closed and on nothing, when the sign-in's forge changes under it", async () => {
+    const user = userEvent.setup()
+    let sources = 0
+    const { redraw, reply } = draw(GITHUB, {
+      holds: (request) => request._tag === "Source" && ++sources > 1,
+    })
+    await user.click(await browserButton("Browse GitHub repositories"))
+    // The block waits for its sign-in, and then can run: the forge is asked again.
+    redraw({
+      shown: status({
+        _tag: "Blocked",
+        by: [{ _tag: "WaitingFor", block: "git", capability: "git-credential" }],
+      }),
+    })
+    redraw({})
+    await user.click(await browserButton("Browse GitHub repositories"))
+    expect(await screen.findByRole("combobox", { name: /Select organization/ })).toBeTruthy()
+    await reply(
+      (request) => request._tag === "Source",
+      () => ({ _tag: "Replied", reply: SOURCE_GITLAB }),
+    )
+    expect(await browserButton("Browse GitLab projects")).toBeTruthy()
+    expect(screen.queryByRole("combobox", { name: /Select group/ })).toBeNull()
+    expect(screen.queryByRole("combobox", { name: /Select organization/ })).toBeNull()
+  })
+})
+
+describe("the browsers' search, over a list the lookup cut and one it did not", () => {
+  /** Opens the repositories of `acme`, with the clock the test's. */
+  async function openRepositories(account: Account) {
+    const user = userEvent.setup()
+    const drawn = draw(account)
+    await user.click(await browserButton("Browse GitHub repositories"))
+    await pickIn(user, /Select organization/, /^acme$/)
+    await user.click(await screen.findByRole("combobox", { name: /Select repository/ }))
+    await screen.findAllByRole("option")
+    jest.useFakeTimers()
+    return drawn
+  }
+  const type = (text: string) =>
+    act(
+      async () =>
+        void fireEvent.change(screen.getByPlaceholderText("Search repositories..."), {
+          target: { value: text },
+        }),
+    )
+  const wait = (ms: number) => act(async () => void jest.advanceTimersByTime(ms))
+  const searches = (asked: ReadonlyArray<BrowseRequest>) =>
+    asked.filter((request) => "search" in request)
+
+  it("asks the forge to search 300 milliseconds after the last keystroke, and not before", async () => {
+    const { asked } = await openRepositories({ ...GITHUB, truncated: { repositories: true } })
+    await type("s")
+    await wait(200)
+    await type("se")
+    await wait(299)
+    expect(searches(asked)).toEqual([])
+    await wait(1)
+    expect(searches(asked)).toEqual([
+      { _tag: "Repositories", owner: { id: 1, kind: "organization", path: "acme" }, search: "se" },
+    ])
+  })
+
+  it("narrows a list the lookup did not cut itself, and never asks the forge", async () => {
+    const { asked } = await openRepositories(GITHUB)
+    await type("sec")
+    await wait(5_000)
+    expect(searches(asked)).toEqual([])
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "secrets",
+    ])
+  })
+})
+
+describe("the note under the Git URL, while the block runs", () => {
+  it("offers the HTTPS URL's button disabled while it clones, and enabled otherwise", async () => {
+    const ssh = { urlValue: "git@gitlab.acme.dev:acme/platform/vpc.git" }
+    draw(GITLAB, { ...ssh, shown: status({ _tag: "Running" }) })
+    expect(
+      ((await screen.findByRole("button", { name: "Use HTTPS URL" })) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    cleanup()
+    draw(GITLAB, ssh)
+    expect(
+      ((await screen.findByRole("button", { name: "Use HTTPS URL" })) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false)
   })
 })
 
