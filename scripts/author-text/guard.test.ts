@@ -16,7 +16,7 @@ import {
   makeTestGitHubClient,
   makeTestGitLabClient,
 } from "@runbooks/core/test-utils/TestLayer"
-import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { installDom } from "@runbooks/ui/test-dom"
@@ -39,6 +39,22 @@ const { createElement } = await import("react")
 const { documents, unusable } = await hostileDocuments(registry)
 /** The blocks the guard opened, each by name, in the order it did. */
 const opened: string[] = []
+/** The blocks whose document the guard ran a task of, and saw its log. */
+const ran: string[] = []
+
+/**
+ * What a run of any script says: a line on each stream, with characters a
+ * reader doesn't see, and a failure. A script's output is the script's own
+ * text, whatever it holds.
+ */
+const RUN_LABELS = ["run.stdout", "run.stderr"]
+const RUNS = makeRecordingSpawner(() => ({
+  lines: [
+    { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
+    { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
+  ],
+  exitCode: 1,
+}))
 
 /** How long the page may take to settle, and how long it must hold still to have. */
 const SETTLE_MILLIS = 8_000
@@ -131,7 +147,7 @@ function drawn(
     Layer.provideMerge(makeTestGitClient()),
     Layer.provideMerge(makeTestGitHubClient()),
     Layer.provideMerge(makeTestGitLabClient()),
-    Layer.provideMerge(makeTestSpawner()),
+    Layer.provideMerge(RUNS.layer),
     Layer.provide(fakeCredentialProviders(fakeScripts)),
     Layer.provide(testSessionStore({ database: memorySessionDatabase() })),
     Layer.provide(
@@ -169,10 +185,11 @@ function drawn(
       const raw = new Set<string>()
       const shown: string[] = []
       /** What the window draws now, a page and its portals, and its title, under `phase`. */
+      const labels = [...document.labels, ...RUN_LABELS]
       const scan = (phase: string) => {
-        for (const place of rawIn(body, document.labels)) raw.add(`${phase}: ${place}`)
+        for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
         const found = new Set<string>()
-        scanText(found, document.labels, "text", "document.title", globalThis.document.title)
+        scanText(found, labels, "text", "document.title", globalThis.document.title)
         for (const place of found) raw.add(`${phase}: ${place}`)
         shown.push(shownIn(body), globalThis.document.title)
       }
@@ -184,6 +201,15 @@ function drawn(
         )
       yield* settle
       scan("the page")
+      // A run of each task: its log, its failure, and what it says of the files and outputs it made.
+      const { blocks } = yield* client.GetSession({ session: opened.session.session })
+      for (const block of blocks)
+        if (block.class === "task" && block.actions.includes("run"))
+          yield* client
+            .RunBlock({ session: opened.session.session, block: block.block })
+            .pipe(Effect.ignore)
+      yield* settle
+      scan("after a run")
       // What a click draws that the page doesn't: an Iframe's page, which the person asks for.
       for (const load of buttons(/^Load page$/u)) {
         yield* Effect.promise(() => user.click(load))
@@ -307,6 +333,7 @@ describe("a runbook that hides characters in every text a block takes", () => {
     async (document) => {
       opened.push(document.block.name)
       const { raw, shown } = await drawnInBothModes(document)
+      if (RUN_LABELS.every((label) => shown.includes(label))) ran.push(document.block.name)
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
         fixture: document.fixture,
@@ -323,6 +350,10 @@ describe("a runbook that hides characters in every text a block takes", () => {
 })
 
 describe("the guard", () => {
+  it("ran the scripts of the blocks that run one, and drew their logs", () => {
+    expect(ran).toEqual(expect.arrayContaining(["Command", "Check"]))
+  })
+
   it("opened each block in the registry, by name, and only those", () => {
     expect([...opened].sort()).toEqual(
       blocksIn(registry)
