@@ -213,3 +213,16 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - The keys the user types go to Runbooks and never come back to the window. The window shows who signed in, not the keys.
 - The keys are never block outputs.
 - A run gets them only from a block it names in `envFrom`.
+
+## Changes from earlier versions
+
+- **AWS SSO** shows a link to the AWS sign-in page and waits. It opened the page by itself.
+- `ssoAccountId` with `ssoRoleName` pins every login, not an SSO one only: a login that can't reach the account and role is refused. Keys that have no role, an IAM user's, are refused with a message that says so, and an `ssoAccountId` that isn't 12 digits is refused. See [Pre-selecting the account and role](#pre-selecting-the-account-and-role).
+- **Local Profile** refuses a profile that needs an MFA code (`mfa_serial`), one that gets its keys from a command (`credential_process`) or from `aws login` (`login_session`), and one the AWS CLI itself can't use: a `source_profile` chain that loops, a `role_arn` with no source for its keys, or a `duration_seconds` that isn't a whole number. The message names the profile and the setting.
+- A profile that signs in with IAM Identity Center isn't listed under **Local Profile**: sign in on **AWS SSO**. It was listed with a note saying so.
+- **Local Profile** shows no badge for a profile's type. **Check again** reads the profiles again, in place of **Refresh profiles**.
+- A prefix in `detectCredentials` that isn't upper-case letters, digits and `_`, ending with `_`, is refused when the block looks for credentials, naming it. It was read as written.
+- In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
+- A `defaultTab` that names no tab, such as `"keys"`, is a configuration error. The block opened **Static Credentials**. One that reads a value is checked once filled.
+- `title` is required. It was "AWS Authentication" by default.
+- The keys reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).
