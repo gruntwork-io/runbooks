@@ -311,6 +311,36 @@ describe("what Update would write, above a task's buttons", () => {
     )
   })
 
+  it("says how many lines of a file it lists no more of, and why a file whose lines don't fit has none", () => {
+    const cut = {
+      ...MAIN_TF,
+      path: "long.log",
+      diff: { ...MAIN_TF.diff, more: 4_999 },
+    }
+    const skipped = { ...PROD, path: "later.log", diff: { _tag: "Skipped" } }
+    draw(
+      following(
+        { _tag: "Rendered", version: V1 },
+        storeShowing({ _tag: "Read", next: nextOf(V1, [cut, skipped]) }),
+      ),
+    )
+    expect(rowsOf("long.log")).toEqual([
+      '-name = "main"',
+      '+name = "edge"',
+      ' cidr = "10.0.0.0/16"',
+    ])
+    expect(
+      frame().querySelector('[data-testid="next-file-long.log"] .files-note')?.textContent,
+    ).toBe(
+      "4,999 more lines of this file aren't shown: the view lists at most 5,000 lines of a file.",
+    )
+    expect(
+      frame().querySelector('[data-testid="next-file-later.log"] .files-note')?.textContent,
+    ).toBe(
+      "The view shows at most 20,000 lines and 1.0 MB of diffs at once, so this file's isn't shown.",
+    )
+  })
+
   it("draws nothing, and Generate as it is, for a task that shows no next files", async () => {
     const user = userEvent.setup()
     const asked: ViewRequest[] = []
