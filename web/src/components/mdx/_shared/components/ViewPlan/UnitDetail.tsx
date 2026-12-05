@@ -98,6 +98,12 @@ export function UnitDetail({ unit, onShowInLogs, onOpenUnit, hasUnit }: UnitDeta
           The plan errored partway. This is what it got to.
         </p>
       )}
+      {errorIgnored(unit) && unit.resources.length > 0 && (
+        <p className="border-b border-border px-3 py-2 text-xs text-foreground">
+          Its run failed, and <IgnoreBlock cause={unit.cause} /> let the run go on past the error.
+          This is the plan it wrote.
+        </p>
+      )}
 
       {unit.resources.length > 0 ? (
         <div className="grid @2xl:grid-cols-[16rem_minmax(0,1fr)]">
@@ -113,6 +119,16 @@ export function UnitDetail({ unit, onShowInLogs, onOpenUnit, hasUnit }: UnitDeta
         <UnitMessage unit={unit} onOpenUnit={onOpenUnit} hasUnit={hasUnit} />
       )}
     </section>
+  )
+}
+
+/** The errors block's ignore that let a unit's run go on past its error: by name, when the report has it. */
+function IgnoreBlock({ cause }: { cause: string | undefined }) {
+  if (!cause) return "an ignore block"
+  return (
+    <>
+      the <span className="font-mono">{cause}</span> ignore block
+    </>
   )
 }
 
@@ -154,15 +170,7 @@ function UnitMessage({
         <p>Not planned: an {unit.reason || "exclude"} leaves it out of this run.</p>
       ) : errorIgnored(unit) ? (
         <p>
-          The plan failed, and{" "}
-          {unit.cause ? (
-            <>
-              the <span className="font-mono">{unit.cause}</span> ignore block
-            </>
-          ) : (
-            "an ignore block"
-          )}{" "}
-          let the run go on past its error.
+          The plan failed, and <IgnoreBlock cause={unit.cause} /> let the run go on past its error.
         </p>
       ) : unit.error ? (
         <p>The plan file could not be read: {unit.error}</p>
