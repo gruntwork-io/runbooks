@@ -199,9 +199,9 @@ function editsFor(
     const open = start + found.index + found[0].length - 1
     const close = closeBrace(source, open)
     if (close === undefined || name === "id") continue
-    stringEnds(source.slice(open, close + 1)).forEach((end, order) => {
+    stringEnds(source.slice(open, close + 1)).forEach((quote, order) => {
       const label = `${block.name}.${name}[${order}]`
-      const at = open + end
+      const at = open + quote
       edits.push({ from: at, to: at, text: `${label}${INVISIBLE}`, label })
     })
   }

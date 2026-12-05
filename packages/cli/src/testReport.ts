@@ -36,7 +36,7 @@ interface Line {
   readonly colour: boolean
 }
 
-const plain = (text: string): Line => ({ text, colour: false })
+const plain = (words: string): Line => ({ text: words, colour: false })
 
 function testLines(test: TestCaseReport, verbose: boolean): Line[] {
   const lines = [plain(`  ${ICON[test.outcome]} ${test.name} (${seconds(test.durationMillis)})`)]
@@ -89,7 +89,7 @@ function text(report: TestReport, cwd: string, verbose: boolean): string {
     )
   if (report.failure !== undefined) lines.push(plain(describeFailure(report.failure)))
   return lines
-    .map(({ text, colour }) => (colour ? markedKeepingColour(text) : markedInvisible(text)))
+    .map((line) => (line.colour ? markedKeepingColour(line.text) : markedInvisible(line.text)))
     .join("\n")
 }
 

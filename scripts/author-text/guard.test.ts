@@ -160,11 +160,11 @@ function drawn(
   return Effect.runPromise(
     Effect.gen(function* () {
       const client: EngineClient = yield* makeInProcessClient("person")
-      const opened = yield* client.OpenSession({ path: RUNBOOK })
-      if (opened._tag !== "Opened") return { raw: [`not opened: ${opened._tag}`], shown: "" }
+      const session = yield* client.OpenSession({ path: RUNBOOK })
+      if (session._tag !== "Opened") return { raw: [`not opened: ${session._tag}`], shown: "" }
       yield* client.TrustSession({
-        session: opened.session.session,
-        hash: opened.session.trust.hash,
+        session: session.session.session,
+        hash: session.session.trust.hash,
       })
       // The window's own commands, as the app has them: the palette lists the runbook's pages and sections.
       const commands = makeWindowCommands(client)
@@ -202,11 +202,11 @@ function drawn(
       yield* settle
       scan("the page")
       // A run of each task: its log, its failure, and what it says of the files and outputs it made.
-      const { blocks } = yield* client.GetSession({ session: opened.session.session })
+      const { blocks } = yield* client.GetSession({ session: session.session.session })
       for (const block of blocks)
         if (block.class === "task" && block.actions.includes("run"))
           yield* client
-            .RunBlock({ session: opened.session.session, block: block.block })
+            .RunBlock({ session: session.session.session, block: block.block })
             .pipe(Effect.ignore)
       yield* settle
       scan("after a run")
