@@ -10,18 +10,43 @@
  * shows them; a block that names the clone in `repository`; a local
  * checkout; what a clone into a folder already there asks, and each
  * answer; the two folders whose own config no git the block runs may
- * obey; and a checkout outside the working folder, adopted by its full
- * path, which this file makes.
+ * obey; a checkout outside the working folder, adopted by its full
+ * path, which this file makes; and Browse… beside the checkout fields,
+ * over a folder dialog main is made to answer.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
+import type { ElectronApplication } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-clone", "testdata", name)
+
+/**
+ * Makes the OS's open dialog, which can't be driven, pick `picked` at each
+ * Browse… from now on, and keep what main showed it with (`dialogShown`).
+ */
+const dialogPicks = (app: ElectronApplication, picked: string) =>
+  runInMain(
+    app,
+    ({ dialog }, folder) => {
+      const shown: Array<unknown> = []
+      Object.assign(globalThis, { dialogShown: shown })
+      dialog.showOpenDialog = (async (_window: unknown, options: unknown) => {
+        shown.push(options)
+        return { canceled: false, filePaths: [folder] }
+      }) as never
+    },
+    picked,
+  )
+
+/** The options main showed the dialog with, at each Browse… since `dialogPicks`. */
+const dialogShown = (app: ElectronApplication) =>
+  readFromMain(app, () => Reflect.get(globalThis, "dialogShown") as unknown, undefined)
 
 /** Every output name a GitClone gives, in the order the window lists them. */
 const OUTPUT_NAMES = ["clone_path", "repo_owner", "repo_name", "org_id", "repo_id"]
@@ -148,6 +173,59 @@ test.describe("GitClone in the window", () => {
       "Failed: git could not clone https://git.example.com/acme/missing.git (exit 128)",
     )
     await expect(missing.getByLabel("Outputs", { exact: true })).toHaveCount(0)
+  })
+
+  test("picks a checkout's folder with Browse…: Local Checkout's dialog opens in the working folder, and takes a folder picked there relative to it, one elsewhere whole with its error; Adopt Checkout's takes it whole", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [testdata("end-to-end")] })
+    await expectCleanRunbook(page)
+    const origin = page.locator("#runbook-block-origin")
+    const clone = page.locator("#runbook-block-clone")
+    const checkout = page.locator("#runbook-block-checkout")
+    const missing = page.locator("#runbook-block-missing")
+    await trust(page)
+    await origin.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(origin).toHaveAttribute("data-status", "Done")
+    await clone.getByRole("button", { name: "Clone", exact: true }).click()
+    await expect(clone).toHaveAttribute("data-status", "Done")
+    await expect(clone).toHaveAttribute("data-outcome", "success")
+    const cloned =
+      (await clone.getByLabel("Outputs", { exact: true }).locator("dd").first().textContent()) ?? ""
+    const working = path.dirname(cloned)
+    const field = checkout.getByRole("textbox", { name: "Local Checkout" })
+    const browse = checkout.getByRole("button", { name: "Browse for Local Checkout" })
+    await expect(browse).toHaveText("Browse…")
+
+    // A folder elsewhere goes in whole, and the field says to adopt it.
+    const elsewhere = path.join(test.info().outputPath("elsewhere"), "infra")
+    await dialogPicks(app, elsewhere)
+    await browse.click()
+    await expect(field).toHaveValue(elsewhere)
+    await expect(checkout.locator(".form-error")).toHaveText(
+      /^Local Checkout is a folder in the session's working folder, relative to it/,
+    )
+    expect(await dialogShown(app)).toEqual([
+      { title: "Choose a Folder", properties: ["openDirectory"], defaultPath: working },
+    ])
+
+    // The clone's folder, picked in the working folder, goes in relative to it, and is used.
+    await dialogPicks(app, cloned)
+    await browse.click()
+    await expect(field).toHaveValue(path.basename(cloned))
+    await expect(checkout.locator(".form-error")).toHaveCount(0)
+    await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
+    await expect(checkout).toHaveAttribute("data-status", "Done")
+    await expect(checkout).toHaveAttribute("data-outcome", "success")
+
+    // Adopt Checkout takes any folder, whole, and its dialog starts where the OS starts it.
+    await missing.getByRole("button", { name: "Additional Settings" }).click()
+    await dialogPicks(app, elsewhere)
+    await missing.getByRole("button", { name: "Browse for Adopt Checkout" }).click()
+    await expect(missing.getByRole("textbox", { name: "Adopt Checkout" })).toHaveValue(elsewhere)
+    expect(await dialogShown(app)).toEqual([
+      { title: "Choose a Folder", properties: ["openDirectory"] },
+    ])
   })
 
   test("runs existing-folder: a clone into its folder already there asks first; Cancel leaves the folder, Use existing keeps its marker file and gives the outputs, and Delete & Clone clones fresh", async ({
