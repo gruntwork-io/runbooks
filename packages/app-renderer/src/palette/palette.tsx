@@ -9,22 +9,16 @@
  * Enter runs the selected command: an action as the palette closes, a
  * list in the palette's place, whose Backspace on an empty search goes
  * back. Escape, or a click on the backdrop, closes it, and the focus goes
- * back to what had it. It starts afresh each time it opens.
+ * back to what had it, unless the command put it somewhere, as Find in
+ * page… puts it in the find bar. It starts afresh each time it opens.
  *
- * The dialog is not modal: a modal one locks the page's scroll with a
- * `<style>` element, which the CSP refuses, as the form's popover says
- * (formView.tsx). A backdrop dims the page as today's overlay does, and
- * takes the click that closes it.
+ * It is the window's kind of dialog (`@runbooks/ui/app-modal`), through
+ * the kit's CommandDialog: a backdrop dims the page as today's overlay
+ * does, and takes the click that closes it.
  */
 import { defaultFilter } from "cmdk"
 import { CheckIcon, type LucideIcon } from "lucide-react"
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-} from "react"
+import { type KeyboardEvent, type ReactNode, useState, useSyncExternalStore } from "react"
 import {
   CommandDialog,
   CommandGroup,
@@ -46,23 +40,19 @@ export function CommandPalette({ commands }: { readonly commands: WindowCommands
   const [openings, setOpenings] = useState({ open, count: 0 })
   if (openings.open !== open) setOpenings({ open, count: openings.count + (open ? 1 : 0) })
   return (
-    <>
-      {open ? <div aria-hidden className="palette-backdrop" /> : null}
-      <CommandDialog
-        key={openings.count}
-        modal={false}
-        open={open}
-        onOpenChange={commands.setPalette}
-        showCloseButton={false}
-        shouldFilter={false}
-        // A modal dialog to assistive technology, as the backdrop makes it
-        // one to the eye: Radix says so only of a modal one. Find in page
-        // neither searches its rows nor closes its bar for it, as today's.
-        contentProps={{ "aria-modal": true, ...FIND_IGNORE, ...FIND_BAR_WAITS }}
-      >
-        <PaletteBody commands={commands} />
-      </CommandDialog>
-    </>
+    <CommandDialog
+      key={openings.count}
+      open={open}
+      onClose={() => commands.setPalette(false)}
+      backdrop="palette-backdrop"
+      showCloseButton={false}
+      shouldFilter={false}
+      // Find in page neither searches it nor closes its bar for it, as today's.
+      {...FIND_IGNORE}
+      {...FIND_BAR_WAITS}
+    >
+      <PaletteBody commands={commands} />
+    </CommandDialog>
   )
 }
 
@@ -116,30 +106,8 @@ const Current = () => (
 /** The words a typed search's row for a choice of `list` starts with, as "Jump to section". */
 const prefixOf = (list: Choices): string => list.label.replace(/…$/, "")
 
-/**
- * Gives the focus back to what had it as the palette opened, once the
- * palette has gone, unless something else has taken it, as a command that
- * focuses: the dialog, not modal, gives none back itself, where today's
- * did. React runs the cleanup once the content has left the page, which
- * leaves the focus on the body, so the check sees where the focus ends.
- * Without scrolling to it, as Radix's own return does: a jump's scroll
- * stands.
- */
-function useFocusBack(): void {
-  const [opener] = useState(() => globalThis.document.activeElement)
-  useEffect(
-    () => () => {
-      const { activeElement, body } = globalThis.document
-      if (opener instanceof HTMLElement && (activeElement === null || activeElement === body))
-        opener.focus({ preventScroll: true })
-    },
-    [opener],
-  )
-}
-
 /** Inside the dialog, which unmounts it as it closes: the list and the search start afresh each time it opens. */
 function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
-  useFocusBack()
   const settings = useSyncExternalStore(commands.settings.subscribe, commands.settings.get)
   const published = useSyncExternalStore(commands.published.subscribe, commands.published.get)
   const [listing, setListing] = useState<string | undefined>(undefined)
@@ -149,7 +117,7 @@ function PaletteBody({ commands }: { readonly commands: WindowCommands }) {
 
   /**
    * Closes, then runs `action`. What the action focuses keeps the focus:
-   * the focus goes back only to a page that has lost it (`useFocusBack`).
+   * the dialog gives it back only to a page that has lost it.
    */
   const closeThen = (action: () => void) => {
     commands.setPalette(false)

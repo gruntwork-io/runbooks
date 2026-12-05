@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -23,8 +23,10 @@ import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { BlockLink, scrollToBlock } from "./blockLink.tsx"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { follow, type Live, makeLiveStore } from "./live.ts"
+import type { PathBrowse } from "./pickPath.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
@@ -724,6 +726,7 @@ const followingViews = (...views: BlockView[]): Following => {
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
@@ -732,6 +735,8 @@ const followingViews = (...views: BlockView[]): Following => {
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
 }
 
@@ -2192,6 +2197,23 @@ const rowOf = (markup: string) => {
 }
 
 describe("a task's default view", () => {
+  // The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`): Bun's
+  // navigator has none, and keeps the one a test gives it, as user-event replaces jsdom's.
+  beforeEach(() => {
+    let held = ""
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (written: string) => {
+          held = written
+          return Promise.resolve()
+        },
+        readText: () => Promise.resolve(held),
+      },
+      configurable: true,
+    })
+  })
+  afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+
   it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act, as today's", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
       rowOf(
@@ -2887,7 +2909,7 @@ describe("a task's default view", () => {
     )
     expect(screen.getByRole("region", { name: "Log output" }).textContent).toBe("ran\n")
     await userEvent.setup().click(screen.getByRole("button", { name: "Copy prompt for LLM" }))
-    expect(await window.navigator.clipboard.readText()).toStartWith(
+    expect(await navigator.clipboard.readText()).toStartWith(
       `Here are the logs for step \`setup\` of the Gruntwork Runbook ${RUNBOOK}:`,
     )
   })
@@ -3085,6 +3107,172 @@ describe("a task's default view", () => {
     expect([errors(), count(), asked]).toEqual([[], undefined, ["ResetBlock", "ResetBlock"]])
   })
 
+  it("gives a form's Browse… the window's dialog, and enters the path picked in the field, sending it to the engine", async () => {
+    const dialogs: Array<PathBrowse> = []
+    const entered: Array<Readonly<Record<string, unknown>>> = []
+    const config = view(
+      "config",
+      { _tag: "NeedsInput", fields: ["localCheckout"] },
+      {
+        class: "form",
+        actions: ["setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [
+          { ...REGION, name: "localCheckout", browse: { kind: "folder", relativeTo: "working" } },
+        ],
+      },
+    )
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(config),
+          pickPath: (browse) =>
+            Effect.sync(() => {
+              dialogs.push(browse)
+              return { _tag: "Picked", text: "infra-live" }
+            }),
+          // The engine takes the values and has not answered yet, so the box shows them as entered.
+          enter: (_, values) =>
+            Effect.sync(() => {
+              entered.push(values)
+            }).pipe(Effect.andThen(Effect.never)),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await userEvent.setup().click(screen.getByRole("button", { name: "Browse for Local Checkout" }))
+    expect(dialogs).toEqual([{ kind: "folder", relativeTo: "working" }])
+    expect(
+      (screen.getByRole("textbox", { name: /^Local Checkout/ }) as HTMLInputElement).value,
+    ).toBe("infra-live")
+    expect(entered).toEqual([{ localCheckout: "infra-live" }])
+  })
+
+  it("folds its form away once a run is done with a pass and findings, when its block folds the form, as today's GitClone gives way to its summary, and draws it otherwise", () => {
+    const FOUND = { path: "/work/s1/infra" }
+    const form = (
+      folds: ReadonlyArray<string> | undefined,
+      status: Record<string, unknown>,
+      more: Record<string, unknown> = {},
+    ) =>
+      page(
+        followingViews(
+          view("repo", status, { actions: ["run", "reset"], fields: [REGION], ...more }),
+        ),
+        placed({ id: "repo", ...(folds === undefined ? {} : { folds }) }),
+      ).includes('data-testid="field-region"')
+    const PASS = { _tag: "Done", outcome: "success" }
+    expect(form(["form"], PASS, { findings: FOUND })).toBe(false)
+    expect(form(["form", "outputs"], PASS, { findings: FOUND })).toBe(false)
+    // Nothing found to draw in its place, as a local checkout's run: the form stays.
+    expect(form(["form"], PASS)).toBe(true)
+    // Not a pass, not done, or a block that folds no form: the form stays.
+    expect(form(["form"], { _tag: "Done", outcome: "warning" }, { findings: FOUND })).toBe(true)
+    expect(form(["form"], { _tag: "Running" }, { findings: FOUND })).toBe(true)
+    expect(form(["form"], { _tag: "Idle" })).toBe(true)
+    expect(form(["outputs"], PASS, { findings: FOUND })).toBe(true)
+    expect(form(undefined, PASS, { findings: FOUND })).toBe(true)
+  })
+
+  it("starts its outputs folded when its block folds them, as today's GitClone's, and opens them from the bar", async () => {
+    const done = (folds?: ReadonlyArray<string>) => {
+      cleanup()
+      render(
+        <FollowingContext
+          value={followingViews(
+            view(
+              "repo",
+              { _tag: "Done", outcome: "success" },
+              { outputs: { repo_name: { _tag: "Shown", value: "infra" } } },
+            ),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "repo", ...(folds === undefined ? {} : { folds }) })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      return {
+        bar: screen.getByRole("button", { name: "View Outputs (1)" }),
+        outputs: document.querySelector<HTMLElement>('[aria-label="Outputs"]'),
+      }
+    }
+    const folded = done(["form", "outputs"])
+    expect(folded.bar.getAttribute("aria-expanded")).toBe("false")
+    expect(folded.outputs?.hidden).toBe(true)
+    await userEvent.setup().click(folded.bar)
+    expect(folded.bar.getAttribute("aria-expanded")).toBe("true")
+    expect(folded.outputs?.hidden).toBe(false)
+    for (const open of [done(["form"]), done()]) {
+      expect(open.bar.getAttribute("aria-expanded")).toBe("true")
+      expect(open.outputs?.hidden).toBe(false)
+    }
+  })
+
+  it("draws today's Name and Value over its outputs, and a value in the session's folder from `session`, its whole on hover and copied whole", async () => {
+    const FOLDER = "/work/sessions/s1"
+    // The session's folder, as the window has read it.
+    const folder = { get: () => FOLDER, subscribe: () => () => undefined }
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(
+            view(
+              "repo",
+              { _tag: "Done", outcome: "success" },
+              {
+                outputs: {
+                  clone_path: { _tag: "Shown", value: `${FOLDER}/infra` },
+                  elsewhere: { _tag: "Shown", value: "/Users/me/src/infra" },
+                  repo_name: { _tag: "Shown", value: "infra" },
+                },
+              },
+            ),
+          ),
+          sessionFolder: folder,
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "repo" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const box = document.querySelector<HTMLElement>(".block-outputs-box")
+    const head = box?.querySelector<HTMLElement>(".block-outputs-head")
+    expect([...(head?.children ?? [])].map((cell) => cell.textContent)).toEqual(["Name", "Value"])
+    // A screen reader reads each name and value as the list says them, without the head.
+    expect(head?.getAttribute("aria-hidden")).toBe("true")
+    const values = [...document.querySelectorAll<HTMLElement>(".block-output-value")]
+    expect(values.map((value) => [value.textContent, value.title])).toEqual([
+      ["session/infra", `${FOLDER}/infra`],
+      ["/Users/me/src/infra", ""],
+      ["infra", ""],
+    ])
+    await userEvent.setup().click(screen.getByRole("button", { name: "Copy value of clone_path" }))
+    expect(await navigator.clipboard.readText()).toBe(`${FOLDER}/infra`)
+    // The head folds with the list.
+    await userEvent.setup().click(screen.getByRole("button", { name: "View Outputs (3)" }))
+    expect(head?.hidden).toBe(true)
+  })
+
   it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
     const done = view(
       "setup",
@@ -3123,10 +3311,10 @@ describe("a task's default view", () => {
       screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
     ).toEqual(["Copy value of region", "Copy value of long"])
     await user.click(screen.getByRole("button", { name: "Copy value of long" }))
-    expect(await window.navigator.clipboard.readText()).toBe("x".repeat(120))
+    expect(await navigator.clipboard.readText()).toBe("x".repeat(120))
     // Copy JSON: every output, a hidden one redacted, as today's.
     await user.click(screen.getByRole("button", { name: "Copy JSON" }))
-    expect(JSON.parse(await window.navigator.clipboard.readText())).toEqual({
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
       region: "us-east-1",
       long: "x".repeat(120),
       token: "<redacted>",
@@ -3199,13 +3387,14 @@ describe("a task's default view", () => {
     expect(drawn(Toy)).toContain('<div class="toy">{} Done <p>Its markdown.</p></div>')
     // A view that draws no children hides them.
     expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
-    // A task's own form's fields are the frame's to draw, below the view: the view gets none.
+    // A task's own form's fields are the frame's to draw, below the view, which gets them to read.
     const Fields: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
       <div className="fields">{String(fields?.length)}</div>
     )
     const withForm = drawn(Fields, {}, { fields: [REGION] })
-    expect(withForm).toContain('<div class="fields">undefined</div>')
+    expect(withForm).toContain('<div class="fields">1</div>')
     expect(withForm).toContain('data-testid="field-region"')
+    expect(drawn(Fields)).toContain('<div class="fields">undefined</div>')
     // What its latest run found, as the engine sent it, and none where it sent none.
     const Found: View<Schema.Json, Schema.Json, Schema.Json> = ({ findings }) => (
       <div className="found">{JSON.stringify(findings) ?? "none"}</div>
@@ -4021,6 +4210,7 @@ describe("a block's frame, following the engine", () => {
           trusting: makeTrustingStore(),
           reloading: makeReloadingStore(),
           scriptFiles: NO_SCRIPT_FILES,
+          sessionFolder: NO_SESSION_FOLDER,
           act: () => Effect.never,
           enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
           resolve: () => Effect.succeed(undefined),
@@ -4029,6 +4219,8 @@ describe("a block's frame, following the engine", () => {
           reload: () => Effect.void,
           hide: () => Effect.void,
           keepWidth: () => Effect.void,
+          pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+          lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
         },
         placed({ id: "greet" }),
       )

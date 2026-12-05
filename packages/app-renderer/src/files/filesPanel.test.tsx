@@ -479,7 +479,7 @@ describe("the Files panel", () => {
     expect((await screen.findByRole("status")).textContent).toBe("Copied")
     refuse = true
     await userEvent.click(copy)
-    await screen.findByText("Not copied")
+    await screen.findByText("Not copied: denied")
     Reflect.deleteProperty(navigator, "clipboard")
   })
 

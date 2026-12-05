@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import {
   DateTime,
   Deferred,
@@ -40,6 +40,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import * as showWhenModule from "../domain/boilerplate/showWhen.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
@@ -3760,6 +3761,120 @@ describe("Engine values", () => {
     )
   })
 
+  it("refuses at open a block that reads a key of a field that isn't a map, which no value could give, at the prop that reads it", async () => {
+    const runbook = [
+      withFields('<Form id="config">', [
+        "- name: region",
+        "  type: string",
+        "  default: us-east-1",
+        "- name: zones",
+        "  type: list",
+        "  default: [a]",
+        "- name: tags",
+        "  type: map",
+        "  default: { env: prod }",
+      ]),
+      '<Run id="deploy" command="record" inputsId={["config"]} env={{ REGION: "{{ .inputs.region.name }}", ZONE: "{{ .inputs.zones.first }}", ENV: "{{ .inputs.tags.env }}" }} />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: envRecorder().script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Misconfigured" })
+        const deploy = (yield* rb.document).blocks[1]
+        const errors = deploy?._tag === "Misconfigured" ? deploy.errors : []
+        expect(
+          errors.map((e) => [e.code, e.location.block?.id, e.location.prop, e.location.span.start]),
+        ).toEqual([
+          ["badProp", "deploy", "env", { line: 15, column: 57 }],
+          ["badProp", "deploy", "env", { line: 15, column: 57 }],
+        ])
+        // The reference as written, the field and its form, why, and the fix.
+        expect(errors.map((e) => e.message)).toEqual([
+          expect.stringMatching(
+            /\{\{ \.inputs\.region\.name \}\}.*region is a string field of <Form id="config">.*only a map field has keys.*\{\{ \.inputs\.region \}\}/,
+          ),
+          expect.stringMatching(
+            /\{\{ \.inputs\.zones\.first \}\}.*zones is a list field of <Form id="config">.*only a map field has keys.*\{\{ \.inputs\.zones \}\}/,
+          ),
+        ])
+      }),
+    )
+  })
+
+  it("quotes at most 60 characters of each name a key of a field that isn't a map is refused with", async () => {
+    // The runbook may hold 256 KiB, so 30,000 characters each is the most that fits here.
+    const [form, run, field, key] = ["f", "r", "n", "k"].map((letter) => letter.repeat(30_000))
+    const runbook = [
+      withFields(`<Form id="${form}">`, [`- name: ${field}`, "  type: string"]),
+      `<Run id="${run}" command="record" inputsId={["${form}"]} env={{ V: "{{ .inputs.${field}.${key} }}" }} />`,
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const block = (yield* rb.document).blocks[1]
+        const errors = block?._tag === "Misconfigured" ? block.errors : []
+        expect(errors.map((e) => e.code)).toEqual(["badProp"])
+        const message = errors[0]?.message ?? ""
+        expect(message.length).toBeLessThan(1_000)
+        // Each is cut where the reader still tells it from another, and marked as cut.
+        const cut = (letter: string) => `${letter.repeat(60)}…`
+        expect(message).toContain(`{{ .inputs.${cut("n")}.${cut("k")} }}`)
+        expect(message).toContain(`${cut("n")} is a string field of <Form id="${cut("f")}">`)
+        expect(message).toContain(`<Run id="${cut("r")}">`)
+        expect(message).toContain(
+          `Read {{ .inputs.${cut("n")} }}, or make ${cut("n")} a map field.`,
+        )
+      }),
+    )
+  })
+
+  // A form's check costs about what the form holds, and the status of a block
+  // is read many times as a runbook opens, before anyone has trusted it: a
+  // check for each input a block reads makes that the product of the two.
+  // `showsOf` runs once for each pass of a form's check.
+  it("checks each form once for all the inputs a block reads, not once for each", async () => {
+    const checksFor = async (reads: number) => {
+      const names = Array.from({ length: reads }, (_, n) => `F${n}`)
+      const env = names.map((name) => `${name}: "{{ .inputs.${name} }}"`).join(", ")
+      const runbook = [
+        withFields(
+          '<Form id="config">',
+          names.flatMap((name) => [`- name: ${name}`, "  type: string"]),
+        ),
+        `<Run id="deploy" command="record" inputsId={["config"]} env={{ ${env} }} />`,
+      ].join("\n\n")
+      const checks = spyOn(showWhenModule, "showsOf")
+      try {
+        return await withEngine(
+          runbook,
+          { record: ok },
+          Effect.gen(function* () {
+            const rb = yield* commandsFor(yield* open)
+            yield* rb.trust
+            const status = yield* rb.status("deploy")
+            const waits = status._tag === "Blocked" ? status.by : []
+            return {
+              checks: checks.mock.calls.length,
+              emptyInputs: waits.filter(({ _tag }) => _tag === "EmptyInput").length,
+            }
+          }),
+        )
+      } finally {
+        checks.mockRestore()
+      }
+    }
+    const few = await checksFor(10)
+    const many = await checksFor(100)
+    // Each empty field is still waited for.
+    expect([few.emptyInputs, many.emptyInputs]).toEqual([10, 100])
+    expect(many.checks).toBe(few.checks)
+  })
+
   it("waits for each input its env reads in its own form, naming itself", async () => {
     const { script, envs } = envRecorder()
     const ask = withFields(
@@ -4048,6 +4163,48 @@ describe("Engine values", () => {
           yield* rb.set("pick", { path: "" })
           expect(yield* rb.status("pick")).toEqual({ _tag: "NeedsInput", fields: ["path"] })
           expect(yield* rb.outputs).not.toHaveProperty("pick")
+        }),
+      )
+    })
+
+    it("go with Undo Submit until the next Submit: a block that ran with them keeps its run, and every block that reads them waits", async () => {
+      const ship = "ship {{ .outputs.pick.PATH }}"
+      const later = "later {{ .outputs.pick.PATH }}"
+      const runbook = [
+        publisher("pick", '{ PATH: "path" }', [
+          "- name: path",
+          "  type: string",
+          "  required: true",
+        ]),
+        `<Run id="ship" command="${ship}" />`,
+        `<Run id="later" command="${later}" />`,
+      ].join("\n\n")
+      await withEngine(
+        runbook,
+        { [ship]: ok, [later]: ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          yield* rb.set("pick", { path: "dev/region-1" })
+          yield* rb.run("pick")
+          yield* rb.run("ship")
+          yield* rb.wait("ship")
+          const blocked = { _tag: "Blocked", by: [waitingFor("pick")] } as const
+
+          // Undo Submit is the form's reset.
+          yield* rb.reset("pick")
+          expect(yield* rb.status("pick")).toEqual({ _tag: "Idle" })
+          expect(yield* rb.outputs).not.toHaveProperty("pick")
+          expect(((yield* rb.fields("pick")) ?? []).map(({ value }) => value)).toEqual([
+            shown("dev/region-1"),
+          ])
+          expect(yield* rb.status("ship")).toEqual({ _tag: "Done", outcome: "success" })
+          expect(yield* rb.run("ship")).toEqual({ _tag: "Refused", reason: blocked })
+          expect(yield* rb.status("later")).toEqual(blocked)
+
+          expect(yield* rb.run("pick")).toEqual({ _tag: "Submitted" })
+          expect(yield* rb.outputs).toMatchObject({ pick: { PATH: shown("dev/region-1") } })
+          expect(yield* rb.status("later")).toEqual({ _tag: "Idle" })
         }),
       )
     })

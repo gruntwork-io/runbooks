@@ -2,8 +2,9 @@ import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { SearchIcon } from "lucide-react"
 
+import { AppModal } from "./app-modal.tsx"
 import { cn } from "./cn.ts"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./dialog.tsx"
+import { DialogDescription, DialogHeader, DialogTitle } from "./dialog.tsx"
 
 function CommandRoot({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>) {
   return (
@@ -18,44 +19,37 @@ function CommandRoot({ className, ...props }: React.ComponentProps<typeof Comman
   )
 }
 
+/**
+ * A command list in the window's kind of dialog (`AppModal`), with its
+ * title and description for assistive technology, inside its content, so
+ * what marks the content marks them too.
+ */
 function CommandDialog({
   title = "Command Palette",
   description = "Search for a command to run...",
   children,
   className,
-  showCloseButton = true,
   shouldFilter = true,
-  contentProps,
   ...props
-}: React.ComponentProps<typeof Dialog> & {
+}: React.ComponentProps<typeof AppModal> & {
   title?: string
   description?: string
-  className?: string
-  showCloseButton?: boolean
   /** false: the caller filters and orders the items itself. */
   shouldFilter?: boolean
-  /** Attributes for the dialog's content element, such as `data-*` markers and `aria-modal`. */
-  contentProps?: Record<`data-${string}`, string> & Pick<React.ComponentProps<"div">, "aria-modal">
 }) {
   return (
-    <Dialog {...props}>
+    <AppModal {...props} className={cn("overflow-hidden p-0", className)}>
       <DialogHeader className="sr-only">
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
-      <DialogContent
-        {...contentProps}
-        className={cn("overflow-hidden p-0", className)}
-        showCloseButton={showCloseButton}
+      <CommandRoot
+        shouldFilter={shouldFilter}
+        className="[&_[cmdk-group-heading]]:text-muted-foreground **:data-[slot=command-input-wrapper]:h-12 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group]]:px-2 [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 [&_[cmdk-input-wrapper]_svg]:h-5 [&_[cmdk-input-wrapper]_svg]:w-5 [&_[cmdk-input]]:h-12 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-3 [&_[cmdk-item]_svg]:h-5 [&_[cmdk-item]_svg]:w-5"
       >
-        <CommandRoot
-          shouldFilter={shouldFilter}
-          className="[&_[cmdk-group-heading]]:text-muted-foreground **:data-[slot=command-input-wrapper]:h-12 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group]]:px-2 [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 [&_[cmdk-input-wrapper]_svg]:h-5 [&_[cmdk-input-wrapper]_svg]:w-5 [&_[cmdk-input]]:h-12 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-3 [&_[cmdk-item]_svg]:h-5 [&_[cmdk-item]_svg]:w-5"
-        >
-          {children}
-        </CommandRoot>
-      </DialogContent>
-    </Dialog>
+        {children}
+      </CommandRoot>
+    </AppModal>
   )
 }
 

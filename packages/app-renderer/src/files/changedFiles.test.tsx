@@ -8,7 +8,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { ChangedFiles } = await import("./changedFiles.tsx")
 const { proportionOf } = await import("./diffCard.tsx")
-const { cleanup, render, screen, within } = await import("@testing-library/react")
+const { cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
 // A repository's Changed files view, from what the engine read, decoded as
@@ -271,6 +271,15 @@ describe("a repository's changed files", () => {
       await userEvent.click(within(card("main.tf")).getByRole("button", { name: "Copy file path" }))
       expect(copied).toEqual(["main.tf"])
       expect((await within(card("main.tf")).findByRole("status")).textContent).toBe("Copied")
+      // As today's: the button's icon is a check mark for a moment, and no word shows.
+      const icon = () =>
+        within(card("main.tf"))
+          .getByRole("button", { name: "Copy file path" })
+          .querySelector("svg")
+          ?.getAttribute("class")
+      expect(icon()).toContain("lucide-check")
+      expect(within(card("main.tf")).getByRole("status").classList.contains("sr-only")).toBe(true)
+      await waitFor(() => expect(icon()).toContain("lucide-copy"), { timeout: 3_000 })
     } finally {
       Reflect.deleteProperty(navigator, "clipboard")
     }

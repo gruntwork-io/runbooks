@@ -9,6 +9,7 @@
 import { parentPort, workerData } from "node:worker_threads"
 import { Schema } from "effect"
 import { cutText } from "@runbooks/core/cut-text"
+import { bugInRunbooksError } from "@runbooks/core/errors/bug"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { loadWasm, RenderRequest, type RenderReply, type WorkerStarted } from "./wasmLoad.ts"
 
@@ -24,7 +25,7 @@ const STOPPED =
   "The boilerplate WASM stopped while it rendered the template, as Go does when it runs out of memory, and gave no text."
 
 const port = parentPort
-if (port === null) throw new Error("wasmWorker runs only as a worker thread.")
+if (port === null) throw bugInRunbooksError("wasmWorker ran outside a worker thread")
 const say = (message: WorkerStarted | RenderReply) => port.postMessage(message)
 
 const { maxMemoryBytes, ...wasmFolder } = Schema.decodeUnknownSync(Folder)(workerData)

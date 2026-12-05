@@ -174,7 +174,7 @@ Runbooks sets `$RUNBOOK_OUTPUT` before the script runs, and reads the file when 
 - For a value with line breaks, write `key<<EOF`, then the value's lines, then `EOF` on a line of its own.
 - When a script writes the same key more than once, the last value wins.
 
-A line Runbooks can't read, such as `account-id=...` or one without an `=`, fails the run, and the error names the line. A Command or Check keeps only the outputs its `outputs` prop declares. See [Block outputs](/authoring/blocks/command/#block-outputs) for the limits.
+A line Runbooks can't read, such as `account-id=...` or one without an `=`, fails the run, and the error names the line. A Command, Check or Finish keeps only the outputs its `outputs` prop declares. See [Block outputs](/authoring/blocks/command/#block-outputs) for the limits.
 
 ### Exit codes
 
@@ -205,7 +205,7 @@ A [`<Prerequisites>`](/authoring/blocks/prerequisites/) block publishes where it
 
 ### Seeing a block's outputs
 
-Once a block that gives outputs is done, **View Outputs** under its log says how many it gave and lists them: each name, its value, and a button that copies the value. Clicking the bar folds the list, and clicking it again opens it. **Copy JSON**, beside it, copies every output as one JSON object. A sign-in block lists its outputs the same way, under the block.
+Once a block that gives outputs is done, **View Outputs** under its log says how many it gave and lists them under a **Name** and **Value** heading: each name, its value, and a button that copies the value. A path in the session's working folder shows from `session`, as `session/infra`, with the whole path on hover, and the button copies the whole path. Clicking the bar folds the list, and clicking it again opens it. A [GitClone](/authoring/blocks/gitclone/)'s list starts folded. **Copy JSON**, beside it, copies every output as one JSON object. A sign-in block lists its outputs the same way, under the block.
 
 A [sensitive output](#sensitive-outputs) shows `••••••••` in place of its value, with no copy button, and a screen reader reads it as "Sensitive value hidden". **Copy JSON** gives it as `<redacted>`.
 
@@ -264,7 +264,7 @@ For example, a Command whose `id` is `create-account` that outputs `account_id` 
 {{ .outputs.create_account.account_id }}
 ```
 
-This syntax works in the `env` prop of `<Command>`, `<Check>` and `<Finish>` blocks, `<Template>` files, and `<TemplateInline>` content. A block can read only an output its block declares: a Command or Check lists its outputs in its `outputs` prop. In a form, a variable's `default` can use an output (see [Defaults that use other variables](/authoring/boilerplate/#defaults-that-use-other-variables)), and so can a dropdown's `options` or a multi-select's `x-options`, which list what a script output (see [Options from a block's output](/authoring/boilerplate/#options-from-a-blocks-output)).
+This syntax works in the `env` prop of `<Command>`, `<Check>` and `<Finish>` blocks, `<Template>` files, and `<TemplateInline>` content. A block can read only an output its block declares: a Command, Check or Finish lists its outputs in its `outputs` prop. In a form, a variable's `default` can use an output (see [Defaults that use other variables](/authoring/boilerplate/#defaults-that-use-other-variables)), and so can a dropdown's `options` or a multi-select's `x-options`, which list what a script output (see [Options from a block's output](/authoring/boilerplate/#options-from-a-blocks-output)).
 
 To show part of a runbook only while an output has a given value, such as the GitHub or GitLab steps after a `<GitAuth>` block, wrap it in a [`<ShowWhen>`](/authoring/blocks/showwhen/) block.
 
@@ -311,6 +311,8 @@ Use `fromJson` to parse JSON output values, then `range` to iterate:
 When a block references outputs from a block that isn't done, it says "Waiting for:" and names that block, with a link to it, and its Run or Generate button is disabled. Text it shows keeps the `{{ }}` of an output that isn't there yet as written.
 
 A Command or Check block's button is also disabled while the upstream block is running again. If that run is stopped, the upstream block says "Cancelled", and it keeps the outputs its earlier run gave: the block can run with them. See [Run order](/authoring/blocks/command/#run-order). A field whose options come from an output waits for its block too.
+
+**Undo Submit** on a form that gives outputs, a [`<DirPicker>`](/authoring/blocks/dirpicker/) or an [`<Iframe>`](/authoring/blocks/iframe/) with outputs, withdraws them until the form is submitted again, and keeps its values. The blocks that read them wait again: one that already ran keeps its result, and can run again only once the form is submitted. An [`<Inputs>`](/authoring/blocks/inputs/) block gives values, not outputs, and other blocks keep getting them after Undo Submit (see [When other blocks get the values](/authoring/blocks/inputs/#when-other-blocks-get-the-values)).
 
 <Aside type="note">
 Block outputs are saved in the runbook's [session](/commands/sessions/). When the runbook reloads or the session resumes, blocks that ran publish their outputs again, except an `<Iframe>`. See [Resuming a session](/commands/sessions/#resuming-a-session).

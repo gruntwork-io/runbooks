@@ -15,6 +15,7 @@ import type { Following } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
@@ -250,11 +251,9 @@ describe("the palette's dialog", () => {
       setTimeout(resolve, 10)
     })
     expect(globalThis.document.querySelectorAll("style").length).toBe(styles)
-    const backdrop = globalThis.document.querySelector(".palette-backdrop")
-    if (backdrop === null) throw new Error("the palette has no backdrop")
-    await user.click(backdrop)
+    await user.click(screen.getByTestId("palette-backdrop"))
     await waitFor(() => expect(palette()).toBeNull())
-    expect(globalThis.document.querySelector(".palette-backdrop")).toBeNull()
+    expect(screen.queryByTestId("palette-backdrop")).toBeNull()
   })
 
   it("gives the focus back to what had it on Escape and on a click on its backdrop, as today's does", async () => {
@@ -273,9 +272,7 @@ describe("the palette's dialog", () => {
 
     await user.keyboard("{Control>}k{/Control}")
     await focused()
-    const backdrop = globalThis.document.querySelector(".palette-backdrop")
-    if (backdrop === null) throw new Error("the palette has no backdrop")
-    await user.click(backdrop)
+    await user.click(screen.getByTestId("palette-backdrop"))
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
   })
@@ -726,6 +723,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
@@ -734,6 +732,8 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   const session = Schema.decodeUnknownSync(SessionSummary)({
     session: "s-1",
@@ -983,7 +983,7 @@ describe("the palette in the window, over a runbook in chapters", () => {
     })
   })
 
-  it("leaves its rows out of find in page", async () => {
+  it("leaves its rows, title and description out of find in page", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     await user.keyboard("{Control>}k{/Control}")
@@ -991,6 +991,10 @@ describe("the palette in the window, over a runbook in chapters", () => {
     expect(options()).toContain("Jump to section…2 sections")
     expect(findTextRanges(globalThis.document.body, "Jump to section")).toEqual([])
     expect(findTextRanges(globalThis.document.body, "Find in page")).toEqual([])
+    // Its name and description, which only assistive technology reads.
+    expect(palette()?.getAttribute("aria-describedby")).not.toBeNull()
+    expect(findTextRanges(globalThis.document.body, "Command Palette").length).toBe(0)
+    expect(findTextRanges(globalThis.document.body, "Search for a command").length).toBe(0)
   })
 })
 

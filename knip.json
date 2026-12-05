@@ -16,8 +16,8 @@
     "packages/core/src/plugin/transport.ts",
     "blocks/fakes.ts",
     "packages/platform-node/src/fixtures/*.ts",
-    "packages/ui/src/{app-modal,command,dialog,dropdown-menu,markdown-children}.tsx",
-    "packages/ui/src/{cn,button/index,test-dom}.ts"
+    "packages/ui/src/{app-modal,command,dialog,dropdown-menu,markdown-children,popover}.tsx",
+    "packages/ui/src/{clipboard,cn,button/index,test-dom}.ts"
   ],
   "project": [
     "{scripts,e2e}/**/*.{ts,tsx}",

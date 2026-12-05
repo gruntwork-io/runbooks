@@ -47,6 +47,7 @@ import type { DeviceFlowStart, OAuthPollResult } from "../../services/GitHubClie
 import { DEFAULT_GITHUB_HOST, githubHostKind } from "../git/github-host.ts"
 import { hostToBaseUrl, tryNormalizeGitLabHost } from "../git/gitlab-host.ts"
 import {
+  configuredGhHost,
   githubEnvBindings,
   githubEnvCredentialForHost,
   oauthUnavailableMessage,
@@ -104,6 +105,12 @@ export interface DeviceFlow {
   ) => Effect.Effect<OAuthPollResult, CredentialError>
 }
 
+/** The hosts a CLI is logged into, and the one it uses when none is named. */
+export interface CliHosts {
+  readonly hosts: ReadonlyArray<string>
+  readonly defaultHost: Option.Option<string>
+}
+
 /** What the provider reaches outside itself through. Each entry point gives its own. */
 export interface GitAuthServices {
   /** Checks a token at `provider`'s `host`: over the network, or at face value. */
@@ -135,11 +142,14 @@ export interface GitAuthServices {
     host: string,
     environment: Readonly<Record<string, string>>,
   ) => Effect.Effect<boolean>
-  /** The hosts the CLI is logged into, its config found by `environment`. */
+  /**
+   * The hosts the CLI is logged into, and the one it uses when none is
+   * named (glab's), its config found by `environment`.
+   */
   readonly cliHosts: (
     provider: GitProvider,
     environment: Readonly<Record<string, string>>,
-  ) => Effect.Effect<ReadonlyArray<string>>
+  ) => Effect.Effect<CliHosts>
   /**
    * `runbooks test`'s rule: RUNBOOKS_GITHUB_TOKEN comes first for
    * github.com when an environment source has no prefix, as today's test
@@ -333,7 +343,25 @@ const providerTarget = (provider: GitProvider): Target => ({
   name: PROVIDER_LABELS[provider],
 })
 
-const hostTarget = (host: string): Target => ({ id: host, name: shownHost(host) })
+/**
+ * A host as a target, with where it was found (`Target.foundIn`): `env`,
+ * or the provider's CLI by its binary's name, as today's host picker
+ * badges it. None for a host found nowhere, such as the public one. Its
+ * `default` says a form starts on it.
+ */
+const hostTarget = (
+  host: string,
+  foundIn: ReadonlyArray<string> = [],
+  isDefault = false,
+): Target => ({
+  id: host,
+  name: shownHost(host),
+  ...(foundIn.length === 0 ? {} : { foundIn }),
+  ...(isDefault ? { default: true as const } : {}),
+})
+
+/** A provider's CLI, by the name its binary has, as `Target.foundIn` names it. */
+const CLI_BINARIES: Record<GitProvider, string> = { github: "gh", gitlab: "glab" }
 
 /**
  * Whether a source's GitLab host is an instance over plain http://, in any
@@ -345,6 +373,10 @@ const hostTarget = (host: string): Target => ({ id: host, name: shownHost(host) 
  */
 const overPlainHttp = (host: string | undefined): boolean =>
   host !== undefined && normalizeHost("gitlab", host)?.startsWith("http://") === true
+
+/** How a runbook reaches an instance over http://, after a refusal to send a token there. */
+const PIN_PLAIN_HTTP =
+  "The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp."
 
 /**
  * The host the person typed at the host level, normalized as a `host` pin
@@ -371,8 +403,7 @@ const typedHostOf = (
     }
   if (host.startsWith("http://"))
     return {
-      refused:
-        "Runbooks sends a typed host's token only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp.",
+      refused: `Runbooks sends a typed host's token only over https://. ${PIN_PLAIN_HTTP}`,
     }
   return { host }
 }
@@ -616,7 +647,7 @@ export const makeGitProvider =
           if (host !== undefined) return [host]
           const hosts = [
             DEFAULT_HOSTS[provider],
-            ...(yield* services.cliHosts(provider, environment)),
+            ...(yield* services.cliHosts(provider, environment)).hosts,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
           return [...new Set(hosts)]
         })
@@ -832,6 +863,16 @@ export const makeGitProvider =
             if (extra.length > 0)
               return yield* invalid(`The ${known.label} sign-in has no field ${extra.join(", ")}.`)
             const { provider, host } = yield* signInAt(constraints)
+            // A token typed in goes over http:// only to the instance the block pins, as a
+            // typed host's does not (`typedHostOf`): the CLI may list one, a hand-edited
+            // glab configuration's key.
+            if (
+              host.startsWith("http://") &&
+              host !== (pinnedHost === undefined ? undefined : normalizeHost(provider, pinnedHost))
+            )
+              return yield* invalid(
+                `${cutHost(host)} is an http:// instance, and Runbooks sends a token you type in only over https://. ${PIN_PLAIN_HTTP}`,
+              )
             if (method === METHODS.pat) {
               const token = fields[TOKEN_FIELD]
               if (token === undefined || Redacted.value(token).trim() === "")
@@ -932,12 +973,46 @@ export const makeGitProvider =
             provider === "github"
               ? [bindings.standard, bindings.enterprise]
               : [gitlabHost === undefined ? undefined : hostToBaseUrl(gitlabHost)]
+          const { hosts: cliListed, defaultHost: cliDefault } = yield* services.cliHosts(
+            provider,
+            environment,
+          )
           const known = [
             DEFAULT_HOSTS[provider],
             ...fromEnvironment.flatMap((each) => each ?? []),
-            ...(yield* services.cliHosts(provider, environment)),
+            ...cliListed,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
-          return [...new Set(known)].map(hostTarget)
+          const hostIds = [...new Set(known)]
+          // The host the environment names (GH_HOST, GITLAB_HOST), as today's picker lists it:
+          // a GitLab one is signed in at over https whatever scheme the variable gives.
+          const envHost = (() => {
+            const named =
+              provider === "github" ? configuredGhHost(environment) : configuredEnvHost(environment)
+            if (named === undefined) return undefined
+            if (provider === "github") return normalizeHost(provider, named)
+            const bare = tryNormalizeGitLabHost(named)
+            return bare === undefined ? undefined : hostToBaseUrl(bare)
+          })()
+          const cliNamed = new Set(cliListed.flatMap((each) => normalizeHost(provider, each) ?? []))
+          // Where a form starts, as today's picker does: the environment's host, else the host the
+          // CLI uses by default, else the public host.
+          const starts = [
+            envHost,
+            Option.flatMap(cliDefault, (host) =>
+              Option.fromUndefinedOr(normalizeHost(provider, host)),
+            ).pipe(Option.getOrUndefined),
+            normalizeHost(provider, DEFAULT_HOSTS[provider]),
+          ].find((host) => host !== undefined && hostIds.includes(host))
+          return hostIds.map((host) =>
+            hostTarget(
+              host,
+              [
+                ...(host === envHost ? ["env"] : []),
+                ...(cliNamed.has(host) ? [CLI_BINARIES[provider]] : []),
+              ],
+              host === starts,
+            ),
+          )
         })
 
       const select = (chosen: { readonly [level: string]: string | null }) =>

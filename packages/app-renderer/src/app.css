@@ -106,10 +106,6 @@
   .header-menu {
     @apply flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground;
   }
-  /* What dims the page under the command palette, as today's overlay does (palette/palette.tsx). */
-  .palette-backdrop {
-    @apply fixed inset-0 z-50 bg-black/50;
-  }
   /* The command palette's keys, under its list (palette/palette.tsx). */
   .palette-keys {
     @apply flex items-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground;
@@ -252,6 +248,18 @@
   }
   .markdown-body .trust ul {
     @apply list-disc pl-5;
+  }
+  /*
+   * What changed since: up to 20 paths of up to 1,024 characters, each
+   * wrapped (by the markdown's own `word-wrap: break-word`), in a box that
+   * scrolls, so the prompt's button stays in view.
+   * The box has padding because a path's chip reaches 0.4px below its line
+   * (its vertical padding, with the font's own height, is taller than the
+   * line): a box with none scrolls to that however short its list, and
+   * shows a scrollbar.
+   */
+  .markdown-body .trust .trust-since ul {
+    @apply max-h-48 overflow-y-auto py-0.5;
   }
   .trust code {
     @apply rounded bg-warning/15 px-1 text-xs;
@@ -666,6 +674,9 @@
   .issues-copy[data-copied] {
     @apply bg-success-muted text-success;
   }
+  .issues-not-copied {
+    @apply text-sm;
+  }
   .issues-details {
     @apply flex items-center gap-2 text-sm;
   }
@@ -793,10 +804,24 @@
   .block .block-outputs-not-copied {
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
-  .block .block-outputs {
-    @apply m-0 grid max-h-96 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] overflow-y-auto border-t border-border bg-muted p-3 font-mono text-xs;
+  /* The list under today's table head (ViewOutputs.tsx), Name and Value, scrolling as one with the
+     head on top. Folded, the box shows neither. */
+  .block .block-outputs-list {
+    @apply max-h-96 overflow-y-auto border-t border-border bg-muted px-3 pb-3;
   }
-  .block .block-outputs[hidden] {
+  .block .block-outputs-list:has(> .block-outputs[hidden]) {
+    @apply hidden;
+  }
+  .block .block-outputs-head {
+    @apply sticky top-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-muted pt-3 text-sm font-medium text-muted-foreground;
+  }
+  .block-outputs-head > span {
+    @apply border-b border-border px-2 py-1;
+  }
+  .block .block-outputs {
+    @apply m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] font-mono text-xs;
+  }
+  .block :is(.block-outputs, .block-outputs-head)[hidden] {
     @apply hidden;
   }
   /* A value beside its copy button, as today's row: the value cut to three lines, about today's
@@ -1129,11 +1154,71 @@
   .auth-check-again button {
     @apply cursor-pointer text-sm font-medium text-info hover:underline;
   }
+  /*
+   * A level the sign-in form asks (authChoices.tsx), as today's GitAuth host
+   * picker (HostSelect.tsx): a muted label, a bordered select, the chosen
+   * target's badges in small capitals, and Reload in muted text.
+   */
+  .auth-choice {
+    @apply mb-4 flex flex-wrap items-center gap-2 text-sm;
+  }
+  .auth-choice > label {
+    @apply text-muted-foreground;
+  }
+  .block .auth-choice > select {
+    @apply w-auto rounded border border-border bg-background px-2 py-1 text-foreground;
+  }
+  .auth-more {
+    @apply text-muted-foreground;
+  }
+  .block .auth-badges {
+    @apply m-0 flex list-none items-center gap-1 p-0;
+  }
+  .auth-badges > li {
+    @apply rounded bg-muted px-1.5 py-0.5 text-[10px] tracking-wide text-muted-foreground uppercase;
+  }
+  .auth-reload {
+    @apply flex cursor-pointer items-center gap-1 text-muted-foreground transition-colors hover:text-foreground;
+  }
+  .auth-reload > svg {
+    @apply size-3.5;
+  }
   .auth-form .form-required {
     @apply text-destructive;
   }
   .block .auth-form input {
     @apply font-mono text-sm;
+  }
+  /*
+   * A field's picker (authView.tsx's Picker), as today's DefaultRegionPicker:
+   * the value in small muted mono beside its name, the placeholder muted, a
+   * check by the one picked. Its list's rows are text, not the mono of the
+   * form's other lists (.form-choices-popover), which they override.
+   */
+  .auth-picker-picked {
+    @apply flex items-center gap-2 truncate;
+  }
+  .auth-picker-value {
+    @apply font-mono text-xs text-muted-foreground;
+  }
+  .auth-picker-empty,
+  .auth-picker-none {
+    @apply text-muted-foreground;
+  }
+  .form-choices-popover.auth-picker-popover [cmdk-item] {
+    @apply font-sans text-sm;
+  }
+  .auth-picker-popover .auth-picker-value {
+    @apply w-[120px] shrink-0;
+  }
+  .auth-picker-label {
+    @apply truncate text-foreground;
+  }
+  .auth-picker-check {
+    @apply size-4 shrink-0 opacity-0;
+  }
+  [aria-checked="true"] > .auth-picker-check {
+    @apply opacity-100;
   }
   .auth-targets {
     @apply space-y-2;
@@ -1319,6 +1404,13 @@
   .form-check {
     @apply flex items-center gap-2;
   }
+  /* Today's Browse… (GitClone's LocalRepoForm.tsx): the box, then the button, in one row. */
+  .form-browse {
+    @apply flex items-center gap-2;
+  }
+  .form-browse > :first-child {
+    @apply min-w-0 flex-1;
+  }
   .form-check input[type="checkbox"] {
     @apply size-4 rounded border-input text-primary;
   }
@@ -1438,8 +1530,9 @@
   .form-choices-popover [cmdk-input] {
     @apply flex h-10 w-full border-b border-border bg-transparent px-3 py-3 text-sm outline-hidden placeholder:text-muted-foreground;
   }
+  /* Under <body>, outside the containers that set the color scheme: its scrollbar takes the dark theme's here. */
   .form-choices-popover [cmdk-list] {
-    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1;
+    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1 dark:scheme-dark;
   }
   .form-choices-popover [cmdk-item] {
     @apply relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 font-mono text-xs outline-hidden select-none;
@@ -1529,7 +1622,10 @@
   .files-path > span:first-of-type {
     @apply min-w-0 truncate;
   }
-  .files-copied {
+  .files-copy > svg[data-copied] {
+    @apply text-success;
+  }
+  .files-not-copied {
     @apply text-xs;
   }
   .files-tree {
@@ -1905,6 +2001,19 @@
     @apply text-warning-foreground;
   }
   /*
+   * Why the launch's runbook did not open (system/launchNotice.tsx), in
+   * today's colors for a runbook that couldn't open: text-destructive is
+   * 4.5:1 or more on bg-destructive-muted (theme.test.ts).
+   */
+  .session-notice[data-tone="error"] {
+    @apply border-destructive/30 bg-destructive-muted;
+  }
+  .session-notice[data-tone="error"] > svg,
+  .session-notice[data-tone="error"] .session-notice-text,
+  .session-notice[data-tone="error"] .session-notice-title {
+    @apply text-destructive;
+  }
+  /*
    * break-words: a long SHELL path in a reason wraps rather than overflow.
    * text-info, as an info Admonition's text on the same surface: 4.63:1 on
    * bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5.
@@ -1928,13 +2037,9 @@
   /*
    * The Sessions dialog and the ask to stop a running script
    * (sessions/sessionsDialog.tsx), as today's SessionsDialog.tsx and the
-   * kit's Dialog and AlertDialog draw them, on the kit's Dialog
-   * (@runbooks/ui/dialog), with a backdrop of their own, as the AI Agent
-   * Access dialog's.
+   * kit's Dialog and AlertDialog draw them, in the window's kind of dialog
+   * (@runbooks/ui/app-modal).
    */
-  .sessions-backdrop {
-    @apply fixed inset-0 z-50 bg-black/50;
-  }
   .sessions-filter {
     @apply w-full rounded-md border border-input px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring focus:outline-none;
   }

@@ -18,6 +18,13 @@
  * - The `adc` source: a user with gcloud's default scopes only, and no
  *   project, so a block that requires the admin scope goes past it.
  *
+ * Service Account Key takes one of its key and its key file, as the
+ * plugin's sign-in does, which refuses both and neither, and says so in its
+ * describe, so the form asks for one. Every method takes an optional
+ * Default Region, which a run gets as the plugin gives it: under all three
+ * of its names. A sign-in that gives it empty gets none, which the plugin
+ * reads as "no region from the runbook".
+ *
  * Unlike the plugin, it reads no key file or client file, and tells no
  * credential type: its env gives no GOOGLE_AUTH_TYPE.
  */
@@ -42,6 +49,9 @@ const field = (name: string, label: string, secret = false) => ({
   secret,
 })
 
+/** The names the plugin gives a run's region under, from a sign-in's Default Region. */
+const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
+
 export const GOOGLE_FAKE: FakeScript = {
   prefix: "GOOGLE",
   names: {
@@ -49,6 +59,7 @@ export const GOOGLE_FAKE: FakeScript = {
     project: "GOOGLE_CLOUD_PROJECT",
     credentialsFile: "GOOGLE_APPLICATION_CREDENTIALS",
   },
+  fieldNames: { defaultRegion: REGION_NAMES },
   methods: [
     {
       name: "service_account",
@@ -58,7 +69,9 @@ export const GOOGLE_FAKE: FakeScript = {
         field("key", "Service account key (JSON)", true),
         field("keyFile", "Key file"),
         field("project", "Project ID"),
+        field("defaultRegion", "Default Region"),
       ],
+      oneOf: [["key", "keyFile"]],
     },
     {
       name: "oauth",
@@ -67,6 +80,7 @@ export const GOOGLE_FAKE: FakeScript = {
         field("clientId", "OAuth client ID"),
         field("clientSecret", "OAuth client secret", true),
         field("clientFile", "OAuth client file"),
+        field("defaultRegion", "Default Region"),
       ],
       prompts: ["openUrl", "waiting"],
       signsInAs: "fake-google-user-0001",
@@ -74,7 +88,10 @@ export const GOOGLE_FAKE: FakeScript = {
     {
       name: "gcloud",
       label: "gcloud Config",
-      fields: [field("configuration", "gcloud configuration")],
+      fields: [
+        field("configuration", "gcloud configuration"),
+        field("defaultRegion", "Default Region"),
+      ],
       signsInAs: "fake-google-gcloud-0001",
     },
   ],

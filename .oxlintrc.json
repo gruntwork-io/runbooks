@@ -81,7 +81,8 @@
     "runbooks/blocks-core-imports-only-effect": "error",
     "runbooks/no-throw-in-blocks": "error",
     "runbooks/no-import-meta-in-core-or-blocks": "error",
-    "runbooks/no-test-import-in-core-or-blocks": "error"
+    "runbooks/no-test-import-in-core-or-blocks": "error",
+    "runbooks/die-outside-bug-in-runbooks": "error"
   },
   "overrides": [
     {
@@ -135,6 +136,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ]
           }
@@ -145,12 +161,34 @@
             "object": "Effect",
             "property": "runPromise",
             "message": "Run the window's effects with Effect.runFork, taking the result in an Effect.sync: a call the engine closes under the window is interrupted, and runPromise rejects with nothing to catch it (sessionsDialog.tsx)."
+          },
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
           }
         ]
       }
     },
     {
       "files": ["packages/app-renderer/**/*.test.ts", "packages/app-renderer/**/*.test.tsx"],
+      "rules": {
+        "no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": ["packages/ui/**"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/ui/src/clipboard.ts"],
       "rules": {
         "no-restricted-properties": "off"
       }
@@ -345,6 +383,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ],
             "patterns": [
@@ -367,6 +420,13 @@
     {
       "files": ["blocks/**"],
       "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
+          }
+        ],
         "no-restricted-globals": [
           "error",
           {
@@ -681,6 +741,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ],
             "patterns": [
