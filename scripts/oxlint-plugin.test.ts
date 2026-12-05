@@ -868,13 +868,23 @@ describe("die-outside-bug-in-runbooks", () => {
   // error with nothing to say the fault was not in their runbook.
   it("reports a die in the core's and the layers' code, by member, import or key, and not in the owner, tests, test support or other packages", () => {
     const code = [
-      'import { Effect, Exit } from "effect"',
+      'import { Cause, Deferred, Effect, Exit } from "effect"',
       'import { die as crash } from "effect/Effect"',
       'export const a = Effect.die(new Error("no"))',
       'export const b = Exit.die("no")',
       "export const { die } = Effect",
       'export const c = Effect.orDie(Effect.fail("no"))',
       'export const d = Effect.fail(new Error("no"))',
+      "export const e = (d: Deferred.Deferred<void>) => Deferred.dieSync(d, () => 1)",
+      'export const f = Effect.dieMessage("no")',
+      'export const g = Effect["die"]("no")',
+      "export const h = Effect[`dieSync`]",
+      'export const i = Cause.makeDieReason("no")',
+      'export const j = Effect.orDieWith(Effect.fail("no"), () => 1)',
+      'export const { ["die"]: k } = Effect',
+      // A key held in a variable is past what a lint rule can read.
+      'const key = "die"',
+      "export const l = Effect[key]",
     ].join("\n")
     const found = lint({
       "packages/core/src/engine/a.ts": code,
@@ -888,7 +898,9 @@ describe("die-outside-bug-in-runbooks", () => {
     }).filter((f) => f.rule === "die-outside-bug-in-runbooks")
     expect(brief(found)).toEqual(
       ["packages/core/src/engine/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
-        [2, 3, 4, 5].map((line) => `die-outside-bug-in-runbooks ${file}:${line}`),
+        [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14].map(
+          (line) => `die-outside-bug-in-runbooks ${file}:${line}`,
+        ),
       ),
     )
     expect(found[0]?.message).toContain(
