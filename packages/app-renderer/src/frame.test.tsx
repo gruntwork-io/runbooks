@@ -3102,13 +3102,14 @@ describe("a task's default view", () => {
     expect(drawn(Toy)).toContain('<div class="toy">{} Done <p>Its markdown.</p></div>')
     // A view that draws no children hides them.
     expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
-    // A task's own form's fields are the frame's to draw, below the view: the view gets none.
+    // A task's own form's fields are the frame's to draw, below the view, which gets them to read.
     const Fields: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
       <div className="fields">{String(fields?.length)}</div>
     )
     const withForm = drawn(Fields, {}, { fields: [REGION] })
-    expect(withForm).toContain('<div class="fields">undefined</div>')
+    expect(withForm).toContain('<div class="fields">1</div>')
     expect(withForm).toContain('data-testid="field-region"')
+    expect(drawn(Fields)).toContain('<div class="fields">undefined</div>')
     // What its latest run found, as the engine sent it, and none where it sent none.
     const Found: View<Schema.Json, Schema.Json, Schema.Json> = ({ findings }) => (
       <div className="found">{JSON.stringify(findings) ?? "none"}</div>
