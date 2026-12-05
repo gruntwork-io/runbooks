@@ -1098,6 +1098,41 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
+  it("draws at most 1,000 marks of a field it waits for, then says the rest isn't drawn", () => {
+    const long = "a\u200B".repeat(50_000)
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view("deploy", {
+          _tag: "Blocked",
+          by: [
+            { _tag: "WaitingFor", block: "project", capability: "values" },
+            { _tag: "EmptyInput", block: "config", input: long },
+          ],
+        }),
+        view(
+          "project",
+          { _tag: "NeedsInput", fields: [long] },
+          { class: "form", actions: ["setValues"] },
+        ),
+      ),
+      placed({ id: "deploy" }),
+      placed({ id: "project", class: "form" }),
+      placed({ id: "config", class: "form" }),
+    )
+    const names = Array.from(
+      box.querySelectorAll("#runbook-block-deploy .block-blockers li > code"),
+      (code) => [
+        code.querySelectorAll("mark.next-run-invisible").length,
+        code.querySelector(".next-run-cut") !== null,
+      ],
+    )
+    expect(names).toEqual([
+      [1_000, true],
+      [1_000, true],
+    ])
+  })
+
   it("names each running block it waits for, and says which of the two runs alone", () => {
     const shown = page(
       followingViews(
