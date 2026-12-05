@@ -642,14 +642,14 @@ function FormField({
   // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
   if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
     return (
-      <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
+      <div className="form-field" data-testid={`field-${markedOneLine(field.name)}`} onBlur={leave}>
         <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
         {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
       </div>
     )
   const box = field.type === "bool" && !field.sensitive
   return (
-    <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
+    <div className="form-field" data-testid={`field-${markedOneLine(field.name)}`} onBlur={leave}>
       {box ? (
         <div className="form-check">
           {control}

@@ -1174,8 +1174,8 @@ describe("FormView's labels", () => {
       field("kind", "enum", { options: ["clone"], tabs: { icons: {}, label: odd("Repo") } }),
       field(odd("zones"), "list", { items: { _tag: "Choices", options: ["us-east-1a"] } }),
     ]).page()
-    // The id as written: its tab and line break are not spaces.
-    const region = screen.getByTestId(`field-${odd("region")}`, { normalizer: (id) => id })
+    // The id has each invisible character, tab and line break as its mark: it is no text a reader sees, and none reorders it.
+    const region = screen.getByTestId(`field-${said("region")}`)
     const label = region.querySelector("label")
     const named = (role: string) => screen.getByRole(role).getAttribute("aria-label")
     const tablists = screen.getAllByRole("tablist").map((tabs) => tabs.getAttribute("aria-label"))
