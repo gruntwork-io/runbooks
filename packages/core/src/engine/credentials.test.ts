@@ -2771,6 +2771,36 @@ describe("signing in", () => {
     expect(callsOf("cloud")).toContain("signIn")
   })
 
+  // A provider names its fields, in words of any length, and its messages are cut at 2,000
+  // characters: a label a megabyte long would push the limit off the end of the message.
+  it("cuts the label of a sign-in's field in the message that names the limit, so the limit is always said", async () => {
+    const label = "L".repeat(1_000_000)
+    const info: ProviderInfo = {
+      ...CLOUD_INFO,
+      methods: CLOUD_INFO.methods.map((method) => ({
+        ...method,
+        fields: method.fields.map((field) =>
+          field.name === "secretKey" ? { ...field, label } : field,
+        ),
+      })),
+    }
+    await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud({ info }) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        const fields = {
+          accessKey: Redacted.make("AKIAFITS"),
+          secretKey: Redacted.make("s".repeat(40_000)),
+        }
+        yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+        const state = yield* rb.until("cloud", "SignedOut")
+        const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+        expect(message).toBe(
+          `${"L".repeat(60)}… is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.`,
+        )
+      }),
+    )
+  })
+
   // An emoji is one character and two UTF-16 code units: counted in units, the limit would take
   // half as many of them as of letters.
   it("counts a sign-in's field in characters: 32,768 emoji are taken", async () => {
