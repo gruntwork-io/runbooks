@@ -4781,3 +4781,122 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(after.reset.notices).toBeUndefined()
   })
 })
+
+describe("resuming a session's form fields", () => {
+  /** A form whose defaults are `region`, `count`, `tags` and `note`, as a runbook of one release or the next gives them. */
+  const form = (defaults: {
+    readonly region: string
+    readonly count: number
+    readonly tags: ReadonlyArray<string>
+    readonly note?: string
+  }) =>
+    [
+      '<Form id="form">',
+      "```yaml",
+      "- name: region",
+      "  type: string",
+      `  default: ${defaults.region}`,
+      "- name: count",
+      "  type: int",
+      `  default: ${defaults.count}`,
+      "- name: debug",
+      "  type: bool",
+      "- name: tags",
+      "  type: list",
+      `  default: [${defaults.tags.join(", ")}]`,
+      "- name: note",
+      "  type: string",
+      ...(defaults.note === undefined ? [] : [`  default: ${defaults.note}`]),
+      "```",
+      "</Form>",
+    ].join("\n")
+
+  const OLD = { region: "us-west-2", count: 3, tags: ["web"] }
+  const NEW = { region: "us-east-1", count: 4, tags: ["web", "cache"], note: "hello" }
+
+  /** Each field's value as the resumed session's form shows it. */
+  const resumedValues = (on: Machine) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return valuesOf((yield* rb.form("form")).fields)
+      }),
+    )
+
+  const shown = (value: FieldValue) => ({ _tag: "Shown", value })
+
+  it("starts a field nobody edited from the runbook's current default, and keeps one the person edited", async () => {
+    const on = machine(form(OLD))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { count: 5, debug: true, tags: ["web", "db"] })
+      }),
+    )
+    on.files[RUNBOOK] = form(NEW)
+
+    const values = await resumedValues(on)
+    // `region` and `note` were never edited: they take what the runbook gives now.
+    expect(values["region"]).toEqual(shown("us-east-1"))
+    expect(values["note"]).toEqual(shown("hello"))
+    // The rest the person changed, so they keep it: each one differs from its default of that time.
+    expect(values["count"]).toEqual(shown(5))
+    expect(values["debug"]).toEqual(shown(true))
+    expect(values["tags"]).toEqual(shown(["web", "db"]))
+  })
+
+  it("keeps a field the person cleared, and takes the current default for one they set back to the default it had", async () => {
+    const on = machine(form(OLD))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "", count: 5 })
+        yield* rb.set("form", { count: 3 })
+      }),
+    )
+    on.files[RUNBOOK] = form(NEW)
+
+    const values = await resumedValues(on)
+    expect(values["region"]).toEqual(shown(""))
+    expect(values["count"]).toEqual(shown(4))
+  })
+
+  it("keeps what was saved when the runbook's default has not changed, as it was", async () => {
+    const on = machine(form(OLD))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { count: 5 })
+      }),
+    )
+    const values = await resumedValues(on)
+    expect(values["region"]).toEqual(shown("us-west-2"))
+    expect(values["count"]).toEqual(shown(5))
+    expect(values["tags"]).toEqual(shown(["web"]))
+  })
+
+  it("starts it from the current default again after a second resume, edited or not as before", async () => {
+    const on = machine(form(OLD))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { count: 5 })
+      }),
+    )
+    on.files[RUNBOOK] = form(NEW)
+    expect((await resumedValues(on))["region"]).toEqual(shown("us-east-1"))
+    on.files[RUNBOOK] = form({ ...NEW, region: "eu-west-1", count: 9 })
+    const again = await resumedValues(on)
+    expect(again["region"]).toEqual(shown("eu-west-1"))
+    expect(again["count"]).toEqual(shown(5))
+  })
+})
