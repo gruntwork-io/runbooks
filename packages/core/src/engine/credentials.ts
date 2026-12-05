@@ -103,6 +103,7 @@ import {
   type CredentialErrorKind,
   type CredentialRequest,
   type DetectSource,
+  type LevelLook,
   type MethodLook,
   type OutputDecls,
 } from "@runbooks/blocks-core/contract"
@@ -112,6 +113,7 @@ import {
   EXPIRY_WARNING_MILLIS,
   type CredentialState,
   type CredentialStateTag,
+  type LevelChoice,
   type MethodLookView,
   type MethodView,
   providerWords,
@@ -288,6 +290,8 @@ interface Credential {
   moved: Latch.Latch
   /** The block a detection source names that detection waits for, while it waits. */
   waiting: BlockId | undefined
+  /** The levels its sign-in form asks, as its last detection listed them (`choicesOf`). */
+  choices: ReadonlyArray<LevelChoice>
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +340,42 @@ const lookView = (look: MethodLook, method: Method): MethodLookView => ({
     }),
   ),
 })
+
+/**
+ * A level's look as the view draws it, its markdown parsed: its typed
+ * field only at a level that takes a typed target.
+ */
+const levelLookView = (look: LevelLook, level: Level): LevelChoice["look"] => ({
+  label: look.label,
+  ...(look.typed === undefined || level.typed === undefined
+    ? {}
+    : {
+        typed: {
+          label: look.typed.label,
+          ...(look.typed.placeholder === undefined ? {} : { placeholder: look.typed.placeholder }),
+          ...(look.typed.help === undefined ? {} : { help: treeOf(look.typed.help) }),
+        },
+      }),
+})
+
+/**
+ * The levels the sign-in form asks (`CredentialRequest.levelLooks`): each
+ * chosen before sign-in that the block gives a look for and doesn't pin,
+ * and whose every earlier level it pins, so its targets can be listed now.
+ */
+const formLevels = (levels: ReadonlyArray<Level>, request: CredentialRequest) =>
+  levels.flatMap((level, index) => {
+    const look =
+      request.levelLooks !== undefined && Object.hasOwn(request.levelLooks, level.name)
+        ? request.levelLooks[level.name]
+        : undefined
+    return look !== undefined &&
+      level.chosen === "beforeSignIn" &&
+      !Object.hasOwn(request.pins, level.name) &&
+      levels.slice(0, index).every((earlier) => Object.hasOwn(request.pins, earlier.name))
+      ? [{ level, look }]
+      : []
+  })
 
 /** The sign-in methods the block offers, as the view draws them: the block's defaults filled in, never a secret field's, and its look. */
 const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<MethodView> =>
@@ -843,6 +883,7 @@ export function makeCredentials(
     choosing: Option.none(),
     moved: Latch.makeUnsafe(false),
     waiting: undefined,
+    choices: [],
   })
   const credentials = new Map<number, Credential>(slots.map((slot) => [slot.index, fresh(slot)]))
   const at = (index: number): Credential => {
@@ -908,9 +949,14 @@ export function makeCredentials(
       if (credential.turn === turn) move(credential, next, emit)
     })
 
-  /** The sign-in methods, the block's default if it is one available, and why the last attempt failed. */
+  /**
+   * The sign-in methods, the block's default if it is one available, the
+   * levels its form asks and its words for finding nothing, and why the
+   * last attempt failed.
+   */
   const signedOut = (credential: Credential, opened: Opened, lastError?: CredentialError): Move => {
-    const preferred = Option.filter(requestOf(credential).defaultMethod, (name) =>
+    const request = requestOf(credential)
+    const preferred = Option.filter(request.defaultMethod, (name) =>
       available(opened.methods).some((method) => method.name === name),
     )
     return {
@@ -920,9 +966,38 @@ export function makeCredentials(
         onNone: () => ({}),
         onSome: (defaultMethod) => ({ defaultMethod }),
       }),
+      ...(request.nothingFoundHint === undefined
+        ? {}
+        : { nothingFoundHint: request.nothingFoundHint }),
+      ...(credential.choices.length === 0 ? {} : { choices: credential.choices }),
       ...(lastError === undefined ? {} : { lastError }),
     }
   }
+
+  /**
+   * The targets at each level the block's sign-in form asks (`formLevels`).
+   * A level whose listing fails is left out: the sign-in asks it once it
+   * starts, as ChoosingTarget, which lists it again and shows that call's
+   * error if it fails too.
+   */
+  const listChoices = (credential: Credential, opened: Opened) =>
+    Effect.gen(function* () {
+      const { pins } = requestOf(credential)
+      const { levels } = opened.info
+      const choices = yield* Effect.forEach(
+        formLevels(levels, requestOf(credential)),
+        ({ level, look }) =>
+          bounded(
+            opened.provider.targets(level.name, parentOf(levels, level, {}, pins), Option.none()),
+          ).pipe(
+            Effect.map((options): ReadonlyArray<LevelChoice> => [
+              { level, look: levelLookView(look, level), options },
+            ]),
+            Effect.orElseSucceed((): ReadonlyArray<LevelChoice> => []),
+          ),
+      )
+      return choices.flat()
+    })
 
   /** Where an error from a call made in the block's state leaves it. */
   const afterError = (credential: Credential, error: CredentialError): Move => {
@@ -1341,9 +1416,16 @@ export function makeCredentials(
         // Opened at the first call that needs it: a block waiting at its first source holds none.
         const opening = Effect.suspend(() => openFor(credential, open))
         const login = yield* resumed(credential, opening)
-        if (Option.isSome(login)) return login.value
+        // Listed at each detection, for every SignedOut after it, one after a sign-out too. No
+        // action is taken while Detecting, and CheckAgain, taken while the walk waits for a
+        // source's block, stops this call before its own starts: no other call sets them.
+        if (Option.isSome(login)) {
+          credential.choices = yield* listChoices(credential, yield* opening)
+          return login.value
+        }
         const found = yield* walk(credential, opening, turn)
         const opened = yield* opening
+        credential.choices = yield* listChoices(credential, opened)
         if (Option.isNone(found))
           return requestOf(credential).detect.length === 0
             ? signedOut(credential, opened)
@@ -1567,6 +1649,84 @@ export function makeCredentials(
   }
 
   /**
+   * What a SignIn's `targets` chooses, before the block moves: at each
+   * level its sign-in form asks (SignedOut's `choices`), a target listed
+   * there, or an id typed at a level that takes one, for the provider to
+   * check; or why one is not offered, as ChooseTarget's choice is
+   * (`offeredChoice`).
+   */
+  const formChoices = (
+    credential: Credential,
+    targets: Readonly<Record<string, string>>,
+    origin: Origin,
+  ):
+    | { readonly refused: ActResult }
+    | {
+        readonly picks: ReadonlyArray<
+          { readonly choice: LevelChoice } & (
+            | { readonly option: Target }
+            | { readonly typed: string }
+          )
+        >
+      } => {
+    const asked = credential.choices.map((choice) => choice.level.name)
+    const picks = []
+    for (const [level, id] of Object.entries(targets)) {
+      const choice = credential.choices.find((candidate) => candidate.level.name === level)
+      if (choice === undefined) return { refused: notOffered("level", level, asked) }
+      const offered = choice.options.map((candidate) => candidate.id)
+      const option = choice.options.find((candidate) => candidate.id === id)
+      if (option !== undefined) {
+        picks.push({ choice, option })
+        continue
+      }
+      const typed = unlisted(choice.level, id, offered, origin)
+      if ("refused" in typed) return typed
+      picks.push({ choice, typed: typed.typed })
+    }
+    return { picks }
+  }
+
+  /**
+   * The targets a SignIn's `targets` chooses, by level, each typed one as
+   * the provider names it (`typedTarget`); or why one is not offered, or
+   * where the block is now if it moved while the provider checked one.
+   */
+  const formTargets = (
+    credential: Credential,
+    opened: Opened,
+    state: CredentialState,
+    targets: Readonly<Record<string, string>>,
+    origin: Origin,
+  ): Effect.Effect<{ readonly refused: ActResult } | { readonly chosen: Chosen }> =>
+    Effect.gen(function* () {
+      const checked = formChoices(credential, targets, origin)
+      if ("refused" in checked) return checked
+      const { pins } = requestOf(credential)
+      let chosen: Chosen = {}
+      for (const pick of checked.picks) {
+        const { level, options } = pick.choice
+        if ("option" in pick) {
+          chosen = { ...chosen, [level.name]: pick.option }
+          continue
+        }
+        const named = yield* typedTarget(
+          opened,
+          level,
+          parentOf(opened.info.levels, level, chosen, pins),
+          pick.typed,
+          options.map((candidate) => candidate.id),
+          secretsOf(credential),
+        )
+        const moved = movedSince(credential, state)
+        if (moved !== undefined) return { refused: moved }
+        if ("refused" in named) return named
+        chosen = { ...chosen, [level.name]: named.option }
+      }
+      return { chosen }
+    })
+
+  /**
    * The level after sign-in, which the block does not pin, that a Ready
    * block may choose another target at, or none at if it is optional; or
    * why not. Which targets it offers there, only the provider says, but at
@@ -1639,7 +1799,10 @@ export function makeCredentials(
       "refused" in checked ? checked.refused : undefined
     switch (action._tag) {
       case "SignIn":
-        return refused(offeredMethod(opened.value, action.method))
+        return (
+          refused(offeredMethod(opened.value, action.method)) ??
+          refused(formChoices(credential, action.targets ?? {}, origin))
+        )
       case "ChooseTarget":
         // `takes` lets ChooseTarget through in these two states alone.
         if (state._tag === "ChoosingTarget")
@@ -1952,6 +2115,14 @@ export function makeCredentials(
             const offered = offeredMethod(provider, action.method)
             if ("refused" in offered) return offered.refused
             const { method } = offered
+            const picked = yield* formTargets(
+              credential,
+              provider,
+              state,
+              action.targets ?? {},
+              origin,
+            )
+            if ("refused" in picked) return picked.refused
             yield* stop(credential)
             yield* host.update((emit) => move(credential, signingIn(method.name), emit))
             yield* signIn(
@@ -1959,7 +2130,7 @@ export function makeCredentials(
               provider,
               method.name,
               signInFields(method, action.fields),
-              {},
+              picked.chosen,
             )
             return accepted
           }

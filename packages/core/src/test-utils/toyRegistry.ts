@@ -522,6 +522,8 @@ const GitLoginProps = Schema.Struct({
   detect: Schema.optionalKey(Schema.Boolean),
   /** Asks its host in the sign-in form (`levelLooks`), with its words for finding nothing. */
   form: Schema.optionalKey(Schema.Boolean),
+  /** With `form`, gives its host level a label alone, with no field for a typed host. */
+  plainLook: Schema.optionalKey(Schema.Boolean),
   /** Pins its host. */
   host: Schema.optionalKey(Schema.String),
 })
@@ -569,7 +571,10 @@ const gitLogin = defineCredential({
     defaultMethod: Option.none(),
     methodDefaults: {},
     ...(p.form === true
-      ? { levelLooks: GIT_LEVEL_LOOKS, nothingFoundHint: "Sign in below, or set GIT_TOKEN." }
+      ? {
+          levelLooks: p.plainLook === true ? { host: { label: "Git host" } } : GIT_LEVEL_LOOKS,
+          nothingFoundHint: "Sign in below, or set GIT_TOKEN.",
+        }
       : {}),
   }),
   instruction: () => [],

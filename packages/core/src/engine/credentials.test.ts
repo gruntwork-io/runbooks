@@ -3608,7 +3608,7 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     })
   })
 
-  it("gives a level that takes no typed target its label alone, with no field for one", async () => {
+  it("gives a level its label alone, with no field for a typed target, when the level takes none", async () => {
     const HOST = { name: "host", label: "Host", chosen: "beforeSignIn" } as const
     await withCloud(
       FORM_BLOCK,
@@ -3623,6 +3623,17 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
             label: "Git host",
           })
         }),
+    )
+  })
+
+  it("gives a level that takes a typed target its label alone when the block gives no field for one", async () => {
+    await withCloud('<GitLogin id="git" detect form plainLook />', { git: formGit() }, (rb) =>
+      Effect.gen(function* () {
+        const signedOut = yield* rb.until("git", "SignedOut")
+        expect(signedOut._tag === "SignedOut" ? signedOut.choices : undefined).toEqual([
+          { level: FORM_HOST, look: { label: "Git host" }, options: HOSTS },
+        ])
+      }),
     )
   })
 

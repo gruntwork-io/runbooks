@@ -1150,7 +1150,7 @@ describe("the MCP tools", () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const { tools } = await mcp.listTools()
       expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(
-        "At a ChoosingTarget `level` with `typed`, an agent chooses only an `id` in `options`",
+        "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`",
       )
       expect(
         JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema),
