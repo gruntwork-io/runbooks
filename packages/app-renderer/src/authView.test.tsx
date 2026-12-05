@@ -1244,6 +1244,8 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
   }
   const GITLAB_COM = { id: "https://gitlab.com", name: "gitlab.com" }
   const CORP = { id: "https://gitlab.corp.example", name: "gitlab.corp.example", foundIn: ["glab"] }
+  /** The host the engine marks, as a form starts on it. */
+  const marked = <T extends object>(target: T) => ({ ...target, default: true })
   const GITLAB_HOST = {
     level: HOST,
     look: {
@@ -1254,7 +1256,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
         help: words("Leave blank for the GitLab host above."),
       },
     },
-    options: [GITLAB_COM, CORP],
+    options: [marked(GITLAB_COM), CORP],
   }
   /** GitAuth locked to GitLab, signed out with nothing found, as the engine sends it. */
   const GITLAB = {
@@ -1299,6 +1301,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
                 ]),
               ),
               targets: request.action.targets,
+              typed: request.action.typed,
             },
           ]
         : [],
@@ -1357,11 +1360,13 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
         method: "pat",
         fields: { token: "glpat-one" },
         targets: { host: "https://gitlab.corp.example" },
+        typed: undefined,
       },
       {
         method: "pat",
         fields: { token: "glpat-two" },
-        targets: { host: "http://gitlab.example.com" },
+        targets: undefined,
+        typed: { host: "http://gitlab.example.com" },
       },
     ])
     expect(screen.getByRole("alert").textContent).toBe(refusal)
@@ -1403,37 +1408,102 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(screen.queryByLabelText("GitHub host")).toBeNull()
     await user.type(screen.getByLabelText(/^Token/), "ghp_two")
     await click("Authenticate")
-    expect(signIns(sent).map(({ targets }) => targets)).toEqual([
-      { host: "ghe.example.com" },
-      { host: "github.com" },
+    expect(signIns(sent).map(({ targets, typed }) => [targets, typed])).toEqual([
+      [undefined, { host: "ghe.example.com" }],
+      [{ host: "github.com" }, undefined],
     ])
   })
 
-  it("after Reload, signs in at a host the new listing holds, never one it dropped", async () => {
+  it("starts on the host the engine marks as the default, and signs in at it", async () => {
+    const { sent } = lived({
+      ...GITLAB,
+      choices: [{ ...GITLAB_HOST, options: [GITLAB_COM, marked(CORP)] }],
+    })
+    const select = picker("GitLab host:")
+    expect((select as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+      "gitlab.corp.example",
+    )
+    expect(badges()).toEqual(["glab"])
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText(/^Token/), "glpat-corp")
+    await click("Authenticate")
+    expect(signIns(sent).map(({ targets }) => targets)).toEqual([
+      { host: "https://gitlab.corp.example" },
+    ])
+  })
+
+  it("selects no host when none is marked and several are listed, and keeps Authenticate off until one is picked", async () => {
+    const { sent } = lived({
+      ...GITLAB,
+      choices: [{ ...GITLAB_HOST, options: [GITLAB_COM, CORP] }],
+    })
+    const select = picker("GitLab host:") as HTMLSelectElement
+    expect(select.value).toBe("")
+    expect(badges()).toEqual([])
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText(/^Token/), "glpat-one")
+    expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
+    await user.selectOptions(select, "gitlab.corp.example")
+    // The token is the host's, and was typed before there was one.
+    await user.type(screen.getByLabelText(/^Token/), "glpat-two")
+    await click("Authenticate")
+    expect(signIns(sent).map(({ targets }) => targets)).toEqual([
+      { host: "https://gitlab.corp.example" },
+    ])
+  })
+
+  it("never sends a token typed for one host to another: the host dropped by the listing leaves nothing selected, and a new host asks for the token again", async () => {
+    const block = lived(GITLAB)
+    const user = userEvent.setup()
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    const authenticate = () => screen.getByRole("button", { name: "Authenticate" })
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    await user.type(token(), "glpat-FOR-CORP")
+    expect(authenticate()).toHaveProperty("disabled", false)
+    // The listing changes with no Detecting between: the host picked is gone.
+    block.move({ ...GITLAB, choices: [{ ...GITLAB_HOST, options: [GITLAB_COM] }] })
+    const select = picker("GitLab host:") as HTMLSelectElement
+    expect(select.value).toBe("")
+    expect(badges()).toEqual([])
+    expect(token().value).toBe("")
+    expect(authenticate()).toHaveProperty("disabled", true)
+    // The person picks a host, and types its token.
+    await user.selectOptions(select, "gitlab.com")
+    expect(token().value).toBe("")
+    await user.type(token(), "glpat-FOR-COM")
+    await click("Authenticate")
+    // Picking another host takes the token typed with it.
+    block.move(GITLAB)
+    await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+    await user.type(token(), "glpat-FOR-CORP-AGAIN")
+    await user.selectOptions(picker("GitLab host:"), "gitlab.com")
+    expect(token().value).toBe("")
+    expect(authenticate()).toHaveProperty("disabled", true)
+    expect(
+      signIns(block.sent).map(({ fields, targets }) => [fields["token"], targets?.["host"]]),
+    ).toEqual([["glpat-FOR-COM", "https://gitlab.com"]])
+  })
+
+  it("keeps the person's pick through a Reload that still lists it, and after one that dropped it shows no host until they pick again", async () => {
     const block = lived(GITLAB)
     const user = userEvent.setup()
     await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
     await click("Reload")
     block.move({ _tag: "Detecting" })
     expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
-    // glab no longer lists the host picked: today's stale detection went on with it.
-    block.move({ ...GITLAB, choices: [{ ...GITLAB_HOST, options: [GITLAB_COM] }] })
-    const select = picker("GitLab host:")
-    expect((select as HTMLSelectElement).selectedOptions[0]?.textContent).toBe("gitlab.com")
-    await user.type(screen.getByLabelText(/^Token/), "glpat-one")
-    await click("Authenticate")
-    // Listed again: the host picked is chosen again, as the person left it.
-    block.move({ _tag: "SigningIn", method: "pat", waiting: false })
-    expect(screen.queryByRole("combobox")).toBeNull()
-    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull()
     block.move(GITLAB)
-    await user.type(screen.getByLabelText(/^Token/), "glpat-two")
-    await click("Authenticate")
-    expect(signIns(block.sent).map(({ targets }) => targets)).toEqual([
-      { host: "https://gitlab.com" },
-      { host: "https://gitlab.corp.example" },
-    ])
-    expect(actions(block.sent)).toEqual(["CheckAgain", "SignIn", "SignIn"])
+    expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+      "gitlab.corp.example",
+    )
+    // glab no longer lists the host picked: today's stale detection went on with it.
+    await click("Reload")
+    block.move({ _tag: "Detecting" })
+    block.move({ ...GITLAB, choices: [{ ...GITLAB_HOST, options: [GITLAB_COM] }] })
+    expect((picker("GitLab host:") as HTMLSelectElement).value).toBe("")
+    await user.type(screen.getByLabelText(/^Token/), "glpat-one")
+    expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
+    expect(signIns(block.sent)).toEqual([])
+    expect(actions(block.sent)).toEqual(["CheckAgain", "CheckAgain"])
   })
 
   it("draws no picker for a level that offers no choice, keeps Check again, and sends no target for it", async () => {
@@ -1452,7 +1522,7 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await userEvent.setup().type(screen.getByLabelText(/^Token/), "glpat-one")
     await click("Authenticate")
     expect(signIns(sent)).toEqual([
-      { method: "pat", fields: { token: "glpat-one" }, targets: undefined },
+      { method: "pat", fields: { token: "glpat-one" }, targets: undefined, typed: undefined },
     ])
   })
 })
