@@ -452,3 +452,4 @@ Verify the repository was created:
 - **A default comes to at most 1,048,576 characters**, as much as one entry of values may hold. Earlier versions set no bound.
 - **Submit stays once the form is submitted**, with **Undo Submit** beside it. Earlier versions hid Submit.
 - **A value outside options from an output** names the options, as `Expected one of: eastus, westus2.`, never the value, which may be a secret. Earlier versions said `"mars" isn't one of the options.`
+- **`variant` is ignored, with a warning.** Where a form is written decides how it draws: inside a Command or Check, it draws inside that block with no Submit, which is what `variant="embedded"` chose. Earlier versions took the prop, and a form with `variant="embedded"` had no Submit wherever it was written.

@@ -200,6 +200,12 @@ export interface Launch {
    * dropped with it.
    */
   readonly dropped?: { readonly files: number }
+  /**
+   * `argument` is a clone File > Open from URL… made of a remote source,
+   * which opens as remote (`LaunchRunbook`'s `remote`), as a launch that
+   * names a remote source does.
+   */
+  readonly remote?: true
 }
 
 /** What main knows of where a launch starts. */
@@ -525,7 +531,11 @@ export const openFromUrl = (
 ): Effect.Effect<void, RemoteSourceError, RemoteServices | FileSystem> =>
   Effect.flatMap(resolveRemoteRunbook(source, clones), (runbook) =>
     Effect.sync(() =>
-      waitToOpen(later, { argument: runbook, startedIn: undefined, inPlace: true }, log),
+      waitToOpen(
+        later,
+        { argument: runbook, startedIn: undefined, inPlace: true, remote: true },
+        log,
+      ),
     ),
   )
 
@@ -632,8 +642,11 @@ const openLaunch = (
     const client = yield* makeInProcessClient("person")
     const listed = yield* client.ListSessions()
     const replaced = launch.inPlace === true ? shownSession(listed) : undefined
+    // A clone Open from URL… made, or one this launch made of the source it names.
+    const remote = launch.remote === true || (argument !== undefined && isRemoteSource(argument))
     const result = yield* client.LaunchRunbook({
       ...(runbook === undefined ? {} : { path: runbook }),
+      ...(runbook !== undefined && remote ? { remote } : {}),
       ...(launchedFrom === undefined ? {} : { launchedFrom }),
       watch,
     })

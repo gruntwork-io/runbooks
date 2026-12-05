@@ -667,6 +667,7 @@ describe("a runbook the launch names", () => {
     launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
     watch?: WatchMode,
     launchedFrom?: string,
+    remote?: true,
   ) =>
     Effect.runPromise(
       Effect.scoped(
@@ -688,6 +689,7 @@ describe("a runbook the launch names", () => {
                 argument,
                 startedIn: folder,
                 ...(launchedFrom === undefined ? {} : { launchedFrom }),
+                ...(remote === undefined ? {} : { remote }),
               },
               later,
               [],
@@ -719,6 +721,16 @@ describe("a runbook the launch names", () => {
     await listFirst(FIXTURE, recordingLaunches(asked), "notice", "/work/infra")
     expect(asked).toEqual([
       { path: path.join(FIXTURE, "runbook.mdx"), launchedFrom: "/work/infra", watch: "notice" },
+    ])
+  })
+
+  it("asks the engine to open a remote source's clone as remote, and a runbook on the disk as no such thing", async () => {
+    const asked: unknown[] = []
+    await listFirst(FIXTURE, recordingLaunches(asked), "notice", undefined, true)
+    await listFirst(FIXTURE, recordingLaunches(asked), "notice")
+    expect(asked).toEqual([
+      { path: path.join(FIXTURE, "runbook.mdx"), remote: true, watch: "notice" },
+      { path: path.join(FIXTURE, "runbook.mdx"), watch: "notice" },
     ])
   })
 

@@ -124,6 +124,7 @@ const handlers = EngineProtocol.toLayer(
       GetSession: engine.getSession,
       GetDocument: engine.getDocument,
       TrustSession: engine.trustSession,
+      ForgetTrust: engine.forgetTrust,
       RenameSession: engine.renameSession,
       ListSavedSessions: engine.listSavedSessions,
       LaunchRunbook: engine.launchRunbook,

@@ -106,10 +106,6 @@
   .header-menu {
     @apply flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground;
   }
-  /* What dims the page under the command palette, as today's overlay does (palette/palette.tsx). */
-  .palette-backdrop {
-    @apply fixed inset-0 z-50 bg-black/50;
-  }
   /* The command palette's keys, under its list (palette/palette.tsx). */
   .palette-keys {
     @apply flex items-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground;
@@ -261,6 +257,12 @@
   }
   .trust button {
     @apply mt-1 cursor-pointer rounded-md bg-destructive px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-destructive/90;
+  }
+  .trust-remember {
+    @apply flex cursor-pointer items-center gap-2;
+  }
+  .trust-remember input {
+    @apply cursor-pointer;
   }
 
   /*
@@ -1915,13 +1917,9 @@
   /*
    * The Sessions dialog and the ask to stop a running script
    * (sessions/sessionsDialog.tsx), as today's SessionsDialog.tsx and the
-   * kit's Dialog and AlertDialog draw them, on the kit's Dialog
-   * (@runbooks/ui/dialog), with a backdrop of their own, as the AI Agent
-   * Access dialog's.
+   * kit's Dialog and AlertDialog draw them, in the window's kind of dialog
+   * (@runbooks/ui/app-modal).
    */
-  .sessions-backdrop {
-    @apply fixed inset-0 z-50 bg-black/50;
-  }
   .sessions-filter {
     @apply w-full rounded-md border border-input px-3 py-2 text-sm placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-ring focus:outline-none;
   }

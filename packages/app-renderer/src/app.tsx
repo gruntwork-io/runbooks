@@ -49,6 +49,7 @@ import { OpenFromUrlDialog } from "./system/openFromUrl.tsx"
 import { PathNotice, pathNoticeOf } from "./system/pathNotice.tsx"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { RunbookTitle, TitleBar } from "./titleBar.tsx"
+import type { SessionTrust } from "./trustCommands.ts"
 import { Welcome } from "./welcome.tsx"
 
 type Shown =
@@ -254,6 +255,11 @@ function Followed({
   const [runLogs] = useState(() => makeRunLogStore(engine, session.session, following.live))
   const [logs] = useState<SessionLogs>(() => ({ store: runLogs, live: following.live }))
   usePublished("logs", logs)
+  const [trust] = useState<SessionTrust>(() => ({
+    live: following.live,
+    forget: following.forgetTrust,
+  }))
+  usePublished("trust", trust)
   useEffect(() => following.start(), [following])
   return (
     <FollowingContext value={following}>

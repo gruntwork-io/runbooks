@@ -361,6 +361,115 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       })
     })
 
+    it("remembers a runbook's trust in place of its last, and forgets it with the trust each of its sessions holds", async () => {
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          yield* db.putSession(session("s1", { trusted: Option.some(HASH) }))
+          yield* db.putSession(session("s2", { trusted: Option.some(HASH) }))
+          yield* db.putSession(session("s3", { runbook: "/rb/b.mdx", trusted: Option.some(HASH) }))
+          yield* db.putRememberedTrust({ runbook: "/rb/a.mdx", hashes: "first", at: 1 }, 10)
+          yield* db.putRememberedTrust({ runbook: "/rb/a.mdx", hashes: "second", at: 2 }, 10)
+          yield* db.putRememberedTrust({ runbook: "/rb/b.mdx", hashes: "b's", at: 3 }, 10)
+          const before = yield* db.rememberedTrust("/rb/a.mdx")
+          yield* db.forgetTrust("/rb/a.mdx")
+          // Forgetting what is not there does nothing.
+          yield* db.forgetTrust("/rb/a.mdx")
+          yield* db.forgetTrust("/rb/c.mdx")
+          const trustOf = (id: string) =>
+            Effect.map(db.session(id), (row) => Option.flatMap(row, ({ trusted }) => trusted))
+          return {
+            before,
+            a: yield* db.rememberedTrust("/rb/a.mdx"),
+            b: yield* db.rememberedTrust("/rb/b.mdx"),
+            s1: yield* trustOf("s1"),
+            s2: yield* trustOf("s2"),
+            s3: yield* trustOf("s3"),
+          }
+        }),
+      )
+      expect(found).toEqual({
+        before: Option.some({ runbook: "/rb/a.mdx", hashes: "second", at: 2 }),
+        a: Option.none(),
+        b: Option.some({ runbook: "/rb/b.mdx", hashes: "b's", at: 3 }),
+        s1: Option.none(),
+        s2: Option.none(),
+        s3: Option.some(HASH),
+      })
+    })
+
+    it("forgets a runbook's trust by its whole path: a runbook whose path an SQL pattern of it would match keeps its own", async () => {
+      const forgotten = ["/a/r_b", "/a/100%"]
+      const kept = ["/a/rxb", "/a/100x", "/a/r_b2"]
+      const runbooks = [...forgotten, ...kept]
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          for (const [at, runbook] of runbooks.entries()) {
+            yield* db.putSession(session(`s${at}`, { runbook, trusted: Option.some(HASH) }))
+            yield* db.putRememberedTrust({ runbook, hashes: "h", at }, 10)
+          }
+          for (const runbook of forgotten) yield* db.forgetTrust(runbook)
+          return yield* Effect.forEach(runbooks, (runbook, at) =>
+            Effect.gen(function* () {
+              const remembered = yield* db.rememberedTrust(runbook)
+              const saved = yield* db.session(`s${at}`)
+              return {
+                runbook,
+                remembered: Option.isSome(remembered),
+                trusted: Option.isSome(Option.flatMap(saved, ({ trusted }) => trusted)),
+              }
+            }),
+          )
+        }),
+      )
+      expect(found).toEqual(
+        runbooks.map((runbook) => ({
+          runbook,
+          remembered: kept.includes(runbook),
+          trusted: kept.includes(runbook),
+        })),
+      )
+    })
+
+    it("keeps the remembered trust of the runbooks chosen last, the later saved of two chosen at once", async () => {
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          const remember = (runbook: string, at: number) =>
+            db.putRememberedTrust({ runbook, hashes: "h", at }, 2)
+          yield* remember("/rb/a.mdx", 10)
+          yield* remember("/rb/b.mdx", 30)
+          yield* remember("/rb/c.mdx", 20)
+          yield* remember("/rb/d.mdx", 30)
+          const kept = (runbook: string) =>
+            Effect.map(db.rememberedTrust(runbook), (row) => [runbook, Option.isSome(row)])
+          const first = yield* Effect.forEach(
+            ["/rb/a.mdx", "/rb/b.mdx", "/rb/c.mdx", "/rb/d.mdx"],
+            kept,
+          )
+          // Chosen again, it is the last chosen.
+          yield* remember("/rb/b.mdx", 40)
+          yield* remember("/rb/e.mdx", 35)
+          const second = yield* Effect.forEach(["/rb/b.mdx", "/rb/d.mdx", "/rb/e.mdx"], kept)
+          return { first, second }
+        }),
+      )
+      expect(found).toEqual({
+        first: [
+          ["/rb/a.mdx", false],
+          ["/rb/b.mdx", true],
+          ["/rb/c.mdx", false],
+          ["/rb/d.mdx", true],
+        ],
+        second: [
+          ["/rb/b.mdx", true],
+          ["/rb/d.mdx", false],
+          ["/rb/e.mdx", true],
+        ],
+      })
+    })
+
     it(`reads at most ${MAX_SESSION_EVENTS} of a session's events`, async () => {
       const read = await withDatabase(
         Effect.gen(function* () {
