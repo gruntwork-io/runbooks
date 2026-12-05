@@ -176,7 +176,7 @@ export function AuthView({
     case "SigningInTo":
       return (
         <>
-          <p className="block-status">{`Signing in to ${tenantOfRole(state.reach, state.role)}.`}</p>
+          <p className="block-status">{`Signing in to ${signingInTo(state)}.`}</p>
           <Prompt url={state.url} code={state.code} waiting={state.waiting} />
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
@@ -848,6 +848,12 @@ const ROW_STATUS = {
 
 /** How a row names its tenant: its name, else its id, else what the role is for. */
 const tenantName = (row: Row): string => row.name ?? row.id ?? row.label ?? row.role
+
+/** The target a sign-in to one more is for, as a sentence names it. */
+const signingInTo = (state: Extract<State, { readonly _tag: "SigningInTo" }>): string =>
+  state.purpose._tag === "Role"
+    ? tenantOfRole(state.reach, state.purpose.role)
+    : state.purpose.target.name
 
 /** The tenant of the role `role` in `rows`, as a sentence names it: by its name, else the role. */
 const tenantOfRole = (rows: ReadonlyArray<Row> | undefined, role: string): string => {

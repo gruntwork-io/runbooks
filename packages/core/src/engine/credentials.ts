@@ -629,7 +629,7 @@ const TAKEN_IN: {
   ChooseTarget: ["ChoosingTarget", "Ready"],
   ChangeTarget: ["Ready"],
   CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable", "Ready"],
-  SignInTo: ["Ready"],
+  SignInTo: ["Ready", "ChoosingTarget"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
 
@@ -1813,7 +1813,7 @@ export function makeCredentials(
           _tag: "SigningInTo",
           identity: from.identity,
           source: from.source,
-          role: row.role,
+          purpose: { _tag: "Role", role: row.role },
           waiting: false,
         }
         /** Shows a prompt on top of what the earlier ones showed. */
@@ -2074,10 +2074,20 @@ export function makeCredentials(
       case "ChangeTarget":
         return refused(levelChangeable(credential, opened.value, action.level))
       case "SignInTo": {
-        // `takes` lets SignInTo through in Ready alone.
-        if (state._tag !== "Ready") return undefined
-        const fixable = fixableRow(state, action.role)
-        return "offered" in fixable ? notOffered("role", action.role, fixable.offered) : undefined
+        // A role is a Ready block's row to sign in to; a level and id, the choice that named it.
+        if ("role" in action) {
+          if (state._tag !== "Ready") return { _tag: "NotAllowed", state: state._tag }
+          const fixable = fixableRow(state, action.role)
+          return "offered" in fixable ? notOffered("role", action.role, fixable.offered) : undefined
+        }
+        const { needsSignIn } = state._tag === "ChoosingTarget" ? state : {}
+        if (state._tag !== "ChoosingTarget" || needsSignIn === undefined)
+          return { _tag: "NotAllowed", state: state._tag }
+        if (action.level !== state.level.name)
+          return notOffered("level", action.level, [state.level.name])
+        return action.id === needsSignIn.id
+          ? undefined
+          : notOffered("id", action.id, [needsSignIn.id])
       }
       case "Confirm":
       case "Decline":
@@ -2580,7 +2590,8 @@ export function makeCredentials(
             return accepted
           }
           case "SignInTo": {
-            if (state._tag !== "Ready") break
+            // `refusalOf` took a role in a Ready block, and a level and id in a ChoosingTarget, alone.
+            if (!("role" in action) || state._tag !== "Ready") break
             const fixable = fixableRow(state, action.role)
             if ("offered" in fixable) return notOffered("role", action.role, fixable.offered)
             const { row } = fixable
@@ -2592,7 +2603,7 @@ export function makeCredentials(
                   _tag: "SigningInTo",
                   identity: state.identity,
                   source: state.source,
-                  role: row.role,
+                  purpose: { _tag: "Role", role: row.role },
                   waiting: false,
                 },
                 emit,

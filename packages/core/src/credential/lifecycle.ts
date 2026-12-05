@@ -173,6 +173,17 @@ export const ReachRow = Schema.Struct({
 })
 export type ReachRow = typeof ReachRow.Type
 
+/**
+ * What a sign-in to one more target is for: the target of a role a Ready
+ * block lists, or the target the person was choosing, which wants them to
+ * sign in first (`ChoosingTarget.needsSignIn`).
+ */
+export const SignInToPurpose = Schema.Union([
+  Schema.TaggedStruct("Role", { role: Schema.String }),
+  Schema.TaggedStruct("Choice", { level: Schema.String, target: Target }),
+])
+export type SignInToPurpose = typeof SignInToPurpose.Type
+
 export const CredentialState = Schema.Union([
   Schema.TaggedStruct("Detecting", {}),
   /** A login was found in a source and the block pins nothing, so the person confirms it. */
@@ -221,6 +232,15 @@ export const CredentialState = Schema.Union([
      * which the view marks. Absent while choosing for the first time.
      */
     current: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /**
+     * The target at this level that the provider answered `interactionRequired`
+     * for when the choice was committed: the person signs in to it
+     * (`SignInTo`) first, and the choice goes on from there. `message` is the
+     * provider's words, or why the last sign-in to it did not finish.
+     */
+    needsSignIn: Schema.optionalKey(
+      Schema.Struct({ ...Target.fields, message: Schema.optionalKey(Schema.String) }),
+    ),
   }),
   Schema.TaggedStruct("RequirementNotMet", {
     /**
@@ -263,8 +283,7 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("SigningInTo", {
     identity: Identity,
     source: Schema.String,
-    /** The role whose target the person signs in to. */
-    role: Schema.String,
+    purpose: SignInToPurpose,
     url: Schema.optionalKey(Schema.String),
     code: Schema.optionalKey(Schema.String),
     waiting: Schema.Boolean,
@@ -302,6 +321,8 @@ export const CredentialAction = Schema.Union([
   Schema.TaggedStruct("CheckAgain", {}),
   /** Sign in to the target of one role of a Ready block (`ReachRow`) that the sign-in cannot reach yet. */
   Schema.TaggedStruct("SignInTo", { role: Schema.String }),
+  /** Sign in to the target a choice in progress named (`ChoosingTarget.needsSignIn`), then go on with the choice. */
+  Schema.TaggedStruct("SignInTo", { level: Schema.String, id: Schema.String }),
   Schema.TaggedStruct("SignOut", {}),
 ])
 export type CredentialAction = typeof CredentialAction.Type
@@ -328,11 +349,21 @@ export const TRANSITIONS: {
     "SignedOut",
     "Unavailable",
   ],
-  ChoosingTarget: ["ChoosingTarget", "SigningIn", "Ready", "RequirementNotMet", "SignedOut"],
+  ChoosingTarget: [
+    "ChoosingTarget",
+    "SigningIn",
+    "SigningInTo",
+    "Ready",
+    "RequirementNotMet",
+    "SignedOut",
+  ],
   RequirementNotMet: ["SigningIn", "Detecting", "SignedOut"],
   Ready: ["Ready", "Expired", "ChoosingTarget", "SigningInTo", "SignedOut"],
-  /** Ends where it was: Ready, its login read again; or the login is gone. */
-  SigningInTo: ["SigningInTo", "Ready", "SignedOut"],
+  /**
+   * Ends where it was: Ready, its login read again; the choice that named
+   * the target, asked again; or the login is gone.
+   */
+  SigningInTo: ["SigningInTo", "Ready", "ChoosingTarget", "SignedOut"],
   Expired: ["SigningIn", "Detecting", "SignedOut"],
   Unavailable: ["Detecting", "SignedOut"],
 }

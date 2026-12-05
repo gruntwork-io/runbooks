@@ -770,7 +770,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       event._tag === "CredentialChanged" ? [event.state] : [],
     )
     expect(states.find((state) => state._tag === "SigningInTo")).toMatchObject({
-      role: "billing",
+      purpose: { _tag: "Role", role: "billing" },
       identity: { targets: { tenant: { id: CONTOSO } } },
     })
     expect(seen.state).toMatchObject({
@@ -803,7 +803,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
     expect(seen.signing.credential).toMatchObject({
       _tag: "SigningInTo",
-      role: "billing",
+      purpose: { _tag: "Role", role: "billing" },
       waiting: true,
     })
     expect(seen.cancelled).toEqual({ _tag: "Accepted" })
