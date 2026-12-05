@@ -8,6 +8,7 @@ import {
 } from "../test-utils/TestSettingsFile.ts"
 import {
   Caller,
+  HIDDEN_LIMITS,
   type Origin,
   type Settings,
   type SettingsChange,
@@ -296,5 +297,102 @@ describe("the settings store", () => {
       }),
     )
     expect(seen.map(({ settings }) => settings.theme)).toEqual(["system"])
+  })
+})
+
+describe("the settings store hiding a key in a runbook", () => {
+  const A = "/runbooks/a/runbook.mdx"
+  const B = "/runbooks/b/runbook.mdx"
+  const hiddenIn = (view: SettingsView) => view.settings.hiddenInRunbooks
+
+  it("keeps both of two hides two windows ask for at once", async () => {
+    const file = memorySettingsFile()
+    const after = await withStore(file, (store) =>
+      Effect.gen(function* () {
+        yield* Effect.all([store.hide(A, "welcome"), store.hide(B, "billing")], {
+          concurrency: "unbounded",
+        })
+        return yield* store.get
+      }),
+    )
+    expect(
+      new Set(hiddenIn(after).map(({ runbook, keys }) => `${runbook} ${keys.join()}`)),
+    ).toEqual(new Set([`${A} welcome`, `${B} billing`]))
+    expect(hiddenIn(await viewOf(file))).toEqual(hiddenIn(after))
+  })
+
+  it("puts the runbook hidden in last first, and its key first in it, once", async () => {
+    const after = await withStore(memorySettingsFile(), (store) =>
+      Effect.gen(function* () {
+        yield* store.hide(A, "welcome")
+        yield* store.hide(B, "welcome")
+        yield* store.hide(A, "billing")
+        return yield* store.hide(A, "welcome")
+      }),
+    )
+    expect(after._tag === "Changed" && hiddenIn(after.settings)).toEqual([
+      { runbook: A, keys: ["billing", "welcome"] },
+      { runbook: B, keys: ["welcome"] },
+    ])
+  })
+
+  it("forgets the runbooks hidden in longest ago, rather than refuse a hide that would pass the file's size", async () => {
+    // Each path and key as long as the setting takes, in characters of three bytes each.
+    const runbook = (n: number) => `/${"文".repeat(1000)}/${String(n).padStart(2, "0")}.mdx`
+    const key = (n: number) => `${"鍵".repeat(60)}${String(n).padStart(2, "0")}`
+    const file = memorySettingsFile()
+    const results = await withStore(file, (store) =>
+      Effect.gen(function* () {
+        const tags: string[] = []
+        for (let r = 0; r < 16; r += 1)
+          for (let k = 0; k < 16; k += 1) tags.push((yield* store.hide(runbook(r), key(k)))._tag)
+        return tags
+      }),
+    )
+    expect(new Set(results)).toEqual(new Set(["Changed"]))
+    expect(new TextEncoder().encode(file.text() ?? "").length).toBeLessThanOrEqual(
+      MAX_SETTINGS_BYTES,
+    )
+    const kept = hiddenIn(await viewOf(file))
+    expect(kept[0]).toEqual({
+      runbook: runbook(15),
+      keys: Array.from({ length: 16 }, (_, k) => key(15 - k)),
+    })
+    expect(kept.map((entry) => entry.runbook)).toEqual(
+      Array.from({ length: kept.length }, (_, n) => runbook(15 - n)),
+    )
+    expect(kept.length).toBeLessThan(16)
+  })
+
+  it("refuses a runbook path longer than the setting keeps, and saves nothing", async () => {
+    const file = memorySettingsFile()
+    const refused = await withStore(file, (store) =>
+      Effect.flip(store.hide(`/${"r".repeat(HIDDEN_LIMITS.runbookPath)}`, "welcome")),
+    )
+    expect(refused).toMatchObject({
+      _tag: "SettingsNotSaved",
+      message: `The runbook's path is longer than the ${HIDDEN_LIMITS.runbookPath} characters the settings keep.`,
+    })
+    expect(file.replaced).toEqual([])
+  })
+
+  it("saves nothing to a file a newer Runbooks wrote, and says so", async () => {
+    const file = memorySettingsFile(fileOf({ theme: "dark" }, 2))
+    const answer = await withStore(file, (store) => store.hide(A, "welcome"))
+    expect(answer).toEqual({ _tag: "ReadOnly", problem: { _tag: "Newer", version: 2 } })
+    expect(file.replaced).toEqual([])
+  })
+
+  it("refuses an agent", async () => {
+    const refused = await withStore(
+      memorySettingsFile(),
+      (store) => Effect.flip(store.hide(A, "welcome")),
+      "agent",
+    )
+    expect(refused).toMatchObject({
+      _tag: "Forbidden",
+      command: "HideInRunbook",
+      reason: "personOnly",
+    })
   })
 })
