@@ -11,6 +11,7 @@ import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
 import { sectionsOf } from "./sections.ts"
+import { makeNotKeptStore } from "../hidden.ts"
 
 // The runbook's sections (sections.ts), and the ids the walk gives their
 // headings in a jsdom page (testDom.ts).
@@ -127,6 +128,7 @@ describe("the runbook's sections", () => {
       forgetTrust: () => Effect.void,
       reload: () => Effect.void,
       hide: () => Effect.void,
+      notKept: makeNotKeptStore(),
       keepWidth: () => Effect.void,
       pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
       lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),

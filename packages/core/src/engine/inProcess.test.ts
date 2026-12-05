@@ -2299,6 +2299,7 @@ describe("agent access", () => {
       }),
       GetSettings: agent.GetSettings(),
       ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
+      HideInRunbook: agent.HideInRunbook({ session, key: "welcome" }),
       WatchSettings: Stream.runCollect(agent.WatchSettings()),
       WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
       WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
@@ -2382,6 +2383,41 @@ describe("agent access", () => {
   })
 })
 
+describe("hiding a key in a runbook", () => {
+  it("hides it in the runbook the session has open, as the person asks, and names a session it does not have", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const answer = yield* person.HideInRunbook({ session: view.session, key: "welcome" })
+        expect(answer._tag === "Changed" && answer.settings.settings.hiddenInRunbooks).toEqual([
+          { runbook: view.path, keys: ["welcome"] },
+        ])
+        expect((yield* person.GetSettings()).settings.hiddenInRunbooks).toEqual([
+          { runbook: view.path, keys: ["welcome"] },
+        ])
+        expect(
+          yield* Effect.flip(person.HideInRunbook({ session: sessionId("gone"), key: "welcome" })),
+        ).toMatchObject({ _tag: "UnknownSession", session: "gone" })
+      }),
+    )
+  })
+})
+
+describe("the runbooks a person hid keys in", () => {
+  it("are not an agent's to read: its settings have no runbook paths", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        yield* person.HideInRunbook({ session: view.session, key: "welcome" })
+        expect((yield* agent.GetSettings()).settings.hiddenInRunbooks).toEqual([])
+        const watched = yield* agent.WatchSettings().pipe(Stream.take(1), Stream.runCollect)
+        expect(watched.map(({ settings }) => settings.hiddenInRunbooks)).toEqual([[]])
+        expect((yield* agent.GetSettings()).settings.agentAccess).toBe(true)
+      }),
+    )
+  })
+})
+
 describe("the in-process transport's lifetime", () => {
   it("ends every session's events, every settings watch and every window and app command watch, when the engine closes", async () => {
     await Effect.runPromise(
@@ -2460,6 +2496,7 @@ const UNUSED = {
   ResolveApproval: unused,
   GetSettings: unused,
   ChangeSettings: unused,
+  HideInRunbook: unused,
   WatchSettings: () => Stream.die("not used in this test"),
   WatchAgentListener: () => Stream.die("not used in this test"),
   WatchLoginPath: () => Stream.die("not used in this test"),
