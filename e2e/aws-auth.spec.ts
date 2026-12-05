@@ -7,8 +7,8 @@
  * binary or contacts AWS.
  *
  * A secret access key typed into the Static Credentials tab signs the block
- * in and reaches the run of a block that names it in `envFrom`; a wrong
- * one is refused. Neither is in a message the window's page gets from main,
+ * in and reaches the run of a block that names it in `envFrom`, with the
+ * Default Region the person picked; a wrong one is refused. Neither is in a message the window's page gets from main,
  * recorded where its preload gets it (`recordReceivedByPage`), in the page,
  * in what main writes to its output, or in a file the app leaves in its
  * user data folder.
@@ -112,6 +112,16 @@ test.describe("AwsAuth in the window", () => {
     await expect(keys.getByLabel(/^Access Key ID/)).toHaveValue("AKIAFAKEEXAMPLE")
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveValue("")
 
+    // The person picks another Default Region, found by a search of its name.
+    const region = keys.getByRole("combobox", { name: /^Default Region/ })
+    await region.click()
+    const regions = page.getByRole("dialog", { name: "Default Region" })
+    await regions.getByRole("combobox", { name: "Search Default Region" }).fill("oregon")
+    await expect(regions.getByRole("option")).toHaveText([/^us-west-2\s*US West \(Oregon\)$/])
+    await regions.getByRole("option", { name: "us-west-2 US West (Oregon)" }).click()
+    await expect(regions).toHaveCount(0)
+    await expect(region).toHaveText(/^us-west-2\s*US West \(Oregon\)$/)
+
     await keys.getByLabel(/^Secret Access Key/).fill(SECRET)
     await keys.getByRole("button", { name: "Authenticate" }).click()
     await expect(keys.getByText("Signed in.")).toBeVisible()
@@ -124,10 +134,13 @@ test.describe("AwsAuth in the window", () => {
       "Admin",
     ])
 
-    // The run gets the key through envFrom: its script exits 7 without one.
+    // The run gets the key through envFrom, its script exiting 7 without one, and the region picked.
     await deploy.getByRole("button", { name: "Run" }).click()
     await expect(deploy).toHaveAttribute("data-status", "Done")
     await expect(deploy).toHaveAttribute("data-outcome", "success")
+    await expect(deploy.getByLabel("Log output", { exact: true })).toContainText(
+      "region: us-west-2",
+    )
 
     // Done when: no message the window's page got holds a secret; they hold the sign-in and its error.
     const secrets = [WRONG_SECRET, SECRET]
