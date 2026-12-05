@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { nearest } from "./nearest.ts"
+import { MAX_CANDIDATES, nearest } from "./nearest.ts"
 
 describe("nearest", () => {
   it("suggests the name a few edits away, or in another case, of up to 60 characters", () => {
@@ -30,7 +30,14 @@ describe("nearest", () => {
       }
     }
     expect(nearest("regoin", fields())).toBeUndefined()
-    expect(read).toBeLessThanOrEqual(1_000)
+    // The one past the bound shows there are too many.
+    expect(read).toBeLessThanOrEqual(MAX_CANDIDATES + 1)
+  })
+
+  it("suggests from MAX_CANDIDATES candidates, and from none when there is one more", () => {
+    const fields = Array.from({ length: MAX_CANDIDATES }, (_, at) => `field_${at}`)
+    expect(nearest("fieldd_7", fields)).toBe("field_7")
+    expect(nearest("fieldd_7", [...fields, "field_x"])).toBeUndefined()
   })
 
   it("suggests the nearest of 200 candidates, as a form of that many fields has", () => {
