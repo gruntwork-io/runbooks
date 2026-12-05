@@ -168,8 +168,9 @@ gate-fixtures *folders: fetch-boilerplate fetch-plugins
 # Print the block coverage matrix as markdown: each block in the registry by
 # the interactions an author relies on, each cell with the fixture or test
 # that covers it (baseline/gate/coverage.ts). Exits 1 while a fixture can't
-# be read, the ledger names a test that isn't there, or a block covers no
-# interaction but a client running it.
+# be read, the ledger names a test that doesn't run and assert or isn't its
+# block's, a block covers no interaction but a client running it, or a cell
+# nothing covers.
 gate-coverage:
     mise x bun -- bun baseline/gate/coverage.ts
 

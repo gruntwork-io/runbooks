@@ -18,6 +18,8 @@ import {
   readFixtures,
   repoTestFiles,
   type TestFiles,
+  uncoveredCells,
+  uncoveredMessage,
 } from "./coverage.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 
@@ -41,6 +43,10 @@ describe("the block coverage matrix", () => {
 
   it("covers, for every block, an interaction beyond a client running it", () => {
     expect(emptyRows(buildMatrix(registry, found)).map(emptyRowMessage)).toEqual([])
+  })
+
+  it("leaves no cell uncovered: each is covered, covered through a toy or an alias, or not applicable", () => {
+    expect(uncoveredCells(buildMatrix(registry, found)).map(uncoveredMessage)).toEqual([])
   })
 
   it("has nothing to fix: each fixture is read, each ledger entry holds, each block's row is covered", () => {

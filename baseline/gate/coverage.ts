@@ -595,11 +595,28 @@ export const LEDGER_FILE = "baseline/gate/coverageLedger.ts"
 export const emptyRowMessage = (tag: string): string =>
   `${tag}: no fixture or test of it covers an interaction but a client running it. Add a fixture where it reads or is read, waits, or runs in a chapter, or name its test of a reset, reload or trust in ${LEDGER_FILE}.`
 
+/** Each cell no fixture or test covers, with its block's tag and its interaction. */
+export const uncoveredCells = (
+  matrix: Matrix,
+): ReadonlyArray<{ readonly tag: string; readonly interaction: Interaction }> =>
+  [...matrix].flatMap(([tag, row]) =>
+    INTERACTIONS.filter((interaction) => row.get(interaction)?.kind === "uncovered").map(
+      (interaction) => ({ tag, interaction }),
+    ),
+  )
+
+/** A cell nothing covers, and what to add. */
+export const uncoveredMessage = ({
+  tag,
+  interaction,
+}: ReturnType<typeof uncoveredCells>[number]): string =>
+  `${tag}, ${interaction}: no fixture or test covers it (${INTERACTION_TEXT[interaction].head}). Add a fixture that does, or name a test of it in ${LEDGER_FILE} with ${interaction} in its covers.`
+
 /**
  * What is wrong with the matrix and what it reads, one line each, each
  * saying what to change: a fixture it couldn't read, a ledger entry that
  * doesn't hold, a block whose row covers no interaction but a client
- * running it.
+ * running it, and a cell nothing covers.
  */
 export function coverageProblems(
   reg: Registry,
@@ -608,10 +625,12 @@ export function coverageProblems(
   files: TestFiles,
   ledger: ReadonlyArray<LedgerEntry> = LEDGER,
 ): ReadonlyArray<string> {
+  const matrix = buildMatrix(reg, found, ledger)
   return [
     ...unread.map(({ folder, why }) => `${folder}: ${why}`),
     ...ledgerProblems(reg, files, ledger).map((problem) => `${LEDGER_FILE}: ${problem}`),
-    ...emptyRows(buildMatrix(reg, found, ledger)).map(emptyRowMessage),
+    ...emptyRows(matrix).map(emptyRowMessage),
+    ...uncoveredCells(matrix).map(uncoveredMessage),
   ]
 }
 
