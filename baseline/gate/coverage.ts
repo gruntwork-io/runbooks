@@ -588,10 +588,18 @@ export const emptyRows = (matrix: Matrix): ReadonlyArray<string> =>
     NOT_CLIENTS.some((interaction) => row.get(interaction)?.kind === "covered") ? [] : [tag],
   )
 
+/** Where the tests that cover a cell no fixture does are named. */
+export const LEDGER_FILE = "baseline/gate/coverageLedger.ts"
+
+/** A block whose row covers no interaction but a client running it, and what to add. */
+export const emptyRowMessage = (tag: string): string =>
+  `${tag}: no fixture or test of it covers an interaction but a client running it. Add a fixture where it reads or is read, waits, or runs in a chapter, or name its test of a reset, reload or trust in ${LEDGER_FILE}.`
+
 /**
- * What is wrong with the matrix and what it reads, one line each: a fixture
- * it couldn't read, a ledger entry that doesn't hold, a block whose row
- * covers no interaction but a client running it.
+ * What is wrong with the matrix and what it reads, one line each, each
+ * saying what to change: a fixture it couldn't read, a ledger entry that
+ * doesn't hold, a block whose row covers no interaction but a client
+ * running it.
  */
 export function coverageProblems(
   reg: Registry,
@@ -602,8 +610,8 @@ export function coverageProblems(
 ): ReadonlyArray<string> {
   return [
     ...unread.map(({ folder, why }) => `${folder}: ${why}`),
-    ...ledgerProblems(reg, files, ledger),
-    ...emptyRows(buildMatrix(reg, found, ledger)),
+    ...ledgerProblems(reg, files, ledger).map((problem) => `${LEDGER_FILE}: ${problem}`),
+    ...emptyRows(buildMatrix(reg, found, ledger)).map(emptyRowMessage),
   ]
 }
 
@@ -679,16 +687,8 @@ export async function readFixtures(
 
 if (import.meta.main) {
   const { found, unread } = await readFixtures(registry)
-  const matrix = buildMatrix(registry, found)
-  const problems = [
-    ...unread.map(({ folder, why }) => `${folder}: ${why}`),
-    ...ledgerProblems(registry, await repoTestFiles()),
-    ...emptyRows(matrix).map(
-      (tag) =>
-        `${tag}: no fixture or test of it covers an interaction but a client running it. Add a fixture where it reads or is read, waits, or runs in a chapter, or name its test of a reset, reload or trust in baseline/gate/coverageLedger.ts.`,
-    ),
-  ]
+  const problems = coverageProblems(registry, found, unread, await repoTestFiles())
   for (const problem of problems) console.error(problem)
-  process.stdout.write(toMarkdown(matrix))
+  process.stdout.write(toMarkdown(buildMatrix(registry, found)))
   if (problems.length > 0) process.exitCode = 1
 }

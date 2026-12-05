@@ -1,21 +1,25 @@
 import { describe, expect, it } from "bun:test"
+import { existsSync } from "node:fs"
+import path from "node:path"
 import * as registry from "@runbooks/blocks"
 import type { TestCase } from "@runbooks/cli/testFile"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   buildMatrix,
   coverageProblems,
+  emptyRowMessage,
   emptyRows,
   type Found,
   INTERACTIONS,
   type Interaction,
+  LEDGER_FILE,
   ledgerProblems,
   noteFixture,
   readFixtures,
   repoTestFiles,
   type TestFiles,
 } from "./coverage.ts"
-import type { LedgerEntry } from "./coverageLedger.ts"
+import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 
 const { found, unread } = await readFixtures(registry)
 const repoFiles = await repoTestFiles()
@@ -36,7 +40,15 @@ describe("the block coverage matrix", () => {
   })
 
   it("covers, for every block, an interaction beyond a client running it", () => {
-    expect(emptyRows(buildMatrix(registry, found))).toEqual([])
+    expect(emptyRows(buildMatrix(registry, found)).map(emptyRowMessage)).toEqual([])
+  })
+
+  it("has nothing to fix: each fixture is read, each ledger entry holds, each block's row is covered", () => {
+    expect(coverageProblems(registry, found, unread, repoFiles)).toEqual([])
+  })
+
+  it("names the ledger at a file that is there", () => {
+    expect(existsSync(path.join(import.meta.dir, "../..", LEDGER_FILE))).toBe(true)
   })
 
   it("names a block added with no fixture or test that covers such an interaction", () => {
@@ -72,8 +84,29 @@ describe("what the matrix's failure tells its reader", () => {
       repoFiles,
     )
     const line = problems.find((problem) => problem.startsWith("Added"))
-    expect(line).toContain("baseline/gate/coverageLedger.ts")
+    expect(line).toContain(LEDGER_FILE)
     expect(line).toContain("fixture")
+  })
+
+  it("puts a fixture it couldn't read by its folder, and a ledger entry that doesn't hold under the ledger", () => {
+    const unreadFixtures = [{ folder: "blocks/x/testdata/a", why: "its runbook doesn't open" }]
+    const entry: LedgerEntry = {
+      tags: ["Command"],
+      covers: ["trust"],
+      file: "blocks/command/block.test.ts",
+      title: "no such test",
+    }
+    const problems = coverageProblems(registry, found, unreadFixtures, repoFiles, [
+      ...LEDGER,
+      entry,
+    ])
+    expect(problems).toContain("blocks/x/testdata/a: its runbook doesn't open")
+    expect(problems).toEqual([
+      "blocks/x/testdata/a: its runbook doesn't open",
+      expect.stringMatching(
+        new RegExp(`^${LEDGER_FILE}: blocks/command/block.test.ts's "no such test" is no it`),
+      ),
+    ])
   })
 })
 
