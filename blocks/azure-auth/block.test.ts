@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { inspect } from "node:util"
-import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -16,7 +16,7 @@ import {
   withFakeReach,
 } from "@runbooks/core/credential/fake"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
-import { CredentialProviders } from "@runbooks/core/credential/provider"
+import { type CredentialProvider, CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -954,6 +954,107 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(seen.after.slice(seen.before)).toEqual([{ level: "tenant", ids: [CONTOSO] }])
   })
 
+  it("checks the roles an agent's run needs again when the person approves it, and starts nothing for a tenant that stopped working", async () => {
+    const refused: Record<string, "needsSignIn"> = {}
+    const script: FakeScript = { ...AZURE_FAKE, reach: { level: "tenant", refused } }
+    const seen = await trusted(
+      NEEDS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          const asked = yield* s.agent.RunBlock({ session: s.session, block: blockId("own_step") })
+          if (asked._tag !== "AwaitingApproval") throw new Error(`Not awaiting: ${asked._tag}`)
+          // A login elsewhere made the tenant refuse while the approval waited.
+          refused[CONTOSO] = "needsSignIn"
+          const before = reaches(s).length
+          yield* Effect.result(
+            s.client.ResolveApproval({
+              session: s.session,
+              approval: asked.approval,
+              approve: true,
+            }),
+          )
+          yield* Effect.sleep("300 millis")
+          const view = asTask(yield* s.view("own_step"))
+          return {
+            view,
+            checked: reaches(s)
+              .slice(before)
+              .map((call) => call.params),
+          }
+        }),
+      {},
+      undefined,
+      script,
+    )
+    // The run did not start, and no failed run is recorded: the block says what it waits for.
+    expect(seen.view.status).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
+    })
+    expect(seen.view.outputs).toEqual({})
+    // The approval is used up: it asks for nothing now.
+    expect(seen.view.approval).toBeUndefined()
+    // The tenant the run needs was asked about as the person approved.
+    expect(seen.checked).toEqual([{ level: "tenant", ids: [CONTOSO] }])
+  })
+
+  /** A provider whose tenant checks never answer once `armed`, as a plugin that hangs. */
+  const hangs =
+    (armed: () => boolean) =>
+    (provider: CredentialProvider): CredentialProvider => ({
+      ...provider,
+      ...(provider.reach === undefined
+        ? {}
+        : {
+            reach: (level: string, ids: ReadonlyArray<string>) =>
+              armed() ? Effect.never : (provider.reach?.(level, ids) ?? Effect.never),
+          }),
+    })
+
+  it("answers other blocks' commands while a check of the tenants a run needs never answers", async () => {
+    let armed = false
+    const seen = await trusted(
+      [
+        NEEDS,
+        '<Hold id="hold" envFrom={["azure"]} />',
+        '<Needy id="other_step" envFrom={["azure"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          yield* s.client.RunBlock({ session: s.session, block: blockId("hold") })
+          yield* viewWhen(s, "hold", asTask, (view) => view.status._tag === "Running")
+          armed = true
+          const waiting = yield* Effect.forkChild(
+            s.client.RunBlock({ session: s.session, block: blockId("own_step") }),
+          )
+          yield* viewWhen(s, "azure", asCredential, () => reaches(s).length > 1)
+          const others = yield* Effect.gen(function* () {
+            const cancelled = yield* s.client.CancelBlock({
+              session: s.session,
+              block: blockId("hold"),
+            })
+            const started = yield* s.client.RunBlock({
+              session: s.session,
+              block: blockId("other_step"),
+            })
+            return { cancelled, started: started._tag }
+          }).pipe(Effect.timeoutOption("2 seconds"))
+          yield* Fiber.interrupt(waiting)
+          return others
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      hangs(() => armed),
+    )
+    expect(Option.isSome(seen)).toBe(true)
+    expect(Option.getOrUndefined(seen)).toEqual({ cancelled: "cancelled", started: "Started" })
+  })
+
   it("keeps each row's last answer while it asks again after a sign-in, so nothing that waits on a row changes until an answer does", async () => {
     const seen = await trusted(NEEDS, (s) =>
       Effect.gen(function* () {
@@ -1362,6 +1463,8 @@ const trusted = <A>(
   systemTrust?: SystemTrustShape,
   /** The fake Azure provider's script. */
   script: FakeScript = AZURE_FAKE,
+  /** Makes one of the provider's calls late, or never answered, as each provider opens. */
+  wrap: (provider: CredentialProvider) => CredentialProvider = (provider) => provider,
 ): Promise<A> => {
   const calls: Array<Call> = []
   const started: Array<{ readonly [name: string]: string }> = []
@@ -1388,7 +1491,7 @@ const trusted = <A>(
       return CredentialProviders.of({
         open: (provider, config) =>
           Effect.map(opening.open(provider, config), (opened) => {
-            const checked = withFakeReach(script, opened)
+            const checked = wrap(withFakeReach(script, opened))
             const { reach, signInTo } = checked
             return {
               ...checked,
