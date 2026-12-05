@@ -894,6 +894,21 @@ describe("GitClone's form", () => {
     ])
   })
 
+  it("offers today's Browse… beside its checkouts: Local Checkout's in the working folder, relative to it, and Adopt Checkout's anywhere, whole", async () => {
+    const browsing = (source: string) =>
+      withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
+        s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      ).then((view) =>
+        asTask(view).fields?.flatMap((f) =>
+          f.type === "string" && f.browse !== undefined ? [[f.name, f.browse]] : [],
+        ),
+      )
+    expect(await browsing("clone")).toEqual([["adoptCheckout", { kind: "folder" }]])
+    expect(await browsing("local")).toEqual([
+      ["localCheckout", { kind: "folder", relativeTo: "working" }],
+    ])
+  })
+
   it("shows each field's help behind an (i) beside its label, as today's settings do", async () => {
     const tips = (source: string) =>
       withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
