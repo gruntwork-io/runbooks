@@ -428,18 +428,22 @@ function readVersionArgs(
   return args
 }
 
-/** Two tools whose outputs would have the same names, or one tool listed twice: a problem at the second. */
+/**
+ * Two tools whose outputs would have the same names, or one tool listed
+ * twice: a problem at the second. A tool read has a command name
+ * (`TOOL_NAME`, ASCII), so a name is quoted as it is.
+ */
 function outputClashes(requirements: ReadonlyArray<Requirement>, issues: Issue[]): void {
   const nameByKey = new Map<string, string>()
   for (const tool of requirements.flatMap(toolsOf)) {
     const key = toolOutputKey(tool.name)
     const other = nameByKey.get(key)
     if (other === tool.name)
-      issues.push({ path: ["tools"], issue: `"${said(tool.name)}" is listed twice` })
+      issues.push({ path: ["tools"], issue: `"${tool.name}" is listed twice` })
     else if (other !== undefined)
       issues.push({
         path: ["tools"],
-        issue: `"${said(other)}" and "${said(tool.name)}" would publish the same outputs (${key}_path). List only one of them`,
+        issue: `"${other}" and "${tool.name}" would publish the same outputs (${key}_path). List only one of them`,
       })
     else nameByKey.set(key, tool.name)
   }
