@@ -52,7 +52,7 @@ import { AGENT_REFUSED, blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../st
 import { folderOf } from "../../scripts/docs/props-table.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
-import { caseFaultOf, codeOf } from "./fakes.ts"
+import { caseFaultOf, caseIn, codeOf, reachedBy } from "./fakes.ts"
 import { patchedFixtures } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -445,7 +445,7 @@ const baseTagOf = (reg: Registry, tag: string): string => {
 }
 
 /**
- * Whether `code`, a spec's text with its comments blanked, names a block:
+ * Whether `code`, a test's text with its comments blanked, names a block:
  * its tag as a word, as `<Inputs` or a title does, or its folder in a path,
  * as `blocks/inputs` or `"blocks", "inputs"` to `path.join`.
  */
@@ -458,8 +458,10 @@ const namesBlock = (code: string, tag: string, folder: string): boolean =>
  * a skipped or todo test, a title in a comment or string, a body that
  * asserts nothing), an e2e file Playwright doesn't run, a tag the registry
  * doesn't have, and a test that isn't its block's. A block's test is in
- * its folder, or in an e2e spec that names the block, as a spec drives
- * several; a block's name may appear nowhere else in the tests.
+ * its folder, or is an e2e test that names the block, as a spec drives
+ * several: in what it reaches (`reachedBy`), its own text, its describes'
+ * titles and the constants and helpers of its file it uses. Another test
+ * of its spec naming the block doesn't make it the block's.
  */
 export function ledgerProblems(
   reg: Registry,
@@ -472,7 +474,10 @@ export function ledgerProblems(
       return [`${entry.file} is not there, which the ledger names for "${entry.title}"`]
     const test = `${entry.file}'s "${entry.title}"`
     const fault = caseFaultOf(source, entry.title, entry.file)
-    const named = codeOf(source, entry.file).text
+    const code = codeOf(source, entry.file)
+    const span = caseIn(code, entry.title)
+    // A title that is no test is faulted above, and is not also called another block's.
+    const named = span === undefined ? code.text : reachedBy(code, span)
     const inE2e = entry.file.startsWith("e2e/")
     return [
       ...(fault === undefined ? [] : [`${test} ${fault}`]),

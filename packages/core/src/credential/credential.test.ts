@@ -22,6 +22,7 @@ import {
   MethodField,
   noCredentialProviders,
   ProviderInfo,
+  Target,
 } from "./provider.ts"
 
 const decode =
@@ -131,6 +132,19 @@ describe("credential wire schema", () => {
       expect(decode(schema)(warned(10)).warnings).toHaveLength(10)
       expect(() => decode(schema)(warned(11))).toThrow()
     }
+  })
+
+  it("lists at most 10 places a target was found, each named in at most 32 characters", () => {
+    const found = (foundIn: ReadonlyArray<string>) => ({
+      id: "gitlab.com",
+      name: "gitlab.com",
+      foundIn,
+    })
+    const sources = (count: number) => Array.from({ length: count }, (_, i) => `source${i}`)
+    expect(decode(Target)(found(sources(10))).foundIn).toHaveLength(10)
+    expect(() => decode(Target)(found(sources(11)))).toThrow()
+    expect(decode(Target)(found(["x".repeat(32)])).foundIn).toEqual(["x".repeat(32)])
+    expect(() => decode(Target)(found(["x".repeat(33)]))).toThrow()
   })
 
   it("lets a field list at most 1,000 choices, and never on a secret field", () => {
