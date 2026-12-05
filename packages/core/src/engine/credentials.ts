@@ -3073,8 +3073,8 @@ export function makeCredentials(
                 Option.isNone(choosing) ||
                 choosing.value._tag !== "Accept"
               )
-                return yield* Effect.die(
-                  new Error("A choice that needs a sign-in has none to make."),
+                return yield* bugInRunbooks(
+                  "a choice that needs a sign-in has none to make: SignInTo with a level and id is taken only in one that names a target",
                 )
               const toward = choosing.value
               const target = { id: needs.id, name: needs.name }
@@ -3102,7 +3102,7 @@ export function makeCredentials(
             const { row } = fixable
             const from = readyOf(credential, state)
             if (from === undefined)
-              return yield* Effect.die(new Error("A Ready block holds the values it gives."))
+              return yield* bugInRunbooks(`${credential.slot.id} is Ready and holds no values`)
             yield* stop(credential)
             yield* host.update((emit) => {
               move(

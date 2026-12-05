@@ -1016,6 +1016,9 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
     it("refuses reach and signInTo at a level that does not check targets with invalidParams", async () => {
       const kinds = await withProvider("offline", (provider) =>
         Effect.gen(function* () {
+          const { reach, signInTo } = provider
+          // A provider that runs in the app's own process has neither.
+          if (reach === undefined || signInTo === undefined) return []
           const info = yield* provider.describe
           const levels = [
             ...info.levels.filter((level) => level.reach !== true).map((level) => level.name),
@@ -1023,8 +1026,8 @@ export function credentialProviderContract(name: string, given: CredentialSubjec
           ]
           return yield* Effect.forEach(levels, (level) =>
             Effect.all([
-              kindOf(provider.reach?.(level, ["x"]) ?? Effect.die("no reach")),
-              kindOf(Stream.runDrain(provider.signInTo?.(level, "x") ?? Stream.die("no signInTo"))),
+              kindOf(reach(level, ["x"])),
+              kindOf(Stream.runDrain(signInTo(level, "x"))),
             ]),
           )
         }),
