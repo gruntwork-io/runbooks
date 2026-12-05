@@ -42,6 +42,8 @@ interface Edit {
   readonly to: number
   readonly text: string
   readonly label: string
+  /** Whether it is in the block under test's own element, not another block's in the fixture. */
+  readonly own?: boolean
 }
 
 /** A block's fixture, hostile: its files with the runbook rewritten, and the labels written. */
@@ -52,6 +54,8 @@ export interface HostileDocument {
   readonly files: Readonly<Record<string, string>>
   readonly folders: ReadonlyArray<string>
   readonly labels: ReadonlyArray<string>
+  /** How many of the labels are the block's own. */
+  readonly ownLabels: number
 }
 
 /** The folder of `block`'s files: its name in kebab case. */
@@ -313,17 +317,21 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
           ),
         ].join()
       const baseCodes = codes(base)
-      const candidates = base.document.blocks.flatMap((node) =>
-        node._tag === "Configured" && node.block.name === block.name
-          ? editsFor(
-              source,
-              block,
-              node.tag,
-              offsetOf(source, node.span.start.line, node.span.start.column),
-              offsetOf(source, node.span.end.line, node.span.end.column),
-            )
-          : [],
-      )
+      // The block's own elements first, then every other block's in the fixture: what one block
+      // writes another draws, as a next run draws the value of an input it reads.
+      const editsOf = (own: boolean) =>
+        base.document.blocks.flatMap((node) =>
+          node._tag === "Configured" && (node.block.name === block.name) === own
+            ? editsFor(
+                source,
+                node.block,
+                node.tag,
+                offsetOf(source, node.span.start.line, node.span.start.column),
+                offsetOf(source, node.span.end.line, node.span.end.column),
+              ).map((edit) => ({ ...edit, own }))
+            : [],
+        )
+      const candidates = [...editsOf(true), ...editsOf(false)]
       const holds = async (edits: ReadonlyArray<Edit>) =>
         codes(await load(registry, { ...files, [RUNBOOK]: applied(source, edits) }, folders)) ===
         baseCodes
@@ -331,13 +339,20 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
       for (const edit of candidates) if (await holds([edit])) kept.push(edit)
       while (kept.length > 0 && !(await holds(kept))) kept = kept.slice(0, -1)
       const labels = [...new Set(kept.map((edit) => edit.label))]
-      if (best === undefined || labels.length > best.labels.length)
+      const ownLabels = new Set(kept.filter((edit) => edit.own).map((edit) => edit.label)).size
+      // The fixture whose runbook has the most of the block's own texts hostile, then the most in all.
+      if (
+        best === undefined ||
+        ownLabels > best.ownLabels ||
+        (ownLabels === best.ownLabels && labels.length > best.labels.length)
+      )
         best = {
           block,
           fixture,
           files: { ...files, [RUNBOOK]: applied(source, kept) },
           folders,
           labels,
+          ownLabels,
         }
     }
     if (best === undefined) unusable.push(`${block.name}: no fixture opens`)

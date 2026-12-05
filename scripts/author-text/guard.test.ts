@@ -280,6 +280,7 @@ describe("a runbook that hides characters in its own prose", () => {
       files: { [RUNBOOK]: PROSE },
       folders: [],
       labels: PROSE_LABELS,
+      ownLabels: PROSE_LABELS.length,
     })
     expect(raw).toEqual([])
     expect(PROSE_LABELS.filter((label) => shown.includes(label))).toEqual(PROSE_LABELS)
