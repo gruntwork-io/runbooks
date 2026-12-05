@@ -9,6 +9,7 @@ import { makeSettingsStore } from "../settings.ts"
 import { makeTrustingStore } from "../trust.ts"
 import type { SessionRequests } from "./requests.ts"
 import { installDom } from "../testDom.ts"
+import { makeNotKeptStore } from "../hidden.ts"
 
 // The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
@@ -40,6 +41,7 @@ const noticeOf = async (live: Partial<Live> = {}) => {
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
   }
   const requests = makeSessionRequests()

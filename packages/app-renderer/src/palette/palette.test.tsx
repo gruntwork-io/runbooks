@@ -26,6 +26,7 @@ import type {
   Navigation,
 } from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
+import { makeNotKeptStore } from "../hidden.ts"
 
 // The command palette (palette.tsx), the Header menu (headerMenu.tsx) and
 // the window's commands (commands.ts, windowCommands.ts), in a jsdom page
@@ -696,6 +697,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
   }
   const session = Schema.decodeUnknownSync(SessionSummary)({

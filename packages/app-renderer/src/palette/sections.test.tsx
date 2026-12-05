@@ -10,6 +10,7 @@ import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
 import { sectionsOf } from "./sections.ts"
+import { makeNotKeptStore } from "../hidden.ts"
 
 // The runbook's sections (sections.ts), and the ids the walk gives their
 // headings in a jsdom page (testDom.ts).
@@ -124,6 +125,7 @@ describe("the runbook's sections", () => {
       trust: () => Effect.void,
       reload: () => Effect.void,
       hide: () => Effect.void,
+      notKept: makeNotKeptStore(),
       keepWidth: () => Effect.void,
     }
     const Content: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (

@@ -11,6 +11,7 @@ import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { makeSettingsStore } from "../settings.ts"
 import { installDom } from "../testDom.ts"
 import { makeTrustingStore } from "../trust.ts"
+import { makeNotKeptStore } from "../hidden.ts"
 
 // Find in page over a runbook as the window draws it (runbook.tsx,
 // pages.tsx), under its title bar (titleBar.tsx), in a jsdom page: what it
@@ -155,6 +156,7 @@ async function page(shown: DocumentView = DOCUMENT) {
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
   }
   const scope = await Effect.runPromise(Scope.make())

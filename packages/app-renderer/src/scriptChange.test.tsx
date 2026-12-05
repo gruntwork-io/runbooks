@@ -10,6 +10,7 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // The window's modules load in a page, as in the app: some of what they
 // import decides as it loads whether there is one (testDom.ts).
@@ -141,6 +142,7 @@ const pageOf = (
     trust: () => Effect.void,
     reload: onReload,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
   }
   return (

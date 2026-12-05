@@ -9,6 +9,7 @@ import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // A form block's frame as a person uses it, in a jsdom page (testDom.ts):
 // what it draws from the engine's view, and what it asks the engine for.
@@ -106,6 +107,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
   }
   render(

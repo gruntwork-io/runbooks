@@ -16,6 +16,7 @@ import { NO_SCRIPT_FILES, type ScriptFilesShown, type ScriptFilesStore } from ".
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // A task's next run in its frame, above its Run, as the engine sends it
 // (`ShownView.nextRun`), in a jsdom page (testDom.ts).
@@ -109,6 +110,7 @@ const following = (
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     ...rest,
   }
