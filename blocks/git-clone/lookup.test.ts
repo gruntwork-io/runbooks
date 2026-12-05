@@ -46,6 +46,9 @@ const ACCOUNTS = {
   tricky: { provider: "gitlab", host: "github.example.com", token: "glpat-fake-token-tricky-44" },
   corp: { provider: "gitlab", host: "gitlab.corp.example", token: "glpat-fake-token-for-corp-66" },
   other: { provider: "bitbucket", host: "bitbucket.org", token: "bb-fake-token-for-other-5" },
+  // Tokens of no shape the redaction knows (ghp_, glpat-): only the lookup's own check hides them.
+  ghplain: { provider: "github", host: "github.com", token: "FAKESECRET1234" },
+  glplain: { provider: "gitlab", host: "gitlab.com", token: "FAKESECRET5678" },
 } as const
 type Account = keyof typeof ACCOUNTS
 
@@ -807,4 +810,83 @@ describe("GitClone's lookup, when the forge says no", () => {
       }),
     )
   })
+})
+
+describe("GitClone's lookup, when a forge's rate limit quotes the token it was sent", () => {
+  /** The words a forge answers with, which quote the Authorization value of the call. */
+  const quotesAuthorization = (token: string): string =>
+    `Rate limit exceeded for Bearer ${token}. Slow down.`
+
+  /**
+   * Each way a forge says it takes no more requests, as its client reports it,
+   * and the wait the person is told: a 429; a 403 with `retry-after: 60`; a 403
+   * with `x-ratelimit-remaining: 0` and a reset two hours away.
+   */
+  const REFUSALS = [
+    ["a 429", { status: 429 }, "Wait, then try again."],
+    [
+      "a 403 with retry-after",
+      { status: 403, retryAfterMillis: 60_000 },
+      "Wait about 1 minute, then try again.",
+    ],
+    [
+      "a 403 with x-ratelimit-remaining: 0",
+      { status: 403, retryAfterMillis: 7_200_000 },
+      "Wait about 2 hours, then try again.",
+    ],
+  ] as const
+
+  const messageOf = (failure: unknown): string =>
+    failure instanceof LookupFailed ? failure.message : ""
+
+  for (const [name, refusal, wait] of REFUSALS) {
+    it(`never shows the token GitHub's words quote, for ${name}`, async () => {
+      const { token } = ACCOUNTS.ghplain
+      const github: Partial<GitHubClientShape> = {
+        listOrgs: (sent) =>
+          Effect.fail(
+            new GitHubApiError({
+              ...refusal,
+              message: quotesAuthorization(sent),
+              rateLimited: true,
+            }),
+          ),
+      }
+      await withLookups({ github }, ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("ghplain")
+          const failed = yield* Effect.flip(ask("clone-ghplain", { _tag: "Owners" }))
+          // The forge quoted the token the lookup sent, so the check is not vacuous.
+          expect(calls.map((call) => call.token)).toEqual([token])
+          expect(messageOf(failed)).toContain("takes no more requests for now")
+          expect(messageOf(failed)).toContain(wait)
+          expect(messageOf(failed)).not.toContain(token)
+        }),
+      )
+    })
+
+    it(`never shows the token GitLab's words quote, for ${name}`, async () => {
+      const { token } = ACCOUNTS.glplain
+      const gitlab: Partial<GitLabClientShape> = {
+        listNamespaces: (sent) =>
+          Effect.fail(
+            new GitLabApiError({
+              ...refusal,
+              message: quotesAuthorization(sent),
+              rateLimited: true,
+            }),
+          ),
+      }
+      await withLookups({ gitlab }, ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("glplain")
+          const failed = yield* Effect.flip(ask("clone-glplain", { _tag: "Owners" }))
+          expect(calls.map((call) => call.token)).toEqual([token])
+          expect(messageOf(failed)).toContain("takes no more requests for now")
+          expect(messageOf(failed)).toContain(wait)
+          expect(messageOf(failed)).not.toContain(token)
+        }),
+      )
+    })
+  }
 })
