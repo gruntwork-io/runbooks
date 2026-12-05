@@ -264,7 +264,9 @@ export type References<P> = {
  * not name it there too. A script runs as written and reads values only
  * from its environment, so the parser reads no `{{ }}` in it as a
  * reference: it makes no edge, and the text is another tool's, such as
- * docker's `{{.Names}}`.
+ * docker's `{{.Names}}`. A `{{ .inputs.X }}` or `{{ .outputs.B.K }}`, or a
+ * `.inputs` or `.outputs` read whole, as in `{{ index .inputs "x" }}`,
+ * which earlier versions filled in, gets a `referenceInScript` warning.
  */
 export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }

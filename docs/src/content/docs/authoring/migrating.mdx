@@ -13,11 +13,11 @@ Run [`runbooks validate`](/commands/cli-reference/#runbooks-validate) on your ru
 runbooks validate ./...
 ```
 
-A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names a prop that still works, and what replaces it. The app shows both in the runbook, and in a [runbook test](/authoring/testing/) the step of a block with an error ends in `config_error`.
+A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and in a [runbook test](/authoring/testing/) the step of a block with an error ends in `config_error`.
 
 `runbooks validate` reports most changes, but these change what a runbook does with no error and no warning:
 
-- [A script runs as written](#a-script-runs-as-written): a `{{ }}` in a script reaches the shell as written.
+- [A script runs as written](#a-script-runs-as-written): an earlier version's escape in a script, such as ``{{`{{.Names}}`}}``, reaches the shell as written.
 - [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env): an `export` or `unset` no longer reaches a later script.
 - [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script): a later script starts in the working folder.
 - [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them): a script runs without the credentials of an auth block it doesn't name.
@@ -28,31 +28,6 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [A sign-in block's `expect: skip` looks for a login](#a-sign-in-blocks-expect-skip-looks-for-a-login): a runbook test's step that skipped a sign-in block fails when the block finds a login.
 - [A bare `if` decides as a template does](#a-bare-if-decides-as-a-template-does): in a block's text, `{{ if .inputs.X }}` on an unchecked box, `0`, or an empty list or map takes its `{{ else }}` branch.
 
-To find `{{ }}` in your scripts, run this in the folder that holds your runbooks. It prints each line of a `command` prop that holds `{{`, and each line that holds `{{` in a file a block names with `path`:
-
-```bash
-find . -name '*.mdx' | while read -r runbook; do
-  awk 'function scan(text) {
-         end = index(text, delim)
-         if ((end ? substr(text, 1, end - 1) : text) ~ /\{\{/) print FILENAME ":" FNR ": " $0
-         inside = !end
-       }
-       inside { scan($0); next }
-       /command=/ {
-         value = substr($0, index($0, "command=") + 8)
-         if (substr(value, 1, 1) == "{") value = substr(value, 2)
-         delim = substr(value, 1, 1)
-         scan(substr(value, 2))
-       }' "$runbook"
-  grep -oE '(^|[[:space:]])path="[^"]+"' "$runbook" | cut -d'"' -f2 | while read -r script; do
-    file="$(dirname "$runbook")/$script"
-    if [ -f "$file" ]; then grep -nH '{{' "$file"; fi
-  done
-done
-```
-
-A hit in an Inputs block's `boilerplate.yml` is expected: a form still fills in its `{{ }}`.
-
 | Change | What `runbooks validate` says |
 |--------|-------------------------------|
 | [`<style>`, `<link>`, `<meta>` and `<base>` are refused](#style-link-meta-and-base-are-refused) | An error, and the runbook doesn't open |
@@ -61,7 +36,7 @@ A hit in an Inputs block's `boilerplate.yml` is expected: a form still fills in 
 | [A block that works in a repository names it](#a-block-that-works-in-a-repository-names-it) | An error on a pull request block or a `target="worktree"` template. Nothing for `$REPO_FILES` |
 | [A mistyped block ID is an error](#a-mistyped-block-id-is-an-error) | An error on the block |
 | [`envFrom` replaces the `*AuthId` props](#envfrom-replaces-the-authid-props) | A warning |
-| [A script runs as written](#a-script-runs-as-written) | Nothing |
+| [A script runs as written](#a-script-runs-as-written) | A warning at each `{{ .inputs }}` or `{{ .outputs }}` reference in a script. Nothing for an escape |
 | [Variables pass through `$RUNBOOK_ENV`](#variables-pass-through-runbook_env) | Nothing |
 | [A `cd` lasts only for its script](#a-cd-lasts-only-for-its-script) | Nothing |
 | [Credentials reach only the blocks that name them](#credentials-reach-only-the-blocks-that-name-them) | Nothing |
@@ -70,7 +45,7 @@ A hit in an Inputs block's `boilerplate.yml` is expected: a form still fills in 
 | [Exit code 2 is a warning](#exit-code-2-is-a-warning) | Nothing |
 | [A bare `if` decides as a template does](#a-bare-if-decides-as-a-template-does) | Nothing |
 
-The sections below take the table's order: the changes that refuse a runbook or stop a block, then the one that warns, then the ones no check reports.
+The sections below take the table's order: the changes that refuse a runbook or stop a block, then the ones that warn, then the ones no check reports.
 
 Then come [saved sessions and settings](#saved-sessions-and-settings), [watch mode](#watch-mode), [what **Run** runs](#run-runs-what-the-block-shows), [AI agents](#ai-agents), the [changes by block](#changes-by-block) and [limits](#limits).
 
@@ -196,6 +171,8 @@ On `<GitClone>` and the pull request blocks, `gitAuthId` is the block's own prop
 
 Earlier versions filled in a `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a Command's or Check's script before it ran, and showed a note above a script that did. Now a script runs as written: Runbooks fills in no `{{ }}` in it, and a script makes a block wait for nothing. A value reaches a script only through the block's `env` prop.
 
+`runbooks validate` and the app warn at each `{{ .inputs.X }}` and `{{ .outputs.B.K }}` in a script, and at a `.inputs` or `.outputs` it reads whole, as in `{{ index .inputs "X" }}`, `{{ toJson .inputs }}` or `{{ range $k, $v := .inputs }}`, with the `env` entry to write in its place. The block still runs. A script that writes one for a template to fill later, such as a `boilerplate.yml`, gets the warning too: to write one on purpose, split its braces with the shell's quotes, as in `echo '{''{ .inputs.name }}'`. The [Command docs](/authoring/blocks/command/#values-in-the-script) show how in a heredoc.
+
 To update, move each value into `env`, and read the variable in the script:
 
 ```mdx
@@ -206,7 +183,13 @@ To update, move each value into `env`, and read the variable in the script:
 <Command id="bucket" inputsId="config" env={{ BUCKET: "{{ .inputs.BucketName }}" }} command='aws s3 mb "s3://$BUCKET"' />
 ```
 
-A `{{ }}` meant for another tool now reaches it as written. Earlier versions needed it escaped as ``{{`{{.Names}}`}}``: write `docker ps --format '{{.Names}}'` instead.
+A value in `env` that reads a field no form the block reads has fails the run, and `runbooks validate` warns at it.
+
+A `{{ }}` meant for another tool now reaches it as written. Earlier versions needed it escaped as ``{{`{{.Names}}`}}``: write `docker ps --format '{{.Names}}'` instead. `runbooks validate` doesn't report an escape. To find one, run this in the folder that holds your runbooks and their scripts:
+
+```bash
+grep -rn '{{`' .
+```
 
 ## Variables pass through `$RUNBOOK_ENV`
 
