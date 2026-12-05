@@ -16,8 +16,9 @@ import {
   makeTestGitHubClient,
   makeTestGitLabClient,
 } from "@runbooks/core/test-utils/TestLayer"
-import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { testBash } from "@runbooks/core/test-utils/TestBash"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { installDom } from "@runbooks/ui/test-dom"
 import { blocksIn, type HostileDocument, hostileDocuments, INVISIBLE, RUNBOOK } from "./hostile.ts"
@@ -41,20 +42,20 @@ const { documents, unusable } = await hostileDocuments(registry)
 const opened: string[] = []
 /** The blocks whose document the guard ran a task of, and saw its log. */
 const ran: string[] = []
+/** The blocks whose document the guard ran a task of, and saw an output the script wrote. */
+const drewOutput: string[] = []
 
 /**
  * What a run of any script says: a line on each stream, with characters a
- * reader doesn't see, and a failure. A script's output is the script's own
- * text, whatever it holds.
+ * reader doesn't see. A script's output is the script's own text, whatever
+ * it holds.
  */
 const RUN_LABELS = ["run.stdout", "run.stderr"]
-const RUNS = makeRecordingSpawner(() => ({
-  lines: [
-    { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
-    { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
-  ],
-  exitCode: 1,
-}))
+/**
+ * The value a script that ends well writes to each output its block
+ * declares, through `$RUNBOOK_OUTPUT`, as a real one does.
+ */
+const OUTPUT_LABEL = "run.output"
 
 /** How long the page may take to settle, and how long it must hold still to have. */
 const SETTLE_MILLIS = 8_000
@@ -135,6 +136,20 @@ function drawn(
   document: HostileDocument,
   instructionMode: boolean,
 ): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
+  const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
+  // Each task runs twice, a failure and then an end that writes its outputs: `exit` is what the next spawn does.
+  const ending = { exit: 1 }
+  const scripts = testBash(files, () => ({
+    prints: [
+      { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
+      { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
+    ],
+    outputs:
+      ending.exit === 0
+        ? document.outputs.map((name) => `${name}=${OUTPUT_LABEL}${INVISIBLE}`)
+        : [],
+    exit: ending.exit,
+  }))
   const served = serveEngine({
     registry,
     appVersion: "0.31.0",
@@ -147,15 +162,10 @@ function drawn(
     Layer.provideMerge(makeTestGitClient()),
     Layer.provideMerge(makeTestGitHubClient()),
     Layer.provideMerge(makeTestGitLabClient()),
-    Layer.provideMerge(RUNS.layer),
+    Layer.provideMerge(Layer.succeed(ProcessSpawner, scripts.spawner)),
     Layer.provide(fakeCredentialProviders(fakeScripts)),
     Layer.provide(testSessionStore({ database: memorySessionDatabase() })),
-    Layer.provide(
-      Layer.succeed(
-        FileSystem,
-        testFileSystem({ ...document.files }, ["/rb", ...document.folders]),
-      ),
-    ),
+    Layer.provide(Layer.succeed(FileSystem, files)),
   )
   return Effect.runPromise(
     Effect.gen(function* () {
@@ -185,7 +195,7 @@ function drawn(
       const raw = new Set<string>()
       const shown: string[] = []
       /** What the window draws now, a page and its portals, and its title, under `phase`. */
-      const labels = [...document.labels, ...RUN_LABELS]
+      const labels = [...document.labels, ...RUN_LABELS, OUTPUT_LABEL]
       const scan = (phase: string) => {
         for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
         const found = new Set<string>()
@@ -201,15 +211,25 @@ function drawn(
         )
       yield* settle
       scan("the page")
-      // A run of each task: its log, its failure, and what it says of the files and outputs it made.
+      // A run of each task, to its end: its log, its failure and, on a second run, what it says of the outputs it wrote.
       const { blocks } = yield* client.GetSession({ session: session.session.session })
-      for (const block of blocks)
-        if (block.class === "task" && block.actions.includes("run"))
+      const tasks = blocks.filter(
+        (block) => block.class === "task" && block.actions.includes("run"),
+      )
+      for (const exit of [1, 0]) {
+        ending.exit = exit
+        for (const task of tasks)
           yield* client
-            .RunBlock({ session: session.session.session, block: block.block })
-            .pipe(Effect.ignore)
-      yield* settle
-      scan("after a run")
+            .RunBlock({ session: session.session.session, block: task.block })
+            .pipe(
+              Effect.andThen(
+                client.WaitForBlock({ session: session.session.session, block: task.block }),
+              ),
+              Effect.ignore,
+            )
+        yield* settle
+        scan(exit === 0 ? "after a run that ended well" : "after a run")
+      }
       // What a click draws that the page doesn't: an Iframe's page, which the person asks for.
       for (const load of buttons(/^Load page$/u)) {
         yield* Effect.promise(() => user.click(load))
@@ -307,6 +327,7 @@ describe("a runbook that hides characters in its own prose", () => {
       folders: [],
       labels: PROSE_LABELS,
       ownLabels: PROSE_LABELS.length,
+      outputs: [],
     })
     expect(raw).toEqual([])
     expect(PROSE_LABELS.filter((label) => shown.includes(label))).toEqual(PROSE_LABELS)
@@ -334,6 +355,7 @@ describe("a runbook that hides characters in every text a block takes", () => {
       opened.push(document.block.name)
       const { raw, shown } = await drawnInBothModes(document)
       if (RUN_LABELS.every((label) => shown.includes(label))) ran.push(document.block.name)
+      if (shown.includes(OUTPUT_LABEL)) drewOutput.push(document.block.name)
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
         fixture: document.fixture,
@@ -352,6 +374,10 @@ describe("a runbook that hides characters in every text a block takes", () => {
 describe("the guard", () => {
   it("ran the scripts of the blocks that run one, and drew their logs", () => {
     expect(ran).toEqual(expect.arrayContaining(["Command", "Check"]))
+  })
+
+  it("ran the scripts of the blocks that declare an output, and drew what they wrote to it", () => {
+    expect(drewOutput).toEqual(expect.arrayContaining(["Command", "Check"]))
   })
 
   it("opened each block in the registry, by name, and only those", () => {

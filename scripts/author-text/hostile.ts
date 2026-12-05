@@ -56,6 +56,8 @@ export interface HostileDocument {
   readonly labels: ReadonlyArray<string>
   /** How many of the labels are the block's own. */
   readonly ownLabels: number
+  /** The name of each output the document's blocks declare: what a script of the fixture may write to its outputs file. */
+  readonly outputs: ReadonlyArray<string>
 }
 
 /** The folder of `block`'s files: its name in kebab case. */
@@ -317,6 +319,15 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
           ),
         ].join()
       const baseCodes = codes(base)
+      const outputs = [
+        ...new Set(
+          base.document.blocks.flatMap((node) =>
+            node._tag === "Configured" && node.block.class !== "display"
+              ? Object.keys(node.block.outputs(node.props))
+              : [],
+          ),
+        ),
+      ]
       // The block's own elements first, then every other block's in the fixture: what one block
       // writes another draws, as a next run draws the value of an input it reads.
       const editsOf = (own: boolean) =>
@@ -353,6 +364,7 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
           folders,
           labels,
           ownLabels,
+          outputs,
         }
     }
     if (best === undefined) unusable.push(`${block.name}: no fixture opens`)
