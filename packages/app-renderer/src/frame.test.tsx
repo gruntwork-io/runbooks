@@ -11,6 +11,7 @@ import {
   DocumentBlock,
   DocumentView,
   INVISIBLE_CHARACTER,
+  MAX_MARKS,
   NextRunVersion,
   ViewDataView,
   SessionId,
@@ -4708,5 +4709,154 @@ describe("instruction mode", () => {
     expect(on).toContain('<code class="language-bash">tofu apply</code>')
     expect(on).not.toContain(">Run</button>")
     expect(offAgain).toContain(">Run</button>")
+  })
+})
+
+describe("instruction mode's script", () => {
+  // A script as a prop can make it: a right-to-left override and an isolate, and two
+  // zero-width spaces, among a path, with a line after it.
+  const SCRIPT =
+    "gcloud auth login --client-id-file=./creds\u202E/\u2066json.json\u200B\u200B\necho done\n"
+
+  /** The window in instruction mode, a task's instruction one code step of `code`. */
+  const instructed = (code: string) =>
+    render(
+      <FollowingContext
+        value={inInstructionMode(
+          followingViews(
+            view(
+              "deploy",
+              { _tag: "Idle" },
+              { actions: ["run"], instruction: [{ kind: "code", language: "bash", code }] },
+            ),
+          ),
+        )}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "deploy" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+
+  const box = (container: HTMLElement) => {
+    const pre = container.querySelector("pre.block-command")
+    const code = pre?.querySelector("code")
+    if (!(pre instanceof HTMLElement) || !(code instanceof HTMLElement))
+      throw new Error("no command box drawn")
+    return { pre, code }
+  }
+
+  /** Selects from `[node, offset]` to `[node, offset]`, as a person's drag does. */
+  const select = (from: readonly [Node, number], to: readonly [Node, number]) => {
+    const range = globalThis.document.createRange()
+    range.setStart(...from)
+    range.setEnd(...to)
+    const selection = globalThis.document.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+  }
+
+  /**
+   * A copy of the selection, fired at `from`, the element the selection starts in, as the
+   * browser fires it: what the page put on the clipboard, and whether it left the browser to
+   * copy the selection itself.
+   */
+  const copying = (from: Element) => {
+    const held = new Map<string, string>()
+    const clipboardData = {
+      setData: (type: string, data: string) => void held.set(type, data),
+      getData: (type: string) => held.get(type) ?? "",
+    }
+    const leftToBrowser = fireEvent.copy(from, { clipboardData })
+    return { text: held.get("text/plain"), leftToBrowser }
+  }
+
+  // A selection's change is fired from a task of its own: let it fire while the page is up.
+  afterEach(async () => {
+    globalThis.document.getSelection()?.removeAllRanges()
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0)
+    })
+  })
+
+  it("draws each invisible character in it as a mark that names its code point, and none itself", () => {
+    const { container } = instructed(SCRIPT)
+    const { code } = box(container)
+    expect(Array.from(code.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
+      "U+202E",
+      "U+2066",
+      "U+200B ×2",
+    ])
+    expect(code.textContent).toBe(
+      "gcloud auth login --client-id-file=./credsU+202E/U+2066json.jsonU+200B ×2\necho done\n",
+    )
+    expect(container.innerHTML).not.toMatch(new RegExp(INVISIBLE_CHARACTER.source, "u"))
+  })
+
+  it("copies the script itself, byte for byte, when the whole box is selected", () => {
+    const { container } = instructed(SCRIPT)
+    const { pre } = box(container)
+    globalThis.document.getSelection()?.selectAllChildren(pre)
+    const copied = copying(pre)
+    expect(copied.text).toBe(SCRIPT)
+    expect(copied.leftToBrowser).toBe(false)
+  })
+
+  it("copies the part of the script a drag covers, a mark it reaches into whole", () => {
+    const { container } = instructed(SCRIPT)
+    const { code } = box(container)
+    // The text before the override, the override, "/", the isolate, "json.json", the zero-width
+    // spaces, and the line after.
+    const parts = Array.from(code.childNodes)
+    expect(parts.map((part) => part.textContent)).toEqual([
+      "gcloud auth login --client-id-file=./creds",
+      "U+202E",
+      "/",
+      "U+2066",
+      "json.json",
+      "U+200B ×2",
+      "\necho done\n",
+    ])
+    const part = (at: number): Node => {
+      const found = parts[at]
+      if (found === undefined) throw new Error(`no part ${at}`)
+      return found
+    }
+    const [override, , zeroWidth] = Array.from(code.querySelectorAll("mark"))
+    if (override?.firstChild == null || zeroWidth?.firstChild == null)
+      throw new Error("no marks drawn")
+    // From the "s" before the override, into "json": the override and the isolate come whole.
+    select([part(0), 41], [part(4), 4])
+    expect(copying(code).text).toBe("s\u202E/\u2066json")
+    // From inside the override's mark to inside the zero-width spaces' mark: both whole.
+    select([override.firstChild, 2], [zeroWidth.firstChild, 3])
+    expect(copying(override).text).toBe("\u202E/\u2066json.json\u200B\u200B")
+    // A tail of the text, after every mark.
+    select([part(6), 1], [part(6), 11])
+    expect(copying(code).text).toBe("echo done\n")
+  })
+
+  it("copies the whole script of one drawn only as far as its marks go, as it is when it runs", () => {
+    const long = `${"x\u200B".repeat(MAX_MARKS + 5)}\u202E end\n`
+    const { container } = instructed(long)
+    const { pre, code } = box(container)
+    expect(code.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
+    expect(code.querySelector(".next-run-cut")).not.toBeNull()
+    globalThis.document.getSelection()?.selectAllChildren(pre)
+    expect(copying(pre).text).toBe(long)
+  })
+
+  it("leaves the copy of a script with no invisible character to the browser", () => {
+    const { container } = instructed("tofu apply\n")
+    const { pre } = box(container)
+    globalThis.document.getSelection()?.selectAllChildren(pre)
+    const copied = copying(pre)
+    expect(copied.text).toBeUndefined()
+    expect(copied.leftToBrowser).toBe(true)
   })
 })

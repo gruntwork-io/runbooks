@@ -171,7 +171,7 @@ import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { filesOf, NextRunView } from "./nextRun.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
-import { ScriptText } from "./scriptText.tsx"
+import { ScriptCode, ScriptText } from "./scriptText.tsx"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -2044,11 +2044,7 @@ function InstructionStep({
       )
     case "code":
       // One click selects the whole command, to copy with the keyboard (app.css).
-      return (
-        <pre className="block-command">
-          <code className={`language-${step.language}`}>{step.code}</code>
-        </pre>
-      )
+      return <ScriptCode text={step.code} language={step.language} className="block-command" />
     case "link": {
       const target = linkTarget(step.url)
       return target === undefined ? (
