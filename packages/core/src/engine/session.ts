@@ -132,6 +132,7 @@ import {
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
+import { said } from "../domain/boilerplate/said.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -1148,13 +1149,16 @@ function withOutputFields(
   const errors = Object.entries(outputs).flatMap(([output, { field }]) => {
     if (fields.includes(field)) return []
     const suggestion = nearest(field, fields)
-    const has = fields.length > 0 ? `Its fields: ${fields.join(", ")}.` : "It has no fields."
+    const has =
+      fields.length > 0
+        ? `Its fields: ${fields.map((name) => said(name)).join(", ")}.`
+        : "It has no fields."
     return [
       openError(
         document,
         read.node,
-        `The output "${output}" carries the field "${field}", which the form does not have. ${has}`,
-        suggestion === undefined ? {} : { suggestion },
+        `The output "${said(output)}" carries the field "${said(field)}", which the form does not have. ${has}`,
+        suggestion === undefined ? {} : { suggestion: said(suggestion) },
       ),
     ]
   })

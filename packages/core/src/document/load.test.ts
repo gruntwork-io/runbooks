@@ -180,7 +180,7 @@ describe("loadRunbook", () => {
     const long = await refused({ [RUNBOOK]: `<Run id="a" path="${"x".repeat(200_000)}" />` })
     expect([...odd, ...long].map(({ message }) => message)).toEqual([
       "`path` on <Run id=\"a\"> names scripts/mi<U+202E>ss<U+200B>ing.sh, which doesn't exist. The path is relative to the runbook's folder.",
-      `\`path\` on <Run id="a"> names ${"x".repeat(60)}…, which doesn't exist. The path is relative to the runbook's folder.`,
+      `\`path\` on <Run id="a"> names ${"x".repeat(1_024)}…, which doesn't exist. The path is relative to the runbook's folder.`,
     ])
   })
 
