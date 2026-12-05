@@ -589,6 +589,14 @@ describe("AzureAuth's tenants", () => {
     expect(errors.every(({ message }) => message.length < 600)).toBe(true)
   })
 
+  it("says how many roles a block names when it names more than it checks", () => {
+    const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
+    const [error] = errorsIn(`<AzureAuth id="many" title="t" tenants={[${many.join(", ")}]} />`)
+    expect(error?.prop).toBe("tenants")
+    expect(error?.message).toContain(`${MAX_REACH_ROLES + 1} roles`)
+    expect(error?.message).toContain(`at most ${MAX_REACH_ROLES}`)
+  })
+
   it("refuses tenants that are not a list of roles with text, and more roles than it checks", () => {
     const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
     expect(
@@ -1595,6 +1603,53 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
     expect(seen.rows).toEqual(["reachable", "notNeeded"])
     expect(seen.status).toEqual({ _tag: "Idle" })
+  })
+})
+
+describe("a role that is not optional, whose id comes to nothing", () => {
+  const FOR = [
+    '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[{ role: "billing", id: "{{ .outputs.pick.BillingTenantId }}" }]} />',
+    '<Pick id="pick" value="" />',
+    '<Needy id="billing_step" envFrom={["azure"]} azureTenants={["billing"]} />',
+  ].join("\n")
+
+  it("says so in its row and holds the step that needs it, blocked by the tenant, rather than waiting for nothing", async () => {
+    const seen = await trusted(FOR, (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+        yield* choose(s, "azure", "tenant", CONTOSO)
+        yield* choose(s, "azure", "subscription", null)
+        yield* once(s, "azure", "Ready")
+        yield* ran(s, "pick")
+        const view = yield* viewWhen(
+          s,
+          "azure",
+          asCredential,
+          (v) => v.credential?._tag === "Ready" && v.credential.reach?.[0]?.status !== "pending",
+        )
+        const status = yield* viewWhen(
+          s,
+          "billing_step",
+          asTask,
+          (v) =>
+            v.status._tag === "Blocked" &&
+            v.status.by.some((blocker) => blocker._tag === "TenantUnreachable"),
+        )
+        return {
+          row: view.credential?._tag === "Ready" ? view.credential.reach?.[0] : undefined,
+          status: status.status,
+        }
+      }),
+    )
+    expect(seen.row).toMatchObject({ role: "billing", status: "invalid" })
+    expect(seen.row?.message).toContain("billing")
+    expect(seen.row?.message).toContain("empty")
+    expect(seen.row?.message).toContain("optional")
+    expect(seen.status).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+    })
   })
 })
 
