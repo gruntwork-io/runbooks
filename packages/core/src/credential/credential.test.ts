@@ -146,6 +146,21 @@ describe("credential wire schema", () => {
     expect(() => decode(MethodField)({ ...profile, secret: true, choices: choices(1) })).toThrow()
   })
 
+  it("lets a field's choice have an empty value, on the wire and in the engine, for a choice that means none", () => {
+    const field = {
+      name: "configuration",
+      label: "gcloud configuration",
+      required: false,
+      secret: false,
+      choices: [
+        { value: "", label: "No configuration" },
+        { value: "default", label: "default" },
+      ],
+    }
+    for (const schema of [Wire.Field, MethodField])
+      expect(decode(schema)(field).choices?.map((choice) => choice.value)).toEqual(["", "default"])
+  })
+
   it("carries a field's picker in a method's look to the view whole, at most 1,000 choices of it", () => {
     const picker = (count: number) => ({
       choices: Array.from({ length: count }, (_, i) => ({ value: `r${i}`, label: `Region ${i}` })),
