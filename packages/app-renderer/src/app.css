@@ -674,6 +674,9 @@
   .issues-copy[data-copied] {
     @apply bg-success-muted text-success;
   }
+  .issues-not-copied {
+    @apply text-sm;
+  }
   .issues-details {
     @apply flex items-center gap-2 text-sm;
   }
@@ -801,10 +804,24 @@
   .block .block-outputs-not-copied {
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
-  .block .block-outputs {
-    @apply m-0 grid max-h-96 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] overflow-y-auto border-t border-border bg-muted p-3 font-mono text-xs;
+  /* The list under today's table head (ViewOutputs.tsx), Name and Value, scrolling as one with the
+     head on top. Folded, the box shows neither. */
+  .block .block-outputs-list {
+    @apply max-h-96 overflow-y-auto border-t border-border bg-muted px-3 pb-3;
   }
-  .block .block-outputs[hidden] {
+  .block .block-outputs-list:has(> .block-outputs[hidden]) {
+    @apply hidden;
+  }
+  .block .block-outputs-head {
+    @apply sticky top-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-muted pt-3 text-sm font-medium text-muted-foreground;
+  }
+  .block-outputs-head > span {
+    @apply border-b border-border px-2 py-1;
+  }
+  .block .block-outputs {
+    @apply m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] font-mono text-xs;
+  }
+  .block :is(.block-outputs, .block-outputs-head)[hidden] {
     @apply hidden;
   }
   /* A value beside its copy button, as today's row: the value cut to three lines, about today's
@@ -1414,6 +1431,13 @@
   .form-check {
     @apply flex items-center gap-2;
   }
+  /* Today's Browse… (GitClone's LocalRepoForm.tsx): the box, then the button, in one row. */
+  .form-browse {
+    @apply flex items-center gap-2;
+  }
+  .form-browse > :first-child {
+    @apply min-w-0 flex-1;
+  }
   .form-check input[type="checkbox"] {
     @apply size-4 rounded border-input text-primary;
   }
@@ -1625,7 +1649,10 @@
   .files-path > span:first-of-type {
     @apply min-w-0 truncate;
   }
-  .files-copied {
+  .files-copy > svg[data-copied] {
+    @apply text-success;
+  }
+  .files-not-copied {
     @apply text-xs;
   }
   .files-tree {
@@ -1999,6 +2026,19 @@
   /* text-warning-foreground: 8.12:1 on bg-warning-muted (light) and 10.88:1 (dark), over AA's 4.5. */
   .session-notice[data-tone="warning"] .session-notice-text {
     @apply text-warning-foreground;
+  }
+  /*
+   * Why the launch's runbook did not open (system/launchNotice.tsx), in
+   * today's colors for a runbook that couldn't open: text-destructive is
+   * 4.5:1 or more on bg-destructive-muted (theme.test.ts).
+   */
+  .session-notice[data-tone="error"] {
+    @apply border-destructive/30 bg-destructive-muted;
+  }
+  .session-notice[data-tone="error"] > svg,
+  .session-notice[data-tone="error"] .session-notice-text,
+  .session-notice[data-tone="error"] .session-notice-title {
+    @apply text-destructive;
   }
   /*
    * break-words: a long SHELL path in a reason wraps rather than overflow.

@@ -8,16 +8,31 @@
 const MAX_COMPARED = 60
 
 /**
+ * The most candidates `nearest` compares. A search takes at most
+ * `MAX_CANDIDATES` x `MAX_COMPARED`^2 steps, about 1.8 million, so a form
+ * of 12,000 fields read 100 times costs what 100 searches of 500 do, not
+ * 24 times that. A form holds a few dozen fields, a module's inputs a
+ * hundred or two, and a runbook a few dozen ids.
+ */
+export const MAX_CANDIDATES = 500
+
+/**
  * The candidate an author most likely meant by `written`: the same name in
- * another case, or one a few edits away. Undefined when none is close, and
- * for a name, or beside a candidate, over `MAX_COMPARED` characters.
+ * another case, or one a few edits away. Undefined when none is close, for
+ * a name, or beside a candidate, over `MAX_COMPARED` characters, and when
+ * there are more than `MAX_CANDIDATES` candidates: none of them is compared.
  */
 export function nearest(written: string, candidates: Iterable<string>): string | undefined {
   const lower = written.toLowerCase()
   if (lower.length > MAX_COMPARED) return undefined
+  const names: string[] = []
+  for (const candidate of candidates) {
+    if (names.length === MAX_CANDIDATES) return undefined
+    names.push(candidate)
+  }
   let best: string | undefined
   let bestDistance = Math.max(1, Math.floor(written.length / 3)) + 1
-  for (const candidate of candidates) {
+  for (const candidate of names) {
     if (candidate === written || candidate.length > MAX_COMPARED) continue
     const other = candidate.toLowerCase()
     // Two names are at least as many edits apart as their lengths differ.
