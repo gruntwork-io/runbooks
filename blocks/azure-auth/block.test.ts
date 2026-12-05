@@ -1045,6 +1045,38 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       by: [{ _tag: "WaitingFor", block: blockId("pick"), capability: "run" }],
     })
   })
+
+  it("withdraws an agent's sign-in to a tenant the person has not approved once a run that uses the login starts", async () => {
+    const seen = await trusted(`${ROWS}\n\n<Hold id="hold" envFrom={["azure"]} />`, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* ran(s, "pick")
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+        const asked = yield* s.agent.ActOnCredential({
+          session: s.session,
+          block: blockId("azure"),
+          action: { _tag: "SignInTo", role: "billing" },
+        })
+        const waiting = asCredential(yield* s.view("azure")).approval
+        yield* s.client.RunBlock({ session: s.session, block: blockId("hold") })
+        yield* viewWhen(s, "hold", asTask, (view) => view.status._tag === "Running")
+        const after = asCredential(yield* s.view("azure"))
+        yield* s.client.CancelBlock({ session: s.session, block: blockId("hold") })
+        return {
+          asked,
+          waiting,
+          after: after.approval,
+          state: after.credential?._tag,
+          signIns: s.calls().filter((call) => call.method === "signInTo").length,
+        }
+      }),
+    )
+    expect(seen.asked._tag).toBe("AwaitingApproval")
+    expect(seen.waiting).toMatchObject({ block: "azure", action: "SignInTo" })
+    expect(seen.after).toBeUndefined()
+    expect(seen.state).toBe("Ready")
+    expect(seen.signIns).toBe(0)
+  })
 })
 
 describe("AzureAuth's instruction", () => {
