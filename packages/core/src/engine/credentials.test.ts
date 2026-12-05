@@ -7228,6 +7228,25 @@ describe("an agent's credential action awaiting approval", () => {
     )
   })
 
+  it("takes an agent's CheckAgain on a Ready block at once: it reads the login the block has and changes nothing", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          const before = yield* rb.until("cloud", "Ready")
+          const made = callsOf("cloud").length
+          expect(yield* asAgent(rb.act("cloud", { _tag: "CheckAgain" }))).toEqual({
+            _tag: "Accepted",
+          })
+          expect(asCredential(yield* rb.view("cloud")).credential).toEqual(before)
+          expect(callsOf("cloud").slice(made)).toEqual(["env"])
+        }),
+      AGENTS,
+    )
+    expect(approvals()).toEqual([])
+  })
+
   it("holds an agent's Confirm of a found login until the person approves it, and takes it then", async () => {
     let approval: ApprovalId | undefined
     await withCloud(
