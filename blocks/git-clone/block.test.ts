@@ -2455,6 +2455,42 @@ describe("a local checkout", () => {
     )
   })
 
+  it("finds, for its done view, how many files the checkout tracks, its folder, and its remote without a token, and that it is a local checkout, with no remote when it has none", async () => {
+    const [found, working] = await withSession(
+      [LOCAL, '<GitClone id="bare" title="Use it" prefilledRepoDir="scratch" />'].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          yield* made(s, "scratch")
+          yield* s.run("c")
+          yield* s.run("bare")
+          return [
+            [(yield* s.view("c")).findings, (yield* s.view("bare")).findings],
+            s.working,
+          ] as const
+        }),
+      {
+        checkouts: {
+          "infra-live": {
+            files: ["a.tf", "b.tf"],
+            remotes: { origin: `https://oauth2:${TOKEN}@gitlab.example.com/acme/live.git` },
+          },
+          scratch: { files: ["a.tf"] },
+        },
+      },
+    )
+    expect(found).toEqual([
+      {
+        files: 2,
+        path: `${working}/infra-live`,
+        inWorkingFolder: "infra-live",
+        local: { remote: "https://gitlab.example.com/acme/live.git" },
+      },
+      { files: 1, path: `${working}/scratch`, inWorkingFolder: "scratch", local: {} },
+    ])
+    expect(JSON.stringify(found)).not.toContain(TOKEN)
+  })
+
   it("reads the owner and name from its first remote when it has no origin, and gives them empty with none", async () => {
     const outputs = await withSession(
       [LOCAL, '<GitClone id="bare" title="Use it" prefilledRepoDir="scratch" />'].join("\n\n"),

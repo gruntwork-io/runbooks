@@ -28,6 +28,22 @@ describe("a path in the session's folder, as the window shows it", () => {
       expect(shortenedIn(FOLDER, other)).toBe(other)
   })
 
+  it("leaves whole a folder that a name runs into before it, such as after a hyphen, a dot or a slash", () => {
+    for (const other of [`pre-${FOLDER}/infra`, `a.${FOLDER}/infra`, `b/${FOLDER}/infra`])
+      expect(shortenedIn(FOLDER, other)).toBe(other)
+  })
+
+  it("shortens the folder when the text goes on with a character no path name has, such as a space, a colon, a quote or a bracket", () => {
+    for (const [text, shown] of [
+      [`${FOLDER} is the folder`, "session is the folder"],
+      [`folder: ${FOLDER}: gone`, "folder: session: gone"],
+      [`"${FOLDER}"`, '"session"'],
+      [`(${FOLDER})`, "(session)"],
+      [`${FOLDER},${FOLDER}/b`, "session,session/b"],
+    ] as const)
+      expect(shortenedIn(FOLDER, text)).toBe(shown)
+  })
+
   it("shortens each path in a value of several, as today's, and a folder written with a slash at its end", () => {
     expect(shortenedIn(FOLDER, `cloned ${FOLDER}/a and ${FOLDER}/b`)).toBe(
       "cloned session/a and session/b",

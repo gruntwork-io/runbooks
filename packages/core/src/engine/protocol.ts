@@ -73,7 +73,7 @@ export { MarkdownPart } from "../document/tree.ts"
  * it reaches the block contract through this module only.
  */
 export { BlockId } from "@runbooks/blocks-core/contract"
-export { BlockStatus } from "@runbooks/blocks-core/status"
+export { BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
 export { PathKind } from "@runbooks/blocks-core/form"
 
 /**
@@ -4474,8 +4474,9 @@ export type PickedPath = typeof PickedPath.Type
  * time.
  *
  * - `PickPathError` when no dialog could be shown, one is already showing,
- *   or the dialog gave a path that isn't absolute or is longer than
- *   `LIMITS.maxPickedPathLength`: `message` says which.
+ *   or the dialog gave a path that isn't absolute, is longer than
+ *   `LIMITS.maxPickedPathLength` or holds a control character, which a
+ *   field's box would strip or draw as nothing: `message` says which.
  * - Interrupted, the dialog stays until the person closes it, and only
  *   its answer is lost.
  */

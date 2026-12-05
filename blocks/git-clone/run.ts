@@ -1211,12 +1211,21 @@ const checkout = (
         }).pipe(Effect.orElseSucceed(() => undefined)))
       const files = yield* trackedFiles(folder, env)
       const branch = yield* branchCheckedOut(folder, env)
+      const shown = remote === undefined ? undefined : stripUrlCredentials(remote)
+      const inWorkingFolder = labelInside(input.roots.working, folder)
+      const found: CloneFindings = {
+        ...(files === undefined ? {} : { files }),
+        path: folder,
+        ...(inWorkingFolder === undefined ? {} : { inWorkingFolder }),
+        local: shown === undefined ? {} : { remote: shown },
+      }
       return Stream.fromIterable([
         log(
-          `Using the checkout at ${folder}${counted(files)}${remote === undefined ? ", which has no remote" : `, from ${stripUrlCredentials(remote)}`}.`,
+          `Using the checkout at ${folder}${counted(files)}${shown === undefined ? ", which has no remote" : `, from ${shown}`}.`,
         ),
         ...outputEvents({ clone_path: folder, ...ownerAndName(remote), org_id: "", repo_id: "" }),
         ...branch,
+        { _tag: "Findings", findings: found } satisfies Event,
       ])
     }),
   )

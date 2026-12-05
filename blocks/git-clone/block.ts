@@ -471,7 +471,7 @@ export const gitClone = defineTask({
     input,
   ): Stream.Stream<CloneEvent, TaskFailed, FileSystem | GitClient | LookupServices> =>
     runGitClone(input),
-  // What a clone found, for the view's done summary: its files and its folder.
+  // What a run found, for the view's done summary: its files and its folder, and a local checkout's remote.
   findings: CloneFindings,
   // What the repository browsers list, asked by the person's click.
   lookup: browseLookup,

@@ -179,8 +179,17 @@ test.describe("GitClone in the window", () => {
     await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(checkout).toHaveAttribute("data-status", "Done")
     await expect(checkout).toHaveAttribute("data-outcome", "success")
-    // It cloned nothing, so there is no summary to take the form's place: the form stays.
-    await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
+    // Today's panel takes the form's place, as a clone's summary does: what it tracks, its remote
+    // and its folder in the session, with Reset, in place of Stop using this repo, to bring the form back.
+    const panel = checkout.getByRole("status").filter({ hasText: "Using local checkout" })
+    await expect(panel.locator("p")).toHaveText([
+      "Using local checkout",
+      "3 tracked files",
+      "Remote: https://git.example.com/acme/infra.git",
+      "Repository path:session/infra",
+    ])
+    await expect(checkout.locator(".form-field")).toHaveCount(0)
+    await expect(checkout.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
     await expect(checkout.getByLabel("Log output", { exact: true })).toContainText(
       "from https://git.example.com/acme/infra.git.",
     )
@@ -203,6 +212,12 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(
       "https://git.example.com/acme/infra.git",
     )
+    // It stops using the checkout and brings its form back, as today's Stop using this repo does.
+    await checkout.getByRole("button", { name: "Reset", exact: true }).click()
+    await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
+    await expect(
+      checkout.getByRole("status").filter({ hasText: "Using local checkout" }),
+    ).toHaveCount(0)
   })
 
   test("picks a checkout's folder with Browse…: Local Checkout's dialog opens in the working folder, and takes a folder picked there relative to it, one elsewhere whole with its error; Adopt Checkout's takes it whole", async ({

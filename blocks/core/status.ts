@@ -67,3 +67,15 @@ export const BlockStatus = Schema.Union([
   Schema.TaggedStruct("Misconfigured", {}),
 ]).annotate({ identifier: "BlockStatus" })
 export type BlockStatus = typeof BlockStatus.Type
+
+/**
+ * What a task's latest run found (`BlockView.findings`), when that run
+ * ended Done with a pass: its `findings`, else none. A block's view draws
+ * a summary of what its run found only then, and the frame folds the form
+ * of a block that folds it (`TaskFold`) only then, so both ask this and
+ * the summary and the form are never both shown, nor both gone.
+ */
+export const findingsOfPass = <F>(
+  status: BlockStatus | undefined,
+  findings: F | undefined,
+): F | undefined => (status?._tag === "Done" && status.outcome === "success" ? findings : undefined)

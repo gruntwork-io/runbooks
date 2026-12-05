@@ -1,15 +1,19 @@
 /**
- * GitClone's view: its markdown, then, once a clone is done, today's green
- * summary (CloneResult.tsx): a check and "Clone complete", a folder and
- * how many files it downloaded, and the local path in the session's
- * working folder, as `session/target-repo`, the whole path on hover, with
- * a button that copies the whole path, as a terminal or an editor wants
- * it. The path is drawn as the frame draws one line (`ViewProps.oneLine`),
- * and said in each tooltip with its invisible characters, tabs and line
- * breaks marked (`markedOneLine`), so none reorders what the person reads.
- * It draws the summary from what the clone found (`CloneFindings`),
- * which a run that cloned nothing, a local checkout's or Use existing's,
- * doesn't give, so those draw only the markdown. The frame's task view
+ * GitClone's view: its markdown, then, once a run is done, today's green
+ * summary (CloneResult.tsx). A clone's has a check and "Clone complete", a
+ * folder and how many files it downloaded, and the local path in the
+ * session's working folder. A local checkout's has a check and "Using local
+ * checkout", a folder and how many files it tracks, its remote and its
+ * repository path. The path is shown as `session/target-repo`, the whole
+ * path on hover, with a button that copies the whole path, as a terminal
+ * or an editor wants it. The path and the remote are drawn as the frame
+ * draws one line (`ViewProps.oneLine`), and said in each tooltip with
+ * their invisible characters, tabs and line breaks marked
+ * (`markedOneLine`), so none reorders what the person reads.
+ * It draws the summary from what the run found (`CloneFindings`), which a
+ * run that is Use existing's doesn't give, so that one draws only the
+ * markdown. Today's "Clone again" and "Stop using this repo" are the
+ * frame's Reset below the summary. The frame's task view
  * below draws the form, the buttons, the log and the outputs. As the block
  * folds them (`folds`), the frame draws no form while the summary shows,
  * and the outputs start folded, as today's.
@@ -24,7 +28,7 @@
  */
 import { Check, CheckCircle, Copy, FolderOpen, Info } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
-import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { type BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
 import { parseGitRemoteUrl, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -71,7 +75,8 @@ export function GitCloneView({
   readonly fields?: ReadonlyArray<FieldView>
   readonly children?: ReactNode
 }) {
-  const done = status?._tag === "Done" && status.outcome === "success"
+  // The frame folds the form on the same question (`TaskBlock.folds`).
+  const found = findingsOfPass(status, findings)
   // Which forge its credential is for, once the block can ask: its lookup is refused while it waits for the credential.
   const source = useReply(
     lookup,
@@ -93,7 +98,7 @@ export function GitCloneView({
   return (
     <>
       {children}
-      {done && findings !== undefined ? <CloneComplete found={findings} oneLine={oneLine} /> : null}
+      {found === undefined ? null : <RunSummary found={found} oneLine={oneLine} />}
       {forge === undefined
         ? null
         : slot("gitUrl", {
@@ -179,7 +184,13 @@ function SshUrlNote({
   )
 }
 
-function CloneComplete({
+/** Today's words for the files: what a clone downloaded, or a checkout tracks. */
+const filesSaid = (files: number, tracked: boolean): string => {
+  const noun = files === 1 ? "file" : "files"
+  return tracked ? `${files} tracked ${noun}` : `Downloaded ${files} ${noun}`
+}
+
+function RunSummary({
   found,
   oneLine,
 }: {
@@ -187,6 +198,8 @@ function CloneComplete({
   readonly oneLine: (text: string) => ReactNode
 }) {
   const marked = markedOneLine(found.path)
+  const checkout = found.local
+  const remote = checkout?.remote === "" ? undefined : checkout?.remote
   const [copied, setCopied] = useState(false)
   const [notCopied, setNotCopied] = useState<string>()
   useEffect(() => {
@@ -210,21 +223,29 @@ function CloneComplete({
   return (
     <div
       role="status"
-      className="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4"
+      className="mb-3 flex flex-col gap-2 rounded-md border border-success/30 bg-success-muted p-4"
     >
       <p className="m-0 flex items-center gap-2 font-medium text-success-muted-foreground">
         <CheckCircle aria-hidden="true" className="size-5" />
-        Clone complete
+        {checkout === undefined ? "Clone complete" : "Using local checkout"}
       </p>
       {found.files === undefined ? null : (
         <p className="m-0 flex items-center gap-2 text-success-muted-foreground">
           <FolderOpen aria-hidden="true" className="size-4" />
-          Downloaded {found.files} {found.files === 1 ? "file" : "files"}
+          {filesSaid(found.files, checkout !== undefined)}
+        </p>
+      )}
+      {remote === undefined ? null : (
+        <p className="m-0 text-sm text-success-muted-foreground">
+          Remote:{" "}
+          <code title={markedOneLine(remote)} className="font-mono [overflow-wrap:anywhere]">
+            {oneLine(remote)}
+          </code>
         </p>
       )}
       <p className="m-0 flex items-center gap-1.5">
         <span className="shrink-0 text-sm font-medium text-success-muted-foreground">
-          Local path:
+          {checkout === undefined ? "Local path:" : "Repository path:"}
         </span>
         <code
           title={marked}

@@ -91,10 +91,14 @@ function lateEngine(
   // What the OS's dialog gives the next Browse…, and what each Browse… asked for.
   let picked: Picked = { _tag: "Cancelled" }
   const browsed: Array<PathBrowse> = []
+  // The dialog on screen, while the test holds it open.
+  let dialog: Promise<void> | undefined
   const pick = (browse: PathBrowse) =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
       browsed.push(browse)
-      return picked
+      return dialog === undefined
+        ? Effect.succeed(picked)
+        : Effect.promise(() => dialog!).pipe(Effect.map(() => picked))
     })
   const subscribe = (listener: () => void) => {
     listeners.add(listener)
@@ -139,6 +143,14 @@ function lateEngine(
     /** Has the OS's dialog give `answer` to each Browse… from now on. */
     picks: (answer: Picked) => {
       picked = answer
+    },
+    /** Keeps the OS's dialog on screen from now on, until the function it gives is called. */
+    holdsDialog: () => {
+      let close = () => {}
+      dialog = new Promise<void>((resolve) => {
+        close = resolve
+      })
+      return close
     },
     /** Draws the form; `asked`: the person pressed the block's run (Submit, Clone or Run). */
     page: (asked = false) => render(<Page asked={asked} />),
@@ -343,6 +355,33 @@ describe("FormView", () => {
     expect(engine.sent).toEqual([{ keyFile: "/Users/me/keys/sa.json" }])
     expect(screen.queryByRole("alert")).toBeNull()
     expect(engine.browsed).toEqual([{ kind: "file" }, { kind: "file" }, { kind: "file" }])
+  })
+
+  it("draws a field's Browse… disabled while the dialog shows, so a second click opens no second dialog, and enabled again once it closes", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([field("keyFile", "string", { browse: { kind: "file" } })])
+    engine.page()
+    const browse = screen.getByRole("button", { name: "Browse for Key File" }) as HTMLButtonElement
+    const closeDialog = engine.holdsDialog()
+    await user.click(browse)
+    expect(browse.disabled).toBe(true)
+    await user.click(browse)
+    expect(engine.browsed).toEqual([{ kind: "file" }])
+    await act(async () => closeDialog())
+    await waitFor(() => expect(browse.disabled).toBe(false))
+  })
+
+  it("draws no Browse… for a secret field, whatever it takes: a path picked would enter as text, and the box hides its text", () => {
+    lateEngine([
+      field("keyFile", "string", { sensitive: true, browse: { kind: "file" } }),
+      field("keyPath", "string", { browse: { kind: "file" } }),
+    ]).page()
+    expect(inside(screen.getByTestId("field-keyFile")).queryByRole("button")).toBeNull()
+    expect(
+      inside(screen.getByTestId("field-keyPath")).getByRole("button", {
+        name: "Browse for Key Path",
+      }),
+    ).toBeTruthy()
   })
 
   it("draws a field's Browse… disabled while the field takes no typing", () => {
