@@ -212,6 +212,12 @@ test.describe("GitClone in the window", () => {
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(
       "https://git.example.com/acme/infra.git",
     )
+    // It stops using the checkout and brings its form back, as today's Stop using this repo does.
+    await checkout.getByRole("button", { name: "Reset", exact: true }).click()
+    await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
+    await expect(
+      checkout.getByRole("status").filter({ hasText: "Using local checkout" }),
+    ).toHaveCount(0)
   })
 
   test("picks a checkout's folder with Browse…: Local Checkout's dialog opens in the working folder, and takes a folder picked there relative to it, one elsewhere whole with its error; Adopt Checkout's takes it whole", async ({
