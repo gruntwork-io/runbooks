@@ -150,24 +150,36 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
               ROW_GRID,
               // A row with a bar is as tall as the bar's segments. One with a
               // note grows with it.
-              counted ? "h-9" : "min-h-9 py-1.5",
+              counted ? "h-9" : "min-h-9 gap-y-0.5 py-1.5 @2xl:h-9 @2xl:gap-y-0 @2xl:py-0",
               "w-full cursor-pointer text-left text-[13px]",
               isOpen ? "bg-panel-selected" : "group-hover/row:bg-foreground/5",
             )}
           >
-            <span className="flex min-w-0 font-mono text-xs whitespace-pre">
+            <span className="@container/crumb flex min-w-0 font-mono text-xs whitespace-pre">
               {/* Not truncate: its nowrap would drop the space before the leaf.
               The parent is cut from the left, so the part next to the leaf
               stays, and two leaves of one name ("eastus / identity",
-              "westus2 / identity") still differ. The leaf and its " / " give
-              up nothing until the parent is gone, then are cut at the end. */}
+              "westus2 / identity") still differ. The leaf with its " / " is
+              capped to leave it 5 characters, and is cut at the end beyond
+              that. Where the cell has no room for even those, the parent and
+              its " / " go and the leaf has the cell. */}
               {parent && (
-                <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground [direction:rtl]">
+                <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground [direction:rtl] @max-[5.5rem]/crumb:hidden">
                   <bdi>{parent}</bdi>
                 </span>
               )}
-              <span className="max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre">
-                {parent && <span className="text-panel-muted-foreground"> / </span>}
+              <span
+                className={cn(
+                  "max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre",
+                  parent && "max-w-[calc(100%-5ch)] @max-[5.5rem]/crumb:max-w-full",
+                )}
+              >
+                {parent && (
+                  <span className="text-panel-muted-foreground @max-[5.5rem]/crumb:hidden">
+                    {" "}
+                    /{" "}
+                  </span>
+                )}
                 <span className="font-semibold text-foreground">{crumb.leaf}</span>
               </span>
             </span>
@@ -176,7 +188,9 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
               <span className="min-w-0 truncate">{result.text}</span>
             </span>
             {!counted && (
-              <span className="col-[3/-1] line-clamp-2 text-xs whitespace-normal text-foreground [overflow-wrap:anywhere]">
+              // Under the unit's name, across the row, where the bar's column is
+              // too narrow for it. In the wide layout it's in the bar's column.
+              <span className="col-[1/-1] line-clamp-3 text-xs whitespace-normal text-foreground [overflow-wrap:anywhere] @2xl:col-[3/-1] @2xl:block @2xl:text-ellipsis @2xl:whitespace-nowrap">
                 {note}
               </span>
             )}
