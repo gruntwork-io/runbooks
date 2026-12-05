@@ -79,12 +79,14 @@ describe("AwsAuth's request", () => {
     })
   })
 
-  it("gives each field today's placeholder, and each tab's Default Region today's help", () => {
+  it("gives each field today's placeholder, and each tab's Default Region today's help and its picker", () => {
     const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
       Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
     const region = {
       defaultRegion: {
+        placeholder: "Select region...",
         help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+        picker: expect.any(Object),
       },
     }
     expect(fieldsOf(request(props({})).methodLooks)).toEqual({
@@ -97,6 +99,27 @@ describe("AwsAuth's request", () => {
       sso: { ssoStartUrl: { placeholder: "https://my-org.awsapps.com/start" }, ...region },
       profile: region,
     })
+  })
+
+  it("picks each tab's Default Region from today's list of AWS regions, by code beside name, with no row that empties it", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    const pickers = Object.values(looks).map((look) => look.fields?.["defaultRegion"])
+    expect(pickers).toHaveLength(3)
+    for (const region of pickers) {
+      expect(region?.placeholder).toBe("Select region...")
+      expect(region?.picker).toMatchObject({
+        search: "Search regions...",
+        noMatch: "No region found.",
+      })
+      expect(region?.picker).not.toHaveProperty("none")
+    }
+    const choices = pickers[0]?.picker?.choices ?? []
+    expect(choices).toContainEqual({ value: "us-east-1", label: "US East (N. Virginia)" })
+    expect(choices).toContainEqual({ value: "us-west-2", label: "US West (Oregon)" })
+    expect(choices).toContainEqual({ value: "us-gov-west-1", label: "AWS GovCloud (US-West)" })
+    expect(choices).toContainEqual({ value: "sa-east-1", label: "South America (São Paulo)" })
+    expect(new Set(choices.map((choice) => choice.value)).size).toBe(choices.length)
+    expect(choices.every((choice) => /^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(choice.value))).toBe(true)
   })
 
   it("maps each prop: sources in order, pins, the region setting, the tab and the SSO fields", () => {
@@ -435,7 +458,8 @@ describe("AwsAuth against the fake", () => {
       },
     })
     expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(ready.outputs).toEqual({})
+    // Its region, us-east-1 as none was picked, and no key.
+    expect(ready.outputs).toEqual({ AWS_REGION: { _tag: "Shown", value: "us-east-1" } })
     // The session's events reached the test, the sign-in's among them.
     expect(
       sent.filter((item) => JSON.stringify(item).includes('"CredentialChanged"')).length,
@@ -444,6 +468,37 @@ describe("AwsAuth against the fake", () => {
       expect(JSON.stringify(item)).not.toContain(SECRET)
       expect(inspect(item, { depth: null })).not.toContain(SECRET)
     }
+  })
+
+  it("gives the Default Region the person picked as AWS_REGION, and its default when they pick none", async () => {
+    const regionOf = (fields: Record<string, string>) =>
+      trusted(
+        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} defaultRegion="eu-west-1" />',
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "aws", "SignedOut")
+            yield* s.client.ActOnCredential({
+              session: s.session,
+              block: blockId("aws"),
+              action: {
+                _tag: "SignIn",
+                method: "credentials",
+                fields: Object.fromEntries(
+                  Object.entries({
+                    accessKeyId: "AKIAFAKE0001",
+                    secretAccessKey: SECRET,
+                    ...fields,
+                  }).map(([name, value]) => [name, Redacted.make(value)]),
+                ),
+              },
+            })
+            return (yield* once(s, "aws", "Ready")).outputs
+          }),
+      )
+    expect(await regionOf({ defaultRegion: "us-west-2" })).toEqual({
+      AWS_REGION: { _tag: "Shown", value: "us-west-2" },
+    })
+    expect(await regionOf({})).toEqual({ AWS_REGION: { _tag: "Shown", value: "eu-west-1" } })
   })
 
   it("asks to confirm a login it finds in the environment, and needs none when it pins what the login reaches", async () => {

@@ -39,12 +39,17 @@
  * below." when detection found nothing, each tab has the icon its block
  * gives it, the chosen one opens with the line saying what it does
  * (MethodGuide.tsx's `MethodLead`), each field has its block's
- * placeholder and line of help, the method's questions follow its button
+ * placeholder and line of help, a field its block lists values for is
+ * today's region picker (`Picker`), the method's questions follow its button
  * as disclosures (`SetupGuide`), and a field the method doesn't need
- * says "(optional)", as today's GoogleAuth and AwsAuth forms do.
+ * says "(optional)", as today's GoogleAuth and AwsAuth forms do, but not a
+ * picker the method fills with a default, which can't be emptied, as
+ * today's AwsAuth Default Region.
  */
+import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
+import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { DateTime, Effect, Redacted } from "effect"
-import { AlertTriangle, Eye, EyeOff } from "lucide-react"
+import { AlertTriangle, CheckIcon, ChevronsUpDown, Eye, EyeOff } from "lucide-react"
 import {
   createElement,
   type FormEvent,
@@ -542,6 +547,10 @@ function MethodForm({
         const fallback = Object.hasOwn(method.defaults, field.name)
           ? method.defaults[field.name]
           : undefined
+        const look =
+          method.look !== undefined && Object.hasOwn(method.look.fields, field.name)
+            ? method.look.fields[field.name]
+            : undefined
         return (
           <Field
             // A control takes its value once, so a new default draws a new one, as a send does a secret's.
@@ -549,14 +558,13 @@ function MethodForm({
             id={`${id}-${method.name}-${field.name}`}
             field={field}
             optional={
-              !field.required && !(method.oneOf ?? []).some((group) => group.includes(field.name))
+              !field.required &&
+              !(method.oneOf ?? []).some((group) => group.includes(field.name)) &&
+              (look?.picker === undefined || fallback === undefined)
             }
             value={shown(field)}
-            look={
-              method.look !== undefined && Object.hasOwn(method.look.fields, field.name)
-                ? method.look.fields[field.name]
-                : undefined
-            }
+            emptiable={fallback === undefined}
+            look={look}
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
             }
@@ -602,6 +610,7 @@ function Field({
   field,
   optional,
   value,
+  emptiable,
   look,
   keep,
 }: {
@@ -610,6 +619,8 @@ function Field({
   /** Whether the method signs in without it: not required, and in no `oneOf` group. */
   readonly optional: boolean
   readonly value: string | undefined
+  /** Whether a sign-in with it empty leaves it out: the method has no default for it. */
+  readonly emptiable: boolean
   /** Its placeholder and the line of help under it, as its block gives them. */
   readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
   /** Keeps what the person typed or picked; of a secret field, the caller keeps only whether it holds a value. */
@@ -649,18 +660,7 @@ function Field({
   return (
     <div className="form-field">
       {label}
-      {field.choices === undefined ? (
-        <input
-          id={id}
-          name={field.name}
-          type="text"
-          defaultValue={value}
-          spellCheck={false}
-          placeholder={look?.placeholder}
-          aria-describedby={helpId}
-          onChange={(event) => keep(event.currentTarget.value)}
-        />
-      ) : (
+      {field.choices !== undefined ? (
         <select
           id={id}
           name={field.name}
@@ -675,9 +675,143 @@ function Field({
             </option>
           ))}
         </select>
+      ) : look?.picker !== undefined ? (
+        <Picker
+          id={id}
+          field={field}
+          picker={look.picker}
+          value={value}
+          placeholder={look.placeholder}
+          emptiable={emptiable}
+          describedBy={helpId}
+          keep={keep}
+        />
+      ) : (
+        <input
+          id={id}
+          name={field.name}
+          type="text"
+          defaultValue={value}
+          spellCheck={false}
+          placeholder={look?.placeholder}
+          aria-describedby={helpId}
+          onChange={(event) => keep(event.currentTarget.value)}
+        />
       )}
       {help}
     </div>
+  )
+}
+
+/**
+ * A field's picker (its look's `picker`), as today's AwsAuth and
+ * GoogleAuth pick a Default Region (DefaultRegionPicker.tsx,
+ * RegionPicker.tsx): a box showing the value picked, beside its name when
+ * the picker lists it, or the field's placeholder while it holds none. It
+ * opens a search over the values and their names, with a check by the one
+ * picked. Once a value is picked, a method with no default for the field
+ * also offers the picker's row that empties it. The value picked goes into
+ * the sign-in through an input of the field's name, as a typed one does.
+ *
+ * The popover is not modal, as the form's choices' (formView.tsx's
+ * ChoicesControl): a modal one locks the page's scroll with a `<style>`
+ * element, which the CSP refuses.
+ */
+function Picker({
+  id,
+  field,
+  picker,
+  value,
+  placeholder,
+  emptiable,
+  describedBy,
+  keep,
+}: {
+  readonly id: string
+  readonly field: Method["fields"][number]
+  readonly picker: NonNullable<NonNullable<Method["look"]>["fields"][string]["picker"]>
+  readonly value: string | undefined
+  readonly placeholder: string | undefined
+  readonly emptiable: boolean
+  readonly describedBy: string | undefined
+  readonly keep: (text: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState("")
+  const [picked, setPicked] = useState(value ?? "")
+  const pick = (next: string) => {
+    setPicked(next)
+    keep(next)
+    setOpen(false)
+    setSearch("")
+  }
+  const named = picker.choices.find((choice) => choice.value === picked)
+  return (
+    <>
+      <input type="hidden" name={field.name} value={picked} />
+      <Popover
+        open={open}
+        onOpenChange={(opened) => {
+          setOpen(opened)
+          if (!opened) setSearch("")
+        }}
+      >
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            id={id}
+            role="combobox"
+            aria-describedby={describedBy}
+            className="form-choices-picker"
+          >
+            {picked === "" ? (
+              <span className="auth-picker-empty">{placeholder}</span>
+            ) : (
+              <span className="auth-picker-picked">
+                <span className="auth-picker-value">{picked}</span>
+                {named === undefined ? null : <span>{named.label}</span>}
+              </span>
+            )}
+            <ChevronsUpDown aria-hidden="true" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            className="form-choices-popover auth-picker-popover"
+            align="start"
+            sideOffset={4}
+            aria-label={field.label}
+          >
+            <CommandRoot label={`Search ${field.label}`}>
+              <CommandInput placeholder={picker.search} value={search} onValueChange={setSearch} />
+              <CommandList label={field.label}>
+                <CommandEmpty>{picker.noMatch}</CommandEmpty>
+                {!emptiable || picked === "" || picker.none === undefined ? null : (
+                  <CommandItem value={picker.none} aria-checked={false} onSelect={() => pick("")}>
+                    <CheckIcon aria-hidden="true" className="auth-picker-check" />
+                    <span className="auth-picker-none">{picker.none}</span>
+                  </CommandItem>
+                )}
+                {picker.choices.map((choice) => (
+                  <CommandItem
+                    key={choice.value}
+                    value={choice.value}
+                    keywords={[choice.label]}
+                    aria-label={`${choice.value} ${choice.label}`}
+                    aria-checked={choice.value === picked}
+                    onSelect={() => pick(choice.value)}
+                  >
+                    <CheckIcon aria-hidden="true" className="auth-picker-check" />
+                    <span className="auth-picker-value">{choice.value}</span>
+                    <span className="auth-picker-label">{choice.label}</span>
+                  </CommandItem>
+                ))}
+              </CommandList>
+            </CommandRoot>
+          </PopoverContent>
+        </PopoverPortal>
+      </Popover>
+    </>
   )
 }
 

@@ -504,13 +504,14 @@ function isSparseCheckout(deps: Deps, repoPath: string) {
 }
 
 /**
- * What is at `at` itself, its last link not followed: a folder, another
- * entry, or nothing. A path that can't be read (a folder on the way it may
- * not search) is neither there nor missing, so it is a defect, which stops
- * stageAll before it stages a guess.
+ * What is at `relative` in `repoRoot` itself, its last link not followed:
+ * a folder, another entry, or nothing. A path the OS won't read (a folder
+ * on the way this user may not search) is neither there nor missing, so
+ * stageAll fails there, before it stages a guess.
  */
-const entryAt = (files: FileSystemShape, at: string) =>
-  files.isSymbolicLink(at).pipe(
+const entryAt = (files: FileSystemShape, repoRoot: string, relative: string) => {
+  const at = path.join(repoRoot, relative)
+  return files.isSymbolicLink(at).pipe(
     Effect.flatMap((link) =>
       link
         ? Effect.succeed("other" as const)
@@ -519,35 +520,38 @@ const entryAt = (files: FileSystemShape, at: string) =>
           ),
     ),
     Effect.catchTag("FileNotFoundError", () => Effect.succeed("none" as const)),
-    Effect.orDie,
+    Effect.mapError(() =>
+      stopped(
+        "git add",
+        `Runbooks stopped staging: it can't read whether ${namedWord(relative, NAMED_PATH_CHARS)}, outside the sparse checkout, is there in ${namedWord(repoRoot, NAMED_PATH_CHARS)}, and either guess commits the wrong thing. Make the folders on its way readable to you, then try again.`,
+      ),
+    ),
   )
+}
 
 /**
  * The repo-relative paths, of those given, that are on disk under `repoRoot`.
  * A directory found missing is remembered, so the many entries outside a
  * sparse checkout cost one look per missing directory, not one per file. A
  * path through a symlinked directory counts as missing, as it does for git;
- * one that can't be read stops it (entryAt).
+ * one the OS won't read fails it (entryAt).
  */
 const pathsOnDisk = (files: FileSystemShape, repoRoot: string, paths: readonly string[]) =>
   Effect.gen(function* () {
     const dirs = new Map<string, boolean>([[".", true]])
-    const isDir = (dir: string): Effect.Effect<boolean> =>
+    const isDir = (dir: string): Effect.Effect<boolean, GitError> =>
       Effect.gen(function* () {
         const known = dirs.get(dir)
         if (known !== undefined) return known
         const found =
           (yield* isDir(path.posix.dirname(dir))) &&
-          (yield* entryAt(files, path.join(repoRoot, dir))) === "folder"
+          (yield* entryAt(files, repoRoot, dir)) === "folder"
         dirs.set(dir, found)
         return found
       })
     const present: string[] = []
     for (const p of paths) {
-      if (
-        (yield* isDir(path.posix.dirname(p))) &&
-        (yield* entryAt(files, path.join(repoRoot, p))) !== "none"
-      )
+      if ((yield* isDir(path.posix.dirname(p))) && (yield* entryAt(files, repoRoot, p)) !== "none")
         present.push(p)
     }
     return present
