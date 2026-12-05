@@ -30,6 +30,12 @@
  * and a block setting other than `defaultRegion` and `defaultZone`, or one
  * of those that is no name, are refused in the plugin's words.
  *
+ * Google Sign-In needs an OAuth client: the plugin refuses a sign-in with
+ * none, half of one, or a file and an id, and marks the method unavailable
+ * at configure while its environment holds none (GOOGLE_OAUTH_CLIENT_CREDENTIALS,
+ * or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET), whatever the
+ * block's own client props say: configure sees only the environment.
+ *
  * Unlike the plugin, it reads no key file or client file.
  */
 import type { FakeScript } from "@runbooks/core/credential/fake"
@@ -95,6 +101,36 @@ const regionCheck = (value: string): string | undefined =>
     ? undefined
     : `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${NAME_RULE}`
 
+const NO_CLIENT =
+  "Google sign-in needs a Desktop app OAuth client, and this build has none. Give the block's clientId and clientSecret, or clientFile, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file."
+
+const MISSING_SECRET =
+  "Google issues a client secret with every Desktop app client, and a credential signed in without it can't be refreshed."
+
+/**
+ * The plugin's resolution of the OAuth client, as the words of its refusal:
+ * the fields' id and secret, or client file; else the file
+ * GOOGLE_OAUTH_CLIENT_CREDENTIALS names; else GOOGLE_OAUTH_CLIENT_ID and
+ * GOOGLE_OAUTH_CLIENT_SECRET. It reads no file, so a file counts as a client.
+ */
+const clientRefusal = (
+  fields: { readonly [name: string]: string },
+  environment: { readonly [name: string]: string },
+): string | undefined => {
+  const given = (name: string) => (fields[name] ?? "") !== ""
+  const set = (name: string) => (environment[name] ?? "").trim() !== ""
+  if (given("clientFile") && (given("clientId") || given("clientSecret")))
+    return "Give clientId and clientSecret, or clientFile, not both."
+  if (given("clientId") && given("clientSecret")) return undefined
+  if (given("clientId")) return `clientId was given without clientSecret. ${MISSING_SECRET}`
+  if (given("clientSecret")) return "clientSecret was given without clientId."
+  if (given("clientFile") || set("GOOGLE_OAUTH_CLIENT_CREDENTIALS")) return undefined
+  if (set("GOOGLE_OAUTH_CLIENT_ID") && set("GOOGLE_OAUTH_CLIENT_SECRET")) return undefined
+  if (set("GOOGLE_OAUTH_CLIENT_ID"))
+    return `GOOGLE_OAUTH_CLIENT_ID is set without GOOGLE_OAUTH_CLIENT_SECRET. ${MISSING_SECRET}`
+  return NO_CLIENT
+}
+
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
 
@@ -134,6 +170,8 @@ export const GOOGLE_FAKE: FakeScript = {
         field("clientFile", "OAuth client file"),
         field("defaultRegion", "Default Region"),
       ],
+      refusal: clientRefusal,
+      unavailableWithoutEnvironment: true,
       prompts: ["openUrl", "waiting"],
       signsInAs: "fake-google-user-0001",
     },

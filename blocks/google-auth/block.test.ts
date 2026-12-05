@@ -1466,35 +1466,38 @@ describe("GoogleAuth against the fake", () => {
         ? credential.methods.map((method) => method.defaults)
         : undefined
     }
-    const seen = await trusted(runbook, (s) =>
-      Effect.gen(function* () {
-        const before = defaultsOf(yield* once(s, "google", "SignedOut"))
-        const where = { session: s.session, block: blockId("where") }
-        yield* s.client.SetValues({
-          ...where,
-          values: { Project: "fake-project-dev", Region: "us-central1", Config: "dev" },
-        })
-        const typed = defaultsOf(yield* s.view("google"))
-        yield* s.client.RunBlock(where)
-        const after = defaultsOf(
-          yield* viewWhen(
-            s,
-            "google",
-            asCredential,
-            (view) => defaultsOf(view)?.[0]?.["project"] === "fake-project-dev",
-          ),
-        )
-        // Typed again, after a Submit, not yet submitted.
-        yield* s.client.SetValues({ ...where, values: { Project: "fake-project-prod" } })
-        const edited = defaultsOf(yield* s.view("google"))
-        yield* act(s, "google", { _tag: "SignIn", method: "oauth", fields: {} })
-        const ready = yield* once(s, "google", "Ready")
-        const configures = s
-          .calls()
-          .filter((call) => call.method === "configure")
-          .map((call) => call.params["settings"])
-        return { before, typed, after, edited, ready, configures }
-      }),
+    const seen = await trusted(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const before = defaultsOf(yield* once(s, "google", "SignedOut"))
+          const where = { session: s.session, block: blockId("where") }
+          yield* s.client.SetValues({
+            ...where,
+            values: { Project: "fake-project-dev", Region: "us-central1", Config: "dev" },
+          })
+          const typed = defaultsOf(yield* s.view("google"))
+          yield* s.client.RunBlock(where)
+          const after = defaultsOf(
+            yield* viewWhen(
+              s,
+              "google",
+              asCredential,
+              (view) => defaultsOf(view)?.[0]?.["project"] === "fake-project-dev",
+            ),
+          )
+          // Typed again, after a Submit, not yet submitted.
+          yield* s.client.SetValues({ ...where, values: { Project: "fake-project-prod" } })
+          const edited = defaultsOf(yield* s.view("google"))
+          yield* act(s, "google", { _tag: "SignIn", method: "oauth", fields: {} })
+          const ready = yield* once(s, "google", "Ready")
+          const configures = s
+            .calls()
+            .filter((call) => call.method === "configure")
+            .map((call) => call.params["settings"])
+          return { before, typed, after, edited, ready, configures }
+        }),
+      { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
     )
     // The region fills each tab's Default Region, and reaches the provider as its setting.
     expect(seen.before).toEqual([
@@ -1587,6 +1590,7 @@ describe("GoogleAuth against the fake", () => {
         Effect.gen(function* () {
           return { all: yield* once(s, "all", "Found"), two: yield* once(s, "two", "SignedOut") }
         }),
+      { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
     )
     expect(states.all.credential).toMatchObject({ _tag: "Found", source: "adc" })
     expect(offeredMethods(states.two).map((method) => method.name)).toEqual([

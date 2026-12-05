@@ -92,6 +92,23 @@ export interface FakeMethod {
   readonly oneOf?: ReadonlyArray<ReadonlyArray<string>>
   /** Why it cannot be used: signing in with it answers this. */
   readonly unavailable?: { readonly kind: Wire.ErrorKind; readonly message: string }
+  /**
+   * What the real plugin refuses of a sign-in with it, from its fields and
+   * its environment together, as the words of its `invalidParams`: no OAuth
+   * client, or half of one. None for a sign-in it takes. Checked after the
+   * fields one by one.
+   */
+  readonly refusal?: (
+    fields: { readonly [name: string]: string },
+    environment: { readonly [name: string]: string },
+  ) => string | undefined
+  /**
+   * `configure` marks it unavailable, `notConfigured` with the words of
+   * `refusal` of no fields, while the environment alone makes the plugin
+   * refuse it, so its tab says why before the person clicks it. A sign-in
+   * with it still answers `refusal`'s.
+   */
+  readonly unavailableWithoutEnvironment?: true
   /** What it shows the person, in order, before it signs in. */
   readonly prompts?: ReadonlyArray<"openUrl" | "showCode" | "waiting">
   /** How long it then waits for the person: none, a time, or until it runs out of time. */
@@ -350,6 +367,16 @@ interface Configured {
   readonly settings: ReadonlyArray<readonly [setting: string, value: string]>
 }
 
+/** What `configure` says of why `method` cannot be used: its own reason, or the environment's. */
+const unavailabilityOf = (method: FakeMethod, environment: { readonly [name: string]: string }) => {
+  if (method.unavailable !== undefined) return { unavailable: method.unavailable }
+  const why =
+    method.unavailableWithoutEnvironment === true ? method.refusal?.({}, environment) : undefined
+  return why === undefined
+    ? {}
+    : { unavailable: { kind: "notConfigured", message: why } satisfies FakeMethod["unavailable"] }
+}
+
 const refusal = (kind: Wire.ErrorKind, message: string, data?: PluginRefusal["data"]) =>
   Effect.fail<PluginRefusal>(data === undefined ? { kind, message } : { kind, message, data })
 
@@ -417,7 +444,7 @@ export const fakeCredentialPlugin =
               label: method.label,
               fields: method.fields,
               ...(method.oneOf === undefined ? {} : { oneOf: method.oneOf }),
-              ...(method.unavailable === undefined ? {} : { unavailable: method.unavailable }),
+              ...unavailabilityOf(method, environment),
             })),
             levels: script.levels,
             sources: Object.keys(script.named ?? {}),
@@ -642,6 +669,11 @@ export const fakeCredentialPlugin =
           for (const group of method.oneOf ?? [])
             if (group.filter((name) => (wire.fields[name] ?? "") !== "").length !== 1)
               return yield* invalid(`Give exactly one of ${group.join(", ")}.`)
+          const unaccepted = method.refusal?.(
+            Object.fromEntries(Object.entries(wire.fields).filter(([, text]) => text !== "")),
+            environment,
+          )
+          if (unaccepted !== undefined) return yield* invalid(unaccepted)
           yield* checkConstraints(script, wire.pins, wire.requirements)
 
           const token = tokenOf(method, wire.fields)

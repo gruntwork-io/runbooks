@@ -154,7 +154,10 @@ test.describe("GoogleAuth in the window", () => {
   test("sign-in: Google Sign-In asks for the project after it, and gcloud Config signs in with the configuration's", async ({
     launch,
   }) => {
-    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    const { page } = await launch({
+      args: [testdata("sign-in")],
+      env: { ...DEV_MODE, GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
+    })
     await trust(page)
     const browser = blockOf(page, "browser")
 
@@ -240,7 +243,11 @@ test.describe("GoogleAuth in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("values")],
-      env: { ...DEV_MODE, GOOGLE_CREDENTIALS: KEY },
+      env: {
+        ...DEV_MODE,
+        GOOGLE_CREDENTIALS: KEY,
+        GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json",
+      },
     })
     await expectCleanRunbook(page)
     await trust(page)
