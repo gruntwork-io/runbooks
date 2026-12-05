@@ -161,8 +161,10 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
               stays, and two leaves of one name ("eastus / identity",
               "westus2 / identity") still differ. The leaf with its " / " is
               capped to leave it 5 characters, and is cut at the end beyond
-              that. Where the cell has no room for even those, the parent and
-              its " / " go and the leaf has the cell. */}
+              that, but not below 11 and a pixel, the pixel being what a rounded
+              "ch" can overflow by: a leaf of 8 characters stays whole.
+              Where the cell has no room for even those, the parent and its
+              " / " go and the leaf has the cell. */}
               {parent && (
                 <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground [direction:rtl] @max-[5.5rem]/crumb:hidden">
                   <bdi>{parent}</bdi>
@@ -171,7 +173,8 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
               <span
                 className={cn(
                   "max-w-full shrink-0 overflow-hidden text-ellipsis whitespace-pre",
-                  parent && "max-w-[calc(100%-5ch)] @max-[5.5rem]/crumb:max-w-full",
+                  parent &&
+                    "max-w-[max(calc(100%-5ch),calc(11ch+1px))] @max-[5.5rem]/crumb:max-w-full",
                 )}
               >
                 {parent && (
