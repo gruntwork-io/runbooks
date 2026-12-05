@@ -717,8 +717,7 @@ describe("the common auth view", () => {
     expect(labels).toEqual(["Key JSON", "Key file", "Project ID (optional)", "Account*"])
   })
 
-  it("marks a picker optional only while the person can empty it: not when its method fills it with a default", () => {
-    const pick = { placeholder: "Select region...", picker: PICKER }
+  it("marks a picker optional only while the person can empty it: not when its method fills it and the picker has no row that empties it", () => {
     const region = {
       name: "defaultRegion",
       label: "Default Region",
@@ -726,39 +725,69 @@ describe("the common auth view", () => {
       secret: false,
     }
     const zone = { name: "zone", label: "Zone", required: false, secret: false }
-    drawn({
-      _tag: "SignedOut",
-      methods: [
-        {
-          name: "keys",
-          label: "Keys",
-          fields: [region, zone],
-          // A text field with a default can still be emptied, and stays optional.
-          defaults: { defaultRegion: "eu-west-1", zone: "eu-west-1a" },
-          look: { help: [], fields: { defaultRegion: pick } },
-        },
-      ],
-    })
-    expect(Array.from(document.querySelectorAll("label"), (label) => label.textContent)).toEqual([
+    const { none: _none, ...keepsOne } = PICKER
+    const labelsOf = (
+      defaults: Record<string, string>,
+      picker: typeof PICKER | typeof keepsOne,
+    ) => {
+      cleanup()
+      drawn({
+        _tag: "SignedOut",
+        methods: [
+          {
+            name: "keys",
+            label: "Keys",
+            fields: [region, zone],
+            // A text field with a default can still be emptied, and stays optional.
+            defaults: { ...defaults, zone: "eu-west-1a" },
+            look: {
+              help: [],
+              fields: { defaultRegion: { placeholder: "Select region...", picker } },
+            },
+          },
+        ],
+      })
+      return Array.from(document.querySelectorAll("label"), (label) => label.textContent)
+    }
+    // No row empties it, and the method fills it: it is never empty.
+    expect(labelsOf({ defaultRegion: "eu-west-1" }, keepsOne)).toEqual([
       "Default Region",
       "Zone (optional)",
     ])
-    cleanup()
-    drawn({
-      _tag: "SignedOut",
-      methods: [
-        {
-          name: "keys",
-          label: "Keys",
-          fields: [region],
-          defaults: {},
-          look: { help: [], fields: { defaultRegion: pick } },
-        },
-      ],
-    })
-    expect(Array.from(document.querySelectorAll("label"), (label) => label.textContent)).toEqual([
+    // A row empties it, with a default or none.
+    expect(labelsOf({ defaultRegion: "eu-west-1" }, PICKER)).toEqual([
       "Default Region (optional)",
+      "Zone (optional)",
     ])
+    expect(labelsOf({}, PICKER)).toEqual(["Default Region (optional)", "Zone (optional)"])
+  })
+
+  it("offers the picker's row that empties a field though its method fills a default, and signs in with the field present and empty once it is", async () => {
+    const user = userEvent.setup()
+    const regions = {
+      name: "key",
+      label: "Service Account Key",
+      fields: [{ name: "defaultRegion", label: "Default Region", required: false, secret: false }],
+      defaults: { defaultRegion: "eu-west-1" },
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [regions] })
+    const picker = screen.getByRole("combobox", { name: "Default Region (optional)" })
+    expect(picker.textContent).toBe("eu-west-1Europe (Ireland)")
+    await user.click(picker)
+    await user.click(screen.getByRole("option", { name: "No default region" }))
+    expect(picker.textContent).toBe("Select region...")
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(Object.keys(request.action.fields)).toEqual(["defaultRegion"])
+    expect(
+      Redacted.value(request.action.fields["defaultRegion"] as Redacted.Redacted<string>),
+    ).toBe("")
   })
 
   it("names each field of a oneOf group by its label", () => {
