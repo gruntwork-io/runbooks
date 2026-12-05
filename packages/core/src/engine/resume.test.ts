@@ -4913,6 +4913,34 @@ describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierR
     })
   })
 
+  it("marks a script that names the sign-in with an old `<cloud>AuthId` prop, which the parser reads as an `envFrom` source", async () => {
+    const on = machine(
+      [
+        LOGINS,
+        '<Script id="old-prop" awsAuthId="login" command="deploy" outputs={["url"]} />',
+        '<Script id="plain-old-prop" awsAuthId="plain" command="deploy" outputs={["url"]} />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login", "plain")
+        yield* rb.run("old-prop")
+        yield* rb.run("plain-old-prop")
+      }),
+      IN_ENVIRONMENT,
+    )
+    const marks = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login", "plain")
+        return yield* marksOf(rb, ["old-prop", "plain-old-prop"])
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(marks).toEqual({ "old-prop": true, "plain-old-prop": undefined })
+  })
+
   it("marks a script that reads the outputs of a marked script, and keeps the mark when the one it read runs again, until it runs itself", async () => {
     const on = machine(
       [
