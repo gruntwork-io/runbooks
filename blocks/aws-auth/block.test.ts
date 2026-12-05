@@ -469,6 +469,37 @@ describe("AwsAuth against the fake", () => {
     }
   })
 
+  it("gives the Default Region the person picked as AWS_REGION, and its default when they pick none", async () => {
+    const regionOf = (fields: Record<string, string>) =>
+      trusted(
+        '<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} defaultRegion="eu-west-1" />',
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "aws", "SignedOut")
+            yield* s.client.ActOnCredential({
+              session: s.session,
+              block: blockId("aws"),
+              action: {
+                _tag: "SignIn",
+                method: "credentials",
+                fields: Object.fromEntries(
+                  Object.entries({
+                    accessKeyId: "AKIAFAKE0001",
+                    secretAccessKey: SECRET,
+                    ...fields,
+                  }).map(([name, value]) => [name, Redacted.make(value)]),
+                ),
+              },
+            })
+            return (yield* once(s, "aws", "Ready")).outputs
+          }),
+      )
+    expect(await regionOf({ defaultRegion: "us-west-2" })).toEqual({
+      AWS_REGION: { _tag: "Shown", value: "us-west-2" },
+    })
+    expect(await regionOf({})).toEqual({ AWS_REGION: { _tag: "Shown", value: "eu-west-1" } })
+  })
+
   it("asks to confirm a login it finds in the environment, and needs none when it pins what the login reaches", async () => {
     const states = await trusted(
       [
