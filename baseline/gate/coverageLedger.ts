@@ -146,7 +146,19 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "with outputs, keeps its values and Submit across a reload that changes only its title, and starts over when its page does",
   ),
 
+  // Check
+  of(["Check"])(
+    ["trust"],
+    "blocks/check/block.test.ts",
+    "moves the document's hash when it changes",
+  ),
+
   // Finish
+  of(["Finish"])(
+    ["trust"],
+    "blocks/finish/block.test.ts",
+    "moves the document's hash when it changes",
+  ),
   of(["Finish"])(
     ["resetRerun"],
     "blocks/finish/block.test.ts",
