@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import path from "node:path"
 import {
+  ASSERTION_HELPERS,
   caseFaultOf,
   caseIn,
   COMPUTED,
@@ -27,7 +28,7 @@ import {
   testCaseIn,
   verdictOf,
 } from "./fakes.ts"
-import { ASSERTION_HELPERS, E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
+import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const textIn = (root: string) => (file: string) => readFileSync(path.join(root, file), "utf8")

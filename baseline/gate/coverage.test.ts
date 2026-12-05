@@ -346,6 +346,16 @@ describe("the ledger's check of each test it names", () => {
     ).toEqual([])
   })
 
+  it("takes an e2e test to name the block through the constant or helper of its file that it uses, and no other", () => {
+    const RUNBOOK = 'const RUNBOOK = `<Check id="c" />`\n'
+    const HELPER = "function opened() {\n  return RUNBOOK\n}\n"
+    const using = (call: string) =>
+      `${RUNBOOK}${HELPER}${spec(e2eHolds.replace('toHaveTitle("x")', `toHaveTitle(${call})`))}`
+    expect(problemsOf("Check", SPEC, using("RUNBOOK"))).toEqual([])
+    expect(problemsOf("Check", SPEC, using("opened()"))).toEqual([])
+    expect(problemsOf("Check", SPEC, using('"x"'))).toHaveLength(1)
+  })
+
   it("names an e2e file Playwright does not run", () => {
     const problems = problemsOf("Finish", "e2e/fixtures.ts", spec(e2eHolds))
     expect(problems).toHaveLength(1)

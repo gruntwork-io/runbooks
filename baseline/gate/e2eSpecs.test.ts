@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { E2E_SPECS, STEP_0_E2E_SPECS } from "../baseline.ts"
 import {
-  ASSERTION_HELPERS,
   definesHelper,
   E2E_COUNTERPARTS,
   exitCodeOf,
@@ -15,6 +14,7 @@ import {
   statementsOf,
   verdictOf,
 } from "./e2eSpecs.ts"
+import { ASSERTION_HELPERS } from "./fakes.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const sorted = (items: Iterable<string>) => [...items].sort((a, b) => a.localeCompare(b))
