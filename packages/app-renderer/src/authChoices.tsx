@@ -69,6 +69,15 @@ const typedFieldOf = (choice: Choice, picked: Picked | undefined) => {
   return undefined
 }
 
+/** That a listing left targets out, and where to type one of them: the level's field, else the select's own choice. */
+const moreWords = (choice: Choice): string => {
+  const left = `and ${choice.optionsMore ?? 0} more not listed`
+  if (choice.look.typed !== undefined)
+    return `${left}: type one in the ${choice.look.typed.label} field`
+  if (choice.level.typed !== undefined) return `${left}: choose ${choice.level.typed.label}`
+  return left
+}
+
 /** A target as the select lists it: its name, and its id too when another has that name. */
 const optionName = (choice: Choice, target: Target): string =>
   choice.options.filter((other) => other.name === target.name).length > 1 &&
@@ -180,6 +189,9 @@ export function ChoiceRows({
           ))}
           {level.typed === undefined ? null : <option value={OTHER}>{level.typed.label}</option>}
         </select>
+        {choice.optionsMore === undefined ? null : (
+          <span className="auth-more">{moreWords(choice)}</span>
+        )}
         {badges === undefined || badges.length === 0 ? null : (
           <ul className="auth-badges" aria-label="Found in">
             {badges.map((badge) => (
