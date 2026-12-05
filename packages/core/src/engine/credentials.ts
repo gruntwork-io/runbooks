@@ -263,7 +263,12 @@ interface Opened {
 /** What a ChoosingTarget is on its way to: a sign-in held until the levels before it are chosen, or Ready. */
 type Choosing =
   | { readonly _tag: "SignIn"; readonly method: string; readonly fields: Fields }
-  | { readonly _tag: "Accept"; readonly source: string }
+  | {
+      readonly _tag: "Accept"
+      readonly source: string
+      /** The Ready block a change of its target started from. Absent for a first choice. */
+      readonly from?: ToReady
+    }
 
 interface Credential {
   /**
@@ -460,6 +465,37 @@ const nextLevel = (
       !Object.hasOwn(pins, level.name),
   )
 
+/**
+ * The id `identity` has at `level`, null if it has none there at an optional
+ * level, when the levels before it in `chosen` are as `identity` has them;
+ * undefined if one is another target, or `identity` has none at `level`.
+ */
+function currentOf(
+  identity: Identity,
+  levels: ReadonlyArray<Level>,
+  chosen: Chosen,
+  level: Level,
+): string | null | undefined {
+  const changed = levels
+    .slice(0, levels.indexOf(level))
+    .some(
+      (earlier) =>
+        Object.hasOwn(chosen, earlier.name) &&
+        idOf(chosen[earlier.name]) !== idOf(identity.targets[earlier.name]),
+    )
+  if (changed) return undefined
+  return idOf(identity.targets[level.name]) ?? (level.optional === true ? null : undefined)
+}
+
+/** The targets `identity` has at the levels before `level`, which changing the target at `level` keeps. */
+const targetsBefore = (levels: ReadonlyArray<Level>, level: Level, identity: Identity): Chosen =>
+  Object.fromEntries(
+    levels.slice(0, levels.indexOf(level)).flatMap((earlier) => {
+      const target = identity.targets[earlier.name]
+      return target === undefined ? [] : [[earlier.name, target] as const]
+    }),
+  )
+
 /** Whether `text` has more than `most` code points, counting no further than one past it. */
 function longerThan(text: string, most: number): boolean {
   const codePoints = text[Symbol.iterator]()
@@ -493,7 +529,7 @@ const TAKEN_IN: {
   SignIn: ["SignedOut", "RequirementNotMet", "Expired"],
   Cancel: ["Confirming", "SigningIn", "ChoosingTarget"],
   ChooseTarget: ["ChoosingTarget", "Ready"],
-  ChangeTarget: [],
+  ChangeTarget: ["Ready"],
   CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
@@ -1113,6 +1149,7 @@ export function makeCredentials(
     identity: Identity,
     source: string,
     chosen: Chosen = identity.targets,
+    from?: ToReady,
   ): Effect.Effect<Move, CredentialError> =>
     Effect.gen(function* () {
       const { pins } = requestOf(credential)
@@ -1137,13 +1174,16 @@ export function makeCredentials(
         const options = yield* bounded(
           opened.provider.targets(level.name, parentOf(levels, level, picked, pins), Option.none()),
         )
+        const current =
+          from === undefined ? undefined : currentOf(from.identity, levels, picked, level)
         return {
           _tag: "ChoosingTarget",
           level,
           options,
           chosen: picked,
           identity,
-          toward: { _tag: "Accept", source },
+          ...(current === undefined ? {} : { current }),
+          toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },
         }
       }
       const changed = Object.entries(picked).some(
@@ -1567,6 +1607,28 @@ export function makeCredentials(
     return option === undefined ? unlisted(state.level, id, offered, origin) : { option }
   }
 
+  /** The level `name` after sign-in, which the block does not pin, that a Ready block may change; or the levels it may. */
+  const levelChangeable = (
+    credential: Credential,
+    opened: Opened,
+    name: string,
+  ): { readonly refused: ActResult } | { readonly level: Level } => {
+    const { pins } = requestOf(credential)
+    const changeable = opened.info.levels.filter(
+      (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
+    )
+    const level = changeable.find((candidate) => candidate.name === name)
+    return level === undefined
+      ? {
+          refused: notOffered(
+            "level",
+            name,
+            changeable.map((candidate) => candidate.name),
+          ),
+        }
+      : { level }
+  }
+
   /**
    * The level after sign-in, which the block does not pin, that a Ready
    * block may choose another target at, or none at if it is optional; or
@@ -1580,19 +1642,9 @@ export function makeCredentials(
     name: string,
     id: string | null,
   ): { readonly refused: ActResult } | { readonly level: Level } => {
-    const { pins } = requestOf(credential)
-    const changeable = opened.info.levels.filter(
-      (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
-    )
-    const level = changeable.find((candidate) => candidate.name === name)
-    if (level === undefined)
-      return {
-        refused: notOffered(
-          "level",
-          name,
-          changeable.map((candidate) => candidate.name),
-        ),
-      }
+    const named = levelChangeable(credential, opened, name)
+    if ("refused" in named) return named
+    const { level } = named
     if (id === null)
       return level.optional === true ? { level } : { refused: notOffered("id", id, []) }
     const issue = level.typed === undefined ? undefined : typedTextIssue(level, id)
@@ -1648,10 +1700,11 @@ export function makeCredentials(
         if (state._tag === "Ready")
           return refused(changeableLevel(credential, opened.value, action.level, action.id))
         return undefined
+      case "ChangeTarget":
+        return refused(levelChangeable(credential, opened.value, action.level))
       case "Confirm":
       case "Decline":
       case "Cancel":
-      case "ChangeTarget":
       case "CheckAgain":
       case "SignOut":
         return undefined
@@ -1706,7 +1759,9 @@ export function makeCredentials(
             return yield* Effect.die(
               new Error("A block chose a target after sign-in with no identity."),
             )
-          yield* start(credential, () => accept(credential, opened, identity, next.source, chosen))
+          yield* start(credential, () =>
+            accept(credential, opened, identity, next.source, chosen, next.from),
+          )
           return accepted
         }
       }
@@ -1762,12 +1817,7 @@ export function makeCredentials(
       if ("refused" in changeable) return changeable.refused
       const { level } = changeable
       const { identity, source } = state
-      const before = Object.fromEntries(
-        levels.slice(0, levels.indexOf(level)).flatMap((earlier) => {
-          const target = identity.targets[earlier.name]
-          return target === undefined ? [] : [[earlier.name, target] as const]
-        }),
-      )
+      const before = targetsBefore(levels, level, identity)
       const parent = parentOf(levels, level, before, pins)
       if (id !== null && level.typed !== undefined) {
         const checked = yield* listedOrTyped(
@@ -1812,6 +1862,33 @@ export function makeCredentials(
           })
         }),
       )
+      return accepted
+    })
+
+  /** `state` with the values the block holds while it is Ready: what Cancel goes back to. None if it holds none. */
+  const readyOf = (credential: Credential, state: Ready): ToReady | undefined => {
+    const env = host.store.get(credential.slot.id)
+    return env === undefined ? undefined : { ...state, env }
+  }
+
+  /**
+   * Lists the targets at the level `name` of a Ready block, and waits for
+   * the person to choose: the block is ChoosingTarget with the targets
+   * before the level kept and the one it has there marked. Nothing is
+   * selected until one is chosen; the Ready it was is kept for Cancel.
+   */
+  const changeLevel = (credential: Credential, opened: Opened, state: Ready, name: string) =>
+    Effect.gen(function* () {
+      const changeable = levelChangeable(credential, opened, name)
+      if ("refused" in changeable) return changeable.refused
+      const { level } = changeable
+      const from = readyOf(credential, state)
+      if (from === undefined)
+        return yield* Effect.die(new Error(`${credential.slot.id} is Ready and holds no values.`))
+      const { identity, source } = state
+      const before = targetsBefore(opened.info.levels, level, identity)
+      yield* stop(credential)
+      yield* start(credential, () => accept(credential, opened, identity, source, before, from))
       return accepted
     })
 
@@ -1984,6 +2061,10 @@ export function makeCredentials(
                 action.id,
                 origin,
               )
+            break
+          case "ChangeTarget":
+            if (state._tag === "Ready")
+              return yield* changeLevel(credential, provider, state, action.level)
             break
           case "Cancel":
             // Stopping the check can stop a plugin that held the found login in memory

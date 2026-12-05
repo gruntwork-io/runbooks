@@ -4384,7 +4384,7 @@ describe("a secret in the provider's words", () => {
 // ---------------------------------------------------------------------------
 
 describe("changing a ready block's target", () => {
-  const ROLES = [
+  const CHANGEABLE_ROLES = [
     { id: "Admin", name: "Admin" },
     { id: "ReadOnly", name: "ReadOnly" },
   ]
@@ -4395,7 +4395,7 @@ describe("changing a ready block's target", () => {
   const changing = (script: Partial<ScriptedProvider> = {}) =>
     cloud({
       detect: () => found(who("111")),
-      targets: () => Effect.succeed(ROLES),
+      targets: () => Effect.succeed(CHANGEABLE_ROLES),
       select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
       ...script,
     })
@@ -4407,7 +4407,7 @@ describe("changing a ready block's target", () => {
         expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "Accepted" })
         expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
           level: { name: "role" },
-          options: ROLES,
+          options: CHANGEABLE_ROLES,
           current: "Admin",
           identity: who("111"),
         })
