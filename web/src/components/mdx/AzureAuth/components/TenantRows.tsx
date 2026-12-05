@@ -108,6 +108,12 @@ export function TenantRows({
                     <span className={`text-xs ${className.replace("animate-spin", "")}`}>
                       {statusText(row)}
                     </span>
+                    {row.rechecking && (
+                      <Loader2
+                        className="size-3 self-center animate-spin text-muted-foreground"
+                        aria-label="Checking again"
+                      />
+                    )}
                   </div>
                   {row.tenantId && (
                     <div className="font-mono text-xs text-muted-foreground">{row.tenantId}</div>

@@ -69,6 +69,8 @@ export function resolveTenantRoles(
 interface Check {
   readonly status: Exclude<TenantStatus, "pending" | "not_needed">
   readonly error?: string | undefined
+  /** Asked again; `status` is the last answer until the new one lands. */
+  readonly rechecking?: boolean | undefined
   readonly name?: string | undefined
   readonly domain?: string | undefined
 }
@@ -100,6 +102,7 @@ export function tenantRows(
       ...(check?.domain ? { domain: check.domain } : {}),
       status: signedIn ? (check?.status ?? "checking") : ("needs_sign_in" as const),
       ...(signedIn && check?.error ? { error: check.error } : {}),
+      ...(signedIn && check?.rechecking ? { rechecking: true } : {}),
     }
   })
 }
@@ -172,8 +175,18 @@ export function useTenantRoles({
     if (ids.length === 0) return
     const seq = ++checkSeqRef.current
     for (const id of ids) latestCheckRef.current.set(id, seq)
+    // A tenant with an answer keeps it while it is asked again: a ready row
+    // stays ready, and blocks that need it don't flash a waiting warning
     const checking = new Map(checksRef.current)
-    for (const id of ids) checking.set(id, { ...checking.get(id), status: "checking" })
+    for (const id of ids) {
+      const last = checking.get(id)
+      checking.set(
+        id,
+        last && last.status !== "checking"
+          ? { ...last, rechecking: true }
+          : { ...last, status: "checking" },
+      )
+    }
     updateChecks(checking)
     const answers = new Map<string, Check>()
     try {
@@ -204,8 +217,12 @@ export function useTenantRoles({
       for (const id of ids) answers.set(id, { status: "error", error })
     }
     const next = new Map(checksRef.current)
-    for (const [id, answer] of answers) {
-      if (latestCheckRef.current.get(id) === seq) next.set(id, answer)
+    for (const id of ids) {
+      if (latestCheckRef.current.get(id) !== seq) continue
+      const answer = answers.get(id)
+      const last = next.get(id)
+      if (answer) next.set(id, answer)
+      else if (last?.rechecking) next.set(id, { ...last, rechecking: false })
     }
     updateChecks(next)
   }
@@ -325,7 +342,7 @@ export function useTenantRoles({
     rows,
     roleSignIn,
     roleSignInError,
-    checking: rows.some((row) => row.status === "checking"),
+    checking: rows.some((row) => row.status === "checking" || row.rechecking),
     signInToRole: (role: string) => void signInToRole(role),
     cancelRoleSignIn,
     recheckAll: () => {

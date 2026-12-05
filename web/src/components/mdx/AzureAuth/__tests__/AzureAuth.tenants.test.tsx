@@ -10,8 +10,11 @@ import type { SavedBlockState } from "../../../../../../src/domain/session/histo
 import {
   decodeTenantRows,
   TENANT_ROWS_OUTPUT,
+  unmetTenantRoles,
   type TenantRole,
+  type TenantRow,
 } from "../../../../../../src/domain/azure/tenantRoles.ts"
+import { recheckTenantRoles } from "../tenantRecheck"
 
 vi.mock("@/contexts/useSession", () => ({
   useSession: () => ({ isReady: true }),
@@ -215,6 +218,82 @@ describe("AzureAuth tenant roles", () => {
     ])
     const after = testApi.callsTo("azure:check-tenants").slice(before)
     expect([...(after.at(-1)?.tenantIds ?? [])].sort()).toEqual([LZ_TENANT, BILLING_TENANT].sort())
+  })
+
+  describe("checked again before a block that needs them runs", () => {
+    const BOTH: TenantRole[] = [
+      { role: "landing zone", id: LZ_TENANT },
+      { role: "billing", id: BILLING_TENANT },
+    ]
+    const NEEDED = ["landing zone", "billing"]
+    /** Why a block needing both roles would wait, by the rows the block publishes. */
+    const waitingFor = () =>
+      unmetTenantRoles(NEEDED, decodeTenantRows(outputs()[TENANT_ROWS_OUTPUT]), '"azure"')
+
+    async function readyBlock() {
+      renderBlock({ tenants: BOTH })
+      await waitFor(() => {
+        expect(row("AZURE_TENANT_LANDING_ZONE")).toHaveAttribute("data-status", "ready")
+        expect(row("AZURE_TENANT_BILLING")).toHaveAttribute("data-status", "ready")
+      })
+      await waitFor(() => expect(waitingFor()).toEqual([]))
+      return testApi.hold("azure:check-tenants")
+    }
+
+    it("keeps a ready row ready while it is checked, so the block doesn't show a wait", async () => {
+      const held = await readyBlock()
+      let after: Promise<TenantRow[]> | undefined
+      act(() => {
+        after = recheckTenantRoles("azure", NEEDED)
+      })
+      await waitFor(() => expect(held).toHaveLength(1))
+
+      expect(row("AZURE_TENANT_LANDING_ZONE")).toHaveAttribute("data-status", "ready")
+      expect(row("AZURE_TENANT_BILLING")).toHaveAttribute("data-status", "ready")
+      expect(screen.getAllByLabelText("Checking again")).toHaveLength(2)
+      expect(waitingFor()).toEqual([])
+
+      await act(async () => {
+        held[0]!.resolve({
+          tenants: [
+            { tenantId: LZ_TENANT, status: "ready" },
+            { tenantId: BILLING_TENANT, status: "ready" },
+          ],
+        })
+        await after
+      })
+      expect(screen.queryByLabelText("Checking again")).not.toBeInTheDocument()
+      expect(unmetTenantRoles(NEEDED, await after, '"azure"')).toEqual([])
+    })
+
+    it("returns a row that went bad, so the block says why it won't run", async () => {
+      const held = await readyBlock()
+      let after: Promise<TenantRow[]> | undefined
+      act(() => {
+        after = recheckTenantRoles("azure", ["billing"])
+      })
+      await waitFor(() => expect(held).toHaveLength(1))
+
+      await act(async () => {
+        held[0]!.resolve({
+          tenants: [
+            {
+              tenantId: BILLING_TENANT,
+              status: "needs_mfa",
+              error: "AADSTS50076: you must use multi-factor authentication",
+              displayName: "Fabrikam Billing",
+            },
+          ],
+        })
+        await after
+      })
+
+      expect(row("AZURE_TENANT_BILLING")).toHaveAttribute("data-status", "needs_mfa")
+      expect(unmetTenantRoles(NEEDED, await after, '"azure"')).toEqual([
+        'Sign in to Fabrikam Billing (billing) in "azure"',
+      ])
+      expect(waitingFor()).toEqual(['Sign in to Fabrikam Billing (billing) in "azure"'])
+    })
   })
 
   it("checks every row of a restored session again, in its own config dir", async () => {
