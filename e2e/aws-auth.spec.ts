@@ -198,6 +198,28 @@ test.describe("AwsAuth in the window", () => {
     await expect(region).toHaveText(/^eu-west-1\s*Europe \(Ireland\)$/)
   })
 
+  test("sign-in: the open region list's scrollbar is drawn in the theme's colors, as the runbook's is", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    await trust(page)
+    const region = blockOf(page, "sso").getByRole("combobox", { name: /^Default Region/ })
+    const list = page.getByRole("dialog", { name: "Default Region" }).getByRole("listbox")
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme })
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+        .toBe(theme === "dark")
+      await region.click()
+      await expect(list).toBeVisible()
+      expect(await list.evaluate((element) => getComputedStyle(element).colorScheme)).toBe(
+        theme === "dark" ? "dark" : "normal",
+      )
+      await page.keyboard.press("Escape")
+      await expect(list).toHaveCount(0)
+    }
+  })
+
   test("sign-in: an AWS SSO sign-in asks for the account, then the role, and the card shows both", async ({
     launch,
   }) => {
