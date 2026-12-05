@@ -67,8 +67,12 @@ interface Asked {
   readonly answer: (outcome: LookedUp) => void
 }
 
+/** The same block, written with no id. */
+const { id: _id, ...ANONYMOUS_BLOCK } = Schema.encodeSync(DocumentBlock)(block)
+const anonymous = Schema.decodeUnknownSync(DocumentBlock)(ANONYMOUS_BLOCK)
+
 /** The frame drawing `Own` for a task block, over an engine that answers each lookup when `answer` is called. */
-function drawn(Own: View<Schema.Json, Schema.Json, Schema.Json>) {
+function drawn(Own: View<Schema.Json, Schema.Json, Schema.Json>, written: DocumentBlock = block) {
   const asked: Asked[] = []
   const live = makeLiveStore()
   live.set({ blocks: new Map([[view.block, view]]) })
@@ -127,7 +131,7 @@ function drawn(Own: View<Schema.Json, Schema.Json, Schema.Json>) {
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [block],
+            blocks: [written],
           }}
           runbook="/work/runbook.mdx"
           session="s-1"
@@ -177,6 +181,15 @@ describe("a block's own view, asking its block's lookup", () => {
     cleanup()
     await act(async () => {})
     expect(asked[0]?.stopped).toBe(true)
+  })
+})
+
+describe("a block's own view, asking though its block has no id", () => {
+  it("is told it can't look anything up, and the engine is asked nothing", async () => {
+    const asked = drawn(Asking, anonymous)
+    await act(async () => {})
+    expect(screen.getByText(/^failed: This block has no id/)).not.toBeNull()
+    expect(asked).toEqual([])
   })
 })
 
