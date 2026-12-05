@@ -1424,6 +1424,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
           />
           {schema.map(([name, type]) => {
             const shown = adding.values[name] ?? ""
+            // An id is never drawn, so `name` stays as written in it: marking it protects no reader.
             const set = (text: string) =>
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })
             return (
