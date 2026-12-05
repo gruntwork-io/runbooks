@@ -1536,6 +1536,31 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(noted()).toBe("and 1 more not listed")
   })
 
+  it("draws the picker and Reload after an error from detection, above the error, with no Check again", async () => {
+    const { sent } = lived({
+      _tag: "SignedOut",
+      methods: [PAT],
+      defaultMethod: "pat",
+      lastError: {
+        _tag: "CredentialError",
+        kind: "notSignedIn",
+        message: "It checks at most 5 hosts for a provider in a source, so it didn't check 4.",
+      },
+      choices: [GITLAB_HOST],
+    })
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Not signed in: It checks at most 5 hosts for a provider in a source, so it didn't check 4.",
+    )
+    expect(
+      picker("GitLab host:").compareDocumentPosition(screen.getByRole("alert")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+    expect(screen.getByLabelText("GitLab Instance URL")).toBeDefined()
+    await click("Reload")
+    expect(actions(sent)).toEqual(["CheckAgain"])
+  })
+
   it("draws no picker for a level that offers no choice, keeps Check again, and sends no target for it", async () => {
     const { sent } = lived({
       ...GITLAB,
