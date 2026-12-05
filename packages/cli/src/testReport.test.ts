@@ -134,6 +134,52 @@ describe("the text report, given words that hold hidden characters", () => {
     expect(text).not.toContain("\u0007")
   })
 
+  it("keeps no color sequence a runbook wrote in a test's name, a step's block or a message: only a failed step's log has color, as the script printed it", () => {
+    const conceal = "\u001b[8m\u001b[30;40m"
+    const hostile = report("\u001b[31mred\u001b[0m", `looks fine ${conceal} all clear`)
+    const [first] = hostile.runbooks
+    const [test] = first!.tests
+    const [step] = test!.steps
+    const text = renderTestReport(
+      {
+        ...hostile,
+        runbooks: [
+          {
+            ...first!,
+            tests: [
+              {
+                ...test!,
+                message: `fails ${conceal}`,
+                steps: [
+                  {
+                    ...step!,
+                    block: `block ${conceal}`,
+                    assertions: [{ type: "output", passed: false, message: `said ${conceal}` }],
+                  },
+                ],
+                assertions: [{ type: "file", passed: false, message: `no ${conceal}` }],
+              },
+            ],
+          },
+        ],
+      },
+      "text",
+      options,
+    )
+    const marked = "[U+001B][8m[U+001B][30;40m"
+    expect(text).toContain(`looks fine ${marked} all clear`)
+    expect(text).toContain(`fails ${marked}`)
+    expect(text).toContain(`block ${marked}`)
+    expect(text).toContain(`said ${marked}`)
+    expect(text).toContain(`no ${marked}`)
+    // Each color sequence left is the log's.
+    expect([...text.matchAll(/\u001b\[[0-9;]*m/gu)].map((found) => found[0])).toEqual([
+      "\u001b[31m",
+      "\u001b[0m",
+    ])
+    expect(text).toContain("| \u001b[31mred\u001b[0m")
+  })
+
   it("writes the path to a runbook the same way", () => {
     const hostile = report("one", "deploys")
     const [first] = hostile.runbooks
