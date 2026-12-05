@@ -1651,6 +1651,53 @@ describe("the tenant rows of a signed-in block", () => {
     ])
   })
 
+  it("says a role's id that is no tenant, in the row's words, and offers no sign-in to it", () => {
+    drawn({
+      ...READY,
+      reach: [
+        {
+          role: "billing",
+          status: "invalid",
+          message: 'The ID of the role "billing", "--help", is not a tenant ID or a domain name.',
+        },
+      ],
+    })
+    const [row] = rowsText()
+    expect(row).toContain("billing")
+    expect(row).toContain("Bad ID")
+    expect(row).toContain("is not a tenant ID or a domain name")
+    expect(screen.queryByRole("button", { name: /Sign in to/ })).toBeNull()
+  })
+
+  it("draws a tenant's name and ID, wherever they show, as text it did not write: each invisible character marked", async () => {
+    const sent = drawn({
+      ...READY,
+      reach: [
+        {
+          role: "billing",
+          id: "t-\u202e2",
+          name: "Fake\u200bFabrikam",
+          status: "needsMfa",
+          message: "Needs MFA.",
+        },
+      ],
+    })
+    const row = screen
+      .getByRole("list", { name: "Tenants this runbook uses" })
+      .querySelector(":scope > li")
+    expect(Array.from(row?.querySelectorAll("mark") ?? [], (mark) => mark.textContent)).toEqual([
+      "U+200B",
+      "U+202E",
+    ])
+    // The button that signs in to it says which tenant, the same way.
+    const button = screen.getByRole("button", { name: /^Sign in to/ })
+    expect(Array.from(button.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
+      "U+200B",
+    ])
+    await userEvent.setup().click(button)
+    expect(actions(sent)).toEqual(["SignInTo"])
+  })
+
   it("offers one Check again for the rows, and none without them", async () => {
     const sent = drawn(READY)
     await click("Check again")

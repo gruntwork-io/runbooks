@@ -523,6 +523,39 @@ describe("AzureAuth's tenants", () => {
     expect(messages).toContain("AZURE_TENANT_LANDING_ZONE")
   })
 
+  it("refuses a role's name, label or when past a line, and an id that is no tenant ID or domain name, each naming its role", () => {
+    const text = (length: number) => "x".repeat(length)
+    const errors = errorsIn(
+      `<AzureAuth id="long_role" title="t" tenants={[{ role: "${text(1000)}" }]} />`,
+      `<AzureAuth id="long_label" title="t" tenants={[{ role: "billing", label: "${text(1000)}" }]} />`,
+      `<AzureAuth id="long_when" title="t" tenants={[{ role: "billing", when: "${text(1000)}" }]} />`,
+      '<AzureAuth id="flag" title="t" tenants={[{ role: "billing", id: "--help" }]} />',
+      '<AzureAuth id="spaced" title="t" tenants={[{ role: "billing", id: "contoso.com x" }]} />',
+      '<AzureAuth id="bare" title="t" tenants={[{ role: "billing", id: "contoso" }]} />',
+      `<AzureAuth id="long_id" title="t" tenants={[{ role: "billing", id: "${text(300)}.com" }]} />`,
+      `<AzureAuth id="fine" title="t" tenants={[{ role: "a", id: "${FABRIKAM}" }, { role: "b", id: "Contoso.OnMicrosoft.com" }, { role: "c", id: "", optional: true }]} />`,
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [1, "tenants"],
+      [3, "tenants"],
+      [5, "tenants"],
+      [7, "tenants"],
+      [9, "tenants"],
+      [11, "tenants"],
+      [13, "tenants"],
+    ])
+    expect(errors[0]?.message).toContain("64")
+    expect(errors[1]?.message).toContain("billing")
+    expect(errors[2]?.message).toContain("billing")
+    for (const error of errors.slice(3)) {
+      expect(error.message).toContain("billing")
+    }
+    expect(errors[3]?.message).toContain("tenant ID or a domain name")
+    expect(errors[6]?.message).toContain("256")
+    // What the author wrote is not echoed whole.
+    expect(errors.every(({ message }) => message.length < 600)).toBe(true)
+  })
+
   it("refuses tenants that are not a list of roles with text, and more roles than it checks", () => {
     const many = Array.from({ length: MAX_REACH_ROLES + 1 }, (_, i) => `{ role: "r${i}" }`)
     expect(
@@ -1053,6 +1086,84 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     )
     expect(Option.isSome(seen)).toBe(true)
     expect(Option.getOrUndefined(seen)).toEqual({ cancelled: "cancelled", started: "Started" })
+  })
+
+  describe("a role's id that is no tenant", () => {
+    const BAD = [
+      ["a flag", "--help"],
+      ["a NUL", `${FABRIKAM}\u0000x`],
+      ["a line break", `${FABRIKAM}\nAZURE_TENANT_ID=1`],
+      ["a bidi override", `${FABRIKAM}\u202e`],
+      ["a path", "../../etc/passwd"],
+      ["a space", `${FABRIKAM} --verbose`],
+      ["200,000 characters", "x".repeat(200_000)],
+    ] as const
+    const FOR = (value: string) =>
+      [
+        '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenants={[',
+        '  { role: "landing zone" },',
+        '  { role: "billing", id: "{{ .outputs.pick.BillingTenantId }}", optional: true },',
+        "]} />",
+        `<Pick id="pick" value={${JSON.stringify(value)}} />`,
+        '<Needy id="needy" envFrom={["azure"]} azureTenants={["billing"]} />',
+        '<Needy id="other" envFrom={["azure"]} />',
+      ].join("\n")
+
+    for (const [label, value] of BAD) {
+      it(`shows ${label} as a row that says so, holds the step that needs it, and sends the provider and the run nothing`, async () => {
+        const seen = await trusted(FOR(value), (s) =>
+          Effect.gen(function* () {
+            yield* signInAtContoso(s)
+            yield* ran(s, "pick")
+            const rows = yield* rowsWhen(s, (all) => all[1]?.status !== "pending")
+            const needy = yield* s.client.RunBlock({ session: s.session, block: blockId("needy") })
+            const other = yield* ran(s, "other")
+            const sent = yield* s.sent()
+            const states = sent.flatMap(({ event }) =>
+              event._tag === "CredentialChanged" ? [JSON.stringify(event.state)] : [],
+            )
+            return {
+              row: rows?.[1],
+              needy,
+              otherOutputs: other.outputs,
+              asked: reaches(s).flatMap((call) => call.params.ids as ReadonlyArray<string>),
+              largestState: Math.max(...states.map((state) => state.length)),
+            }
+          }),
+        )
+        expect(seen.row).toMatchObject({ role: "billing", status: "invalid" })
+        expect(seen.row).not.toHaveProperty("id")
+        expect(seen.row?.message).toContain("billing")
+        expect((seen.row?.message ?? "").length).toBeLessThan(400)
+        expect(seen.needy).toEqual({
+          _tag: "Refused",
+          reason: {
+            _tag: "Blocked",
+            by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+          },
+        })
+        // The provider was asked about the landing zone's tenant alone, and the run's variable for the role is empty.
+        expect(seen.asked.every((id) => id === CONTOSO)).toBe(true)
+        expect(JSON.stringify(seen.otherOutputs)).toContain("AZURE_TENANT_BILLING=")
+        expect(JSON.stringify(seen.otherOutputs)).not.toContain(value.slice(0, 20))
+        // No state carries the id: a row is a line, not the text the runbook gave.
+        expect(seen.largestState).toBeLessThan(3_000)
+      })
+    }
+
+    it("takes a domain name for a tenant, and asks the provider about it as written", async () => {
+      const seen = await trusted(FOR("Fabrikam.OnMicrosoft.com"), (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* ran(s, "pick")
+          const rows = yield* rowsWhen(s, (all) => all[1]?.id !== undefined)
+          return { row: rows?.[1], asked: reaches(s).map((call) => call.params.ids) }
+        }),
+      )
+      expect(seen.row).toMatchObject({ role: "billing", id: "Fabrikam.OnMicrosoft.com" })
+      expect(seen.row?.status).not.toBe("invalid")
+      expect(seen.asked.flat()).toContain("Fabrikam.OnMicrosoft.com")
+    })
   })
 
   it("asks only the tenants of the roles a run names when it is asked to run, though others are known", async () => {
