@@ -91,9 +91,10 @@ describe("GoogleAuth's request", () => {
           placeholder: "my-project-123456",
           help: "Leave blank to use the key's own `project_id`.",
         },
+        defaultRegion: expect.any(Object),
       },
-      oauth: undefined,
-      gcloud: undefined,
+      oauth: { defaultRegion: expect.any(Object) },
+      gcloud: { defaultRegion: expect.any(Object) },
     })
     const [guide, ...more] = looks?.["service_account"]?.help ?? []
     expect([guide?.question, more]).toEqual(["How do I get a key?", []])
@@ -103,6 +104,38 @@ describe("GoogleAuth's request", () => {
     expect(guide?.answer).toEndWith(
       "Organizations created on or after 3 May 2024 block new keys by default.",
     )
+  })
+
+  it("picks each tab's Default Region from today's list of Google Cloud regions, with today's row that empties it, filled from defaultRegion", () => {
+    const asked = request(props({ defaultRegion: "europe-west1" }))
+    const looks = asked.methodLooks ?? {}
+    const pickers = ["service_account", "oauth", "gcloud"].map(
+      (method) => looks[method]?.fields?.["defaultRegion"],
+    )
+    for (const region of pickers) {
+      expect(region?.placeholder).toBe("Select region...")
+      expect(region?.help).toBe(
+        "The Google Cloud region used by commands that don't specify one. This sets the `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_CLOUD_REGION` environment variables.",
+      )
+      expect(region?.picker).toMatchObject({
+        search: "Search regions...",
+        noMatch: "No region found.",
+        none: "No default region",
+      })
+    }
+    const choices = pickers[0]?.picker?.choices ?? []
+    expect(choices).toContainEqual({ value: "us-central1", label: "Iowa" })
+    expect(choices).toContainEqual({ value: "europe-west1", label: "Belgium" })
+    expect(new Set(choices.map((choice) => choice.value)).size).toBe(choices.length)
+    expect(choices.every((choice) => /^[a-z]+-[a-z]+\d+$/.test(choice.value))).toBe(true)
+    for (const method of ["service_account", "oauth", "gcloud"])
+      expect(asked.methodDefaults[method]).toMatchObject({ defaultRegion: "europe-west1" })
+    // No defaultRegion: no default, so the picker offers its row that empties the field.
+    expect(request(props({})).methodDefaults).toEqual({
+      service_account: {},
+      oauth: {},
+      gcloud: {},
+    })
   })
 
   it("maps each prop: sources in order, the project pin, the scopes, the region and zone, the tab and each tab's fields", () => {
@@ -140,9 +173,9 @@ describe("GoogleAuth's request", () => {
     expect(asked.settings).toEqual({ defaultRegion: "europe-west1", defaultZone: "europe-west1-b" })
     expect(asked.defaultMethod).toEqual(Option.some("gcloud"))
     expect(asked.methodDefaults).toEqual({
-      service_account: { project: "fake-project-prod" },
-      oauth: { clientFile: "~/client_secret.json" },
-      gcloud: { configuration: "production" },
+      service_account: { project: "fake-project-prod", defaultRegion: "europe-west1" },
+      oauth: { clientFile: "~/client_secret.json", defaultRegion: "europe-west1" },
+      gcloud: { configuration: "production", defaultRegion: "europe-west1" },
     })
   })
 
@@ -870,6 +903,36 @@ describe("GoogleAuth against the fake", () => {
       expect(JSON.stringify(item)).not.toContain(KEY)
       expect(inspect(item, { depth: null })).not.toContain(KEY)
     }
+  })
+
+  it("asks for the key, pasted or as a file, one of the two, and refuses a sign-in that gives both", async () => {
+    const { signedOut, both } = await trusted(
+      '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} />',
+      (s) =>
+        Effect.gen(function* () {
+          const before = yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", {
+            _tag: "SignIn",
+            method: "service_account",
+            fields: { key: Redacted.make(KEY), keyFile: Redacted.make("/keys/fake-key.json") },
+          })
+          const refused = yield* viewWhen(
+            s,
+            "google",
+            asCredential,
+            (view) => view.credential?._tag === "SignedOut" && "lastError" in view.credential,
+          )
+          return { signedOut: before, both: refused }
+        }),
+    )
+    expect(signedOut.credential).toMatchObject({
+      _tag: "SignedOut",
+      methods: [{ name: "service_account", oneOf: [["key", "keyFile"]] }, {}, {}],
+    })
+    expect(both.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "invalidParams" },
+    })
   })
 
   it("gives a run that names it in envFrom its key, the key's file and its project, and no run the machine's Google names", async () => {

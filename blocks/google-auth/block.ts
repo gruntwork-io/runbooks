@@ -41,7 +41,10 @@
  *   Project ID starts on it. `scopes` are the scopes Google Sign-In asks
  *   for, and every login must hold (a service account is exempt: the
  *   plugin's rule). `defaultRegion` and `defaultZone` are the region and
- *   zone a run gets, over the ones the login comes with.
+ *   zone a run gets, over the ones the login comes with. `defaultRegion`
+ *   also fills in each tab's Default Region, picked from today's list of
+ *   regions, once the provider describes that field: the Google plugin
+ *   doesn't yet, so the tabs show none.
  * - `gcloudConfiguration` fills in the gcloud Config tab's configuration,
  *   and the OAuth client props Google Sign-In's: an id with its secret, or
  *   a client file, never both and never half of the pair.
@@ -69,6 +72,7 @@ import {
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
 import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { GOOGLE_REGIONS } from "./regions.ts"
 
 /**
  * Every name the provider may set for a run (the plugin's `names`), the
@@ -132,6 +136,24 @@ const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https
 
 Organizations created on or after 3 May 2024 block new keys by default.`
 
+/**
+ * Each tab's Default Region, in today's words, picked from today's list of
+ * regions. A region is optional, so the list has a row that empties the
+ * field, as today's, while the block names no `defaultRegion`.
+ */
+const REGION_LOOK = {
+  defaultRegion: {
+    placeholder: "Select region...",
+    help: "The Google Cloud region used by commands that don't specify one. This sets the `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_CLOUD_REGION` environment variables.",
+    picker: {
+      choices: GOOGLE_REGIONS,
+      search: "Search regions...",
+      noMatch: "No region found.",
+      none: "No default region",
+    },
+  },
+}
+
 /** How each method's tab is drawn, in today's words. */
 const LOOKS = {
   service_account: {
@@ -145,17 +167,20 @@ const LOOKS = {
         placeholder: "my-project-123456",
         help: "Leave blank to use the key's own `project_id`.",
       },
+      ...REGION_LOOK,
     },
   },
   oauth: {
     icon: "external-link",
     description: "Sign in as yourself in your browser.",
     submit: "Sign in with Google",
+    fields: REGION_LOOK,
   },
   gcloud: {
     icon: "terminal",
     description: "Use your existing gcloud login on this machine.",
     submit: "Continue",
+    fields: REGION_LOOK,
   },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
@@ -328,13 +353,14 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: {
-      service_account: filledIn({ project }),
+      service_account: filledIn({ project, defaultRegion: p.defaultRegion }),
       oauth: filledIn({
         clientId: p.oauthClientId,
         clientSecret: p.oauthClientSecret,
         clientFile: p.oauthClientFile,
+        defaultRegion: p.defaultRegion,
       }),
-      gcloud: filledIn({ configuration: p.gcloudConfiguration }),
+      gcloud: filledIn({ configuration: p.gcloudConfiguration, defaultRegion: p.defaultRegion }),
     },
     methodLooks: LOOKS,
   }
