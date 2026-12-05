@@ -5,6 +5,7 @@ import type {
   AzureSubscriptionIpc,
   AzureTenantIpc,
 } from "../../../../../electron/shared/channels.ts"
+import type { TenantRole } from "../../../../../src/domain/azure/tenantRoles.ts"
 
 export type { AzurePrincipalIpc as AzurePrincipal }
 export type { AzureTenantIpc as AzureTenant }
@@ -52,6 +53,12 @@ export interface AzureAuthProps {
   tenantId?: string
   subscriptionId?: string
   requiredRoles?: AzureRequiredRoleIpc[]
+  /**
+   * The tenants the runbook uses, by role. Each role's `id` may be a template
+   * that a later block fills in; a role without one is the tenant the block
+   * signs in to. The block checks a token for each.
+   */
+  tenants?: TenantRole[]
   detectCredentials?: false | AzureCredentialSource[]
   defaultTab?: AzureAuthMethod
   inputsId?: string | string[]

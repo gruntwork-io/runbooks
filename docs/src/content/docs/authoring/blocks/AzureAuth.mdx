@@ -52,12 +52,13 @@ AzureAuth signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/in
 | `tenantId` | `string` | - | Pin a tenant, by ID or domain. Interactive sign-in goes straight to it, and the tenant picker is skipped (supports template expressions) |
 | `subscriptionId` | `string` | - | Pin a subscription, by ID or name. The subscription picker is skipped (supports template expressions) |
 | `requiredRoles` | `{ role: string, scope?: string }[]` | - | Roles the signed-in principal must hold. See [Required roles](#required-roles) |
+| `tenants` | `{ role: string, id?: string, label?: string, optional?: boolean, when?: string }[]` | - | The tenants the runbook uses, by role, each checked for a token. See [Tenant roles](#tenant-roles) |
 | `defaultTab` | `'cli'`, `'device_code'`, or `'service_principal'` | `'cli'` | Which tab the block opens on. An unrecognized value falls back to `'cli'` |
 | `detectCredentials` | `false \| AzureCredentialSource[]` | `['env', 'cli']` | Whether and how to detect an existing sign-in. See [Credential detection](#credential-detection) |
 | `inputsId` | `string \| string[]` | - | Reference one or more [Inputs](/authoring/blocks/inputs/) blocks for template expressions in props |
 
 <Aside type="caution">
-`detectCredentials` and `requiredRoles` take JSX expressions: write `detectCredentials={['cli']}`, not `detectCredentials="cli"`. An entry the block doesn't know, such as AwsAuth's `{ block: ... }` source, is a configuration error.
+`detectCredentials`, `requiredRoles` and `tenants` take JSX expressions: write `detectCredentials={['cli']}`, not `detectCredentials="cli"`. An entry the block doesn't know, such as AwsAuth's `{ block: ... }` source, is a configuration error.
 </Aside>
 
 ## Environment variables
@@ -141,6 +142,63 @@ Each AzureAuth block keeps its own sign-in in its own `AZURE_CONFIG_DIR`, so blo
 ```
 
 With several AzureAuth blocks, use `azureAuthId` on every command: the session environment holds only the most recent sign-in.
+
+## Tenant roles
+
+A runbook that works in more than one tenant, such as a landing zone's tenant and a billing tenant, declares them with `tenants`. The Azure CLI keeps one sign-in for every tenant, and each tenant enforces its own multi-factor authentication, so a sign-in that works in one tenant can be refused by another. The block shows one row per role and asks for a token for each tenant in its own sign-in, so a tenant that needs MFA shows before a step fails on it.
+
+```mdx
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  tenants={[
+    { role: "landing zone", id: "{{ .outputs.read_landing_zone.TenantId }}" },
+    {
+      role: "billing",
+      id: "{{ .outputs.choose_billing_tenant.BillingTenantId }}",
+      optional: true,
+      when: "vending a new subscription",
+    },
+  ]}
+/>
+
+<Command
+  id="vend"
+  azureAuthId="azure"
+  azureTenants={["landing zone", "billing"]}
+  command='az account get-access-token --tenant "$AZURE_TENANT_BILLING" -o none && ./vend.sh'
+/>
+```
+
+Each role takes:
+
+| Field | Description |
+|-------|-------------|
+| `role` | What the tenant is for. Its ID reaches scripts as `AZURE_TENANT_<ROLE>`: `landing zone` is `AZURE_TENANT_LANDING_ZONE`. `id` and `name` are taken |
+| `id` | The tenant ID or domain, or a template that a block earlier in the runbook fills in. Without it, the role is the tenant the block signs in to |
+| `label` | Shown in place of the role |
+| `optional` | An `id` that comes out empty means this run doesn't need the tenant |
+| `when` | When the runbook needs the tenant, in words, shown on the row |
+
+Each row shows the tenant's name, domain and ID, and one of:
+
+| Status | Meaning |
+|--------|---------|
+| Ready | The block's sign-in got a token for the tenant |
+| Needs sign-in | The sign-in has no token for it, or its sign-in expired |
+| Needs MFA | The tenant wants multi-factor authentication first (`AADSTS50076`, `50079`, `50072` and similar) |
+| No access | The account isn't in the tenant, or the tenant refuses it |
+| Couldn't check | The token request failed for another reason, such as no network |
+| Pending: set by ... | The tenant ID isn't known yet: the block named sets it |
+| Not needed | An optional role whose ID is empty |
+
+A row that needs a sign-in has **Sign in to *tenant***, which runs `az login --tenant` (browser or device code, as the block signed in) in the block's own sign-in, so that tenant's MFA happens there. The block keeps its own tenant and subscription. After any sign-in, every row is checked again: signing in to one tenant can change what the others give. A row is checked as soon as its ID is known, and **Check again** checks them all.
+
+A [Command](/authoring/blocks/command/) or [Check](/authoring/blocks/check/) names the roles it needs with `azureTenants`, alongside `azureAuthId`. It stays disabled until each one is ready or not needed, and says which row to fix: *Sign in to Billing Tenant (billing) in "Sign in to Azure"*. Just before it runs, its roles are checked again, and it doesn't run if one has stopped giving tokens since. It gets `AZURE_TENANT_<ROLE>` for every role of the block (empty for a role not needed), so a script can name the tenant each call needs instead of relying on the Azure CLI's default.
+
+The rows are also the block's outputs: `AZURE_TENANT_<ROLE>` for each role whose ID is known.
+
+A service principal can't sign in to another tenant from the block. Its rows are checked, and one that it can't reach says so: give it access, then **Check again**.
 
 ## Azure Government
 
@@ -252,4 +310,5 @@ In [instruction mode](/intro/instruction-mode/), AzureAuth shows a "Sign in to A
 | *... is missing the required role* | Ask an administrator for the role, then sign in again |
 | *AzureCLICredential: ERROR: Please specify only one of subscription and tenant, not both* | Something set `ARM_TENANT_ID` with the Azure CLI's sign-in, or the `azurerm` backend config sets `tenant_id`. Remove it: the tenant comes from the Azure CLI. See [Environment variables](#environment-variables) |
 | *Invalid Azure cloud* | `cloud` must be `public` or `usgovernment` |
-| A Command's **Run** button stays disabled | Its `azureAuthId` names an AzureAuth block that hasn't signed in, or an ID that doesn't exist |
+| A Command's **Run** button stays disabled | Its `azureAuthId` names an AzureAuth block that hasn't signed in, or an ID that doesn't exist, or a role in its `azureTenants` isn't ready. The block says which row to fix |
+| A tenant row says **Needs MFA** | Click **Sign in to *tenant*** on the row and complete the tenant's MFA. Signing in to a tenant without MFA can stop the others giving tokens; the rows show it |

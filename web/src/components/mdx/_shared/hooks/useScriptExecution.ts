@@ -55,6 +55,15 @@ import {
 } from "../../../../../../src/domain/exec/authEnv.ts"
 import { AZURE_CREDENTIAL_ENV_VARS } from "../../../../../../src/domain/azure/env.ts"
 import {
+  decodeTenantRows,
+  TENANT_BLOCK_TITLE_OUTPUT,
+  TENANT_ROWS_OUTPUT,
+  tenantRoleEnv,
+  unmetTenantRoles,
+  type TenantRow,
+} from "../../../../../../src/domain/azure/tenantRoles.ts"
+import { recheckTenantRoles } from "../../AzureAuth/tenantRecheck"
+import {
   parseBlockEnv,
   sameBlockEnv,
   type BlockEnv,
@@ -76,6 +85,8 @@ interface UseScriptExecutionProps {
   googleAuthId?: string | undefined
   /** Reference to an AzureAuth block by ID. The block's AZURE_CONFIG_DIR, tenant, subscription and service principal vars are passed as environment variables for this execution only. */
   azureAuthId?: string | undefined
+  /** The tenant roles of the azureAuthId block the script needs ready (src/domain/azure/tenantRoles.ts). */
+  azureTenants?: readonly string[] | undefined
   children?: ReactNode
   componentType: ComponentType
   /** Whether to use PTY (pseudo-terminal) for script execution. Defaults to true. Set to false to use pipes instead, which may be needed for scripts that don't work well with PTY. */
@@ -181,7 +192,36 @@ export function buildAzureAuthEnvVars(
   if (!blockOutputs?.values) return undefined
   const envVars = buildAuthEnvVars(blockId, allOutputs, AZURE_AUTH_ENV_VARS) ?? {}
   for (const name of AZURE_CREDENTIAL_ENV_VARS) envVars[name] ??= ""
+  // The tenant ID of each of the block's tenant roles, as AZURE_TENANT_<ROLE>
+  Object.assign(envVars, tenantRoleEnv(azureTenantRows(blockId, allOutputs)))
   return envVars
+}
+
+/** The tenant role rows an AzureAuth block published, or undefined. */
+export function azureTenantRows(
+  blockId: string | undefined,
+  allOutputs: Record<string, { values: OutputValues }>,
+): TenantRow[] | undefined {
+  if (!blockId) return undefined
+  const value = allOutputs[normalizeBlockId(blockId)]?.values?.[TENANT_ROWS_OUTPUT]
+  return typeof value === "string" ? decodeTenantRows(value) : undefined
+}
+
+/**
+ * Why a script that needs `required` tenant roles of AzureAuth block
+ * `blockId` can't run yet, one sentence each; empty when they are all ready.
+ */
+export function checkAzureTenantRoles(
+  blockId: string | undefined,
+  required: readonly string[] | undefined,
+  allOutputs: Record<string, { values: OutputValues }>,
+): string[] {
+  if (!required || required.length === 0) return []
+  if (!blockId) return ["azureTenants needs azureAuthId, the AzureAuth block that declares them"]
+  const values = allOutputs[normalizeBlockId(blockId)]?.values
+  const title = values?.[TENANT_BLOCK_TITLE_OUTPUT]
+  const name = `"${typeof title === "string" && title ? title : blockId}"`
+  return unmetTenantRoles(required, azureTenantRows(blockId, allOutputs), name)
 }
 
 /**
@@ -260,6 +300,10 @@ interface UseScriptExecutionReturn {
 
   unmetAzureAuthDependency: UnmetAuthDependency | null
   hasAzureAuthDependency: boolean
+  /** Why the tenant roles the script needs (azureTenants) aren't ready; empty when they are. */
+  unmetAzureTenants: string[]
+  /** Whether those tenants are being checked again before a run. */
+  checkingAzureTenants: boolean
 
   // Rendering
   isRendering: boolean
@@ -309,6 +353,7 @@ export function useScriptExecution({
   gitAuthId,
   googleAuthId,
   azureAuthId,
+  azureTenants,
   children,
   componentType,
   usePty,
@@ -648,6 +693,18 @@ export function useScriptExecution({
     [azureAuthId, azureAuthEnvVars, allOutputs],
   )
   const hasAzureAuthDependency = unmetAzureAuthDependency === null
+  const azureTenantsKey = azureTenants ? azureTenants.join("\n") : ""
+  const unmetAzureTenants = useMemo(
+    () =>
+      checkAzureTenantRoles(
+        azureAuthId,
+        azureTenantsKey ? azureTenantsKey.split("\n") : undefined,
+        allOutputs,
+      ),
+    [azureAuthId, azureTenantsKey, allOutputs],
+  )
+  // Set while the tenants the script needs are checked again before it runs
+  const [checkingAzureTenants, setCheckingAzureTenants] = useState(false)
 
   // Whether the script view's render shows a sensitive output as <redacted>
   // (see the render effect below)
@@ -993,8 +1050,55 @@ export function useScriptExecution({
       return
     }
 
-    executeScript(executable.id, processedVariables, mergedAuthEnvVars, usePty, timeoutMs)
+    const required = azureTenantsKey ? azureTenantsKey.split("\n") : []
+    const recheck =
+      azureAuthId && required.length > 0 ? recheckTenantRoles(azureAuthId, required) : undefined
+    if (!recheck) {
+      executeScript(executable.id, processedVariables, mergedAuthEnvVars, usePty, timeoutMs)
+      return
+    }
+    // A tenant the script needs may have stopped giving tokens since it was
+    // checked (an expired sign-in, another tenant's sign-in): ask again first.
+    setCheckingAzureTenants(true)
+    void recheck
+      .then((rows) => {
+        if (!isMountedRef.current) return
+        setCheckingAzureTenants(false)
+        const title =
+          allOutputs[normalizeBlockId(azureAuthId!)]?.values?.[TENANT_BLOCK_TITLE_OUTPUT]
+        const reasons = unmetTenantRoles(
+          required,
+          rows,
+          `"${typeof title === "string" && title ? title : azureAuthId}"`,
+        )
+        if (reasons.length > 0) {
+          setRegistryError(
+            createAppError("An Azure tenant this block needs isn't ready", reasons.join(". ")),
+          )
+          return
+        }
+        executeScript(
+          executable.id,
+          processedVariables,
+          { ...mergedAuthEnvVars, ...tenantRoleEnv(rows) },
+          usePty,
+          timeoutMs,
+        )
+      })
+      .catch((err: unknown) => {
+        if (!isMountedRef.current) return
+        setCheckingAzureTenants(false)
+        setRegistryError(
+          createAppError(
+            "Couldn't check the Azure tenants this block needs",
+            err instanceof Error ? err.message : String(err),
+          ),
+        )
+      })
   }, [
+    azureAuthId,
+    azureTenantsKey,
+    allOutputs,
     executeScript,
     componentId,
     getExecutableByComponentId,
@@ -1068,6 +1172,8 @@ export function useScriptExecution({
     hasGoogleAuthDependency,
     unmetAzureAuthDependency,
     hasAzureAuthDependency,
+    unmetAzureTenants,
+    checkingAzureTenants,
 
     // Rendering
     isRendering,

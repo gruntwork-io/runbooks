@@ -159,6 +159,23 @@ export function useAzureAuth({
   const signedInDirRef = useRef<{ configDir: string; env: Record<string, string> } | undefined>(
     restoredAtMount,
   )
+  // The same, for rendering: the tenant role rows check tokens in it.
+  const [signedInDir, setSignedInDir] = useState<string | undefined>(restoredAtMount?.configDir)
+  // Changes with every sign-in, so the tenant role rows are all checked again.
+  const [signInVersion, setSignInVersion] = useState(0)
+
+  // The block's outputs are its sign-in's and its tenant roles' together: each
+  // part is kept here, and both are registered whenever one changes.
+  const signInOutputsRef = useRef<OutputValues | undefined>(undefined)
+  const roleOutputsRef = useRef<OutputValues>({})
+  function publishOutputs(values: OutputValues) {
+    signInOutputsRef.current = values
+    registerOutputs(id, { ...values, ...roleOutputsRef.current })
+  }
+  function setRoleOutputs(values: OutputValues) {
+    roleOutputsRef.current = values
+    registerOutputs(id, { ...signInOutputsRef.current, ...values })
+  }
 
   const roles = requiredRoles && requiredRoles.length > 0 ? { requiredRoles } : {}
   const cloudParam = cloud ? { cloud } : {}
@@ -187,8 +204,10 @@ export function useAzureAuth({
 
   function publish(result: Authenticated) {
     const info = infoOf(result)
-    registerOutputs(id, outputsFor(result.env, info))
+    publishOutputs(outputsFor(result.env, info))
     signedInDirRef.current = { configDir: result.configDir, env: result.env }
+    setSignedInDir(result.configDir)
+    setSignInVersion((n) => n + 1)
     setSignInInfo(info)
     setAuthStatus("authenticated")
     setChangingTenant(false)
@@ -320,7 +339,8 @@ export function useAzureAuth({
   const detects = plan.length > 0
   useEffect(() => {
     if (!restoredAtMount) return
-    registerOutputs(id, outputsFor(restoredAtMount.env, infoOf(restoredAtMount)))
+    signInOutputsRef.current = outputsFor(restoredAtMount.env, infoOf(restoredAtMount))
+    registerOutputs(id, { ...signInOutputsRef.current, ...roleOutputsRef.current })
     const flow = flowRef.current
     void api
       .invoke("azure:validate-session", {
@@ -331,9 +351,11 @@ export function useAzureAuth({
       .then((data) => {
         if (flowRef.current !== flow || data.valid || data.unreachable) return
         flowRef.current++
-        registerOutputs(id, { __AUTHENTICATED: "false" })
+        signInOutputsRef.current = { __AUTHENTICATED: "false" }
+        registerOutputs(id, { ...signInOutputsRef.current, ...roleOutputsRef.current })
         history.record(id, "auth", { status: "signed-out" } satisfies SavedAzureAuth)
         setSignInInfo(null)
+        setSignedInDir(undefined)
         if (!data.ended) {
           return fail(
             `The saved Azure sign-in no longer works (${data.error ?? "it was refused"}). Sign in again.`,
@@ -642,7 +664,8 @@ export function useAzureAuth({
 
   function handleManualAuth() {
     stopAttempt()
-    registerOutputs(id, { __AUTHENTICATED: "false" })
+    publishOutputs({ __AUTHENTICATED: "false" })
+    setSignedInDir(undefined)
     history.record(id, "auth", { status: "signed-out" } satisfies SavedAzureAuth)
     setAuthStatus("pending")
     setErrorMessage(null)
@@ -661,6 +684,9 @@ export function useAzureAuth({
   }
 
   return {
+    signedInDir,
+    signInVersion,
+    setRoleOutputs,
     authMethod,
     setAuthMethod,
     authStatus,

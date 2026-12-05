@@ -72,13 +72,23 @@ const AUTH_ENV_VARS: readonly string[] = [
   ...GOOGLE_AUTH_ENV_VARS,
 ]
 
-/** The names in `env` that `allowed` doesn't list, sorted. By default, those no auth block passes. */
+/**
+ * The tenant ID of each tenant role an AzureAuth block declares, as
+ * AZURE_TENANT_<ROLE> (src/domain/azure/tenantRoles.ts).
+ */
+export const AZURE_TENANT_ROLE_ENV_VAR = /^AZURE_TENANT_[A-Z0-9_]+$/
+
+/**
+ * The names in `env` that `allowed` doesn't list, sorted. By default, those
+ * no auth block passes.
+ */
 export function disallowedEnvVars(
   env: Record<string, string>,
   allowed: readonly string[] = AUTH_ENV_VARS,
 ): string[] {
   const ok = new Set(allowed)
+  const tenantRoles = allowed === AUTH_ENV_VARS
   return Object.keys(env)
-    .filter((name) => !ok.has(name))
+    .filter((name) => !ok.has(name) && !(tenantRoles && AZURE_TENANT_ROLE_ENV_VAR.test(name)))
     .sort()
 }

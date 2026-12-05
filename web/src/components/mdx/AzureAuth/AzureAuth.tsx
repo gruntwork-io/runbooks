@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useEffectEvent, useRef } from "react"
 import { AlertTriangle, Cloud, Info, Loader2 } from "lucide-react"
 import { InlineMarkdown } from "@/components/mdx/_shared/components/InlineMarkdown"
 import { BlockIdLabel } from "@/components/mdx/_shared"
-import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
+import { useComponentIdRegistry, usePageBlocks } from "@/contexts/ComponentIdRegistry"
 import { stringParam, useAgentBlock, useAgentDeferred, useLatest } from "@/contexts/useAgentBridge"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
 import { issueAnchor } from "@/contexts/ErrorReportingContext.types"
@@ -31,6 +31,14 @@ import { ContextPicker } from "./components/ContextPicker"
 import { DetectedCredentialsPrompt } from "./components/DetectedCredentialsPrompt"
 import { InteractiveSignIn } from "./components/InteractiveSignIn"
 import { ServicePrincipalForm } from "./components/ServicePrincipalForm"
+import { TenantRows } from "./components/TenantRows"
+import { tenantRoleOutputs, useTenantRoles } from "./hooks/useTenantRoles"
+import {
+  parseTenantRoles,
+  rowTenantName,
+  sameRole,
+  signInFixes,
+} from "../../../../../src/domain/azure/tenantRoles.ts"
 
 function invalidRequiredRoles(requiredRoles: unknown): boolean {
   if (requiredRoles === undefined) return false
@@ -53,6 +61,7 @@ function AzureAuthInteractive({
   tenantId,
   subscriptionId,
   requiredRoles,
+  tenants,
   detectCredentials,
   defaultTab,
   inputsId,
@@ -96,6 +105,34 @@ function AzureAuthInteractive({
     defaultTab,
   })
 
+  // The tenants the runbook uses, by role, and whether this sign-in gets a
+  // token for each
+  const parsedTenants = parseTenantRoles(tenants)
+  const tenantRoles = parsedTenants.ok ? parsedTenants.roles : []
+  const tenantsError = parsedTenants.ok ? null : parsedTenants.error
+  const pageBlocks = usePageBlocks()
+  const signInForRoles =
+    auth.signInInfo && auth.signedInDir && auth.authStatus !== "failed"
+      ? { ...auth.signInInfo, configDir: auth.signedInDir }
+      : null
+  const roles = useTenantRoles({
+    blockId: id,
+    roles: tenantRoles,
+    templateCtx,
+    signIn: signInForRoles,
+    signInVersion: auth.signInVersion,
+    blockName: pageBlocks.asWritten,
+  })
+  const roleOutputs =
+    tenantRoles.length > 0 ? tenantRoleOutputs(roles.rows, resolvedTitle ?? id) : undefined
+  const roleOutputsKey = roleOutputs ? JSON.stringify(roleOutputs) : ""
+  const publishRoleOutputs = useEffectEvent((key: string) => {
+    auth.setRoleOutputs(JSON.parse(key) as Record<string, string>)
+  })
+  useEffect(() => {
+    if (roleOutputsKey) publishRoleOutputs(roleOutputsKey)
+  }, [roleOutputsKey])
+
   useEffect(() => {
     if (isDuplicate) {
       reportError({
@@ -119,6 +156,13 @@ function AzureAuthInteractive({
         severity: "error",
         message: "requiredRoles must be an array of { role, scope } objects",
       })
+    } else if (tenantsError) {
+      reportError({
+        componentId: id,
+        componentType: "AzureAuth",
+        severity: "error",
+        message: tenantsError,
+      })
     } else if (cloudInvalid) {
       reportError({
         componentId: id,
@@ -134,6 +178,7 @@ function AzureAuthInteractive({
     isDuplicate,
     detectionInvalid,
     rolesInvalid,
+    tenantsError,
     cloudInvalid,
     resolvedCloud,
     reportError,
@@ -161,7 +206,7 @@ function AzureAuthInteractive({
             : "pending",
     blockedBy: () => [
       ...(isDuplicate ? [`Duplicate block id "${id}"`] : []),
-      ...(detectionInvalid || rolesInvalid || cloudInvalid
+      ...(detectionInvalid || rolesInvalid || cloudInvalid || tenantsError
         ? ["The block's configuration is invalid"]
         : []),
       ...(cloudDeps.unmetInputDeps.length > 0
@@ -172,6 +217,12 @@ function AzureAuthInteractive({
       ),
     ],
     needsHuman: () => {
+      if (roles.roleSignIn) {
+        const { tenantId: roleTenant, deviceCode } = roles.roleSignIn
+        return deviceCode
+          ? `Signing in to tenant ${roleTenant}: the person at the window must open ${deviceCode.verificationUri} and enter the code ${deviceCode.userCode}.`
+          : `Signing in to tenant ${roleTenant}: the person at the window must finish it in the browser window az login opened.`
+      }
       if (auth.tenantSignIn) {
         return auth.deviceCode
           ? `Tenant ${auth.tenantSignIn.tenantId} needs a new sign-in: the person at the window must open ${auth.deviceCode.verificationUri} and enter the code ${auth.deviceCode.userCode}.`
@@ -212,6 +263,19 @@ function AzureAuthInteractive({
         notice: auth.notice ?? undefined,
         warning: auth.warningMessage ?? undefined,
         azureCliMissing: auth.cliMissing || undefined,
+        tenants:
+          tenantRoles.length > 0
+            ? roles.rows.map((row) => ({
+                role: row.role,
+                tenantId: row.tenantId,
+                name: row.name,
+                domain: row.domain,
+                status: row.status,
+                error: row.error,
+                pendingOn: row.pendingOn,
+                envVar: row.envVar,
+              }))
+            : undefined,
       },
     }),
     actions: () => [
@@ -297,6 +361,34 @@ function AzureAuthInteractive({
           : { unavailable: "There is no tenant or subscription to choose now." }),
       },
       {
+        name: "sign_in_tenant",
+        description:
+          "Sign in to one tenant role's tenant (state.tenants), in this block's sign-in, so its MFA happens there. Every row is checked again after. The person at the window has to finish it (see needsHuman).",
+        params: {
+          role: {
+            type: "string",
+            description:
+              "A role from state.tenants whose status is needs_sign_in, needs_mfa or error",
+            required: true,
+          },
+        },
+        changes: true,
+        ...(signInForRoles && signInForRoles.authType !== "service_principal" && !roles.roleSignIn
+          ? {}
+          : {
+              unavailable:
+                "Only a signed-in user sign-in, with no tenant sign-in running, can sign in to a tenant role.",
+            }),
+      },
+      {
+        name: "check_tenants",
+        description: "Ask for a token for every tenant role's tenant again (state.tenants).",
+        changes: false,
+        ...(signInForRoles && tenantRoles.length > 0
+          ? {}
+          : { unavailable: "The block has no sign-in, or declares no tenant roles." }),
+      },
+      {
         name: "sign_out",
         description:
           "Forget this block's sign-in and start over, as the block's Sign in another way does.",
@@ -349,6 +441,24 @@ function AzureAuthInteractive({
           defer(() => latestAuth.current.handleSelectContext())
           return { ok: true }
         }
+        case "sign_in_tenant": {
+          const role = stringParam(params, "role")
+          const row = roles.rows.find((candidate) => role && sameRole(candidate.role, role))
+          if (!row?.tenantId || !signInFixes(row.status)) {
+            return {
+              ok: false,
+              reason: "role must be a role in state.tenants that needs a sign-in",
+            }
+          }
+          roles.signInToRole(row.role)
+          return {
+            ok: true,
+            note: `Signing in to ${rowTenantName(row)}; see needsHuman.`,
+          }
+        }
+        case "check_tenants":
+          roles.recheckAll()
+          return { ok: true }
         case "sign_out":
           auth.handleManualAuth()
           return { ok: true }
@@ -391,7 +501,7 @@ function AzureAuthInteractive({
         ref={blockRef}
         // The block shows no message for an invalid prop it reports, so the
         // error summary goes to the block
-        {...issueAnchor((detectionInvalid || rolesInvalid || cloudInvalid) && id)}
+        {...issueAnchor((detectionInvalid || rolesInvalid || cloudInvalid || !!tenantsError) && id)}
         data-fold="path"
         data-testid={id}
         className={`runbook-block relative rounded-sm border ${getStatusClasses(status)} mb-5 p-4`}
@@ -471,6 +581,27 @@ function AzureAuthInteractive({
                 onReAuthenticate={auth.handleManualAuth}
                 onChangeTenant={auth.canChangeTenant ? auth.handleChangeTenant : undefined}
                 loadingTenants={auth.loadingTenants}
+              />
+            )}
+
+            {tenantRoles.length > 0 && (
+              <TenantRows
+                rows={roles.rows}
+                signedIn={!!signInForRoles}
+                canSignIn={!!signInForRoles && signInForRoles.authType !== "service_principal"}
+                signInHint={
+                  !signInForRoles
+                    ? "Sign in below, and each tenant is checked."
+                    : signInForRoles.authType === "service_principal"
+                      ? "A service principal can't sign in to another tenant here. Give it access to the tenants it needs, then Check again."
+                      : undefined
+                }
+                roleSignIn={roles.roleSignIn}
+                roleSignInError={roles.roleSignInError}
+                onSignIn={roles.signInToRole}
+                onCancelSignIn={roles.cancelRoleSignIn}
+                onCheckAgain={roles.recheckAll}
+                checking={roles.checking}
               />
             )}
 
