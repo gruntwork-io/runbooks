@@ -331,7 +331,7 @@ describe("the common auth view", () => {
     expect(region === undefined ? undefined : Redacted.value(region)).toBe("us-west-2")
   })
 
-  it("offers the picker's row that empties a field while its method has no default, and signs in without the field once it is empty", async () => {
+  it("offers the picker's row that empties a field while its method has no default, and signs in with the field present and empty once it is", async () => {
     const user = userEvent.setup()
     const regions = {
       name: "key",
@@ -353,6 +353,29 @@ describe("the common auth view", () => {
     await user.click(picker)
     await user.click(screen.getByRole("option", { name: "No default region" }))
     expect(picker.textContent).toBe("Select region...")
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    // Present and empty says "no region from the block"; a field left out says nothing.
+    expect(Object.keys(request.action.fields)).toEqual(["defaultRegion"])
+    expect(
+      Redacted.value(request.action.fields["defaultRegion"] as Redacted.Redacted<string>),
+    ).toBe("")
+  })
+
+  it("signs in without a picker's field when the person never touched it", async () => {
+    const regions = {
+      name: "key",
+      label: "Service Account Key",
+      fields: [{ name: "defaultRegion", label: "Default Region", required: false, secret: false }],
+      defaults: {},
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [regions] })
     await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
