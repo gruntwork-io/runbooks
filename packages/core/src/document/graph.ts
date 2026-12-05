@@ -9,6 +9,7 @@ import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
 import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
 import type { Edge, EdgeSource, NodeFields } from "./document.ts"
+import { said } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 
 /**
@@ -166,9 +167,11 @@ function what(reference: WrittenReference, from: GraphBlock): string {
     : `${where} reads {{ .outputs.${targetAsWritten}.${source.key} }}`
 }
 
-/** `<Run id="deploy">`, or `<Run>` for a block without an id. */
+/** `<Run id="deploy">`, or `<Run>` for a block without an id: its id quoted (`said`). */
 export function blockName(node: Pick<NodeFields, "tag" | "idAsWritten">): string {
-  return node.idAsWritten === undefined ? `<${node.tag}>` : `<${node.tag} id="${node.idAsWritten}">`
+  return node.idAsWritten === undefined
+    ? `<${node.tag}>`
+    : `<${node.tag} id="${said(node.idAsWritten)}">`
 }
 
 function at(reference: WrittenReference, from: GraphBlock) {

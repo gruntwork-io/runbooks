@@ -122,6 +122,36 @@ export const MethodView = Schema.Struct({
 })
 export type MethodView = typeof MethodView.Type
 
+/**
+ * The most targets a sign-in form lists at one level. A provider that
+ * lists more has the rest counted in `LevelChoice.optionsMore`, and the
+ * person types one of them where the level takes a typed target.
+ */
+export const MAX_FORM_TARGETS = 100
+
+/**
+ * A level the sign-in form asks (`CredentialRequest.levelLooks`): the
+ * provider's level, the block's words for it, its markdown parsed, and
+ * the targets the provider listed there at the block's last detection.
+ */
+export const LevelChoice = Schema.Struct({
+  level: Level,
+  look: Schema.Struct({
+    label: Schema.String,
+    typed: Schema.optionalKey(
+      Schema.Struct({
+        label: Schema.String,
+        placeholder: Schema.optionalKey(Schema.String),
+        help: Schema.optionalKey(TreeNode),
+      }),
+    ),
+  }),
+  options: Schema.Array(Target).check(Schema.isMaxLength(MAX_FORM_TARGETS)),
+  /** How many targets the provider listed that `options` leaves out, present only when it left some. */
+  optionsMore: Schema.optionalKey(LeftOut),
+})
+export type LevelChoice = typeof LevelChoice.Type
+
 export const CredentialState = Schema.Union([
   Schema.TaggedStruct("Detecting", {}),
   /** A login was found in a source and the block pins nothing, so the person confirms it. */
@@ -138,6 +168,19 @@ export const CredentialState = Schema.Union([
      * a sign-out, or a block that looks nowhere.
      */
     nothingFound: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * The block's words for what to do when nothing is found
+     * (`CredentialRequest.nothingFoundHint`), whenever the block gives
+     * them: a view says them with `nothingFound`.
+     */
+    nothingFoundHint: Schema.optionalKey(Schema.String),
+    /**
+     * The levels the sign-in form asks, in order, each with the targets
+     * listed there. A SignIn's `targets` and `typed` choose at these levels, and only
+     * these; the engine asks every other level chosen before sign-in once
+     * the sign-in starts. Absent: the form asks none.
+     */
+    choices: Schema.optionalKey(Schema.Array(LevelChoice)),
     /** Why the last attempt did not sign in: cancelled, access denied. */
     lastError: Schema.optionalKey(CredentialError),
   }),
@@ -201,6 +244,21 @@ export const CredentialAction = Schema.Union([
     method: Schema.String,
     /** Secret fields travel from the client to the engine and never back. */
     fields: Schema.Record(Schema.String, Schema.Redacted(Schema.String)),
+    /**
+     * The target id chosen at each level SignedOut's `choices` asks, by
+     * level name, from the targets listed there at the block's last
+     * detection: an id the listing lacks is refused, as after a Check
+     * again that dropped it. A level it leaves out is asked after, as
+     * ChoosingTarget.
+     */
+    targets: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    /**
+     * The text typed at a level SignedOut's `choices` asks that takes a
+     * typed target (`Level.typed`), by level name, which the provider
+     * checks before the sign-in starts. A level is in `targets` or here,
+     * never both.
+     */
+    typed: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   }),
   Schema.TaggedStruct("Cancel", {}),
   /** A null `id` chooses no target, at an optional level only. */

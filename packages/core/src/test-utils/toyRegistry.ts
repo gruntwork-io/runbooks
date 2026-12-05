@@ -14,6 +14,7 @@ import {
   defineForm,
   defineTask,
   type FieldPicker,
+  type LevelLook,
   type MethodLook,
   RunbookPath,
   type ViewInput,
@@ -516,8 +517,29 @@ const clone = defineTask({
 })
 
 const GitLoginProps = Schema.Struct({
+  /** Pins its provider. */
   provider: Schema.optionalKey(Schema.Literals(["github", "gitlab"])),
+  /** Detects from the environment, as GitAuth does from GITHUB_TOKEN. */
+  detect: Schema.optionalKey(Schema.Boolean),
+  /** Asks its host in the sign-in form (`levelLooks`), with its words for finding nothing. */
+  form: Schema.optionalKey(Schema.Boolean),
+  /** With `form`, gives its host level a label alone, with no field for a typed host. */
+  plainLook: Schema.optionalKey(Schema.Boolean),
+  /** Pins its host. */
+  host: Schema.optionalKey(Schema.String),
 })
+
+/** GitLogin's look of its host level, as GitAuth's of a GitLab host. */
+const GIT_LEVEL_LOOKS: { readonly [level: string]: LevelLook } = {
+  host: {
+    label: "Git host",
+    typed: {
+      label: "Instance URL",
+      placeholder: "https://git.example.com",
+      help: "Leave blank for the host chosen above.",
+    },
+  },
+}
 
 /**
  * Credential: gives environment, and a git credential to blocks that name it
@@ -538,14 +560,23 @@ const gitLogin = defineCredential({
   provider: "git",
   envNames: ["GITHUB_TOKEN", "GITLAB_TOKEN"],
   outputs: () => ({ user: { sensitive: false } }),
-  request: () => ({
-    detect: [],
-    pins: {},
+  request: (p) => ({
+    detect: p.detect === true ? [{ kind: "env" as const, prefix: Option.none() }] : [],
+    pins: {
+      ...(p.provider === undefined ? {} : { provider: p.provider }),
+      ...(p.host === undefined ? {} : { host: p.host }),
+    },
     requirements: [],
     settings: {},
     methods: Option.none(),
     defaultMethod: Option.none(),
     methodDefaults: {},
+    ...(p.form === true
+      ? {
+          levelLooks: p.plainLook === true ? { host: { label: "Git host" } } : GIT_LEVEL_LOOKS,
+          nothingFoundHint: "Sign in below, or set GIT_TOKEN.",
+        }
+      : {}),
   }),
   instruction: () => [],
   gitCredential: (values) => {
@@ -602,6 +633,31 @@ const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
   },
 }
 
+/** CLOUD_LOOKS, its pickers each listing `size` regions. */
+const lookWithPickerOf = (size: number): { readonly [method: string]: MethodLook } => {
+  const regions: FieldPicker = {
+    ...TOY_PICKER,
+    choices: Array.from({ length: size }, (_, i) => ({
+      value: `region-${i}`,
+      label: `Region ${i}`,
+    })),
+  }
+  return Object.fromEntries(
+    Object.entries(CLOUD_LOOKS).map(([method, look]) => [
+      method,
+      {
+        ...look,
+        fields: Object.fromEntries(
+          Object.entries(look.fields ?? {}).map(([field, given]) => [
+            field,
+            given.picker === undefined ? given : { ...given, picker: regions },
+          ]),
+        ),
+      },
+    ]),
+  )
+}
+
 const cloudLogin = defineCredential({
   name: "CloudLogin",
   since: "0.1.0",
@@ -625,6 +681,8 @@ const cloudLogin = defineCredential({
     note: Schema.optionalKey(Schema.String),
     /** Draws its methods with `CLOUD_LOOKS`. */
     looks: Schema.optionalKey(Schema.Boolean),
+    /** Draws its methods with `CLOUD_LOOKS`, each picker listing this many regions. */
+    pickerSize: Schema.optionalKey(Schema.Number),
   }),
   children: { kind: "none" },
   references: {
@@ -666,7 +724,11 @@ const cloudLogin = defineCredential({
         : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
-    ...(p.looks === true ? { methodLooks: CLOUD_LOOKS } : {}),
+    ...(p.pickerSize === undefined
+      ? p.looks === true
+        ? { methodLooks: CLOUD_LOOKS }
+        : {}
+      : { methodLooks: lookWithPickerOf(p.pickerSize) }),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],

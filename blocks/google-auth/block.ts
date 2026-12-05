@@ -43,8 +43,7 @@
  *   plugin's rule). `defaultRegion` and `defaultZone` are the region and
  *   zone a run gets, over the ones the login comes with. `defaultRegion`
  *   also fills in each tab's Default Region, picked from today's list of
- *   regions, once the provider describes that field: the Google plugin
- *   doesn't yet, so the tabs show none.
+ *   regions, in the field the Google plugin describes on each method.
  * - `gcloudConfiguration` fills in the gcloud Config tab's configuration,
  *   and the OAuth client props Google Sign-In's: an id with its secret, or
  *   a client file, never both and never half of the pair.
@@ -139,7 +138,9 @@ Organizations created on or after 3 May 2024 block new keys by default.`
 /**
  * Each tab's Default Region, in today's words, picked from today's list of
  * regions. A region is optional, so the list has a row that empties the
- * field, as today's, while the block names no `defaultRegion`.
+ * field, as today's, whether or not the block names a `defaultRegion`: a
+ * sign-in the person emptied it for gives the plugin the field empty, and
+ * the run then gets the region the credentials name.
  */
 const REGION_LOOK = {
   defaultRegion: {

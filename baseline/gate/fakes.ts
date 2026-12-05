@@ -468,17 +468,20 @@ export const spanOf = (code: Code, span: Span | undefined): Code =>
  * Where the test case `name` is in `code`: from its call, after its
  * first letter, to the parenthesis that closes the call (`closing`), so
  * neither a describe nor a helper after it is in it. Its title is looked
- * for outside a comment, its end in the code. The title may start on the
- * line after the call's `(`, as oxfmt prints a call that passes details
- * (`{ tag: "@packaged" }`) between the title and the test.
+ * for outside a comment, and its call must be code, not text in a string
+ * or a template. The title may start on the line after the call's `(`, as
+ * oxfmt prints a call that passes details (`{ tag: "@packaged" }`)
+ * between the title and the test.
  */
 export function caseIn(code: Code, name: string): Span | undefined {
   const title = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
-  const start = [`it\\(\\s*"${title}"`, `test\\(\\s*"${title}"`]
-    .map((opening) => code.text.search(new RegExp(opening, "u")))
-    .find((at) => at >= 0)
-  if (start === undefined) return undefined
-  return { start: start + 1, end: closing(code.code, code.code.indexOf("(", start)) }
+  for (const callee of ["it", "test"])
+    for (const { index } of code.text.matchAll(
+      new RegExp(`(?<![\\w$])${callee}\\(\\s*"${title}"`, "gu"),
+    ))
+      if (code.code.startsWith(`${callee}(`, index))
+        return { start: index + 1, end: closing(code.code, index + callee.length) }
+  return undefined
 }
 
 /** The text of the test case `name` in `source` (`caseIn`), or undefined with no such case. */
@@ -534,9 +537,11 @@ export const proofHolds = (proof: Proof, textOf: (file: string) => string): bool
 /**
  * A call that skips the tests it reaches or marks them to fail:
  * Playwright's `test.skip(`, `test.fixme(` and `test.fail(`, its
- * `testInfo`'s, and bun's `it.skip(`.
+ * `testInfo`'s, bun's `it.skip(`, and the same on a describe. The
+ * receiver is one of those: `Effect.fail(` is not a skip.
  */
-const SKIPS = /\.\s*(?:skip|fixme|fail)\s*\(/gu
+const SKIPS =
+  /(?<![\w$.])(?:test|it|describe|testInfo)(?:\s*\.\s*(?:describe|serial|parallel))*\s*\.\s*(?:skip|fixme|fail)\s*\(/gu
 
 /** A test or describe declared with its title: `test("…"`, `it.skip("…"`, `test.describe.serial("…"`. */
 const DECLARED = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*\w+)*\s*\(\s*["'`]/gu
@@ -586,6 +591,31 @@ export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
       const line = code.code.slice(0, at).split("\n").length
       return `line ${line}: ${lines[line - 1]?.trim() ?? ""}`
     })
+}
+
+/** A call that asserts: `expect(`, `expect.poll(`, or a helper named for it, as `expectCleanRunbook(`. */
+const ASSERTS = /(?<![\w$.])expect(?:\w*|\.poll)\s*\(/u
+
+/**
+ * Why the test case `name` in `source` can't be counted on to run and
+ * assert, or undefined while it can: the source can't be read as code
+ * (`faultsOf`); no `it(` or `test(` call in code has the title (`caseIn`),
+ * so a describe, a skipped, todo or focused test, and a title in a comment,
+ * a string or a template are none; the case is skipped or marked to fail
+ * (`skipsOf`); or its body calls no assertion outside a comment or string.
+ */
+export function caseFaultOf(source: string, name: string, file?: string): string | undefined {
+  const faults = faultsOf(source, file)
+  if (faults.length > 0) return `can't be read as code: ${faults.join("; ")}`
+  const code = codeOf(source, file)
+  const span = caseIn(code, name)
+  if (span === undefined)
+    return "is no it(...) or test(...) call in code, as a describe, a skipped, todo or focused test, or a title in a comment or a string is not one"
+  const skips = skipsOf(code, span)
+  if (skips.length > 0) return `is skipped, or marked to fail: ${skips.join("; ")}`
+  if (!ASSERTS.test(spanOf(code, span).code))
+    return "asserts nothing: it calls no expect( outside a comment or a string"
+  return undefined
 }
 
 /** Where `code`'s first call to `callee` is, from `callee(` to the parenthesis that closes it. */

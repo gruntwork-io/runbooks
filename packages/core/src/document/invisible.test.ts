@@ -12,7 +12,7 @@ import {
 const invisible = (codePoint: number): boolean =>
   INVISIBLE_CHARACTER.test(String.fromCodePoint(codePoint))
 
-// Each class the rule's two properties hold, and which way it goes: every one
+// Each class the rule's properties hold, and which way it goes: every one
 // is invisible, listed where a text is shown, but U+FE0F. A row per class, so
 // a change to one fails its own row.
 describe("which characters are invisible", () => {
@@ -38,6 +38,11 @@ describe("which characters are invisible", () => {
       [0x00, 0x08, 0x0b, 0x0c, 0x1b, 0x1f, 0x7f, 0x80, 0x85, 0x9f],
       true,
     ],
+    [
+      "the line and paragraph separators and the blank Braille pattern, which draw as a blank no reader tells from a space",
+      [0x2028, 0x2029, 0x2800],
+      true,
+    ],
     ["U+FE0F, which asks for an emoji's colour form", [0xfe0f], false],
     [
       "the tab, the line feed and the carriage return, which lay a text out",
@@ -46,7 +51,7 @@ describe("which characters are invisible", () => {
     ],
     [
       "visible characters and blanks that show as space",
-      [0x41, 0xe9, 0x20, 0x200a, 0x2029, 0x2800, 0x2764, 0xfefe],
+      [0x41, 0xe9, 0x20, 0x200a, 0x2764, 0xfefe],
       false,
     ],
   ])("%s: %p is %p", (_, codePoints, expected) => {

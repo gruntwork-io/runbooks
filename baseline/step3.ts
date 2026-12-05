@@ -116,7 +116,7 @@ const NOT_OPENED_YET = "No spec opens it in the window yet."
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   chapter: {
     spec: "chapter.spec.ts",
-    opens: ["chapters", "misconfigured"],
+    opens: ["chapters", "misconfigured", "sign-in"],
     how: "chapter by chapter",
   },
   check: { spec: "check.spec.ts", opens: ["end-to-end", "waits"], how: "with the Check button" },

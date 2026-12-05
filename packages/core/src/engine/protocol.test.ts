@@ -67,6 +67,7 @@ import {
   LaunchRunbook,
   GetSessionFolder,
   InstallCli,
+  LaunchNotice,
   LIMITS,
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
@@ -109,6 +110,7 @@ import {
   Settings,
   SettingsView,
   shownSession,
+  TakeLaunchNotice,
   TrustChanges,
   TrustSession,
   TrustState,
@@ -242,6 +244,7 @@ const Handlers = EngineProtocol.toLayer({
   InstallCli: unused,
   PickPath: unused,
   GetCustomCa: unused,
+  TakeLaunchNotice: unused,
 })
 
 /** What each transport does: say who is calling. */
@@ -2878,6 +2881,24 @@ describe("engine protocol", () => {
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("Lookup")
   })
 
+  it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {
+    const answer = Schema.toCodecJson(TakeLaunchNotice.successSchema)
+    const notice = {
+      type: "error",
+      message: "Runbooks could not open /work/missing",
+      detail: "There is no file or folder there.\nA second line.",
+    } as const
+    for (const sent of [notice, null])
+      expect(
+        Schema.decodeUnknownSync(answer)(
+          JSON.parse(JSON.stringify(Schema.encodeSync(answer)(sent))),
+        ),
+      ).toEqual(sent)
+    expect(() => Schema.decodeUnknownSync(LaunchNotice)({ ...notice, type: "warning" })).toThrow()
+    expect(PERSON_ONLY).toContain("TakeLaunchNotice")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("TakeLaunchNotice")
+  })
+
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {
     expect(
       Schema.decodeUnknownSync(Schema.toCodecJson(GetSessionFolder.payloadSchema))({
@@ -3254,7 +3275,7 @@ describe("a task's next run, which a window draws before Run", () => {
     // Hangul filler, a joiner and variation selectors too...
     for (const codePoint of [
       0x200b, 0x202e, 0xfeff, 0x2066, 0x2069, 0x00ad, 0x2060, 0x206a, 0xe0041, 0x3164, 0x034f,
-      0xfe00, 0xe0100,
+      0xfe00, 0xe0100, 0x2028, 0x2029, 0x2800,
     ])
       expect(character({ line: 2, column: 4, codePoint })).toEqual({
         line: 2,
@@ -3263,7 +3284,7 @@ describe("a task's next run, which a window draws before Run", () => {
       })
     // ...and what it passes, U+FE0F too, with a letter and code points that are none.
     for (const codePoint of [
-      0x200a, 0x2010, 0x2029, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
+      0x200a, 0x2010, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
     ])
       expect(() => character({ line: 2, column: 4, codePoint })).toThrow(/at \["codePoint"\]/)
     expect(() => character({ line: 0, column: 1, codePoint: 0x200b })).toThrow(/at \["line"\]/)

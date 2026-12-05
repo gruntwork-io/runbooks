@@ -1,17 +1,20 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
 import { codePointName } from "@runbooks/core/protocol"
-import { installDom } from "@runbooks/ui/test-dom"
+import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import type { CloneFindings } from "./findings.ts"
 
 // The view draws with Radix and cmdk, which decide as they load whether there
 // is a page: it loads once a page is installed (test-dom.ts), so that no test
-// after this one finds a popover that never opens.
+// after this one finds a popover that never opens. Its copy button is clicked
+// in the same page.
 const uninstall = installDom()
 afterAll(uninstall)
 const { GitCloneView } = await import("./View.tsx")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+afterEach(cleanup)
 
 // What GitClone's view draws from its status and what its run found. The view
 // in the window, with the frame's task view below it, is e2e/git-clone.spec.ts's.
@@ -166,5 +169,49 @@ describe("GitClone's view", () => {
       [DONE, undefined],
     ] as const)
       expect(drawn(shown, findings)).toBe(MARKDOWN)
+  })
+})
+
+describe("GitClone's copy button", () => {
+  const copyButton = () => screen.getByRole("button", { name: "Copy full path" })
+
+  it("puts the clone's real path on the clipboard, each invisible character, tab and line break in it, not the marked text its tooltip shows", async () => {
+    const written = installClipboard()
+    const path = "/work/s1/ta\u202Erget\trepo\nx"
+    render(
+      <GitCloneView
+        status={DONE}
+        oneLine={oneLine}
+        instructionMode={false}
+        act={() => {}}
+        lookup={() => () => {}}
+        slot={() => null}
+        findings={{ path }}
+      >
+        <p>Clone the repository.</p>
+      </GitCloneView>,
+    )
+    expect(copyButton().title).toContain("[U+202E]")
+    await act(async () => void fireEvent.click(copyButton()))
+    expect(written).toEqual([path])
+  })
+
+  it("puts the whole path on the clipboard for a clone in the working folder, not the `session/` label the summary shows", async () => {
+    const written = installClipboard()
+    render(
+      <GitCloneView
+        status={DONE}
+        oneLine={oneLine}
+        instructionMode={false}
+        act={() => {}}
+        lookup={() => () => {}}
+        slot={() => null}
+        findings={FOUND}
+      >
+        <p>Clone the repository.</p>
+      </GitCloneView>,
+    )
+    await act(async () => void fireEvent.click(copyButton()))
+    expect(written).toEqual([FOUND.path])
   })
 })

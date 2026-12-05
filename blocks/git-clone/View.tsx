@@ -27,19 +27,17 @@
  * instruction mode, which asks for no trust and so lists nothing.
  */
 import { Check, CheckCircle, Copy, FolderOpen, Info } from "lucide-react"
-import { type ReactNode, useEffect, useState } from "react"
+import type { ReactNode } from "react"
 import { type BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
 import { parseGitRemoteUrl, gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import type { Forge } from "./browse.ts"
 import type { CloneFindings } from "./findings.ts"
 import { RepositoryBrowser } from "./RepositoryBrowser.tsx"
 import { sshRemoteForSignIn, sshSignInNote } from "./sshUrl.ts"
 import { type Lookup, useReply } from "./useListing.ts"
-
-/** How long the copy button shows its check mark, as today's. */
-const COPIED_FOR_MS = 2000
 
 export function GitCloneView({
   status,
@@ -200,25 +198,8 @@ function RunSummary({
   const marked = markedOneLine(found.path)
   const checkout = found.local
   const remote = checkout?.remote === "" ? undefined : checkout?.remote
-  const [copied, setCopied] = useState(false)
-  const [notCopied, setNotCopied] = useState<string>()
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), COPIED_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
-  const copy = () => {
-    window.navigator.clipboard.writeText(found.path).then(
-      () => {
-        setNotCopied(undefined)
-        setCopied(true)
-      },
-      (error: unknown) =>
-        setNotCopied(
-          `The clipboard took nothing: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-    )
-  }
+  const { result, copy } = useCopyToClipboard()
+  const copied = result?._tag === "Copied"
   const CopyIcon = copied ? Check : Copy
   return (
     <div
@@ -259,13 +240,15 @@ function RunSummary({
           type="button"
           aria-label="Copy full path"
           title={copied ? "Copied!" : `Copy full path: ${marked}`}
-          onClick={copy}
+          onClick={() => copy(found.path)}
           className="shrink-0 cursor-pointer rounded p-1 text-success-muted-foreground hover:bg-success/10"
         >
           <CopyIcon aria-hidden="true" className="size-3.5" />
         </button>
       </p>
-      {notCopied === undefined ? null : <p className="m-0 text-xs text-destructive">{notCopied}</p>}
+      {result?._tag === "NotCopied" ? (
+        <p className="m-0 text-xs text-destructive">{`The clipboard took nothing: ${result.reason}`}</p>
+      ) : null}
     </div>
   )
 }

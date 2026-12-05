@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import {
@@ -23,7 +23,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
-const { cleanup, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -281,7 +281,7 @@ describe("the trust prompt", () => {
     })
     expect(shown).toContain("You chose to trust this runbook until it changed, and it has:")
     const list =
-      /<ul aria-label="What changed since you trusted it">(.*?)<\/ul>/.exec(shown)?.[1] ?? ""
+      /<ul aria-label="What changed since you trusted it"[^>]*>(.*?)<\/ul>/.exec(shown)?.[1] ?? ""
     expect(
       [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
         (item ?? "").replaceAll(/<[^>]+>/g, ""),
@@ -323,6 +323,39 @@ describe("the trust prompt", () => {
     expect(() => pageOf([COMMAND], changedOf(["x".repeat(max + 1)]))).toThrow()
   })
 
+  it("lists two paths the engine cut alike as two rows, each its own", () => {
+    const cut = `${"x".repeat(LIMITS.maxTrustChangePathChars - 1)}…`
+    const errors: unknown[] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      render(
+        pageOf([COMMAND], {
+          trust: {
+            trusted: false,
+            changed: {
+              _tag: "Named",
+              files: [
+                { path: cut, change: "removed" },
+                { path: cut, change: "removed" },
+              ],
+              more: 0,
+            },
+          },
+        }),
+      )
+    } finally {
+      console.error = error
+    }
+    expect(
+      within(screen.getByRole("list", { name: "What changed since you trusted it" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([`${cut} removed`, `${cut} removed`])
+    // React says nothing of two rows with one key.
+    expect(errors).toEqual([])
+  })
+
   it("says the runbook changed since, when it can't name a file, and says nothing of it for a runbook never trusted so", () => {
     expect(page([COMMAND], { trust: { trusted: false, changed: { _tag: "Unnamed" } } })).toContain(
       "You chose to trust this runbook until it changed, and it has. Runbooks can&#x27;t say which of its files changed.",
@@ -350,7 +383,114 @@ describe("the trust prompt", () => {
     ).toEqual(["deploy.sh changed", ...counted])
   })
 
-  it("says what changed since as a status, which a screen reader announces as the prompt shows", () => {
+  describe("the list of changed files as a tab stop", () => {
+    const CHANGED = '[aria-label="What changed since you trusted it"]'
+    // The box stops at 12rem, as the stylesheet draws it.
+    const BOX = 192
+    // jsdom lays nothing out: each row of the list is `rowHeight` tall, the box stops at 12rem, and
+    // the boxes a ResizeObserver watches say so when `resize` is called, as a window's resize would.
+    let rowHeight = 20
+    let observed: Array<() => void> = []
+    const resize = () => act(() => observed.forEach((callback) => callback()))
+    const rowsOf = (list: HTMLElement) => list.children.length * rowHeight
+    let restore = () => {}
+    beforeEach(() => {
+      rowHeight = 20
+      observed = []
+      const proto = HTMLElement.prototype
+      Object.defineProperty(proto, "scrollHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.matches(CHANGED) ? rowsOf(this) : 0
+        },
+      })
+      Object.defineProperty(proto, "clientHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.matches(CHANGED) ? Math.min(rowsOf(this), BOX) : 0
+        },
+      })
+      const before = Reflect.get(globalThis, "ResizeObserver")
+      class Observer {
+        private readonly callback: () => void
+        constructor(callback: () => void) {
+          this.callback = callback
+        }
+        observe() {
+          observed.push(this.callback)
+        }
+        unobserve() {}
+        disconnect() {
+          observed = observed.filter((callback) => callback !== this.callback)
+        }
+      }
+      Reflect.set(globalThis, "ResizeObserver", Observer)
+      restore = () => {
+        Reflect.deleteProperty(proto, "scrollHeight")
+        Reflect.deleteProperty(proto, "clientHeight")
+        Reflect.set(globalThis, "ResizeObserver", before)
+      }
+    })
+    afterEach(() => restore())
+
+    const changedOf = (count: number, more = 0) => ({
+      trust: {
+        trusted: false,
+        changed: {
+          _tag: "Named",
+          files: Array.from({ length: count }, (_, n) => ({
+            path: `file${n}.sh`,
+            change: "changed",
+          })),
+          more,
+        },
+      },
+    })
+    const listOf = () => screen.getByRole("list", { name: "What changed since you trusted it" })
+
+    it("is none for a list that fits its box, which has nothing to scroll", () => {
+      for (const count of [1, 3, 9]) {
+        render(pageOf([COMMAND], changedOf(count)))
+        expect(listOf().hasAttribute("tabindex")).toBe(false)
+        cleanup()
+      }
+    })
+
+    it("is one for a list that scrolls, so a keyboard can scroll it", () => {
+      // The 10th row is the first past the box.
+      for (const [count, more] of [
+        [10, 0],
+        [20, 7],
+      ] as const) {
+        render(pageOf([COMMAND], changedOf(count, more)))
+        expect(listOf().getAttribute("tabindex")).toBe("0")
+        cleanup()
+      }
+    })
+
+    it("follows the window: one once its width wraps the paths past the box, none when they fit again", () => {
+      render(pageOf([COMMAND], changedOf(5)))
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+      // Narrower, each path takes 3 lines.
+      rowHeight = 60
+      resize()
+      expect(listOf().getAttribute("tabindex")).toBe("0")
+      rowHeight = 20
+      resize()
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+    })
+
+    it("follows the list as it changes: one when it grows past its box, none when it shrinks back", () => {
+      const { rerender } = render(pageOf([COMMAND], changedOf(2)))
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+      rerender(pageOf([COMMAND], changedOf(20, 7)))
+      expect(listOf().getAttribute("tabindex")).toBe("0")
+      rerender(pageOf([COMMAND], changedOf(2)))
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+    })
+  })
+
+  it("says what changed since in a status region", () => {
     const named = {
       _tag: "Named",
       files: [{ path: "deploy.sh", change: "changed" }],
