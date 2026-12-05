@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { MAX_ERRORS } from "./configError.ts"
 import { type FoundError, FoundErrors } from "./foundErrors.ts"
 
@@ -131,5 +132,29 @@ describe("FoundErrors", () => {
     // Left out of the list, and still an error in its block.
     expect(errors.hasErrorIn(7)).toBe(true)
     expect(errors.hasErrorIn(5)).toBe(false)
+  })
+
+  it("cuts the id of the block an error is in as a message cuts it, in each error and in the one that counts the rest", () => {
+    const long = "b".repeat(100_000)
+    const cut = { tag: "Run", id: `${"b".repeat(SAID_CHARS)}…` }
+    const errors = new FoundErrors(RUNBOOK, 2)
+    for (const line of [1, 2, 3])
+      errors.add(found(line, { location: { ...at(line), block: { tag: "Run", id: long } } }))
+    const { errors: first, more } = errors.list()
+    expect(first).toHaveLength(2)
+    for (const { error } of first) expect(error.location.block).toEqual(cut)
+    expect(more?.error.location.block).toEqual(cut)
+  })
+
+  it("leaves a block's id alone when it is short, and an error with no block or no id as it is", () => {
+    const errors = new FoundErrors(RUNBOOK)
+    errors.add(found(1, { location: { ...at(1), block: { tag: "Run", id: "short-id" } } }))
+    errors.add(found(2, { location: { ...at(2), block: { tag: "Run" } } }))
+    errors.add(found(3))
+    expect(errors.list().errors.map(({ error }) => error.location.block)).toEqual([
+      { tag: "Run", id: "short-id" },
+      { tag: "Run" },
+      undefined,
+    ])
   })
 })

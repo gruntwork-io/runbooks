@@ -13,6 +13,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
+import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import * as configErrorModule from "./configError.ts"
@@ -1665,6 +1666,16 @@ describe("parseRunbook", () => {
       const listed = configErrors(parse(bad(MAX_ERRORS).join("\n\n")))
       expect(listed).toHaveLength(MAX_ERRORS)
       expect(listed.some((error) => error.message.startsWith("And "))).toBe(false)
+    })
+
+    it("cuts the id of the block an error is in as a message cuts it, so a long id is not repeated in each error listed", () => {
+      const long = "a".repeat(100_000)
+      const listed = configErrors(withFile(reads(150), `<Run id="${long}" path="files/t.txt" />`))
+      // Those it lists, and the one that counts the rest.
+      expect(listed).toHaveLength(MAX_ERRORS + 1)
+      for (const error of listed)
+        expect(error.location.block?.id).toBe(`${"a".repeat(SAID_CHARS)}…`)
+      expect(JSON.stringify(listed).length).toBeLessThan(100_000)
     })
 
     it("keeps every block whose errors it did not list misconfigured, and says why on each", () => {
