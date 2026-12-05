@@ -629,11 +629,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
          * (`LaunchRunbook`'s `remote`): each in a folder main made for that
          * open and removes as it starts and quits, so a file stays remote
          * while the engine runs, and each session on it is
-         * (`SessionSummary`'s `remote`). The `MAX_REMOTE_RUNBOOKS` opened
-         * last, in the order they were, the oldest first. Past the bound the
-         * oldest go except each one a session is open on: its session stays
-         * remote however many were launched since, and the set grows past the
-         * bound only by those.
+         * (`SessionSummary`'s `remote`). It holds every file a session is
+         * open on, however many that is: the session stays remote however
+         * many were launched since. Only the files no session is open on are
+         * bounded, to the latest that fit under `MAX_REMOTE_RUNBOOKS` with
+         * those, the oldest going first. A session closed, then resumed once
+         * its file went, is not remote.
          */
         const remoteRunbooks = new Set<string>()
         const keepRemote = (file: string) => {
