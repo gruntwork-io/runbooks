@@ -12,7 +12,9 @@ import {
   noteFixture,
   readFixtures,
   repoTestFiles,
+  type TestFiles,
 } from "./coverage.ts"
+import type { LedgerEntry } from "./coverageLedger.ts"
 
 const { found, unread } = await readFixtures(registry)
 const repoFiles = await repoTestFiles()
@@ -65,6 +67,123 @@ describe("the block coverage matrix", () => {
       'blocks/command/none.test.ts is not there, which the ledger names for "across a reload"',
       'blocks/command/block.test.ts "across a reload": Commands is no block in the registry',
     ])
+  })
+})
+
+describe("the ledger's check of each test it names", () => {
+  const TITLE = "keeps its run across a reload"
+  const UNIT = "blocks/finish/block.test.ts"
+  const SPEC = "e2e/finish.spec.ts"
+
+  /** The files `texts` gives by path: no other is there, and Playwright runs the e2e specs it truly does. */
+  const filesOf = (texts: Readonly<Record<string, string>>): TestFiles => ({
+    text: (file) => texts[file],
+    runs: repoFiles.runs,
+  })
+  const entryOf = (tag: string, file: string): LedgerEntry => ({
+    tags: [tag],
+    covers: ["reloadEdit"],
+    file,
+    title: TITLE,
+  })
+  const unit = (...lines: ReadonlyArray<string>) =>
+    ['import { describe, expect, it } from "bun:test"', "", ...lines, ""].join("\n")
+  const spec = (...lines: ReadonlyArray<string>) =>
+    [
+      'import { expect, test } from "./fixtures.ts"',
+      "",
+      'test.describe("Finish in the window", () => {',
+      ...lines,
+      "})",
+      "",
+    ].join("\n")
+  const holds = `it("${TITLE}", () => {\n  expect(1 + 1).toBe(2)\n})`
+  const e2eHolds = `  test("${TITLE}", async ({ page }) => {\n    await expect(page).toHaveTitle("x")\n  })`
+
+  /** What the ledger's check finds of a file `source` that the tag's entry names. */
+  const problemsOf = (tag: string, file: string, source: string) =>
+    ledgerProblems(registry, filesOf({ [file]: source }), [entryOf(tag, file)])
+
+  it("finds none in a test that runs and asserts, in its block's folder or an e2e spec naming it", () => {
+    expect(problemsOf("Finish", UNIT, unit(holds))).toEqual([])
+    expect(problemsOf("Finish", SPEC, spec(e2eHolds))).toEqual([])
+    expect(
+      problemsOf("GitLabMergeRequest", "blocks/git-pull-request/block.test.ts", unit(holds)),
+    ).toEqual([])
+  })
+
+  const FORMS: ReadonlyArray<readonly [string, string, string]> = [
+    ["a skipped test", UNIT, unit(holds.replace("it(", "it.skip("))],
+    ["a skipped describe", UNIT, unit(holds.replace("it(", "describe.skip("))],
+    ["a todo", UNIT, unit(`it.todo("${TITLE}")`)],
+    ["a focused test", UNIT, unit(holds.replace("it(", "it.only("))],
+    ["a focused describe", UNIT, unit(holds.replace("it(", "describe.only("))],
+    [
+      "a describe of that title, not a test",
+      UNIT,
+      unit(`describe("${TITLE}", () => {\n  it("holds", () => {\n    expect(1).toBe(1)\n  })\n})`),
+    ],
+    [
+      "a test in a skipped describe",
+      UNIT,
+      unit(`describe.skip("a group", () => {\n  ${holds}\n})`),
+    ],
+    ["a test with an emptied body", UNIT, unit(`it("${TITLE}", () => {})`)],
+    [
+      "a test whose body is only a comment",
+      UNIT,
+      unit(`it("${TITLE}", () => {\n  // expect(1 + 1).toBe(2)\n})`),
+    ],
+    [
+      "a test whose assertion is in a string",
+      UNIT,
+      unit(`it("${TITLE}", () => {\n  const note = "expect(1 + 1).toBe(2)"\n})`),
+    ],
+    ["a title in a line comment", UNIT, unit(`// ${holds.split("\n").join("\n// ")}`)],
+    ["a title in a block comment", UNIT, unit(`/*\n${holds}\n*/`)],
+    ["a title in a template string", UNIT, unit(`const SOURCE = \`${holds}\``)],
+    ["an e2e test.skip", SPEC, spec(e2eHolds.replace("test(", "test.skip("))],
+    ["an e2e test.fixme", SPEC, spec(e2eHolds.replace("test(", "test.fixme("))],
+    [
+      "an e2e test.skip inside the test",
+      SPEC,
+      spec(e2eHolds.replace("{ page }) => {", "{ page }) => {\n    test.skip(true, 'later')")),
+    ],
+    [
+      "an e2e test.fixme inside the test",
+      SPEC,
+      spec(e2eHolds.replace("{ page }) => {", "{ page }) => {\n    test.fixme()")),
+    ],
+    [
+      "an e2e test.describe.skip around it",
+      SPEC,
+      spec(e2eHolds).replace("test.describe(", "test.describe.skip("),
+    ],
+  ]
+  for (const [form, file, source] of FORMS)
+    it(`names ${form}, which does not run and assert`, () => {
+      const problems = problemsOf("Finish", file, source)
+      expect(problems).toHaveLength(1)
+      expect(problems[0]).toContain(file)
+      expect(problems[0]).toContain(TITLE)
+    })
+
+  it("names a test that is another block's: in its folder, or an e2e spec that never names the block", () => {
+    const other = problemsOf("Check", UNIT, unit(holds))
+    expect(other).toHaveLength(1)
+    expect(other[0]).toContain("blocks/check/")
+    const spec2 = spec(e2eHolds)
+    expect(problemsOf("Check", SPEC, spec2)).toHaveLength(1)
+    expect(
+      problemsOf("Check", SPEC, spec2.replace("Finish in the window", "Check in the window")),
+    ).toEqual([])
+    expect(problemsOf("Check", SPEC, `// Check\n${spec2}`)).toHaveLength(1)
+  })
+
+  it("names an e2e file Playwright does not run", () => {
+    const problems = problemsOf("Finish", "e2e/fixtures.ts", spec(e2eHolds))
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain("Playwright")
   })
 })
 
