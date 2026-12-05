@@ -4383,6 +4383,88 @@ describe("a secret in the provider's words", () => {
 // Signing out
 // ---------------------------------------------------------------------------
 
+describe("changing a ready block's target", () => {
+  const ROLES = [
+    { id: "Admin", name: "Admin" },
+    { id: "ReadOnly", name: "ReadOnly" },
+  ]
+  /** A block that pins the account, so the role is the level a person may change. */
+  const BLOCK = '<CloudLogin id="cloud" account="111" />'
+  const changeRole = { _tag: "ChangeTarget", level: "role" } as const
+  /** A cloud provider that lists the roles and selects the targets it is given. */
+  const changing = (script: Partial<ScriptedProvider> = {}) =>
+    cloud({
+      detect: () => found(who("111")),
+      targets: () => Effect.succeed(ROLES),
+      select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+      ...script,
+    })
+
+  it("lists the level's targets and waits for the person, with the target the block has marked and nothing selected", async () => {
+    await withCloud(BLOCK, { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "Accepted" })
+        expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+          level: { name: "role" },
+          options: ROLES,
+          current: "Admin",
+          identity: who("111"),
+        })
+        expect(yield* rb.status("cloud")).toEqual({ _tag: "Idle" })
+      }),
+    )
+    expect(argsOf("cloud", "targets")).toEqual([["role", Option.some("111"), Option.none()]])
+    expect(argsOf("cloud", "select")).toEqual([])
+  })
+
+  it("changes the target to the one the person chooses, and the block is Ready with it", async () => {
+    await withCloud(BLOCK, { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        yield* rb.act("cloud", changeRole)
+        yield* rb.until("cloud", "ChoosingTarget")
+        expect(
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
+        ).toEqual({ _tag: "Accepted" })
+        expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+          identity: who("111", "ReadOnly"),
+        })
+      }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
+  })
+
+  it("refuses a level the block pins, or has not, naming the levels it offers", async () => {
+    await withCloud(BLOCK, { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        for (const level of ["account", "nowhere"])
+          expect(yield* rb.act("cloud", { _tag: "ChangeTarget", level })).toEqual({
+            _tag: "NotOffered",
+            field: "level",
+            value: level,
+            offered: ["role"],
+          })
+        expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("Ready")
+      }),
+    )
+    expect(argsOf("cloud", "targets")).toEqual([])
+  })
+
+  it("is not taken before the block is Ready", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: changing({ detect: () => found(who("111")) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "NotAllowed", state: "Found" })
+        }),
+    )
+  })
+})
+
 describe("signing out", () => {
   // useAwsAuth.sso.test.ts
   it("withdraws the block's published credentials", async () => {
