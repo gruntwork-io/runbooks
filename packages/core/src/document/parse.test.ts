@@ -2006,6 +2006,76 @@ describe("parseRunbook", () => {
       ])
       expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
     })
+
+    // A form such as Inputs with `path` reads its fields from the file it names.
+    it("reads a form's fields from the files it names", () => {
+      const registry = {
+        ...TOY_REGISTRY,
+        FileForm: defineForm({
+          name: "FileForm",
+          since: "0.1.0",
+          class: "form",
+          props: Schema.Struct({ path: RunbookPath }),
+          children: { kind: "none" },
+          references: {},
+          runbookFiles: (p) => [p.path],
+          provides: ["values"],
+          effects: [],
+          outputs: () => ({}),
+          fields: (p, files) => {
+            const text = files.get(p.path)
+            return text === undefined
+              ? Effect.fail([new PropError({ prop: "path", message: "not read" })])
+              : Effect.succeed(
+                  toyFormSpec(
+                    text
+                      .split("\n")
+                      .flatMap((name) => (name === "" ? [] : [{ name, type: "string" }])),
+                  ),
+                )
+          },
+        }),
+      }
+      const text = "region\nbucket\n"
+      const result = parseRunbook(
+        [
+          '<FileForm id="config" path="vars.txt" />',
+          '<Run id="deploy" command="ls" inputsId="config" env={{ R: "{{ .inputs.regoin }}", B: "{{ .inputs.bucket }}" }} />',
+        ].join("\n\n"),
+        registry,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        new Map([
+          [
+            toPath("vars.txt"),
+            {
+              _tag: "Found",
+              hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
+              texts: [{ path: "vars.txt", text }],
+            },
+          ],
+        ]),
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(
+        result._tag === "Parsed" &&
+          result.document.warnings.map(({ code, location: { block }, suggestion }) => [
+            code,
+            block?.id,
+            suggestion,
+          ]),
+      ).toEqual([["unknownField", "deploy", "region"]])
+    })
+
+    // An output is no form's field: the block that gives it is checked as it runs.
+    it("gives no warning for an `env` value that reads an output", () => {
+      const doc = parsed(
+        [
+          '<Run id="mk" command="true" outputs={["k"]} />',
+          '<Run id="use" command="ls" env={{ K: "{{ .outputs.mk.k }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings).toEqual([])
+    })
   })
 })
 
