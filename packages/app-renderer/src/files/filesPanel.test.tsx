@@ -1568,6 +1568,8 @@ describe("a card's syntax colours", () => {
   const MAX_LINE = 1000
   /** The most characters the generated files' cards colour in all, as the docs say. */
   const BUDGET = 32 * 1024
+  /** One line of HCL of exactly `length` characters, a long run in a string. */
+  const longLine = (length: number) => `v = "${"QUJD".repeat(length).slice(0, length - 6)}"`
   /** `length` characters of HCL, in its short lines. */
   const hclOf = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
   /** Until no card waits for its colours: they come from a worker. */
@@ -1716,12 +1718,30 @@ describe("a card's syntax colours", () => {
 
   it("shows a text with a line longer than its limit plain, as the docs say", async () => {
     // A long run in a line costs Prism the square of its length.
-    const line = (length: number) => `v = "${"QUJD".repeat(length).slice(0, length - 6)}"\n`
-    expect(line(MAX_LINE)).toHaveLength(MAX_LINE + 1)
+    expect(longLine(MAX_LINE)).toHaveLength(MAX_LINE)
     await shown({
       generated: {
         folder: FOLDER,
-        files: [text("at.tf", HCL + line(MAX_LINE)), text("past.tf", HCL + line(MAX_LINE + 1))],
+        files: [
+          text("at.tf", `${HCL}${longLine(MAX_LINE)}\n`),
+          text("past.tf", `${HCL}${longLine(MAX_LINE + 1)}\n`),
+        ],
+      },
+    })
+    await screen.findByTestId("code-file-past.tf")
+    await colours()
+    expect(tokens("at.tf", "comment")).toEqual(["# The VPC module, pinned"])
+    expect(tokens("past.tf")).toEqual([])
+  })
+
+  it("counts a last line with no newline after it as any other: at its limit it colours, one past it shows plain", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          text("at.tf", HCL + longLine(MAX_LINE)),
+          text("past.tf", HCL + longLine(MAX_LINE + 1)),
+        ],
       },
     })
     await screen.findByTestId("code-file-past.tf")
