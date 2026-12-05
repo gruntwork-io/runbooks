@@ -3656,6 +3656,40 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
     expect(fields?.["zone"]).toEqual({})
   })
 
+  it("is Unavailable, naming its block, method and field, when its look lists more than 1,000 choices for a field, and draws one that lists 1,000 whole", async () => {
+    const keys = CLOUD_INFO.methods[1]!
+    const info: ProviderInfo = {
+      ...CLOUD_INFO,
+      methods: [
+        {
+          ...keys,
+          fields: [
+            ...keys.fields,
+            { name: "region", label: "Region", required: false, secret: false },
+          ],
+        },
+      ],
+    }
+    const open = (regions: number) =>
+      withCloud(
+        runbookOf(`<CloudLogin id="cloud" detect={false} pickerSize={${regions}} />`),
+        { cloud: cloud({ info }) },
+        (rb) => rb.until("cloud", regions > 1000 ? "Unavailable" : "SignedOut"),
+      )
+    const fits = await open(1000)
+    expect(
+      fits._tag === "SignedOut" && fits.methods[0]?.look?.fields["region"]?.picker?.choices,
+    ).toHaveLength(1000)
+    const over = await open(1001)
+    expect(over).toMatchObject({
+      _tag: "Unavailable",
+      error: {
+        kind: "providerFailed",
+        message: expect.stringMatching(/CloudLogin cloud.*1001.*region.*keys.*1,?000/),
+      },
+    })
+  })
+
   it("refuses a sign-in with a method it doesn't offer, the person's or an agent's, naming the ones it does, and asks its provider nothing", async () => {
     const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
       Effect.provideService(command, Caller, { origin: "agent" })

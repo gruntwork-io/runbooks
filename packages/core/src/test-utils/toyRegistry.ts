@@ -602,6 +602,31 @@ const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
   },
 }
 
+/** CLOUD_LOOKS, its pickers each listing `size` regions. */
+const lookWithPickerOf = (size: number): { readonly [method: string]: MethodLook } => {
+  const picker: FieldPicker = {
+    ...TOY_PICKER,
+    choices: Array.from({ length: size }, (_, i) => ({
+      value: `region-${i}`,
+      label: `Region ${i}`,
+    })),
+  }
+  return Object.fromEntries(
+    Object.entries(CLOUD_LOOKS).map(([method, look]) => [
+      method,
+      {
+        ...look,
+        fields: Object.fromEntries(
+          Object.entries(look.fields ?? {}).map(([field, given]) => [
+            field,
+            given.picker === undefined ? given : { ...given, picker },
+          ]),
+        ),
+      },
+    ]),
+  )
+}
+
 const cloudLogin = defineCredential({
   name: "CloudLogin",
   since: "0.1.0",
@@ -625,6 +650,8 @@ const cloudLogin = defineCredential({
     note: Schema.optionalKey(Schema.String),
     /** Draws its methods with `CLOUD_LOOKS`. */
     looks: Schema.optionalKey(Schema.Boolean),
+    /** Draws its methods with `CLOUD_LOOKS`, each picker listing this many regions. */
+    pickerSize: Schema.optionalKey(Schema.Number),
   }),
   children: { kind: "none" },
   references: {
@@ -666,7 +693,11 @@ const cloudLogin = defineCredential({
         : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
-    ...(p.looks === true ? { methodLooks: CLOUD_LOOKS } : {}),
+    ...(p.pickerSize === undefined
+      ? p.looks === true
+        ? { methodLooks: CLOUD_LOOKS }
+        : {}
+      : { methodLooks: lookWithPickerOf(p.pickerSize) }),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
