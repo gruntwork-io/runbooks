@@ -665,6 +665,10 @@ export const fakeCredentialPlugin =
                 ? `The token ${token} is not one the fake knows.`
                 : "The token is not one the fake knows.",
             )
+          // A browser sign-in pinned to a target signs in to it, as `az login --tenant` does.
+          const pinned = script.reach === undefined ? undefined : wire.pins[script.reach.level]
+          if (method.prompts !== undefined && pinned !== undefined)
+            signedInTo.add(lowerCase(pinned))
           const selected = yield* accept(script, login, wire.pins, wire.requirements)
           const held = new Map(
             method.fields.flatMap(({ name, secret }) => {

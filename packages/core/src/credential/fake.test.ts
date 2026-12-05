@@ -1032,7 +1032,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(result.chosen).toBe(BILLING)
   })
 
-  it("answers interactionRequired to a sign-in that pins a tenant that wants the person", async () => {
+  it("answers interactionRequired to a sign-in without the browser that pins a tenant that wants the person", async () => {
     const kind = await withFake(
       (provider) =>
         kindOf(
@@ -1046,6 +1046,18 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       { script: TENANTS },
     )
     expect(kind).toBe("interactionRequired")
+  })
+
+  it("signs a browser sign-in in to the tenant it pins, which then wants no more", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "browser", {}, { pins: { tenant: BILLING }, requirements: [] })
+          return yield* reach(provider, [BILLING])
+        }),
+      { script: TENANTS },
+    )
+    expect(result[0]?.status).toBe("reachable")
   })
 
   it("loses its sign-in with a signInTo given up, as the plugin's process ends with it", async () => {

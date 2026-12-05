@@ -302,6 +302,11 @@ test.describe("AzureAuth in the window", () => {
       "None",
     ])
     await subscriptions.getByRole("button", { name: /Fake Fabrikam Production/ }).click()
+    // The user's az login has no account in Fabrikam until they sign in to it: the choice stays open, and says so.
+    await expect(cli.getByText("Fake Fabrikam needs you to sign in again.")).toBeVisible()
+    await expect(cardOf(page, "cli")).toHaveText(signedIn)
+    await cli.getByRole("button", { name: "Sign in to Fake Fabrikam" }).click()
+    await subscriptions.getByRole("button", { name: /Fake Fabrikam Production/ }).click()
     await expect(cli.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "cli")).toHaveText([
       "signed in as",
