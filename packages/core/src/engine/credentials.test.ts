@@ -5706,9 +5706,13 @@ describe("changing a ready block's target", () => {
           expect(yield* rb.act("cloud", READ_ONLY)).toEqual({ _tag: "Accepted" })
           yield* Deferred.await(called)
           const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
-          yield* Effect.sleep("100 millis")
+          // Cancel waits for the select to end.
+          expect(
+            Option.isNone(yield* Fiber.await(cancelling).pipe(Effect.timeoutOption("100 millis"))),
+          ).toBe(true)
           yield* Deferred.succeed(give, undefined)
-          yield* Fiber.join(cancelling)
+          // The choice was taken, so Cancel came too late.
+          expect(yield* Fiber.join(cancelling)).toEqual({ _tag: "NotAllowed", state: "Ready" })
           const shown = asCredential(yield* rb.view("cloud")).credential
           if (shown?._tag !== "Ready") throw new Error(`Not Ready: ${shown?._tag}`)
           expect(yield* rb.run("deploy")).toEqual(done)
@@ -5716,6 +5720,39 @@ describe("changing a ready block's target", () => {
             CLOUD_TOKEN: `tok-${shown.identity.targets.role?.id}`,
           })
         }),
+      )
+    })
+
+    it("goes back to the Ready it was when the choice Cancel waited for is refused", async () => {
+      const called = Effect.runSync(Deferred.make<void>())
+      const give = Effect.runSync(Deferred.make<void>())
+      await withCloud(
+        runbookOf(BLOCK, DEPLOY),
+        {
+          cloud: changing({
+            select: () =>
+              Effect.andThen(
+                Deferred.succeed(called, undefined),
+                Effect.andThen(
+                  Deferred.await(give),
+                  Effect.fail(credentialError("accessDenied", "No access to ReadOnly.")),
+                ),
+              ),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            const wasReady = yield* rb.until("cloud", "Ready")
+            yield* rb.act("cloud", changeRole)
+            yield* rb.until("cloud", "ChoosingTarget")
+            yield* rb.act("cloud", READ_ONLY)
+            yield* Deferred.await(called)
+            const cancelling = yield* Effect.forkChild(rb.act("cloud", { _tag: "Cancel" }))
+            yield* Deferred.succeed(give, undefined)
+            expect(yield* Fiber.join(cancelling)).toEqual({ _tag: "Accepted" })
+            expect(yield* rb.until("cloud", "Ready")).toEqual(wasReady)
+            expect(yield* rb.run("deploy")).toEqual(done)
+          }),
       )
     })
   })

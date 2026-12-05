@@ -64,6 +64,10 @@
  *   the Ready it was still there for Cancel: unless the provider's `select`
  *   had been called and did not refuse, when the target it holds is not
  *   known and the block is signed out as for any other failed sign-in.
+ *   Cancel while the provider selects a choice waits for it, outside the
+ *   session's lock, so the block shows the target runs get: it is too
+ *   late (NotAllowed, in the state the block is in then) if the choice was
+ *   taken.
  * - A Ready credential is Expired from `EXPIRY_WARNING_MILLIS` before its
  *   expiry, which withdraws its values. Before then the engine refreshes it
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
@@ -331,6 +335,11 @@ interface Credential {
    * Reset when a call starts to take an identity (`accept`).
    */
   switched: boolean
+  /**
+   * Closed from the moment `start` runs a call that moves the block until
+   * its end is recorded (or the call is interrupted): open while none is.
+   */
+  settled: Latch.Latch
   /** Opened by the block's next move, so a watch waiting on its expiry looks again. */
   moved: Latch.Latch
   /** The block a detection source names that detection waits for, while it waits. */
@@ -1023,6 +1032,7 @@ export function makeCredentials(
     turn: 0,
     choosing: Option.none(),
     switched: false,
+    settled: Latch.makeUnsafe(true),
     moved: Latch.makeUnsafe(false),
     waiting: undefined,
     choices: [],
@@ -1226,6 +1236,8 @@ export function makeCredentials(
   ) =>
     Effect.gen(function* () {
       const turn = credential.turn
+      const settled = Latch.makeUnsafe(false)
+      credential.settled = settled
       const ended = call(turn).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
@@ -1233,6 +1245,7 @@ export function makeCredentials(
             : Effect.sync(() => afterError(credential, errorOf(cause))),
         ),
         Effect.flatMap((next) => record(credential, turn, next)),
+        Effect.ensuring(Effect.sync(() => settled.openUnsafe())),
         Effect.andThen(watch(credential, turn)),
       )
       credential.call = yield* Effect.forkIn(ended, host.scope, { startImmediately: true })
@@ -2322,6 +2335,16 @@ export function makeCredentials(
         yield* closeOpened(credential)
     })
 
+  /** The Ready a change of the block's target started from, while it is choosing: what Cancel goes back to. */
+  const readyBefore = (credential: Credential): ToReady | undefined => {
+    const { state, choosing } = credential
+    return state?._tag === "ChoosingTarget" &&
+      Option.isSome(choosing) &&
+      choosing.value._tag === "Accept"
+      ? choosing.value.from
+      : undefined
+  }
+
   const checkAgain = (credential: Credential, open: OpenProvider) =>
     Effect.gen(function* () {
       yield* stop(credential)
@@ -2542,13 +2565,16 @@ export function makeCredentials(
             // looks for the login again, as CheckAgain does, rather than offering it as found.
             if (state._tag === "Confirming") return yield* checkAgain(credential, open)
             // A change of a Ready block's target selected nothing yet: Cancel goes back to the Ready it was.
-            const { choosing } = credential
-            const back =
-              state._tag === "ChoosingTarget" &&
-              Option.isSome(choosing) &&
-              choosing.value._tag === "Accept"
-                ? choosing.value.from
-                : undefined
+            let back = readyBefore(credential)
+            if (back !== undefined && credential.switched) {
+              // The provider may hold the choice it is selecting already, so the block's end of it says what
+              // runs get. Cancel waits for it, and comes too late if the choice was taken.
+              yield* host.unlocked(credential.settled.await)
+              const now = at(credential.slot.index)
+              back = now === credential && !host.closing() ? readyBefore(credential) : undefined
+              if (back === undefined)
+                return { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" } as const
+            }
             if (back !== undefined) {
               yield* stop(credential)
               yield* start(credential, () => Effect.succeed(back))
