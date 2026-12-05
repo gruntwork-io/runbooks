@@ -71,8 +71,14 @@ const recorded = () =>
     return event.payload
   })
 
-/** Mount the block in a session whose history says it was left as `saved`. */
-function renderBlock(saved?: unknown) {
+/**
+ * Mount the block in a session whose history says it was left as `saved`,
+ * with any props a Command can have besides its id and command.
+ */
+function renderBlock(
+  saved?: unknown,
+  props: Partial<Parameters<typeof useScriptExecution>[0]> = {},
+) {
   const blockStates: SavedBlockState[] =
     saved === undefined ? [] : [{ blockId: "deploy", kind: "run", payload: saved }]
   return renderHook(
@@ -81,6 +87,7 @@ function renderBlock(saved?: unknown) {
         componentId: "deploy",
         componentType: "command",
         command: "deploy",
+        ...props,
       }),
       runbook: useRunbookContext(),
     }),
@@ -228,5 +235,113 @@ describe("useScriptExecution in a session", () => {
 
     expect(result.current.exec.status).toBe("pending")
     expect(result.current.exec.logs).toEqual([])
+  })
+})
+
+describe("useScriptExecution outputs from an earlier run", () => {
+  const SAVED_RUN = {
+    status: "success",
+    exitCode: 0,
+    logs: [LOG],
+    omittedLogLines: 0,
+    logFile: LOG_FILE,
+    outputsOmitted: false,
+    outputs: { billing_scope: { value: "old-scope", sensitive: false } },
+    error: null,
+  }
+
+  /** Whether the runbook context has the block's outputs marked as from an earlier run. */
+  const marked = (result: ReturnType<typeof renderBlock>["result"]) =>
+    result.current.runbook.blockOutputs.deploy?.fromEarlierRun === true
+
+  it("marks restored outputs of a block that signs in to Azure", async () => {
+    const { result } = renderBlock(SAVED_RUN, { azureAuthId: "azure" })
+
+    await waitFor(() => expect(marked(result)).toBe(true))
+    expect(result.current.exec.outputsFromEarlierRun).toBe(true)
+  })
+
+  it("marks restored outputs of a block that signs in to a git host", async () => {
+    const { result } = renderBlock(SAVED_RUN, { gitAuthId: "git" })
+    await waitFor(() => expect(marked(result)).toBe(true))
+  })
+
+  it("marks restored outputs of a block that reads the repository", async () => {
+    const { result } = renderBlock(SAVED_RUN, { command: 'cat "$REPO_FILES/landing-zone.hcl"' })
+    await waitFor(() => expect(marked(result)).toBe(true))
+  })
+
+  it("marks restored outputs of a block that uses outputs already from an earlier run", async () => {
+    const { result } = renderBlock(SAVED_RUN, {
+      command: "echo {{ .outputs.read_landing_zone.subscription }}",
+    })
+    await waitFor(() => expect(result.current.runbook.blockOutputs.deploy).toBeDefined())
+    expect(marked(result)).toBe(false)
+
+    act(() => {
+      result.current.runbook.registerOutputs("read-landing-zone", { subscription: "sub-old" })
+      result.current.runbook.markOutputsFromEarlierRun("read-landing-zone")
+    })
+    await waitFor(() => expect(marked(result)).toBe(true))
+
+    // The upstream block running again leaves this block's outputs as they were made
+    act(() =>
+      result.current.runbook.registerOutputs("read-landing-zone", { subscription: "sub-new" }),
+    )
+    expect(marked(result)).toBe(true)
+  })
+
+  it("leaves restored outputs of a block that reads neither unmarked", async () => {
+    const { result } = renderBlock(SAVED_RUN)
+
+    await waitFor(() => expect(result.current.runbook.blockOutputs.deploy).toBeDefined())
+    expect(marked(result)).toBe(false)
+    expect(result.current.exec.outputsFromEarlierRun).toBe(false)
+  })
+
+  it("leaves a restored run without outputs unmarked", async () => {
+    const { result } = renderBlock({ ...SAVED_RUN, outputs: null }, { azureAuthId: "azure" })
+
+    await waitFor(() => expect(result.current.runbook.blockOutputs.deploy).toBeDefined())
+    expect(marked(result)).toBe(false)
+  })
+
+  it("clears the mark when the block runs again, and doesn't mark that run's outputs", async () => {
+    const { result } = renderBlock(SAVED_RUN, { azureAuthId: "azure" })
+    await waitFor(() => expect(marked(result)).toBe(true))
+
+    // While the new run runs, the outputs are still the earlier run's
+    act(() => result.current.exec.execute())
+    expect(marked(result)).toBe(true)
+
+    await act(async () =>
+      endRun({
+        status: { status: "success", exitCode: 0 },
+        outputs: { billing_scope: { value: "new-scope", sensitive: false } },
+      }),
+    )
+
+    await waitFor(() =>
+      expect(revealOutputs(result.current.runbook.blockOutputs.deploy!.values)).toEqual({
+        billing_scope: "new-scope",
+      }),
+    )
+    expect(marked(result)).toBe(false)
+    expect(result.current.exec.outputsFromEarlierRun).toBe(false)
+  })
+
+  it("never marks outputs of a run in this session", async () => {
+    const { result } = renderBlock(undefined, { azureAuthId: "azure" })
+
+    act(() => result.current.exec.execute())
+    await act(async () =>
+      endRun({
+        status: { status: "success", exitCode: 0 },
+        outputs: { billing_scope: { value: "scope", sensitive: false } },
+      }),
+    )
+
+    await waitFor(() => expect(result.current.runbook.blockOutputs.deploy).toBeDefined())
+    expect(marked(result)).toBe(false)
   })
 })

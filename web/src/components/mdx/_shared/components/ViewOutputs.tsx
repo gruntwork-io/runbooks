@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { copyTextToClipboard } from "@/lib/utils"
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard"
+import { EarlierRunBadge } from "./EarlierRunBadge"
 import { isSensitiveOutput, maskOutputs, revealOutput, type OutputValues } from "@/lib/outputValues"
 
 /** Shown in place of a sensitive value. Fixed length, so it doesn't reveal the value's. */
@@ -22,9 +23,16 @@ interface ViewOutputsProps {
    * doesn't grow when they come.
    */
   reserveSpace?: boolean
+  /** The outputs are restored from a run in an earlier session (see EarlierRunBadge). */
+  fromEarlierRun?: boolean
 }
 
-export function ViewOutputs({ outputs, autoOpen = false, reserveSpace = false }: ViewOutputsProps) {
+export function ViewOutputs({
+  outputs,
+  autoOpen = false,
+  reserveSpace = false,
+  fromEarlierRun = false,
+}: ViewOutputsProps) {
   const [showOutputs, setShowOutputs] = useState(autoOpen)
   const { didCopy: copied, copy: doCopy } = useCopyToClipboard(2000)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
@@ -84,6 +92,7 @@ export function ViewOutputs({ outputs, autoOpen = false, reserveSpace = false }:
           )}
           <Database className="size-4 text-muted-foreground" />
           <span className="text-sm text-foreground">View Outputs ({outputCount})</span>
+          {fromEarlierRun && <EarlierRunBadge data-testid="outputs-earlier-run" />}
         </button>
 
         {/* Copy Button */}

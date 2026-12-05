@@ -93,6 +93,12 @@ export interface BlockOutputs {
   values: OutputValues
   /** When outputs were captured */
   timestamp: string
+  /**
+   * The outputs came back from a run in an earlier session, and the block
+   * read state that may have changed since (Azure, or the repository). Set by
+   * markOutputsFromEarlierRun; registering the block's outputs again clears it.
+   */
+  fromEarlierRun?: boolean
 }
 
 /**
@@ -164,6 +170,12 @@ export interface RunbookContextType {
 
   /** Register or replace a block's outputs (completely replaces previous outputs) */
   registerOutputs: (blockId: string, values: OutputValues) => void
+
+  /**
+   * Mark the block's registered outputs as from an earlier run (see
+   * BlockOutputs.fromEarlierRun). Does nothing while the block has none.
+   */
+  markOutputsFromEarlierRun: (blockId: string) => void
 
   /** Get outputs for a specific block */
   getOutputs: (blockId: string) => OutputValue[] | undefined
@@ -350,6 +362,15 @@ export function RunbookContextProvider({
     }))
   }, [])
 
+  const markOutputsFromEarlierRun = useCallback((blockId: string) => {
+    const normalizedId = normalizeBlockId(blockId)
+    setBlockOutputs((prev) => {
+      const entry = prev[normalizedId]
+      if (!entry || entry.fromEarlierRun) return prev
+      return { ...prev, [normalizedId]: { ...entry, fromEarlierRun: true } }
+    })
+  }, [])
+
   const getOutputs = useCallback(
     (blockId: string): OutputValue[] | undefined => {
       const normalizedId = normalizeBlockId(blockId)
@@ -387,6 +408,7 @@ export function RunbookContextProvider({
       getInputs,
       blockOutputs,
       registerOutputs,
+      markOutputsFromEarlierRun,
       getOutputs,
       getTemplateContext,
     }),
@@ -401,6 +423,7 @@ export function RunbookContextProvider({
       getInputs,
       blockOutputs,
       registerOutputs,
+      markOutputsFromEarlierRun,
       getOutputs,
       getTemplateContext,
     ],

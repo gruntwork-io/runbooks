@@ -74,6 +74,8 @@ A resumed \<Template\> or \<TemplateInline\> writes its files only when they wou
 
 A script that was still running when Runbooks quit shows as not run, with a notice that its last run did not finish.
 
+Azure and the repository can change between sessions, so a resumed \<Command\> or \<Check\> whose outputs may describe them as they were is badged **From an earlier run — run again to refresh**, on the block and on its outputs. That is one with `azureAuthId`, `gitAuthId` or `githubAuthId`, one whose script or `env` uses `$REPO_FILES`, and one that uses outputs of an \<AzureAuth\>, \<GitAuth\>, \<GitHubAuth\>, \<GitLabAuth\> or \<GitClone\> block, or outputs that are badged. A form field whose options or default come from those outputs says so under it. The badge goes when the block runs again. Nothing waits on it: blocks and forms can still use the outputs.
+
 \<GoogleAuth\> can sign in again from a gcloud configuration, from credentials it detected in the environment or in gcloud's application default credentials, from a key file you chose, or from another block's outputs. It can't from a key you pasted or from **Sign in with Google**: Runbooks deletes the credential files it writes for those when it quits. A block signed in that way says so and asks you to sign in again.
 
 A \<GoogleAuth\> credential that now signs in as another account is not used: the block asks you to sign in again, and later resumes start over. When signing in again fails for any other reason, such as a key file that was moved or no network, the block asks you to sign in, and the next resume tries again.
