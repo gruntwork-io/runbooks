@@ -2670,6 +2670,37 @@ describe("Engine values", () => {
     )
   })
 
+  it("quotes a form output's names, its form's fields and the one nearest, cut and each control or invisible character named", async () => {
+    const long = `${"x".repeat(200_000)}\\u202E`
+    await withEngine(
+      withFields(
+        `<Publisher id="pick" outputs={{ "O\\u202EUT": "re\\u001bgio", LONG: "${long}" }}>`,
+        ['- name: "re\\egion"', "  type: string", '- name: "zo\\u200Bne"', "  type: string"],
+        "</Publisher>",
+      ),
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        const pick = document.blocks[0]
+        const errors = pick?._tag === "Misconfigured" ? pick.errors : []
+        const fields = "Its fields: re<U+001B>gion, zo<U+200B>ne."
+        expect(errors.map((e) => [e.code, e.message, e.suggestion])).toEqual([
+          [
+            "badProp",
+            `The output "O<U+202E>UT" carries the field "re<U+001B>gio", which the form does not have. ${fields}`,
+            "re<U+001B>gion",
+          ],
+          [
+            "badProp",
+            `The output "LONG" carries the field "${"x".repeat(60)}…", which the form does not have. ${fields}`,
+            undefined,
+          ],
+        ])
+      }),
+    )
+  })
+
   it("opens a runbook whose markdown prop nests deeper than any walk could go, with that prop as text only", async () => {
     // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
     const deep = `${"> ".repeat(60_000)}x`
