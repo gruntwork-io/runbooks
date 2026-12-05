@@ -577,6 +577,41 @@ describe("the fake credential plugin", () => {
     expect(left.values.map(([name]) => name)).not.toContain("FAKE_DEFAULT_REGION")
   })
 
+  it("takes a choice whose value is empty as one of a field's choices, and refuses a value it does not list", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "gcloud",
+          label: "gcloud Config",
+          fields: [
+            {
+              name: "configuration",
+              label: "Configuration",
+              required: false,
+              secret: false,
+              choices: [
+                { value: "", label: "No configuration" },
+                { value: "default", label: "default" },
+              ],
+            },
+          ],
+          signsInAs: TOKEN,
+        },
+      ],
+    }
+    const kinds = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "gcloud", { configuration: "" })
+          yield* signIn(provider, "gcloud", { configuration: "default" })
+          return yield* kindOf(signIn(provider, "gcloud", { configuration: "other" }))
+        }),
+      { script },
+    )
+    expect(kinds).toBe("invalidParams")
+  })
+
   it("gives a run a sign-in field under each of the names fieldNames lists for it, as the Google plugin gives a region under three", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,
