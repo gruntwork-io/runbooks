@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, spyOn } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { INVISIBLE_CHARACTER, MAX_MARKS } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
 
@@ -228,14 +228,15 @@ describe("a copy of a script's box", () => {
     // A selection of two ranges, as Firefox makes one.
     const whole = globalThis.document.createRange()
     whole.selectNodeContents(pre)
-    const spy = spyOn(globalThis.document, "getSelection").mockReturnValue({
-      rangeCount: 2,
-      getRangeAt: () => whole,
-    } as unknown as Selection)
+    // The page's own method is replaced for the copy, and its prototype's is back once the replacement is deleted.
+    Object.defineProperty(globalThis.document, "getSelection", {
+      configurable: true,
+      value: () => ({ rangeCount: 2, getRangeAt: () => whole }),
+    })
     try {
       expect(copying(code)).toEqual({ text: undefined, types: [], leftToBrowser: true })
     } finally {
-      spy.mockRestore()
+      Reflect.deleteProperty(globalThis.document, "getSelection")
     }
     // And with no range at all.
     globalThis.document.getSelection()?.removeAllRanges()
