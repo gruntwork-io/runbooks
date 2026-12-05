@@ -521,6 +521,51 @@ describe("detecting a credential", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "detect"])
   })
 
+  it("describes the provider again on CheckAgain, so a choice it lists now shows, and a fresh provider answers the detection after", async () => {
+    let profiles = ["dev"]
+    const listing = (): ScriptedProvider => ({
+      info: {
+        ...CLOUD_INFO,
+        methods: [
+          {
+            name: "profile",
+            label: "Profile",
+            fields: [
+              {
+                name: "profile",
+                label: "Profile",
+                required: true,
+                secret: false,
+                choices: profiles.map((value) => ({ value, label: value })),
+              },
+            ],
+          },
+        ],
+      },
+    })
+    const listed = (state: CredentialState) =>
+      state._tag === "SignedOut"
+        ? state.methods.flatMap((method) =>
+            method.fields.flatMap((field) =>
+              !field.secret && field.choices !== undefined
+                ? [field.choices.map((choice) => choice.value)]
+                : [],
+            ),
+          )
+        : []
+    await withCloud('<CloudLogin id="cloud" />', { cloud: listing }, (rb) =>
+      Effect.gen(function* () {
+        expect(listed(yield* rb.until("cloud", "SignedOut"))).toEqual([["dev"]])
+        // A profile added since the block opened.
+        profiles = ["dev", "prod"]
+        expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "Detecting")
+        expect(listed(yield* rb.until("cloud", "SignedOut"))).toEqual([["dev", "prod"]])
+      }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "open", "describe", "detect"])
+  })
+
   it("opens a provider again on CheckAgain when the trust store's read gave it a new CA bundle, and not when it gave the same", async () => {
     let file: string | undefined
     const systemTrust: SystemTrustShape = {
