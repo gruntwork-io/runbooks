@@ -792,8 +792,8 @@ describe("Template's contract", () => {
           Effect.gen(function* () {
             const opened = statusOf(yield* s.view("vpc"))
             if (entered !== undefined) yield* s.set("team", { Owner: entered })
-            const then = statusOf(yield* s.view("vpc"))
             yield* s.run("team")
+            const then = statusOf(yield* s.view("vpc"))
             yield* s.run("vpc")
             return [opened, then, s.renders[0]?.variables.inputs] as const
           }),

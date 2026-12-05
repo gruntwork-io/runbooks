@@ -1345,6 +1345,23 @@ function withOutputFields(
   return { node: errors.reduce(withError, read.node), form: Option.none(), props: Option.none() }
 }
 
+/**
+ * Whether the block's own form inherits (`TaskBlock.inheritsFields`): a
+ * task whose fields are those of the forms it names where they have them.
+ */
+const inheritsFields = (node: BlockNode): boolean =>
+  node._tag === "Configured" && node.class === "task" && node.block.inheritsFields === true
+
+/**
+ * The forms a block's field is looked up in, the one that gives its value
+ * last: `named`, the forms its `inputsId` names in order, then its own
+ * place. The last form with the field gives it, but a block whose own form
+ * inherits has its own field be the other form's, read-only, so the forms
+ * it names win and its own comes first.
+ */
+const lookupOrder = <A>(node: BlockNode, own: A, named: ReadonlyArray<A>): ReadonlyArray<A> =>
+  inheritsFields(node) ? [own, ...named] : [...named, own]
+
 /** The type of a field that is no map, with its article, as a message names it. */
 const KEYLESS_TYPE: Record<Exclude<Field["type"], "map">, string> = {
   string: "a string",
@@ -1360,8 +1377,8 @@ const KEYLESS_TYPE: Record<Exclude<Field["type"], "map">, string> = {
  * that is no map, such as `{{ .inputs.region.name }}` of a string field: no
  * value of that field has keys, so the block would wait for it forever
  * (`emptyInputsIn`). The field is the one the block reads, as for its
- * values: of the forms its `inputsId` names, then its own, the last with
- * the field. One error for each, at the place it is written: an input its
+ * values (`lookupOrder`): of the forms its `inputsId` names, then its own,
+ * the last with the field. One error for each, at the place it is written: an input its
  * run is given at its prop or its line in a file, one only its view data
  * reads (`ViewData.templates`) at the block.
  */
@@ -1383,7 +1400,13 @@ function withKeyedReads(
       ({ path }) => !given.has(path),
     ),
   ]
-  const lastFirst = [...inputsReadBy(node, indices).map(({ index }) => index), node.index].reverse()
+  const lastFirst = [
+    ...lookupOrder(
+      node,
+      node.index,
+      inputsReadBy(node, indices).map(({ index }) => index),
+    ),
+  ].reverse()
   const errors = reads.flatMap((written) => {
     const [name = "", ...keys] = written.path.split(".")
     if (keys.length === 0) return []
@@ -3454,7 +3477,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * Each input the block's templates read that has no value yet (`inputsIn`),
    * with the form it waits on: of the forms it reads, in order, then its
-   * own, the last with the field, as for its values. An input that no form
+   * own, the last with the field, as for its values (`lookupOrder`). An input that no form
    * it reads has holds nothing: its run fails, naming it. A form block's
    * inputs are what its fields' linked defaults read, which read an empty
    * field as empty (form.ts), so a form waits on none.
@@ -3463,7 +3486,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     slot.node.class === "form"
       ? []
       : emptyInputsIn(
-          [...slot.reads, slot],
+          lookupOrder(slot.node, slot, slot.reads),
           slot.node.inputs.map(({ path }) => path),
           formReaderOf(slot.node.class),
         )
@@ -3646,9 +3669,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Whether the block at `index` is a task whose own form inherits (`TaskBlock.inheritsFields`). */
   const inheritsAt = (index: number): boolean => {
     const node = document.blocks[index]
-    return (
-      node?._tag === "Configured" && node.class === "task" && node.block.inheritsFields === true
-    )
+    return node !== undefined && inheritsFields(node)
   }
 
   /**
@@ -4703,10 +4724,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const templates = declared.templates?.(node.props) ?? []
     // Its own form as it is now, as its view sets it; another as a block that reads it gets it.
     const formFor = (index: number) => (index === node.index ? formNowAt(index) : readFormAt(index))
-    const reads = [
-      ...inputsReadBy(node, blockIndices),
-      ...(node.id === undefined ? [] : [{ index: node.index, id: node.id }]),
-    ]
+    const named = inputsReadBy(node, blockIndices)
+    const reads =
+      node.id === undefined ? named : lookupOrder(node, { index: node.index, id: node.id }, named)
     const inputs = new Set(
       templates.flatMap((text) =>
         templateReferences(text).flatMap((ref) => (ref._tag === "Input" ? [ref.path] : [])),
