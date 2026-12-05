@@ -10,13 +10,8 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ReachRow } from "@runbooks/core/credential/lifecycle"
-import {
-  type FakeScript,
-  fakeCredentialPlugin,
-  withFakeReach,
-} from "@runbooks/core/credential/fake"
+import { type FakeScript, fakeCredentialPlugin } from "@runbooks/core/credential/fake"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
-import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -1379,39 +1374,7 @@ const trusted = <A>(
       }),
     ),
   )
-  // The credential protocol has no reach or signInTo yet: the fake answers them beside the plugin, recorded as its calls are.
-  const providers = Layer.effect(
-    CredentialProviders,
-    Effect.gen(function* () {
-      const opening = yield* CredentialProviders
-      return CredentialProviders.of({
-        open: (provider, config) =>
-          Effect.map(opening.open(provider, config), (opened) => {
-            const checked = withFakeReach(script, opened)
-            const { reach, signInTo } = checked
-            return {
-              ...checked,
-              ...(reach === undefined
-                ? {}
-                : {
-                    reach: (level: string, ids: ReadonlyArray<string>) => {
-                      calls.push({ method: "reach", params: { level, ids } })
-                      return reach(level, ids)
-                    },
-                  }),
-              ...(signInTo === undefined
-                ? {}
-                : {
-                    signInTo: (level: string, id: string) => {
-                      calls.push({ method: "signInTo", params: { level, id } })
-                      return signInTo(level, id)
-                    },
-                  }),
-            }
-          }),
-      })
-    }),
-  ).pipe(Layer.provide(plugins))
+  const providers = plugins
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
