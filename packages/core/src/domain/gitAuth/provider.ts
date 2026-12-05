@@ -374,6 +374,10 @@ const CLI_BINARIES: Record<GitProvider, string> = { github: "gh", gitlab: "glab"
 const overPlainHttp = (host: string | undefined): boolean =>
   host !== undefined && normalizeHost("gitlab", host)?.startsWith("http://") === true
 
+/** How a runbook reaches an instance over http://, after a refusal to send a token there. */
+const PIN_PLAIN_HTTP =
+  "The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp."
+
 /**
  * The host the person typed at the host level, normalized as a `host` pin
  * is, or why it is no host to send their token to: it must be no token
@@ -399,8 +403,7 @@ const typedHostOf = (
     }
   if (host.startsWith("http://"))
     return {
-      refused:
-        "Runbooks sends a typed host's token only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp.",
+      refused: `Runbooks sends a typed host's token only over https://. ${PIN_PLAIN_HTTP}`,
     }
   return { host }
 }
@@ -860,6 +863,16 @@ export const makeGitProvider =
             if (extra.length > 0)
               return yield* invalid(`The ${known.label} sign-in has no field ${extra.join(", ")}.`)
             const { provider, host } = yield* signInAt(constraints)
+            // A token typed in goes over http:// only to the instance the block pins, as a
+            // typed host's does not (`typedHostOf`): the CLI may list one, a hand-edited
+            // glab configuration's key.
+            if (
+              host.startsWith("http://") &&
+              host !== (pinnedHost === undefined ? undefined : normalizeHost(provider, pinnedHost))
+            )
+              return yield* invalid(
+                `${cutHost(host)} is an http:// instance, and Runbooks sends a token you type in only over https://. ${PIN_PLAIN_HTTP}`,
+              )
             if (method === METHODS.pat) {
               const token = fields[TOKEN_FIELD]
               if (token === undefined || Redacted.value(token).trim() === "")
