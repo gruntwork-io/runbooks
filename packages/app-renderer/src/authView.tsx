@@ -46,8 +46,9 @@
  * today's region picker (`Picker`), the method's questions follow its button
  * as disclosures (`SetupGuide`), and a field the method doesn't need
  * says "(optional)", as today's GoogleAuth and AwsAuth forms do, but not a
- * picker the method fills with a default, which can't be emptied, as
- * today's AwsAuth Default Region.
+ * picker the method fills with a default and that has no row to empty it,
+ * as today's AwsAuth Default Region: a picker with one, as GoogleAuth's
+ * has, is optional.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
