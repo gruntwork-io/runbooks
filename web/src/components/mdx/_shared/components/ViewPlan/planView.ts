@@ -189,17 +189,18 @@ export function splitAddress(address: string): AddressParts {
 const LONG_WORD = 24
 
 /**
- * Text in parts, each ending where it may wrap: after a / . - _ or : in a
- * long word. A path, address or ID then wraps at its separators, and no word
- * is cut in the middle. A short word has none, so it moves to the next line
- * whole.
+ * Text in parts, each ending where it may wrap: after a , / . - _ or : in a
+ * long word. A path, address, ID or JSON held in a string then wraps at its
+ * separators, and no word is cut in the middle. A short word has none, so it
+ * moves to the next line whole.
  */
 export function wrapParts(text: string): string[] {
   const parts: string[] = []
   let current = ""
   for (const word of text.split(/(\s+)/)) {
-    // Not right after an opening quote or bracket: `"/subscriptions/` wraps after `subscriptions/`.
-    const pieces = word.length >= LONG_WORD ? word.split(/(?<=[^"[][/._:-])/) : [word]
+    // After a comma always. After the others, not right after a quote or bracket:
+    // `"/subscriptions/` wraps after `subscriptions/`.
+    const pieces = word.length >= LONG_WORD ? word.split(/(?<=,)|(?<=[^"[][/._:-])/) : [word]
     pieces.forEach((piece, i) => {
       if (i > 0) {
         parts.push(current)
