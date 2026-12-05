@@ -120,6 +120,49 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(0)
   })
 
+  // A variable a form `inputsId` names has too is that form's, and read-only here.
+  it("fails a test's input for a Template variable a form its inputsId names has too, saying it is read-only", () => {
+    const { code, out } = runbooksTest(
+      {
+        "runbook.mdx": [
+          '<Inputs id="config">\n```yaml\nvariables:\n  - name: Env\n    type: string\n    default: prod\n```\n</Inputs>',
+          '<Template id="net" path="templates/net" inputsId="config" />',
+          "",
+        ].join("\n\n"),
+        "templates/net/boilerplate.yml":
+          "variables:\n  - name: Env\n    type: string\n    default: dev\n",
+        "templates/net/a.txt": "env={{ .Env }}\n",
+        "runbook_test.yml": [
+          "version: 1",
+          "tests:",
+          "  - name: sets it on the template",
+          "    inputs:",
+          "      net.Env: staging",
+          "    steps:",
+          "      - block: net",
+          "        expect: success",
+          "  - name: sets it on the form",
+          "    inputs:",
+          "      config.Env: staging",
+          "    steps:",
+          "      - block: net",
+          "        expect: success",
+          "        assertions:",
+          "          - type: file_equals",
+          "            path: a.txt",
+          '            value: "env=staging\\n"',
+          "",
+        ].join("\n"),
+      },
+      "inherited",
+    )
+    expect(out).toContain("✗ sets it on the template")
+    expect(out).toContain('inputs net.Env: "Env" is read-only')
+    expect(out).toContain("✓ sets it on the form")
+    expect(out).toContain("Results: 1 passed, 1 failed")
+    expect(code).toBe(1)
+  })
+
   // A dependency's `output-folder: ../x` escapes the output folder.
   it("fails a template whose dependency would write outside the generated folder, writing nothing", () => {
     const { code, out } = runbooksTest(

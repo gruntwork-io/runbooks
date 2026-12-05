@@ -1,5 +1,5 @@
 /**
- * The thirty-seven behaviour changes the rebuild makes on purpose
+ * The thirty-eight behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -54,6 +54,7 @@ export type BehaviourChange =
   | "pathNotice"
   | "trustUntilChanged"
   | "templateTimeLimit"
+  | "inheritedVariable"
 
 interface Change {
   readonly before: string
@@ -458,6 +459,21 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A render past the command preview's time limit, 2 seconds, is stopped, and the block fails, saying the render took too long",
     unpinned:
       "No fixture or old e2e spec renders a template for that long. blocks/template/block.test.ts stops a render that never ends, for a run and for the next files; blocks/template-inline/block.test.ts gives its renderer the limit, and fails a render stopped at it",
+  },
+  /**
+   * Template's variable a form its `inputsId` names has too
+   * (`TaskBlock.inheritsFields`; blocks/template/docs.mdx). It was read-only
+   * and synced in the app, and today's test CLI took the imported value over
+   * a value a test set for it (cli/test/executor.test.ts, "gives a Template's
+   * shared variables the value of the block it imports"), saying nothing.
+   */
+  inheritedVariable: {
+    before:
+      "A runbook test's input for a Template variable that a form its inputsId names has too is taken, and the Template renders the form's value",
+    after:
+      'The input fails the test, naming the variable: "Env" is read-only: its value comes from a form the block reads (`inputsId`). Set it on the form it comes from',
+    unpinned:
+      "No baseline fixture or old e2e spec sets such a variable. blocks/template/block.test.ts tests that a value typed in it is refused, and blocks/template/cli.test.ts that a test's input for it fails",
   },
 }
 
