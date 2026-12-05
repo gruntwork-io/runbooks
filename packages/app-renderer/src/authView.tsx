@@ -228,6 +228,9 @@ export function AuthView({
           <Buttons
             buttons={[
               ...signInTo,
+              ...(state.reach === undefined || state.reach.length === 0
+                ? []
+                : [["Check again", { _tag: "CheckAgain" }] as const]),
               ...(state.change === undefined
                 ? []
                 : [
