@@ -353,7 +353,7 @@ class Parse {
   private readonly errors: ConfigError[] = []
   /** Each block's errors, by its index. */
   private readonly blockErrors = new Map<number, ConfigError[]>()
-  private readonly warnings: ConfigWarning[] = []
+  private warnings: ConfigWarning[] = []
   /** The warnings a source did not build, by code (`warnEach`). */
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
   /** The references of each script file, by its path: the file is the same text for every block that names it. */
@@ -531,13 +531,12 @@ class Parse {
         this.error(code, message, span, more)
       },
     )
-    const kept = this.warnings.filter(
+    this.warnings = this.warnings.filter(
       (warning) =>
         warning.code !== "deprecatedProp" ||
         warning.location.prop === undefined ||
         !refused.has(placeOf(warning.location.prop, warning.location.span)),
     )
-    this.warnings.splice(0, this.warnings.length, ...kept)
     const refusing = this.errors.find((error) => refusesRunbook(error.code))
     if (refusing !== undefined) return this.invalid(refusing)
     this.envNameConflicts(blocks, edges)
