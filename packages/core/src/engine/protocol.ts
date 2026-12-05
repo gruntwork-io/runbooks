@@ -2548,12 +2548,14 @@ export const ActResult = Schema.Union([
     message: Schema.optionalKey(Schema.String),
   }),
   /**
-   * A ChangeTarget, or a ChooseTarget on a Ready block, while a run that
-   * uses the block's login is running (`by`, the runs in the runbook's
-   * order): the target the login selects is not moved under a run. A first
-   * choice, before the block is Ready, is not refused so. Asked once the block's state takes the action
-   * and offers what it names, before an approval. Nothing changed; take it
-   * again once they end.
+   * A ChangeTarget, a ChooseTarget on a Ready block, or a SignInTo, while a
+   * run that uses the block's login is running (`by`, the runs in the
+   * runbook's order): the target the login selects is not moved under a
+   * run. A first choice, before the block is Ready, is not refused so. Asked
+   * once the block's state takes the action and offers what it names,
+   * before an approval, and again once the provider has answered a call the
+   * action waited for, for a run that started meanwhile. Nothing changed;
+   * take it again once they end.
    */
   Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
   /**
@@ -2565,14 +2567,6 @@ export const ActResult = Schema.Union([
    * action, and an agent's of any other kind, is not refused so.
    */
   Schema.TaggedStruct("Refused", { reason: BlockedRefusal }),
-  /**
-   * A SignInTo while a run that uses the block's login is running (`by`,
-   * the runs in the runbook's order): the target the login selects is not
-   * moved under a run. Asked once the block's state takes the action and
-   * offers what it names, before an approval. Nothing changed; take it
-   * again once they end.
-   */
-  Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
 ])
 export type ActResult = typeof ActResult.Type
 
