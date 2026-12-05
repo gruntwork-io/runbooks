@@ -865,6 +865,92 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       shown({ TENANTS: `AZURE_TENANT_BILLING= AZURE_TENANT_LANDING_ZONE=${CONTOSO}` }),
     )
   })
+
+  const NEEDS = [
+    ROWS,
+    '<Needy id="billing_step" envFrom={["azure"]} azureTenants={["landing zone", "billing"]} />',
+    '<Needy id="own_step" envFrom={["azure"]} azureTenants={["landing zone"]} />',
+  ].join("\n\n")
+
+  const statusOfBlock = (s: Opened, block: string) =>
+    Effect.map(s.view(block), (view) => asTask(view).status)
+
+  it("holds a run that needs a role until what its id reads is done, then until the sign-in reaches the tenant, and holds none that does not name the role", async () => {
+    const seen = await trusted(NEEDS, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+        const pending = yield* statusOfBlock(s, "billing_step")
+        const own = yield* statusOfBlock(s, "own_step")
+        yield* ran(s, "pick")
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+        const refused = yield* viewWhen(
+          s,
+          "billing_step",
+          asTask,
+          (view) => view.status._tag === "Blocked",
+        )
+        yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+        const ready = yield* viewWhen(
+          s,
+          "billing_step",
+          asTask,
+          (view) => view.status._tag === "Idle",
+        )
+        return { pending, own, refused: refused.status, ready: ready.status }
+      }),
+    )
+    expect(seen.pending).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("pick"), capability: "run" }],
+    })
+    expect(seen.own).toEqual({ _tag: "Idle" })
+    expect(seen.refused).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "billing" }],
+    })
+    expect(seen.ready).toEqual({ _tag: "Idle" })
+  })
+
+  it("checks the roles a run needs as it is asked to run, and does not start it, or fail it, for a tenant the sign-in lost", async () => {
+    // Fake Contoso answers reachable until a later login elsewhere makes it refuse.
+    const refused: Record<string, "needsSignIn"> = {}
+    const script: FakeScript = { ...AZURE_FAKE, reach: { level: "tenant", refused } }
+    const seen = await trusted(
+      NEEDS,
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* rowsWhen(s, (rows) => rows[0]?.status === "reachable")
+          const before = reaches(s).length
+          refused[CONTOSO] = "needsSignIn"
+          const result = yield* s.client.RunBlock({
+            session: s.session,
+            block: blockId("own_step"),
+          })
+          const view = asTask(yield* s.view("own_step"))
+          return { before, result, view, after: reaches(s).map((call) => call.params) }
+        }),
+      {},
+      undefined,
+      script,
+    )
+    expect(seen.result).toEqual({
+      _tag: "Refused",
+      reason: {
+        _tag: "Blocked",
+        by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
+      },
+    })
+    // Not run: no run failed, and its status says what it waits for.
+    expect(seen.view.status).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "TenantUnreachable", block: blockId("azure"), role: "landing zone" }],
+    })
+    expect(seen.view.outputs).toEqual({})
+    // The check was of the role it needs alone, the one the run asked for.
+    expect(seen.after.slice(seen.before)).toEqual([{ level: "tenant", ids: [CONTOSO] }])
+  })
 })
 
 describe("AzureAuth's instruction", () => {
