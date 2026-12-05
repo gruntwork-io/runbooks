@@ -1141,6 +1141,37 @@
   .block .auth-form input {
     @apply font-mono text-sm;
   }
+  /*
+   * A field's picker (authView.tsx's Picker), as today's DefaultRegionPicker:
+   * the value in small muted mono beside its name, the placeholder muted, a
+   * check by the one picked. Its list's rows are text, not the mono of the
+   * form's other lists (.form-choices-popover), which they override.
+   */
+  .auth-picker-picked {
+    @apply flex items-center gap-2 truncate;
+  }
+  .auth-picker-value {
+    @apply font-mono text-xs text-muted-foreground;
+  }
+  .auth-picker-empty,
+  .auth-picker-none {
+    @apply text-muted-foreground;
+  }
+  .form-choices-popover.auth-picker-popover [cmdk-item] {
+    @apply font-sans text-sm;
+  }
+  .auth-picker-popover .auth-picker-value {
+    @apply w-[120px] shrink-0;
+  }
+  .auth-picker-label {
+    @apply truncate text-foreground;
+  }
+  .auth-picker-check {
+    @apply size-4 shrink-0 opacity-0;
+  }
+  [aria-checked="true"] > .auth-picker-check {
+    @apply opacity-100;
+  }
   .auth-targets {
     @apply space-y-2;
   }

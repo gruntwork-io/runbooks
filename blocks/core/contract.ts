@@ -1722,10 +1722,39 @@ export interface MethodLook {
   readonly submit?: string
   /** Disclosures under the button: the question each opens on, and its answer, in markdown. */
   readonly help?: ReadonlyArray<{ readonly question: string; readonly answer: string }>
-  /** By the provider's field name: an example of what to type, and markdown under the field. */
+  /**
+   * By the provider's field name: an example of what to type, markdown
+   * under the field, and a list to pick its value from.
+   */
   readonly fields?: {
-    readonly [field: string]: { readonly placeholder?: string; readonly help?: string }
+    readonly [field: string]: {
+      readonly placeholder?: string
+      readonly help?: string
+      readonly picker?: FieldPicker
+    }
   }
+}
+
+/**
+ * A list the auth view offers in place of a field's text box, as today's
+ * region pickers: a search over values, each beside its name. The field's
+ * `placeholder` is the box's words while it holds nothing. The provider
+ * gets the value picked as if it were typed. A secret field takes none,
+ * and a field the provider lists `choices` for keeps the provider's.
+ */
+export interface FieldPicker {
+  /** The values, in the order shown, each with the name shown beside it. */
+  readonly choices: ReadonlyArray<{ readonly value: string; readonly label: string }>
+  /** The search box's placeholder. */
+  readonly search: string
+  /** What the list says when the search matches none. */
+  readonly noMatch: string
+  /**
+   * The row that empties the field, in these words. It shows while the
+   * method has no default for the field: a sign-in with the field empty
+   * gets its default. Absent: no such row.
+   */
+  readonly none?: string
 }
 
 export type DetectSource =
