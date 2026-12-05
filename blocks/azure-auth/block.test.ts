@@ -974,6 +974,30 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(asked).toBeGreaterThan(-1)
     expect(seen.slice(asked).flat()).not.toContain("unchecked")
   })
+
+  it("is Unavailable, saying to update the app, when the provider does not check tenants and the block lists roles, and works as before when it lists none", async () => {
+    const { reach, ...plain } = AZURE_FAKE
+    expect(reach).toBeDefined()
+    const listing = await trusted(
+      ROWS,
+      (s) => Effect.map(once(s, "azure", "Unavailable"), (view) => view.credential),
+      {},
+      undefined,
+      plain,
+    )
+    expect(listing).toMatchObject({
+      _tag: "Unavailable",
+      error: { kind: "providerFailed", message: expect.stringContaining("update the app") },
+    })
+    const none = await trusted(
+      '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />',
+      (s) => Effect.map(once(s, "azure", "SignedOut"), (view) => view.credential?._tag),
+      {},
+      undefined,
+      plain,
+    )
+    expect(none).toBe("SignedOut")
+  })
 })
 
 describe("AzureAuth's instruction", () => {
