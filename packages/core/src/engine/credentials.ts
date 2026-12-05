@@ -143,7 +143,7 @@ import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { markedInvisible } from "../document/invisible.ts"
 import { markdownTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
-import { bugInRunbooks } from "../errors/bug.ts"
+import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -849,13 +849,16 @@ export function makeCredentials(
   const at = (index: number): Credential => {
     const credential = credentials.get(index)
     // The session asks only of the blocks it made a slot for.
-    if (credential === undefined) throw new Error(`Block ${index} is not a credential block.`)
+    if (credential === undefined)
+      throw bugInRunbooksError(`the block at place ${index} is not a credential block`)
     return credential
   }
   /** The request the block's lifecycle started with: every call is made in a state, so after it started. */
   const requestOf = (credential: Credential): CredentialRequest => {
     if (credential.request === undefined)
-      throw new Error(`${credential.slot.id} has no request: its lifecycle has not started.`)
+      throw bugInRunbooksError(
+        `${credential.slot.id} has no request: its lifecycle has not started`,
+      )
     return credential.request
   }
 
@@ -883,8 +886,8 @@ export function makeCredentials(
     const allowed =
       from === undefined ? next._tag === "Detecting" : TRANSITIONS[from._tag].includes(next._tag)
     if (!allowed)
-      throw new Error(
-        `${credential.slot.id} cannot move from ${from?._tag ?? "no state"} to ${next._tag}.`,
+      throw bugInRunbooksError(
+        `${credential.slot.id} cannot move from ${from?._tag ?? "no state"} to ${next._tag}`,
       )
     let state: CredentialState
     credential.choosing = Option.none()

@@ -109,7 +109,7 @@ import { CredentialAction, statusOf as credentialStatus } from "../credential/li
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
-import { bugInRunbooks } from "../errors/bug.ts"
+import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import {
   type BlockNode,
@@ -2575,9 +2575,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const record = records.get(index)
     // The session changes only what a block of its document holds.
     if (record === undefined)
-      throw new Error(
-        `This is a bug in Runbooks, not in the runbook: the session has no record of a block at place ${index}.`,
-      )
+      throw bugInRunbooksError(`the session has no record of a block at place ${index}`)
     return record
   }
   /** The latest run of the block at `index`: none while it is idle. */
@@ -3807,7 +3805,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const credentialRequestOf = (slot: Slot): Result.Result<CredentialRequest, PropError> => {
     const credential = credentialSlotAt.get(slot.index)
     // The session asks only of a credential block with no configuration errors.
-    if (credential === undefined) throw new Error(`${slot.id} is not a credential block.`)
+    if (credential === undefined) throw bugInRunbooksError(`${slot.id} is not a credential block`)
     return Result.map(credentialPropsOf(credential), (props) =>
       withEnvPrefix(credential.block.request(props), options.envPrefixes.get(slot.id)),
     )
