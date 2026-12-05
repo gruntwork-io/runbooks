@@ -252,9 +252,13 @@
   /*
    * What changed since: up to 20 paths of up to 1,024 characters, each
    * wrapped, in a box that scrolls, so the prompt's button stays in view.
+   * The box has padding because a path's chip reaches 0.4px below its line
+   * (its vertical padding, with the font's own height, is taller than the
+   * line): a box with none scrolls to that however short its list, and
+   * shows a scrollbar.
    */
   .markdown-body .trust .trust-since ul {
-    @apply max-h-48 overflow-y-auto;
+    @apply max-h-48 overflow-y-auto py-0.5;
   }
   .trust-since code {
     overflow-wrap: anywhere;
