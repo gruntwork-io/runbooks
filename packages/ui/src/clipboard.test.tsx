@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
-import { installDom } from "./test-dom.ts"
+import { installClipboard, installDom } from "./test-dom.ts"
 
 // A copy button's feedback, in a jsdom page (test-dom.ts), as a button the
 // window draws uses it. Time is the test's: the timers are fake, and a test
@@ -12,21 +12,6 @@ beforeEach(() => jest.useFakeTimers())
 afterEach(() => jest.useRealTimers())
 afterEach(cleanup)
 afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
-
-/** The page's clipboard: each write is kept, and takes `answer`. */
-function clipboardOf(answer: () => Promise<void> = () => Promise.resolve()) {
-  const written: string[] = []
-  Object.defineProperty(navigator, "clipboard", {
-    value: {
-      writeText: (text: string) => {
-        written.push(text)
-        return answer()
-      },
-    },
-    configurable: true,
-  })
-  return written
-}
 
 /** A button that copies `text`, and says what its last copy came to. */
 function Button({
@@ -68,7 +53,7 @@ const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
 
 describe("a copy button's feedback", () => {
   it("copies the text and says so, then says nothing once its time is up", async () => {
-    const written = clipboardOf()
+    const written = installClipboard()
     render(<Button text="prod-deploy" copiedForMs={50} />)
     expect(said()).toBe("")
     await click("Copy")
@@ -81,7 +66,7 @@ describe("a copy button's feedback", () => {
   })
 
   it("says it copied for as long again after each copy", async () => {
-    clipboardOf()
+    installClipboard()
     render(<Button text="x" copiedForMs={120} />)
     await click("Copy")
     wait(80)
@@ -95,7 +80,7 @@ describe("a copy button's feedback", () => {
 
   it("says why the clipboard took nothing, until the next copy, which says it copied", async () => {
     let refuse = true
-    clipboardOf(() =>
+    installClipboard(() =>
       refuse ? Promise.reject(new Error("Write permission denied.")) : Promise.resolve(),
     )
     render(<Button text="x" copiedForMs={50} />)
@@ -109,7 +94,7 @@ describe("a copy button's feedback", () => {
   })
 
   it("says why it took nothing for as long as the button says, when it says", async () => {
-    clipboardOf(() => Promise.reject(new Error("Busy.")))
+    installClipboard(() => Promise.reject(new Error("Busy.")))
     render(<Button text="x" notCopiedForMs={50} />)
     await click("Copy")
     expect(said()).toBe("Not copied: Busy.")
@@ -120,7 +105,7 @@ describe("a copy button's feedback", () => {
   })
 
   it("says why nothing was copied when the caller had nothing to copy, writing nothing", async () => {
-    const written = clipboardOf()
+    const written = installClipboard()
     render(<Button text="x" />)
     await click("Nothing")
     expect(said()).toBe("Not copied: Nothing to copy.")
@@ -128,7 +113,7 @@ describe("a copy button's feedback", () => {
   })
 
   it("leaves no timer behind once the button goes", async () => {
-    clipboardOf()
+    installClipboard()
     const { unmount } = render(<Button text="x" copiedForMs={60_000} />)
     await click("Copy")
     expect(said()).toBe("Copied")
@@ -140,7 +125,7 @@ describe("a copy button's feedback", () => {
 
 describe("a copy with no button", () => {
   it("says the clipboard took it", async () => {
-    const written = clipboardOf()
+    const written = installClipboard()
     expect(await copyToClipboard("1.2.3")).toEqual({ _tag: "Copied" })
     expect(written).toEqual(["1.2.3"])
   })
