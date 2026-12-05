@@ -400,7 +400,7 @@ function SessionRow({
         onClick={onSwitch}
       >
         <span className="sessions-row-name">
-          <span>{markedOneLine(name)}</span>
+          <span>{name}</span>
           {open ? <span className="sessions-badge">Open</span> : null}
           {finishedAt === undefined ? null : (
             <span className="sessions-badge sessions-badge-finished">
@@ -429,7 +429,7 @@ function SessionRow({
             type="button"
             className="sessions-icon sessions-icon-delete"
             aria-label={removing ? "Deleting…" : "Delete"}
-            title={`Delete ${markedOneLine(name)}`}
+            title={`Delete ${name}`}
             disabled={removing}
             onClick={onConfirm}
           >
@@ -450,7 +450,7 @@ function SessionRow({
         <button
           type="button"
           className="sessions-icon"
-          aria-label={`Delete ${markedOneLine(name)}`}
+          aria-label={`Delete ${name}`}
           title={open ? "Switch to another session to delete this one" : "Delete session"}
           disabled={open || busy}
           onClick={onDelete}
@@ -481,7 +481,7 @@ function StopConfirm({
       title="Stop the running script?"
       description={
         stopping._tag === "Switch"
-          ? `A script is still running. Switching to ${markedOneLine(stopping.target.name)} stops it.`
+          ? `A script is still running. Switching to ${stopping.target.name} stops it.`
           : "A script is still running. Starting the runbook over stops it."
       }
       onClose={onKeep}

@@ -112,9 +112,13 @@ const unreadable = (error: RunbookUnreadable, so: string) =>
 /** The session the window shows, which a switch or a reset replaces. */
 type Shown = Pick<SessionSummary, "session" | "name">
 
-/** The session `name` is being opened, reset or switched from by another command, which ends. */
-const busy = (name: string) =>
-  said(`${markedOneLine(name)} is being opened or closed elsewhere. Try again.`)
+/**
+ * The session `name` is being opened, reset or switched from by another command, which ends.
+ * A session's name is one the engine gives or checks (`sessionNameProblem`: lowercase letters,
+ * digits and hyphens), so it is said as it is, where a runbook's path and an error's words, which
+ * hold any character, are written with their hidden characters as code points.
+ */
+const busy = (name: string) => said(`${name} is being opened or closed elsewhere. Try again.`)
 
 const NOT_SWITCHED = failureLines(", so the window shows the session it had")
 
@@ -128,7 +132,7 @@ export const resuming = (
   target: SavedSessionSummary,
   replacing: Shown | undefined,
 ): Effect.Effect<Switched | Said> => {
-  const so = `, so ${markedOneLine(target.name)} can't be opened`
+  const so = `, so ${target.name} can't be opened`
   return engine
     .ResumeSession({
       session: target.session,
@@ -137,7 +141,7 @@ export const resuming = (
     .pipe(
       Effect.map((result: ResumeResult) =>
         result._tag === "SessionOpen"
-          ? said(`An agent has ${markedOneLine(target.name)} open, so it can't be opened here.`)
+          ? said(`An agent has ${target.name} open, so it can't be opened here.`)
           : opened(result, so),
       ),
       Effect.catchTags({
@@ -145,7 +149,7 @@ export const resuming = (
         UnknownSession: (error) =>
           Effect.succeed(
             error.session === target.session
-              ? said(`${markedOneLine(target.name)} is no longer saved, so it can't be opened.`)
+              ? said(`${target.name} is no longer saved, so it can't be opened.`)
               : said(NOT_SWITCHED.closed),
           ),
         SessionBusy: (error) =>
@@ -189,7 +193,7 @@ export const deleting = (
   engine: EngineClient,
   target: SavedSessionSummary,
 ): Effect.Effect<Said | undefined> => {
-  const so = `, so ${markedOneLine(target.name)} was not deleted`
+  const so = `, so ${target.name} was not deleted`
   const NOT_DELETED = failureLines(so)
   return engine.DeleteSavedSession({ session: target.session }).pipe(
     Effect.map((result) => {
@@ -198,7 +202,7 @@ export const deleting = (
           return undefined
         case "SessionOpen":
           return said(
-            `${markedOneLine(target.name)} is open, so it can't be deleted. Switch to another session first.`,
+            `${target.name} is open, so it can't be deleted. Switch to another session first.`,
           )
         case "NotTrashed":
           return said(result.message)
