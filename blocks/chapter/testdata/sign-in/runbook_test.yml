@@ -1,0 +1,66 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: signed in
+    description: |
+      Each credential block in the Sign in chapter signs in with the
+      login its variables hold, and each command in the Deploy chapter
+      runs with the one it names in envFrom.
+    env:
+      PROD_AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
+      CI_ARM_CLIENT_SECRET: fake-azure-secret-0001
+      PROD_GOOGLE_CREDENTIALS: fake-google-key-0001
+      BOT_GITHUB_TOKEN: fake-bot-token-0001
+      APP_GITHUB_TOKEN: fake-github-token-0001
+      APP_GITLAB_TOKEN: fake-gitlab-token-0001
+    steps:
+      - block: aws
+        expect: success
+      - block: azure
+        expect: success
+      - block: google
+        expect: success
+      - block: git
+        expect: success
+      - block: github
+        expect: success
+      - block: gitlab
+        expect: success
+      - block: on_aws
+        expect: success
+      - block: on_azure
+        expect: success
+      - block: on_google
+        expect: success
+      - block: on_git
+        expect: success
+      - block: on_github
+        expect: success
+      - block: on_gitlab
+        expect: success
+      - block: in_project
+        expect: success
+  - name: nothing in the environment
+    description: |
+      No block finds a login, so each command in the Deploy chapter waits
+      for the one it names, and the command that shows once Google Cloud
+      is in the production project stays hidden.
+    steps:
+      - block: aws
+        expect: skip
+      - block: on_aws
+        expect: blocked
+      - block: on_azure
+        expect: blocked
+      - block: on_google
+        expect: blocked
+      - block: on_git
+        expect: blocked
+      - block: on_github
+        expect: blocked
+      - block: on_gitlab
+        expect: blocked
+      - block: in_project
+        expect: hidden

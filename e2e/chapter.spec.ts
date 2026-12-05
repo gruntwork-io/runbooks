@@ -7,8 +7,9 @@
  * with no frame around it. The blocks inside a chapter are the runbook's:
  * one in a later chapter runs with the outputs of one in an earlier
  * chapter, and a link to a block in a hidden chapter shows that chapter
- * first. A misconfigured chapter shows its error, with its line, and its
- * content under it, and is still a chapter.
+ * first. Credential blocks in one chapter sign in, with the fake
+ * providers, for the commands of another. A misconfigured chapter shows its
+ * error, with its line, and its content under it, and is still a chapter.
  *
  * The old app's check (web/e2e/chapters.spec.ts) runs on the `chapters`
  * runbook, the chapters feature demo on the blocks the registry has: the
@@ -173,6 +174,58 @@ test.describe("Chapter in the window", () => {
     await expect
       .poll(async () => ((await shown.boundingBox())?.y ?? Number.NaN) - paneBox.y)
       .toBeCloseTo(0, 0)
+  })
+
+  test("sign-in: credential blocks sign in for the commands of the next chapter, one of which shows once a login's project is known", async ({
+    launch,
+  }) => {
+    const { page } = await launch({
+      args: [testdata("sign-in")],
+      // The fake providers, and the variables blocks/chapter/testdata/sign-in's "signed in" test case gives.
+      env: {
+        RUNBOOKS_FAKE_CREDENTIALS: "1",
+        PROD_AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
+        CI_ARM_CLIENT_SECRET: "fake-azure-secret-0001",
+        PROD_GOOGLE_CREDENTIALS: "fake-google-key-0001",
+        BOT_GITHUB_TOKEN: "fake-bot-token-0001",
+        APP_GITHUB_TOKEN: "fake-github-token-0001",
+        APP_GITLAB_TOKEN: "fake-gitlab-token-0001",
+      },
+    })
+    await expectCleanRunbook(page)
+    const bar = barOf(page)
+
+    // Untrusted, nothing has signed in: in the Deploy chapter the commands
+    // wait for their logins, and the one inside the ShowWhen is hidden, as
+    // `google`'s project is unknown.
+    await bar.getByRole("button", { name: "Next chapter: Deploy" }).click()
+    await expect(bar).toContainText("Chapter 2 of 2 · Deploy")
+    await expect(frameOf(page, "on_aws")).toBeVisible()
+    await expect(frameOf(page, "in_project")).toBeHidden()
+    await bar.getByRole("button", { name: "Previous chapter: Sign in" }).click()
+
+    await trust(page)
+    await expect(bar).toContainText("Chapter 1 of 2 · Sign in")
+
+    // Each signs in with the login it finds, used as a person would use it.
+    for (const id of ["aws", "azure", "google", "git", "github", "gitlab"]) {
+      const frame = frameOf(page, id)
+      const signedIn = frame.getByText("Signed in.", { exact: true })
+      const useIt = frame.getByRole("button", { name: "Use this login" })
+      await expect(signedIn.or(useIt)).toBeVisible()
+      if (await useIt.isVisible()) await useIt.click()
+      await expect(signedIn).toBeVisible()
+    }
+
+    // The Deploy chapter's commands each run with the login they name, and
+    // the one inside the ShowWhen shows, as GoogleAuth is in the production project.
+    await bar.getByRole("button", { name: "Next chapter: Deploy" }).click()
+    await expect(bar).toContainText("Chapter 2 of 2 · Deploy")
+    await expect(frameOf(page, "aws")).toBeHidden()
+    for (const id of ["on_aws", "on_azure", "on_google", "on_git", "on_github", "on_gitlab"])
+      await run(page, id)
+    await expect(frameOf(page, "in_project")).toBeVisible()
+    await run(page, "in_project")
   })
 
   test("misconfigured: each error with its line, and its content under it, in a chapter of its own", async ({

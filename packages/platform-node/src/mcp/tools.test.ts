@@ -971,6 +971,23 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says a session is on a remote runbook in list_sessions only, the one tool that gives it", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const declares = (name: string) =>
+        JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema).includes(
+          '"remote":{',
+        )
+      expect(
+        ["list_sessions", "open_session", "get_session"].map((name) => [name, declares(name)]),
+      ).toEqual([
+        ["list_sessions", true],
+        ["open_session", false],
+        ["get_session", false],
+      ])
+    })
+  })
+
   it("says, through each schema that gives a session's trust, whether it is remembered, and what changed since the person chose to trust it until it changed", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
@@ -1125,12 +1142,25 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("shows an agent a sign-in method's look in get_block's answer: its icon, words, help and fields' placeholders, and that detection found nothing", async () => {
+  it("shows an agent a sign-in method's look in get_block's answer: its icon, words, help and fields' placeholders, that detection found nothing and the block's words for it, and the levels its form asks, where each target was found, and the targets a SignIn chooses there", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
-      for (const key of ["look", "submit", "question", "answer", "key-round", "nothingFound"])
+      for (const key of [
+        "look",
+        "submit",
+        "question",
+        "answer",
+        "key-round",
+        "nothingFound",
+        "nothingFoundHint",
+        "choices",
+        "foundIn",
+      ])
         expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
+      const act = JSON.stringify(tools.find((tool) => tool.name === "act_on_block")?.inputSchema)
+      expect(act).toContain('"targets"')
+      expect(act).toContain('"typed"')
     })
   })
 
@@ -1138,7 +1168,7 @@ describe("the MCP tools", () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const { tools } = await mcp.listTools()
       expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(
-        "At a ChoosingTarget `level` with `typed`, an agent chooses only an `id` in `options`",
+        "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`",
       )
       expect(
         JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema),

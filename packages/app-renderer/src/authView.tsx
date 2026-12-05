@@ -34,17 +34,25 @@
  * blue button, "Confirming…" in that box while it is checked, a
  * signed-in card tinted green, warnings in amber, and
  * today's small outline Buttons for the rest (`@runbooks/ui/button`).
- * Signed out, Check again is today's blue text button above the tabs
- * (DetectionHint.tsx), after "No existing credentials found. Sign in
- * below." when detection found nothing, each tab has the icon its block
+ * Signed out, the levels the block's form asks come first, as today's
+ * GitAuth's host picker (`authChoices.tsx`), with Reload; without them,
+ * Check again is today's blue text button above the tabs
+ * (DetectionHint.tsx), after "No existing credentials found." and the
+ * block's words for it, or "Sign in below.", when detection found
+ * nothing. Each tab has the icon its block
  * gives it, the chosen one opens with the line saying what it does
  * (MethodGuide.tsx's `MethodLead`), each field has its block's
- * placeholder and line of help, the method's questions follow its button
+ * placeholder and line of help, a field its block lists values for is
+ * today's region picker (`Picker`), the method's questions follow its button
  * as disclosures (`SetupGuide`), and a field the method doesn't need
- * says "(optional)", as today's GoogleAuth and AwsAuth forms do.
+ * says "(optional)", as today's GoogleAuth and AwsAuth forms do, but not a
+ * picker the method fills with a default, which can't be emptied, as
+ * today's AwsAuth Default Region.
  */
+import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
+import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { DateTime, Effect, Redacted } from "effect"
-import { AlertTriangle, Eye, EyeOff } from "lucide-react"
+import { AlertTriangle, CheckIcon, ChevronsUpDown, Eye, EyeOff } from "lucide-react"
 import {
   createElement,
   type FormEvent,
@@ -58,6 +66,14 @@ import {
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import {
+  anyShown,
+  ChoiceFields,
+  ChoiceRows,
+  formTargets,
+  type Picked,
+  type Picks,
+} from "./authChoices.tsx"
 import { BlockLink } from "./blockLink.tsx"
 import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
@@ -92,6 +108,15 @@ export function AuthView({
   const keep = (method: string, field: string, text: string) =>
     setTyped((before) => new Map(before).set(method, new Map(before.get(method)).set(field, text)))
   const send = (action: Action) => act({ _tag: "ActOnCredential", action })
+  const formId = useId()
+  // What the person picked or typed at each level the form asks, and what the engine said of a typed one.
+  const [picks, setPicks] = useState<Picks>(() => new Map())
+  const [refused, setRefused] = useState<string>()
+  const pick = (level: string, picked: Picked) => {
+    setPicks((before) => new Map(before).set(level, picked))
+    setRefused(undefined)
+  }
+  const typedFields = useRef(new Map<string, HTMLInputElement>())
   if (state === undefined) return null
   switch (state._tag) {
     case "Detecting":
@@ -121,23 +146,48 @@ export function AuthView({
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </div>
       )
-    case "SignedOut":
+    case "SignedOut": {
+      const choices = state.choices ?? []
+      // The picker's Reload looks again, as today's GitAuth's did, in place of Check again.
+      const reloads = anyShown(choices)
+      const form = formTargets(choices, picks)
+      // A typed target goes by `ask`, so what the engine says of it shows at its field.
+      const signIn = (action: Action) => {
+        if (form.typed === undefined) return send(action)
+        Effect.runFork(
+          Effect.flatMap(ask({ _tag: "ActOnCredential", action }), (said) =>
+            Effect.sync(() => setRefused(said)),
+          ),
+        )
+      }
       return (
         <>
+          <ChoiceRows
+            id={formId}
+            choices={choices}
+            picks={picks}
+            pick={pick}
+            reload={() => send({ _tag: "CheckAgain" })}
+            focusTyped={(level) => typedFields.current.get(level)?.focus()}
+          />
           {state.lastError === undefined ? null : (
             <p className="form-error" role="alert">
               {"Not signed in: "}
               <ProviderText text={state.lastError.message} />
             </p>
           )}
-          <div className="auth-check-again">
-            {state.nothingFound === true ? (
-              <span>No existing credentials found. Sign in below.</span>
-            ) : null}
-            <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
-              Check again
-            </button>
-          </div>
+          {reloads && state.nothingFound !== true ? null : (
+            <div className="auth-check-again">
+              {state.nothingFound === true ? (
+                <span>{`No existing credentials found. ${state.nothingFoundHint ?? "Sign in below."}`}</span>
+              ) : null}
+              {reloads ? null : (
+                <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
+                  Check again
+                </button>
+              )}
+            </div>
+          )}
           <SignIn
             methods={state.methods}
             first={state.defaultMethod}
@@ -145,10 +195,30 @@ export function AuthView({
             choose={choose}
             typed={typed}
             keep={keep}
-            send={send}
+            send={signIn}
+            levels={{
+              fields: (
+                <ChoiceFields
+                  id={formId}
+                  choices={choices}
+                  picks={picks}
+                  pick={pick}
+                  refused={refused}
+                  fieldRef={(level) => (field) => {
+                    if (field === null) typedFields.current.delete(level)
+                    else typedFields.current.set(level, field)
+                  }}
+                />
+              ),
+              targets: form.targets,
+              typed: form.typed,
+              ready: form.ready,
+              key: form.key,
+            }}
           />
         </>
       )
+    }
     case "SigningIn":
       return (
         <>
@@ -414,6 +484,19 @@ function Targets({
   )
 }
 
+/**
+ * The levels a method's form asks (`authChoices.tsx`): their fields, the
+ * targets a SignIn sends and the text it typed, whether it can, and what
+ * the levels show, which the token typed is bound to.
+ */
+interface FormLevels {
+  readonly fields: ReactNode
+  readonly targets: Readonly<Record<string, string>> | undefined
+  readonly typed: Readonly<Record<string, string>> | undefined
+  readonly ready: boolean
+  readonly key: string
+}
+
 /** One tab per sign-in method, and the chosen one's form. */
 function SignIn({
   methods,
@@ -423,6 +506,7 @@ function SignIn({
   typed,
   keep,
   send,
+  levels,
 }: {
   readonly methods: ReadonlyArray<Method>
   readonly first: string | undefined
@@ -431,6 +515,7 @@ function SignIn({
   readonly typed: Typed
   readonly keep: (method: string, field: string, text: string) => void
   readonly send: (action: Action) => void
+  readonly levels: FormLevels
 }) {
   const id = useId()
   const method =
@@ -465,6 +550,7 @@ function SignIn({
         typed={typed.get(method.name)}
         keep={(field, text) => keep(method.name, field, text)}
         send={send}
+        levels={levels}
       />
     </>
   )
@@ -482,6 +568,7 @@ function MethodForm({
   typed,
   keep,
   send,
+  levels,
 }: {
   readonly id: string
   readonly method: Method
@@ -489,10 +576,20 @@ function MethodForm({
   readonly typed: ReadonlyMap<string, string> | undefined
   readonly keep: (field: string, text: string) => void
   readonly send: (action: Action) => void
+  /** The levels the form asks, above its fields: their targets go with the sign-in. */
+  readonly levels: FormLevels
 }) {
   const [secrets, setSecrets] = useState<ReadonlySet<string>>(() => new Set())
   // How many sign-ins the form sent: each draws its secret fields anew, empty and hidden.
   const [sent, setSent] = useState(0)
+  // What the levels showed when the secret fields were last drawn. A token typed while
+  // one target was shown is not sent to another: a change of what shows draws them anew.
+  const [shownFor, setShownFor] = useState(levels.key)
+  if (shownFor !== levels.key) {
+    setShownFor(levels.key)
+    setSecrets(new Set())
+    setSent((before) => before + 1)
+  }
   const shown = (field: Method["fields"][number]): string | undefined =>
     field.secret
       ? undefined
@@ -502,8 +599,22 @@ function MethodForm({
     field !== undefined && (field.secret ? secrets.has(field.name) : (shown(field) ?? "") !== "")
   const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
   const ready =
+    levels.ready &&
     method.fields.every((field) => !field.required || holds(field)) &&
     (method.oneOf ?? []).every((group) => group.some((name) => holds(fieldNamed(name))))
+  /**
+   * Whether the person emptied the field with a choice of its own: a
+   * picker's row that empties it, or a provider's choice whose value is
+   * "". It signs in present and empty, which says "none", where a field
+   * left out says nothing and a blank text box is left out.
+   */
+  const emptied = (field: Method["fields"][number]): boolean =>
+    !field.secret &&
+    typed?.get(field.name) === "" &&
+    (field.choices?.some((choice) => choice.value === "") === true ||
+      (method.look !== undefined &&
+        Object.hasOwn(method.look.fields, field.name) &&
+        method.look.fields[field.name]?.picker !== undefined))
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     // Entries, not assignment: a provider may name a field `__proto__`.
@@ -511,12 +622,19 @@ function MethodForm({
     for (const field of method.fields) {
       const control = event.currentTarget.elements.namedItem(field.name)
       if (control === null || !("value" in control)) continue
-      if (control.value !== "") fields.push([field.name, Redacted.make(control.value)])
+      if (control.value !== "" || emptied(field))
+        fields.push([field.name, Redacted.make(control.value)])
     }
     setSecrets(new Set())
     // The page keeps no secret once it is sent, and shows none typed after.
     setSent((before) => before + 1)
-    send({ _tag: "SignIn", method: method.name, fields: Object.fromEntries(fields) })
+    send({
+      _tag: "SignIn",
+      method: method.name,
+      fields: Object.fromEntries(fields),
+      ...(levels.targets === undefined ? {} : { targets: levels.targets }),
+      ...(levels.typed === undefined ? {} : { typed: levels.typed }),
+    })
   }
   const holdsSecret = (name: string, holding: boolean) =>
     setSecrets((before) => {
@@ -538,10 +656,15 @@ function MethodForm({
           <CodeMarkdown tree={method.look.description} inline />
         </p>
       )}
+      {levels.fields}
       {method.fields.map((field) => {
         const fallback = Object.hasOwn(method.defaults, field.name)
           ? method.defaults[field.name]
           : undefined
+        const look =
+          method.look !== undefined && Object.hasOwn(method.look.fields, field.name)
+            ? method.look.fields[field.name]
+            : undefined
         return (
           <Field
             // A control takes its value once, so a new default draws a new one, as a send does a secret's.
@@ -549,14 +672,14 @@ function MethodForm({
             id={`${id}-${method.name}-${field.name}`}
             field={field}
             optional={
-              !field.required && !(method.oneOf ?? []).some((group) => group.includes(field.name))
+              !field.required &&
+              !(method.oneOf ?? []).some((group) => group.includes(field.name)) &&
+              (look?.picker === undefined ||
+                fallback === undefined ||
+                look.picker.none !== undefined)
             }
             value={shown(field)}
-            look={
-              method.look !== undefined && Object.hasOwn(method.look.fields, field.name)
-                ? method.look.fields[field.name]
-                : undefined
-            }
+            look={look}
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
             }
@@ -649,7 +772,34 @@ function Field({
   return (
     <div className="form-field">
       {label}
-      {field.choices === undefined ? (
+      {field.choices !== undefined ? (
+        <select
+          id={id}
+          name={field.name}
+          defaultValue={value ?? ""}
+          aria-describedby={helpId}
+          onChange={(event) => keep(event.currentTarget.value)}
+        >
+          {field.required || field.choices.some((choice) => choice.value === "") ? null : (
+            <option value="">None</option>
+          )}
+          {field.choices.map((choice) => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      ) : look?.picker !== undefined ? (
+        <Picker
+          id={id}
+          field={field}
+          picker={look.picker}
+          value={value}
+          placeholder={look.placeholder}
+          describedBy={helpId}
+          keep={keep}
+        />
+      ) : (
         <input
           id={id}
           name={field.name}
@@ -660,24 +810,128 @@ function Field({
           aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         />
-      ) : (
-        <select
-          id={id}
-          name={field.name}
-          defaultValue={value ?? ""}
-          aria-describedby={helpId}
-          onChange={(event) => keep(event.currentTarget.value)}
-        >
-          {field.required ? null : <option value="">None</option>}
-          {field.choices.map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
       )}
       {help}
     </div>
+  )
+}
+
+/**
+ * A field's picker (its look's `picker`), as today's AwsAuth and
+ * GoogleAuth pick a Default Region (DefaultRegionPicker.tsx,
+ * RegionPicker.tsx): a box showing the value picked, beside its name when
+ * the picker lists it, or the field's placeholder while it holds none. It
+ * opens a search over the values and their names, with a check by the one
+ * picked. Once a value is picked, a picker whose look has a row that empties
+ * it offers it, whatever the method fills in: a sign-in then holds the field
+ * present and empty, which a provider may read as "none". The value picked
+ * goes into the sign-in through an input of the field's name, as a typed one
+ * does.
+ *
+ * The popover is not modal, as the form's choices' (formView.tsx's
+ * ChoicesControl): a modal one locks the page's scroll with a `<style>`
+ * element, which the CSP refuses.
+ */
+function Picker({
+  id,
+  field,
+  picker,
+  value,
+  placeholder,
+  describedBy,
+  keep,
+}: {
+  readonly id: string
+  readonly field: Method["fields"][number]
+  readonly picker: NonNullable<NonNullable<Method["look"]>["fields"][string]["picker"]>
+  readonly value: string | undefined
+  readonly placeholder: string | undefined
+  readonly describedBy: string | undefined
+  readonly keep: (text: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState("")
+  const [picked, setPicked] = useState(value ?? "")
+  const pick = (next: string) => {
+    setPicked(next)
+    keep(next)
+    setOpen(false)
+    setSearch("")
+  }
+  const named = picker.choices.find((choice) => choice.value === picked)
+  return (
+    <>
+      <input type="hidden" name={field.name} value={picked} />
+      <Popover
+        open={open}
+        onOpenChange={(opened) => {
+          setOpen(opened)
+          if (!opened) setSearch("")
+        }}
+      >
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            id={id}
+            role="combobox"
+            aria-describedby={describedBy}
+            className="form-choices-picker"
+          >
+            {picked === "" ? (
+              <span className="auth-picker-empty">{placeholder}</span>
+            ) : (
+              <span className="auth-picker-picked">
+                <span className="auth-picker-value">{picked}</span>
+                {named === undefined ? null : <span>{named.label}</span>}
+              </span>
+            )}
+            <ChevronsUpDown aria-hidden="true" />
+          </button>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            className="form-choices-popover auth-picker-popover"
+            align="start"
+            sideOffset={4}
+            aria-label={field.label}
+          >
+            <CommandRoot label={`Search ${field.label}`}>
+              <CommandInput placeholder={picker.search} value={search} onValueChange={setSearch} />
+              {/*
+                A list for each search. cmdk sorts its rows when the search changes,
+                before the rows that now match are in the page, so a query that
+                brings rows back at once, as a paste does, left the first row the one
+                that was first before. A list drawn afresh registers its rows after
+                the change, and cmdk sorts again and selects the first then.
+              */}
+              <CommandList key={search} label={field.label}>
+                <CommandEmpty>{picker.noMatch}</CommandEmpty>
+                {picked === "" || picker.none === undefined ? null : (
+                  <CommandItem value={picker.none} aria-checked={false} onSelect={() => pick("")}>
+                    <CheckIcon aria-hidden="true" className="auth-picker-check" />
+                    <span className="auth-picker-none">{picker.none}</span>
+                  </CommandItem>
+                )}
+                {picker.choices.map((choice) => (
+                  <CommandItem
+                    key={choice.value}
+                    value={choice.value}
+                    keywords={[choice.label]}
+                    aria-label={`${choice.value} ${choice.label}`}
+                    aria-checked={choice.value === picked}
+                    onSelect={() => pick(choice.value)}
+                  >
+                    <CheckIcon aria-hidden="true" className="auth-picker-check" />
+                    <span className="auth-picker-value">{choice.value}</span>
+                    <span className="auth-picker-label">{choice.label}</span>
+                  </CommandItem>
+                ))}
+              </CommandList>
+            </CommandRoot>
+          </PopoverContent>
+        </PopoverPortal>
+      </Popover>
+    </>
   )
 }
 

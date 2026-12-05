@@ -115,7 +115,8 @@ test.describe("A task's log", () => {
     // A line in neither format is added to the entry before it.
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual([
       {
-        timestamp: expect.stringMatching(/^[\dTZ:-]+$/),
+        // When the engine took the entry's first line (`LogLine.at`), not the time its text gives.
+        timestamp: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
         level: "INFO",
         message: ["counting", ...Array.from({ length: 300 }, (_, i) => `step ${i + 1}`)].join("\n"),
         block_id: "count",

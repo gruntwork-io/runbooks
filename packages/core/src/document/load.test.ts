@@ -175,6 +175,15 @@ describe("loadRunbook", () => {
     ])
   })
 
+  it("quotes a path it can't find cut, each control or invisible character named", async () => {
+    const odd = await refused({ [RUNBOOK]: '<Run id="a" path="scripts/mi\u202Ess\u200Bing.sh" />' })
+    const long = await refused({ [RUNBOOK]: `<Run id="a" path="${"x".repeat(200_000)}" />` })
+    expect([...odd, ...long].map(({ message }) => message)).toEqual([
+      "`path` on <Run id=\"a\"> names scripts/mi<U+202E>ss<U+200B>ing.sh, which doesn't exist. The path is relative to the runbook's folder.",
+      `\`path\` on <Run id="a"> names ${"x".repeat(1_024)}…, which doesn't exist. The path is relative to the runbook's folder.`,
+    ])
+  })
+
   it.each([
     ["a parent folder", "../secret.sh"],
     ["an absolute path", "/etc/passwd"],

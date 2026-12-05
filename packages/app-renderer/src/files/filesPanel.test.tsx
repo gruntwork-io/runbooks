@@ -249,6 +249,50 @@ describe("the Files panel", () => {
     Reflect.deleteProperty(navigator, "clipboard")
   })
 
+  it("marks each invisible character, tab and line break in a file's name, in its card's header and in the tree, and copies the name as it is", async () => {
+    const written: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: (copied: string) => (written.push(copied), Promise.resolve()) },
+    })
+    const odd = "in\u202Efra\u200Bx\ty\nz.sh"
+    const long = "a\u200B".repeat(2_000)
+    await shown({ generated: { folder: FOLDER, files: [text(odd, "echo\n"), text(long, "x\n")] } })
+    const card = await screen.findByTestId(`code-file-${odd}`, { normalizer: (id) => id })
+    const path = card.querySelector(".files-card-path")
+    const item = within(tree()).getAllByRole("treeitem")[1]
+    const name = item?.querySelector(":scope > span")
+    expect([
+      [path?.textContent, path?.querySelectorAll("mark.next-run-invisible").length],
+      [name?.textContent, item?.getAttribute("aria-label")],
+    ]).toEqual([
+      ["inU+202EfraU+200BxU+0009yU+000Az.sh", 4],
+      ["inU+202EfraU+200BxU+0009yU+000Az.sh", "in[U+202E]fra[U+200B]x[U+0009]y[U+000A]z.sh"],
+    ])
+    await userEvent.click(within(card).getByRole("button", { name: "Copy file path" }))
+    expect(written).toEqual([odd])
+    // A name of 2,000 runs draws 1,000 marks, then says the rest isn't drawn, in its card and its tree item.
+    const longCard = screen.getByTestId(`code-file-${long}`, { normalizer: (id) => id })
+    const longItem = within(tree()).getAllByRole("treeitem")[0]
+    expect(
+      [longCard.querySelector(".files-card-path"), longItem?.querySelector(":scope > span")].map(
+        (drawn) => [
+          drawn?.querySelectorAll("mark.next-run-invisible").length,
+          drawn?.querySelector(".next-run-cut") !== null,
+        ],
+      ),
+    ).toEqual([
+      [1_000, true],
+      [1_000, true],
+    ])
+    const named = Array.from(document.querySelectorAll("[aria-label], [title]"), (element) => [
+      element.getAttribute("aria-label") ?? "",
+      element.getAttribute("title") ?? "",
+    ]).flat()
+    expect(named.filter((said) => /[\u202E\u200B\t\n]/u.test(said))).toEqual([])
+    Reflect.deleteProperty(navigator, "clipboard")
+  })
+
   it("numbers each line of a file's text for the stylesheet's gutter, the text itself holding no number", async () => {
     const long = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n")
     await shown({ generated: { folder: FOLDER, files: [...TEMPLATE, text("long.txt", long)] } })
@@ -401,7 +445,7 @@ describe("the Files panel", () => {
     expect((await screen.findByRole("status")).textContent).toBe("Copied")
     refuse = true
     await userEvent.click(copy)
-    await screen.findByText("Not copied")
+    await screen.findByText("Not copied: denied")
     Reflect.deleteProperty(navigator, "clipboard")
   })
 

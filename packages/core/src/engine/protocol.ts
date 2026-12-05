@@ -1984,8 +1984,8 @@ export const NotSaved = Schema.Struct({ message: Schema.String })
 export type NotSaved = typeof NotSaved.Type
 
 export const SessionView = Schema.Struct({
-  // Who opened it is the list's to say, not the view's.
-  ...Struct.omit(SessionSummary.fields, ["openedBy"]),
+  // Who opened it, and whether its runbook is remote, are the list's to say, not the view's.
+  ...Struct.omit(SessionSummary.fields, ["openedBy", "remote"]),
   /**
    * The last event this view reflects, for a client to pass `Events` as
    * `after`: it then gets every change after the view and none it holds.
@@ -4319,6 +4319,35 @@ export class InstallCli extends Rpc.make("InstallCli", {
 }) {}
 
 /**
+ * What main tells the window of a launch: why the runbook it named did
+ * not open, or that a drop opened the first of several files. `type` is
+ * its kind, `message` its heading and `detail` its lines, one to each
+ * line break. Main says a later launch's in a box on the window, and
+ * keeps the app's own launch's for the window to take
+ * (`TakeLaunchNotice`). Main writes each line without a secret, cut to
+ * a few hundred characters (packages/app-main/src/launch.ts `noticeOf`).
+ */
+export const LaunchNotice = Schema.Struct({
+  type: Schema.Literals(["error", "info"]),
+  message: Schema.String,
+  detail: Schema.String,
+})
+export type LaunchNotice = typeof LaunchNotice.Type
+
+/**
+ * Person only. Why the runbook the app's own command line named did not
+ * open (`LaunchNotice`), which main finds before it serves the window:
+ * the first ask takes it, and each ask after gets `null`, so a page main
+ * reloads, as for a later launch's runbook, doesn't show it again. `null`
+ * when it opened or the command line named none, and from an engine with
+ * no app's main, as the CLI's (`FirstLaunch`).
+ */
+export class TakeLaunchNotice extends Rpc.make("TakeLaunchNotice", {
+  success: Schema.NullOr(LaunchNotice),
+  error: Forbidden,
+}) {}
+
+/**
  * While agent access is off (`Settings.agentAccess`), every command an
  * agent sends is `Forbidden`, whatever the command: reads, streams and
  * settings too. Agent access is read as each command arrives, so a command
@@ -4379,6 +4408,7 @@ export const EngineProtocol = RpcGroup.make(
   OpenFromUrl,
   InstallCli,
   GetCustomCa,
+  TakeLaunchNotice,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
   .middleware(AgentAccessMiddleware)
@@ -4400,7 +4430,8 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
  * `runbooks` command, reading the custom CA file's certificates, whether
- * main reads PATH again, and the Files panel's: the generated files and a
+ * main reads PATH again, taking why the app's own launch did not open,
+ * and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
  * files the person reviewed.
@@ -4433,6 +4464,7 @@ export const PERSON_ONLY = [
   "InstallCli",
   "GetCustomCa",
   "WatchLoginPath",
+  "TakeLaunchNotice",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]
 

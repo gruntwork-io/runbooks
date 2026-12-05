@@ -10,6 +10,7 @@
  * page the link was on is hidden by it, and focus would fall to nothing.
  */
 import { createContext, type ReactNode, useContext } from "react"
+import { tellJumped } from "./jumps.ts"
 
 /**
  * The runbook's pages, as a link sees them (`pages.tsx`): `show` shows the
@@ -64,7 +65,8 @@ export type FocusOnGo = "always" | "across-pages" | "never"
 /**
  * Brings the frame of `block` to the middle of the window, as a link to it
  * does: `show` shows the hidden page that holds it first (`Pages.show`),
- * and the frame takes focus as `focus` says.
+ * and the frame takes focus as `focus` says. It tells the window it jumped
+ * there (`tellJumped`).
  */
 export function goToBlock(
   show: Pages["show"],
@@ -72,10 +74,12 @@ export function goToBlock(
   block: string,
   focus: FocusOnGo,
 ): void {
-  if (show(frameId(block), "center", focus !== "never")) return
-  scrollToBlock(document, block)
   const frame = document.getElementById(frameId(block))
-  if (focus === "always" && frame !== null) focusFrame(frame)
+  if (!show(frameId(block), "center", focus !== "never")) {
+    scrollToBlock(document, block)
+    if (focus === "always" && frame !== null) focusFrame(frame)
+  }
+  if (frame !== null) tellJumped(frame)
 }
 
 /**

@@ -13,6 +13,7 @@
  */
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import type { CredentialEnv } from "../credential/provider.ts"
+import { bugInRunbooksError } from "../errors/bug.ts"
 
 export interface CredentialStore {
   readonly get: (block: BlockId) => CredentialEnv | undefined
@@ -36,7 +37,7 @@ export function makeCredentialStore(blocks: ReadonlyArray<BlockId>): CredentialS
     set: (block, env) => {
       // The session makes the store from its own credential blocks.
       if (!known.has(block))
-        throw new Error(`${block} is not one of the session's credential blocks.`)
+        throw bugInRunbooksError(`${block} is not one of the session's credential blocks`)
       held.set(block, env)
     },
     delete: (block) => {

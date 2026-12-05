@@ -36,6 +36,41 @@ test.describe("a block's frame", () => {
     await expect(block.getByRole("button", { name: "Run" })).toBeDisabled()
   })
 
+  test("marks each invisible character in a block's title and the runbook's text, a chip by its code point", async ({
+    launch,
+  }, testInfo) => {
+    const runbookDir = testInfo.outputPath("invisible")
+    fs.mkdirSync(runbookDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(runbookDir, "runbook.mdx"),
+      [
+        "# Deploy",
+        "",
+        "Run it\u202E now, then\u200B check.",
+        "",
+        '<Command id="deploy" title="Deploy\u202Eexe" command="echo deployed" />',
+        "",
+      ].join("\n"),
+    )
+    const { page } = await launch({ args: [runbookDir] })
+    await expectCleanRunbook(page)
+    const title = page.locator("#runbook-block-deploy .block-title")
+    const text = page.locator("article.runbook p", { hasText: "Run it" })
+    await expect(title).toHaveText("DeployU+202Eexe")
+    await expect(text).toHaveText("Run itU+202E now, thenU+200B check.")
+    // Each a chip the person sees: the mark's own small type, in the block and in the runbook's
+    // text alike, where github-markdown.css styles a <mark> as a highlight.
+    for (const mark of [
+      title.locator("mark.next-run-invisible"),
+      text.locator("mark.next-run-invisible").first(),
+      text.locator("mark.next-run-invisible").last(),
+    ]) {
+      await expect(mark).toBeVisible()
+      await expect(mark).toHaveCSS("font-size", "10px")
+    }
+    await expect(text.locator("mark.next-run-invisible")).toHaveText(["U+202E", "U+200B"])
+  })
+
   test("says which block a Command waits for, and its link scrolls to that block", async ({
     launch,
   }) => {
