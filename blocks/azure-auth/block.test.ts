@@ -951,6 +951,29 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     // The check was of the role it needs alone, the one the run asked for.
     expect(seen.after.slice(seen.before)).toEqual([{ level: "tenant", ids: [CONTOSO] }])
   })
+
+  it("keeps each row's last answer while it asks again after a sign-in, so nothing that waits on a row changes until an answer does", async () => {
+    const seen = await trusted(NEEDS, (s) =>
+      Effect.gen(function* () {
+        yield* signInAtContoso(s)
+        yield* ran(s, "pick")
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+        yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+        yield* rowsWhen(s, (rows) => rows[1]?.status === "reachable")
+        const events = yield* s.sent()
+        return events.flatMap(({ event }) =>
+          event._tag === "CredentialChanged" &&
+          (event.state._tag === "Ready" || event.state._tag === "SigningInTo")
+            ? [(event.state.reach ?? []).map((row) => row.status)]
+            : [],
+        )
+      }),
+    )
+    // From the first answer for billing on, no row goes back to unchecked: none had been asked before.
+    const asked = seen.findIndex((rows) => rows[1] === "needsMfa")
+    expect(asked).toBeGreaterThan(-1)
+    expect(seen.slice(asked).flat()).not.toContain("unchecked")
+  })
 })
 
 describe("AzureAuth's instruction", () => {
