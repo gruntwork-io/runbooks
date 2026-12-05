@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Option, Schema, Stream } from "effect"
 import { LIMITS, NextFiles, type NextFile } from "../../engine/protocol.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
+import { caseFoldingFileSystem } from "../../test-utils/CaseFoldingFileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { digestFiles, type NextFilesRead, readNextFiles } from "./nextFiles.ts"
 
@@ -100,6 +101,65 @@ describe("a task's next files", () => {
     expect(next.overwrites).toEqual(["main.tf", "old.tf"])
     expect(next.total).toBe(3)
     expect(decodes(next).files).toEqual(next.files)
+  })
+
+  describe("on a file system that ignores case and Unicode normalization", () => {
+    /** What a read finds with the render and the output folder on a system that folds names, or one that doesn't. */
+    const readFolding = (
+      rendered: Record<string, string>,
+      output: Record<string, string>,
+      previous: ReadonlyArray<string>,
+      folds = true,
+    ) => {
+      const files = { ...under(RENDERED, rendered), ...under(OUTPUT, output) }
+      const folders = [RENDERED, OUTPUT]
+      return readOn(
+        folds ? caseFoldingFileSystem(files, folders) : testFileSystem(files, folders),
+        previous,
+      )
+    }
+
+    it("lists a file the render gives under other letters as the one it writes over, not also as one it removes", async () => {
+      const next = await readFolding({ "README.txt": "new\n" }, { "readme.txt": "old\n" }, [
+        "readme.txt",
+      ])
+      expect(listed(next)).toEqual([["README.txt", "modified", "Lines"]])
+      expect([next.removed, next.overwrites, next.total]).toEqual([[], ["README.txt"], 1])
+    })
+
+    it("tells a name written decomposed from the one composed, as the one file it is", async () => {
+      const composed = "caf\u00e9.txt"
+      const decomposed = "cafe\u0301.txt"
+      const next = await readFolding({ [composed]: "new\n" }, { [decomposed]: "old\n" }, [
+        decomposed,
+      ])
+      expect(listed(next)).toEqual([[composed, "modified", "Lines"]])
+      expect(next.removed).toEqual([])
+    })
+
+    it("still removes a file no name it writes reaches, and lists two names as two files where names differ by case", async () => {
+      const apart = await readFolding(
+        { "README.txt": "new\n" },
+        { "readme.txt": "old\n", "other.txt": "o\n" },
+        ["readme.txt", "other.txt"],
+        false,
+      )
+      expect(listed(apart)).toEqual([
+        ["README.txt", "created", "Lines"],
+        ["other.txt", "deleted", "Lines"],
+        ["readme.txt", "deleted", "Lines"],
+      ])
+      const folding = await readFolding(
+        { "README.txt": "new\n" },
+        { "readme.txt": "old\n", "other.txt": "o\n" },
+        ["readme.txt", "other.txt"],
+      )
+      expect(listed(folding)).toEqual([
+        ["README.txt", "modified", "Lines"],
+        ["other.txt", "deleted", "Lines"],
+      ])
+      expect(folding.removed).toEqual(["other.txt"])
+    })
   })
 
   it("lists nothing when every file is there as the run would write it and it removes none", async () => {

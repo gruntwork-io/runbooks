@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Effect, Layer, Stream } from "effect"
 import type { RenderedOutput, TaskEvent } from "@runbooks/blocks-core/contract"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
+import { caseFoldingFileSystem } from "../../test-utils/CaseFoldingFileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { type Naming, writeRendered } from "./writeRendered.ts"
 
@@ -50,6 +51,39 @@ describe("writing a render into a task's output folder", () => {
     expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/main.tf`))).toBe("new\n")
     expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/sub/vars.tf`))).toBe("v\n")
     expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.tf`))).toBe(false)
+  })
+
+  it("removes no file that is the one it just wrote under other letters, on a file system that ignores case, and removes the files no written name reaches", async () => {
+    const fs = caseFoldingFileSystem(
+      {
+        ...under(RENDERED, { "README.txt": "new\n", "cafe\u0301.txt": "new\n" }),
+        ...under(OUTPUT, { "readme.txt": "old\n", "caf\u00e9.txt": "old\n", "old.txt": "gone\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    expect(events(await write(fs, ["readme.txt", "caf\u00e9.txt", "old.txt"]))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/README.txt`, change: "modified" },
+      { _tag: "File", path: `${OUTPUT}/cafe\u0301.txt`, change: "modified" },
+      { _tag: "File", path: `${OUTPUT}/old.txt`, change: "deleted" },
+    ])
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/README.txt`))).toBe("new\n")
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/caf\u00e9.txt`))).toBe("new\n")
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.txt`))).toBe(false)
+  })
+
+  it("removes a file whose name differs only by case where the file system tells two files apart", async () => {
+    const fs = testFileSystem(
+      {
+        ...under(RENDERED, { "README.txt": "new\n" }),
+        ...under(OUTPUT, { "readme.txt": "old\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    expect(events(await write(fs, ["readme.txt"]))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/README.txt`, change: "created" },
+      { _tag: "File", path: `${OUTPUT}/readme.txt`, change: "deleted" },
+    ])
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/README.txt`))).toBe(true)
   })
 
   it("writes no symbolic link the render gave, and says so in its log", async () => {
