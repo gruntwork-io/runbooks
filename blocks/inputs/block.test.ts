@@ -1133,3 +1133,43 @@ describe("Inputs regex rules compile within the document's budget", () => {
     })
   })
 })
+
+describe("Inputs regex rules check each value once", () => {
+  /** The values RE2 is asked to match while `run` goes on, counted. */
+  const matching = async <A>(run: (matched: () => number) => Promise<A>): Promise<A> => {
+    const test = spyOn(RE2JS.prototype, "test")
+    try {
+      return await run(() => test.mock.calls.length)
+    } finally {
+      test.mockRestore()
+    }
+  }
+
+  it("matches a default as the form opens, and a typed value as it is set, once each, and again for none however the form is read", async () => {
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      "  - name: X",
+      "    default: abc",
+      "    validations:",
+      "      - regex(`^[a-z]+$`)",
+    ])
+    await matching((matched) =>
+      withSession(runbook, (s) =>
+        Effect.gen(function* () {
+          yield* s.fields("config")
+          expect(matched()).toBe(1)
+          yield* s.set("config", { X: "abcd" })
+          expect(matched()).toBe(2)
+          yield* s.fields("config")
+          yield* s.errors("config")
+          yield* s.status("config")
+          expect(matched()).toBe(2)
+          // A value the rule has seen again is the same answer.
+          yield* s.set("config", { X: "abc" })
+          yield* s.set("config", { X: "abcd" })
+          expect(matched()).toBe(4)
+        }),
+      ),
+    )
+  })
+})
