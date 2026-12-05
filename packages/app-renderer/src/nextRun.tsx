@@ -109,9 +109,8 @@ function Environment({
       <dl className="next-run-vars">
         {env.map((variable) => (
           <Fragment key={variable.name}>
-            <dt>
-              <ScriptText text={variable.name} oneLine />
-            </dt>
+            {/* A name the protocol took: letters, digits and _ (`EnvVariable`), so it holds no hidden character. */}
+            <dt>{variable.name}</dt>
             <dd>
               {variable.parts.length === 0 ? <span className="next-run-empty">(empty)</span> : null}
               {variable.parts.map((part, index) =>
@@ -129,7 +128,7 @@ function Environment({
               )}
               {variable.tooLarge === undefined ? null : (
                 <span className="next-run-too-large">
-                  {`Too large: ${markedOneLine(variable.name)} and its value come to ${BYTES.format(variable.tooLarge)} bytes, more than a process takes for one variable, so a run fails before it starts.`}
+                  {`Too large: ${variable.name} and its value come to ${BYTES.format(variable.tooLarge)} bytes, more than a process takes for one variable, so a run fails before it starts.`}
                 </span>
               )}
             </dd>
