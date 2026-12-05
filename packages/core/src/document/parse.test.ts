@@ -42,6 +42,12 @@ const SCOPED = {
   AzureLogin: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "AzureLogin", scope: "azure" }),
 }
 
+/**
+ * Longer than any warning's words with each name it quotes cut to 60
+ * characters, and far shorter than one that quotes a long name whole.
+ */
+const MAX_QUOTING_MESSAGE = 1_000
+
 const parse = (source: string, appVersion = "0.31.0") =>
   parseRunbook(source, SCOPED, { file: "demo/runbook.mdx", appVersion })
 
@@ -1346,6 +1352,23 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toEqual([])
     })
 
+    // A file a block names may hold a MiB, so a message quoting it whole, four
+    // times, could fill what lists the warnings.
+    it("quotes at most 60 characters of each name the script warning holds", () => {
+      const result = withScripts(
+        [
+          '<Sh id="c" path="scripts/use.sh" />',
+          `<Sh id="${"i".repeat(100_000)}" command='echo {{ .inputs.x }}' />`,
+        ].join("\n\n"),
+        `echo "{{ .inputs.${"a".repeat(900_000)} }}"\n`,
+      )
+      const messages = warningsOf(result).map(({ message }) => message)
+      expect(messages).toHaveLength(2)
+      for (const message of messages) expect(message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+      expect(messages[1]).toContain(`{{ .inputs.${"a".repeat(60)}… }}`)
+      expect(messages[0]).toContain(`<Sh id="${"i".repeat(60)}…">`)
+    })
+
     it("counts the references in scripts past the warnings it lists", () => {
       const references = Array.from(
         { length: MAX_WARNINGS + 2 },
@@ -2245,6 +2268,17 @@ describe("parseRunbook", () => {
       expect(doc.warnings.at(-1)?.message).toBe(
         "And 2 more `env` values that read a field no form has from here on, not listed one by one.",
       )
+    })
+
+    it("quotes at most 60 characters of each name the env warning holds", () => {
+      const doc = parsed(
+        `<Run id="${"i".repeat(100_000)}" command="ls" env={{ ${"V".repeat(100_000)}: "{{ .inputs.${"p".repeat(100_000)} }}" }} />`,
+      )
+      expect(doc.warnings.map(({ code }) => code)).toEqual(["unknownField"])
+      const message = doc.warnings[0]?.message ?? ""
+      expect(message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+      expect(message).toContain(`\`${"V".repeat(60)}…\``)
+      expect(message).toContain(`{{ .inputs.${"p".repeat(60)}… }}`)
     })
 
     // The parse runs when a runbook opens, before it is trusted, and the
