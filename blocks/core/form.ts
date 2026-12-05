@@ -65,9 +65,17 @@ const compiled = (text: string): RegExp | undefined =>
 const QUOTED_PATTERN_CHARS = 60
 
 /**
- * A regular expression as its author wrote it, which compiles with no
- * flags. A decode refuses one that doesn't, quoting its first
- * `QUOTED_PATTERN_CHARS` characters, a control character escaped.
+ * The most characters a regex rule's pattern may have, in either syntax.
+ * It bounds what compiling one costs, and what an error or a client is
+ * shown of it; no pattern written by hand is near it.
+ */
+export const MAX_PATTERN_CHARS = 4_096
+
+/**
+ * A regular expression in JavaScript's syntax as its author wrote it,
+ * which compiles with no flags. A decode refuses one that doesn't,
+ * quoting its first `QUOTED_PATTERN_CHARS` characters, a control
+ * character escaped.
  */
 export const PatternText = Schema.String.check(
   Schema.makeFilter((text: string) =>
@@ -78,39 +86,76 @@ export const PatternText = Schema.String.check(
 )
 
 /**
+ * The syntax a regex rule's pattern is written in. `go`: Go's (RE2), as a
+ * `boilerplate.yml` writes it, which Boilerplate itself compiles when it
+ * renders a template. `javascript`: JavaScript's, as a block writes the
+ * rules of its own fields.
+ */
+export const PatternSyntax = Schema.Literals(["go", "javascript"])
+export type PatternSyntax = typeof PatternSyntax.Type
+
+/** The flags a `go` rule's `regexp` may have: a pattern's own `(?i)`, `(?m)` and `(?s)`, and `u` for its code points. */
+const GO_FLAGS = /^[uims]*$/
+
+/**
  * A value `regexp` matches, somewhere in it. `pattern` is the text its
- * author wrote, which the field's error and a client's view show, and
- * `regexp` is it compiled with no flags, as today's app compiled it: a
- * RegExp's `source` would write a `/` as `\/` and no pattern as `(?:)`.
- * Made only by its schema (a decode, or `regexRule`), which checks that
- * `regexp` is `pattern` compiled, so the text shown is the pattern matched.
+ * author wrote, in `syntax`, which the field's error and a client's view
+ * show, and `regexp` is what matches. A `javascript` rule's `regexp` is
+ * `pattern` compiled with no flags, as today's app compiled it: a RegExp's
+ * `source` would write a `/` as `\/` and no pattern as `(?:)`. A `go` rule's
+ * is the core's translation of `pattern` (`goRegexRule`), which this
+ * package can't repeat, so its schema checks only that `regexp` has no
+ * flag that would make a match remember where it ended.
+ * Made only by its schema (a decode, `regexRule`, or `goRegexRule`).
  * The validator matches with `String.prototype.search`.
  */
 export const RegexRule = Schema.Struct({
   kind: Schema.Literal("regex"),
-  pattern: PatternText,
+  syntax: PatternSyntax,
+  pattern: Schema.String.check(Schema.isMaxLength(MAX_PATTERN_CHARS)),
   regexp: Schema.RegExp,
   message,
 })
   .check(
     Schema.makeFilter(
-      ({ pattern, regexp }: { readonly pattern: string; readonly regexp: RegExp }) =>
-        regexp.flags === "" && compiled(pattern)?.source === regexp.source
-          ? undefined
-          : "its `regexp` is not its `pattern` compiled with no flags",
+      ({
+        syntax,
+        pattern,
+        regexp,
+      }: {
+        readonly syntax: PatternSyntax
+        readonly pattern: string
+        readonly regexp: RegExp
+      }) => {
+        switch (syntax) {
+          case "javascript":
+            return regexp.flags === "" && compiled(pattern)?.source === regexp.source
+              ? undefined
+              : "its `regexp` is not its `pattern` compiled with no flags"
+          case "go":
+            return GO_FLAGS.test(regexp.flags)
+              ? undefined
+              : `its \`regexp\` has the flags ${regexp.flags}, and a Go rule's has only u, i, m and s`
+          default:
+            return Function.absurd(syntax)
+        }
+      },
     ),
   )
   .pipe(Schema.brand("RegexRule"))
 export type RegexRule = typeof RegexRule.Type
 
 /**
- * The rule that a value match `pattern`, compiled with no flags, its error
- * `says` when one doesn't; none when the pattern doesn't compile.
+ * The rule that a value match `pattern`, in JavaScript's syntax, compiled
+ * with no flags, its error `says` when one doesn't; none when the pattern
+ * doesn't compile. For the rules of a block's own fields: a
+ * `boilerplate.yml`'s are in Go's syntax (`goRegexRule`).
  */
 export const regexRule = (pattern: string, says?: string): Option.Option<RegexRule> =>
   Option.flatMap(Option.fromUndefinedOr(compiled(pattern)), (regexp) =>
     RegexRule.makeOption({
       kind: "regex",
+      syntax: "javascript",
       pattern,
       regexp,
       ...(says === undefined ? {} : { message: says }),

@@ -6,6 +6,7 @@ import {
   FieldValue,
   isTemplateTrue,
   LengthRule,
+  MAX_PATTERN_CHARS,
   MAX_VALUE_DEPTH,
   PatternText,
   regexRule,
@@ -176,19 +177,30 @@ describe("Validation", () => {
     }>().not.toExtend<Validation>()
   })
 
-  it("gives a regex rule its pattern as written and that pattern compiled with no flags, and takes no arguments for any other kind", () => {
+  it("gives a JavaScript regex rule its pattern as written and that pattern compiled with no flags, and takes no arguments for any other kind", () => {
     const rule = Option.getOrThrow(regexRule("^[a-z]+/[a-z]+$", "Two words."))
-    expect([rule.kind, rule.pattern, rule.regexp.source, rule.regexp.flags, rule.message]).toEqual([
+    expect([
+      rule.kind,
+      rule.syntax,
+      rule.pattern,
+      rule.regexp.source,
+      rule.regexp.flags,
+      rule.message,
+    ]).toEqual([
       "regex",
+      "javascript",
       "^[a-z]+/[a-z]+$",
       String.raw`^[a-z]+\/[a-z]+$`,
       "",
       "Two words.",
     ])
     expect(Option.isNone(regexRule("[0-9"))).toBe(true)
-    const written = { kind: "regex", pattern: "^[a-z]+$" }
+    const written = { kind: "regex", syntax: "javascript", pattern: "^[a-z]+$" }
     expect(strict(Validation, { ...written, regexp: /^[a-z]+$/ })).toBe("decoded")
     expect(strict(Validation, written)).not.toBe("decoded")
+    expect(strict(Validation, { kind: "regex", pattern: "^[a-z]+$", regexp: /^[a-z]+$/ })).not.toBe(
+      "decoded",
+    )
     // The text shown is the pattern matched.
     expect(strict(Validation, { ...written, regexp: /^[0-9]+$/ })).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: /^[a-z]+$/i })).not.toBe("decoded")
@@ -196,6 +208,7 @@ describe("Validation", () => {
     // Only its schema makes one, so its RegExp is its pattern's.
     expectTypeOf<{
       readonly kind: "regex"
+      readonly syntax: "javascript"
       readonly pattern: string
       readonly regexp: RegExp
     }>().not.toExtend<Validation>()
@@ -203,6 +216,26 @@ describe("Validation", () => {
     expect(strict(Validation, { kind: "email", regexp: /x/ })).not.toBe("decoded")
     expect(strict(Validation, { kind: "email", pattern: /x/ })).not.toBe("decoded")
     expect(strict(Validation, { kind: "custom", args: [1] })).not.toBe("decoded")
+  })
+
+  it("gives a Go regex rule the pattern its author wrote and what matches it, with no flag that remembers where a match ended", () => {
+    const written = { kind: "regex", syntax: "go", pattern: "(?i)^[[:alpha:]]+$" }
+    // The translation is the core's: this package takes its flags, not its source.
+    expect(strict(Validation, { ...written, regexp: /^[A-Za-z]+$/iu })).toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: /^[A-Za-z]+$/gu })).toContain("flags gu")
+    expect(strict(Validation, { ...written, regexp: /^[A-Za-z]+$/y })).toContain("flags y")
+    expect(strict(Validation, written)).not.toBe("decoded")
+    expect(strict(Validation, { ...written, syntax: "re2", regexp: /x/ })).not.toBe("decoded")
+  })
+
+  it(`takes a pattern of at most ${MAX_PATTERN_CHARS} characters, in either syntax`, () => {
+    const regexp = /a/u
+    const long = (syntax: string, length: number) =>
+      strict(Validation, { kind: "regex", syntax, pattern: "a".repeat(length), regexp })
+    expect(long("go", MAX_PATTERN_CHARS)).toBe("decoded")
+    expect(long("go", MAX_PATTERN_CHARS + 1)).not.toBe("decoded")
+    expect(Option.isSome(regexRule("a".repeat(MAX_PATTERN_CHARS)))).toBe(true)
+    expect(Option.isNone(regexRule("a".repeat(MAX_PATTERN_CHARS + 1)))).toBe(true)
   })
 })
 
