@@ -212,4 +212,20 @@ describe("withPatternScope", () => {
     // Outside any scope there is no budget.
     expect(Result.isSuccess(goRegexRule("j{1000}"))).toBe(true)
   })
+
+  it("charges the budget with a pattern it refuses, as the work of compiling it was done", () => {
+    const scope = new PatternScope()
+    withPatternScope(scope, () => {
+      // Each is 9,002 instructions, over the most a pattern may be, so each is refused for its size;
+      // together they are over the document's budget, which is spent on what was refused.
+      for (let i = 0; i < 8; i++) {
+        const refused = goRegexRule(`${String.fromCharCode(97 + i)}{1000}`.repeat(9))
+        expect(Result.isFailure(refused) && refused.failure).toContain("it is too large")
+      }
+      const small = goRegexRule("^[a-z]+$")
+      expect(Result.isFailure(small) && small.failure).toContain(
+        `came to the ${MAX_DOCUMENT_PROGRAM} instructions a runbook may compile`,
+      )
+    })
+  })
 })
