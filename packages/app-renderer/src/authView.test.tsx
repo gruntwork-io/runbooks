@@ -1656,6 +1656,9 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.type(screen.getByLabelText(/^Token/), "ghp_one")
     expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
     await user.type(field, " ghe.example.com ")
+    // The token typed before there was a host went with the change: it is typed again for this one.
+    expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
+    await user.type(screen.getByLabelText(/^Token/), "ghp_one")
     await click("Authenticate")
     // Back to a listed host: the field goes, and what was typed with it.
     await user.selectOptions(select, "github.com")

@@ -393,9 +393,10 @@ test.describe("GitAuth in the window", () => {
       await expect(field).toBeFocused()
       await expect(field).toHaveAttribute("placeholder", "github.example.com")
 
-      // What isn't a host is refused at the field, quoting none of it, and nothing is sent.
-      await token.fill(TYPED)
+      // What isn't a host is refused at the field, quoting none of it, and nothing is sent. The
+      // token is typed after the host: one typed before it goes when the host's text changes.
       await field.fill("not a host")
+      await token.fill(TYPED)
       await git.getByRole("button", { name: "Authenticate" }).click()
       const refusal =
         "That is not a GitHub host, such as github.com, acme.ghe.com or github.example.com."
