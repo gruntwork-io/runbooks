@@ -647,61 +647,12 @@ describe("what its checks run with", () => {
 describe("PATH read again before each check", () => {
   const WORDS =
     "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds."
-  /** USUAL, and gh, which an installer put in a folder only a new login shell's PATH has. */
-  const LATER = computer({
-    ...USUAL,
-    gh: { path: "/opt/homebrew/bin/gh", prints: "gh version 2.40.0" },
-  })
-
-  it("looks on the PATH from before when PATH couldn't be read again, which the engine says under the block and in its log; the tools decide how it ends", async () => {
-    const live: LiveEnvironment = {
-      now: Effect.succeed({}),
-      freshPath: Effect.succeed(Option.some({ message: WORDS })),
-    }
-    const said = `${WORDS} The run used the PATH from before.`
-    const [passed, passedView] = await withSession(
-      block('id="tools" title="Tools"', "tools:\n  - git"),
-      (s) => Effect.all([s.run("tools"), s.block("tools")]),
-      LATER,
-      live,
-    )
-    expect(passed).toEqual({ _tag: "Done", outcome: "success" })
-    expect(logOf(passedView)).toEqual([
-      ["stderr", said],
-      ["stdout", "[INFO]  git: found at /usr/bin/git"],
-      ["stdout", "[INFO]  git is installed."],
-    ])
-    expect(asTask(passedView).notices).toEqual([
-      { heading: "The run used the PATH from before", message: WORDS },
-    ])
-    expect(asTask(passedView).findings).toEqual({
-      tools: { git: { status: "found", path: "/usr/bin/git" } },
+  /** USUAL, and gh, which an installer put in a folder only a new login shell's PATH has. A computer of its own for each test, which counts its spawns. */
+  const later = () =>
+    computer({
+      ...USUAL,
+      gh: { path: "/opt/homebrew/bin/gh", prints: "gh version 2.40.0" },
     })
-    // gh is in a folder the PATH from before doesn't have.
-    const [warned, warnedView] = await withSession(
-      block('id="tools" title="Tools"', TOOLS),
-      (s) => Effect.all([s.run("tools"), s.block("tools")]),
-      LATER,
-      live,
-    )
-    expect(warned).toEqual({ _tag: "Done", outcome: "warning" })
-    expect(asTask(warnedView).findings).toMatchObject({ tools: { gh: { status: "missing" } } })
-    expect(asTask(warnedView).notices).toEqual(asTask(passedView).notices)
-  })
-
-  it("looks on the PATH it has, with nothing to say, where the entry point reads none, as the CLI's", async () => {
-    const [status, view] = await withSession(
-      block('id="tools" title="Tools"', "tools:\n  - git"),
-      (s) => Effect.all([s.run("tools"), s.block("tools")]),
-      LATER,
-    )
-    expect(status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(asTask(view).findings).toEqual({
-      tools: { git: { status: "found", path: "/usr/bin/git" } },
-    })
-    expect(logOf(view)[0]).toEqual(["stdout", "[INFO]  git: found at /usr/bin/git"])
-    expect(asTask(view).notices).toBeUndefined()
-  })
 
   it("waits for a read that started, then looks on the PATH it read, so it finds a tool installed since; and reads again for Check again", async () => {
     let path = "/usr/bin:/bin"
@@ -732,7 +683,7 @@ describe("PATH read again before each check", () => {
           const again = yield* s.run("tools")
           return { lookedWhileReading, first, view, again }
         }),
-      LATER,
+      later(),
       live,
     )
     expect(seen.lookedWhileReading).toBe(0)
@@ -746,6 +697,56 @@ describe("PATH read again before each check", () => {
     })
     expect(seen.again).toEqual({ _tag: "Done", outcome: "success" })
     expect(asks).toBe(2)
+  })
+
+  it("looks on the PATH from before when PATH couldn't be read again, which the engine says under the block and in its log; the tools decide how it ends", async () => {
+    const live: LiveEnvironment = {
+      now: Effect.succeed({}),
+      freshPath: Effect.succeed(Option.some({ message: WORDS })),
+    }
+    const said = `${WORDS} The run used the PATH from before.`
+    const [passed, passedView] = await withSession(
+      block('id="tools" title="Tools"', "tools:\n  - git"),
+      (s) => Effect.all([s.run("tools"), s.block("tools")]),
+      later(),
+      live,
+    )
+    expect(passed).toEqual({ _tag: "Done", outcome: "success" })
+    expect(logOf(passedView)).toEqual([
+      ["stderr", said],
+      ["stdout", "[INFO]  git: found at /usr/bin/git"],
+      ["stdout", "[INFO]  git is installed."],
+    ])
+    expect(asTask(passedView).notices).toEqual([
+      { heading: "The run used the PATH from before", message: WORDS },
+    ])
+    expect(asTask(passedView).findings).toEqual({
+      tools: { git: { status: "found", path: "/usr/bin/git" } },
+    })
+    // gh is in a folder the PATH from before doesn't have.
+    const [warned, warnedView] = await withSession(
+      block('id="tools" title="Tools"', TOOLS),
+      (s) => Effect.all([s.run("tools"), s.block("tools")]),
+      later(),
+      live,
+    )
+    expect(warned).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(asTask(warnedView).findings).toMatchObject({ tools: { gh: { status: "missing" } } })
+    expect(asTask(warnedView).notices).toEqual(asTask(passedView).notices)
+  })
+
+  it("looks on the PATH it has, with nothing to say, where the entry point reads none, as the CLI's", async () => {
+    const [status, view] = await withSession(
+      block('id="tools" title="Tools"', "tools:\n  - git"),
+      (s) => Effect.all([s.run("tools"), s.block("tools")]),
+      later(),
+    )
+    expect(status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(asTask(view).findings).toEqual({
+      tools: { git: { status: "found", path: "/usr/bin/git" } },
+    })
+    expect(logOf(view)[0]).toEqual(["stdout", "[INFO]  git: found at /usr/bin/git"])
+    expect(asTask(view).notices).toBeUndefined()
   })
 })
 
