@@ -36,6 +36,7 @@ import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   CREDENTIAL_LIMITS,
+  CREDENTIAL_PROTOCOL,
   MAX_REACH_IDS,
   openPluginProvider,
   pluginCredentialProviders,
@@ -1076,6 +1077,15 @@ describe("the plugin's own time", () => {
       signIn: 900_000,
       signInTo: 900_000,
     })
+  })
+
+  it("calls reach and signInTo with a limit each, reach's past the 30 seconds the plugin gives itself", () => {
+    const limits = Object.fromEntries(
+      CREDENTIAL_PROTOCOL.methods.map(({ name, timeoutMillis }) => [name, timeoutMillis]),
+    )
+    expect(limits["reach"]).toBe(CREDENTIAL_LIMITS.reach)
+    expect(limits["signInTo"]).toBe(CREDENTIAL_LIMITS.signInTo)
+    expect(CREDENTIAL_LIMITS.reach).toBeGreaterThan(30_000)
   })
 
   it("runs out at the method's limit, which ends the plugin's process", async () => {

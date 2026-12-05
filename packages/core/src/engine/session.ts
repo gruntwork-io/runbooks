@@ -3322,7 +3322,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return waiting.length === 0 && empty.length === 0 ? [unreachable] : [...waiting, ...empty]
         }
         case "Own":
-        case "Known": {
+        case "Known":
+        case "TooLong": {
           const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
           return row !== undefined && UNREACHED.includes(row.status) ? [unreachable] : []
         }

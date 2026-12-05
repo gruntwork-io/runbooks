@@ -327,7 +327,7 @@ The plugin sorts Entra's refusals by the error codes it gives. A tenant that wan
 - a tenant `az` has never heard of, which Entra answers with a code the plugin doesn't sort;
 - a tenant with no answer in 30 seconds, as "no answer within 30s".
 
-IDs are asked as you wrote them, without spaces at either end, so a row shows the ID you gave. A check asks for at most 100 tenants, and a block lists at most 20.
+IDs are asked as you wrote them, without spaces at either end, so a row shows the ID you gave. An ID of more than 256 characters isn't asked about: its row says so, with **Couldn't check**, and no ID. A block lists at most 20 roles, which the plugin takes in one check; it takes up to 100.
 
 ### Waiting
 

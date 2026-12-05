@@ -126,6 +126,7 @@ import {
   EXPIRY_WARNING_MILLIS,
   type CredentialState,
   type CredentialStateTag,
+  MAX_ROLE_ID_LENGTH,
   MAX_ROW_NAME,
   type LevelChoice,
   MAX_FORM_TARGETS,
@@ -1239,6 +1240,12 @@ export function makeCredentials(
         ...(when === undefined ? {} : { when }),
       }
       if (id._tag === "NotNeeded") return { ...shown, status: "notNeeded" }
+      if (id._tag === "TooLong")
+        return {
+          ...shown,
+          status: "unknown",
+          message: `Its id is longer than ${MAX_ROLE_ID_LENGTH} characters, so it was not asked about.`,
+        }
       if (id._tag === "Pending")
         return {
           ...shown,
