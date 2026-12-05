@@ -423,6 +423,33 @@ describe("the colourer's page time", () => {
     expect(workers).toHaveLength(PAGE_TIME_MS / CARD_TIME_MS)
     expect(workers.flatMap(({ requests }) => requests)).toHaveLength(PAGE_TIME_MS / CARD_TIME_MS)
   })
+
+  it("starts no fourth worker for a page whose first three left it a fraction of a millisecond", async () => {
+    const { colourer, workers } = colourerOver()
+    const page = {}
+    const answers: unknown[] = ["waiting", "waiting", "waiting", "waiting"]
+    const withdraws = ["a\n", "b\n", "c\n", "d\n"].map((text, i) =>
+      colourer.colour(page, text, "hcl", (tokens) => {
+        answers[i] = tokens
+      }),
+    )
+    await flush()
+    // The first card folds a little before its time, the next two time out:
+    // 999.4 + 1,000 + 1,000 of the page's 3,000 ms, 0.6 ms left.
+    await advance(999.4)
+    withdraws[0]!()
+    await flush()
+    await advance(CARD_TIME_MS)
+    await advance(CARD_TIME_MS)
+    // Nothing a worker could colour in 0.6 ms: the card is plain, and no worker is made for it.
+    expect(workers).toHaveLength(3)
+    expect(answers[3]).toBeUndefined()
+    expect(workers.flatMap(({ requests }) => requests.map(({ text }) => text))).toEqual([
+      "a\n",
+      "b\n",
+      "c\n",
+    ])
+  })
 })
 
 describe("the colourer, one case at a time", () => {
