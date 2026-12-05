@@ -153,7 +153,8 @@ export interface FakeScript {
    * (`CredentialProvider.reach` and `signInTo`), in the fake provider only:
    * the credential protocol has neither yet. `refused` holds the targets a
    * check answers with a status other than reachable, until `signInTo`
-   * signs in to them.
+   * signs in to them. A check reads it as it is then, so a test may refuse
+   * a target later, as a login elsewhere can.
    */
   readonly reach?: {
     readonly level: string
@@ -799,7 +800,8 @@ export const withFakeReach = (
 ): CredentialProvider => {
   const { reach } = script
   if (reach === undefined) return opened
-  const refused = new Map(Object.entries(reach.refused))
+  /** The targets a sign-in to them cleared: the script's refusal of one no longer holds. */
+  const signedInTo = new Set<string>()
   let identity: Identity | undefined
   const known = (given: Identity): Identity => {
     identity = given
@@ -855,7 +857,7 @@ export const withFakeReach = (
           const target = script.targets[level]?.find((candidate) => candidate.id === id)
           if (target === undefined || login === undefined || !mayReach(script, login, level, id))
             return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
-          const status = refused.get(id)
+          const status = signedInTo.has(id) ? undefined : reach.refused[id]
           return status === undefined
             ? { id, status: "reachable", name: target.name }
             : { id, status, name: target.name, message: REFUSED_WORDS[status] }
@@ -884,7 +886,7 @@ export const withFakeReach = (
             Stream.concat(
               Stream.fromEffect(
                 Effect.sync((): SignInEvent => {
-                  refused.delete(id)
+                  signedInTo.add(id)
                   return { _tag: "SignedIn", identity: who }
                 }),
               ),
