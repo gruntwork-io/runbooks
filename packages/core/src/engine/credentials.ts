@@ -136,7 +136,7 @@ import type {
   SourceValue,
   Target,
 } from "../credential/provider.ts"
-import { MAX_TYPED_TARGET } from "../credential/provider.ts"
+import { MAX_CHOICES, MAX_TYPED_TARGET } from "../credential/provider.ts"
 import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import type { CredentialStore } from "./credentialStore.ts"
@@ -598,6 +598,29 @@ const namesDeclared = (info: ProviderInfo, slot: CredentialSlot) => {
         new CredentialError({
           kind: "providerFailed",
           message: `The ${slot.block.provider} credential provider may set ${undeclared.join(", ")}, which ${slot.block.name} declares neither in envNames nor as an output. The app and the provider do not match: update the app.`,
+        }),
+      )
+}
+
+/**
+ * Fails when the block's look lists more than MAX_CHOICES choices in a
+ * field's picker, naming each such field: the view could not carry the
+ * list, so the block would never show its sign-in methods.
+ */
+const looksFit = (request: CredentialRequest, slot: CredentialSlot) => {
+  const over = Object.entries(request.methodLooks ?? {}).flatMap(([method, look]) =>
+    Object.entries(look.fields ?? {}).flatMap(([field, { picker }]) =>
+      picker !== undefined && picker.choices.length > MAX_CHOICES
+        ? [`${picker.choices.length} for the ${field} field of its ${method} method`]
+        : [],
+    ),
+  )
+  return over.length === 0
+    ? Effect.void
+    : Effect.fail(
+        new CredentialError({
+          kind: "providerFailed",
+          message: `The ${slot.block.name} block ${slot.id} lists too many choices in its look: ${over.join(", ")}. A picker lists at most ${MAX_CHOICES}.`,
         }),
       )
 }
@@ -1118,6 +1141,7 @@ export function makeCredentials(
           const scope = yield* Scope.fork(host.scope)
           const { block, id } = credential.slot
           const request = requestOf(credential)
+          yield* looksFit(request, credential.slot)
           const network = yield* host.network
           const config: ProviderConfig = {
             stateDir: stateDirOf(host.stateFolder, id),

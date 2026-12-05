@@ -4188,6 +4188,83 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
     expect(fields?.["zone"]).toEqual({})
   })
 
+  it("is Unavailable, naming its block, method and field, when its look lists more than 1,000 choices for a field, and draws one that lists 1,000 whole", async () => {
+    const keys = CLOUD_INFO.methods[1]!
+    const info: ProviderInfo = {
+      ...CLOUD_INFO,
+      methods: [
+        {
+          ...keys,
+          fields: [
+            ...keys.fields,
+            { name: "region", label: "Region", required: false, secret: false },
+          ],
+        },
+      ],
+    }
+    const open = (regions: number) =>
+      withCloud(
+        runbookOf(`<CloudLogin id="cloud" detect={false} pickerSize={${regions}} />`),
+        { cloud: cloud({ info }) },
+        (rb) => rb.until("cloud", regions > 1000 ? "Unavailable" : "SignedOut"),
+      )
+    const fits = await open(1000)
+    expect(
+      fits._tag === "SignedOut" && fits.methods[0]?.look?.fields["region"]?.picker?.choices,
+    ).toHaveLength(1000)
+    const over = await open(1001)
+    expect(over).toMatchObject({ _tag: "Unavailable", error: { kind: "providerFailed" } })
+    const message = over._tag === "Unavailable" ? over.error.message : ""
+    // What the author acts on: the block, its id, the method and the field, and the bound.
+    for (const part of ["CloudLogin", "cloud", "keys", "region", "1001", "1000"])
+      expect(message).toContain(part)
+  })
+
+  it("gives its provider a sign-in's empty field as present, over the method's default, and the default for one the sign-in left out", async () => {
+    const keys = CLOUD_INFO.methods[1]!
+    const info: ProviderInfo = {
+      ...CLOUD_INFO,
+      methods: [
+        {
+          ...keys,
+          fields: [
+            ...keys.fields,
+            { name: "region", label: "Region", required: false, secret: false },
+          ],
+        },
+      ],
+    }
+    const keysFields = {
+      accessKey: Redacted.make("AKIAKEYS"),
+      secretKey: Redacted.make("tok-SECRET"),
+    }
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} defaults={{ keys: { region: "eu-west-1" } }} />',
+      { cloud: cloud({ info, signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          // The person emptied the region, over the block's: present and empty.
+          yield* rb.act("cloud", {
+            _tag: "SignIn",
+            method: "keys",
+            fields: { ...keysFields, region: Redacted.make("") },
+          })
+          yield* rb.until("cloud", "Ready")
+          yield* rb.act("cloud", { _tag: "SignOut" })
+          yield* rb.until("cloud", "SignedOut")
+          // Nothing said of the region: the block's.
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields: keysFields })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    const regions = argsOf("cloud", "signIn").map(([, fields]) => {
+      const held = fields as Record<string, Redacted.Redacted<string>>
+      return Object.hasOwn(held, "region") ? Redacted.value(held["region"]!) : undefined
+    })
+    expect(regions).toEqual(["", "eu-west-1"])
+  })
+
   it("refuses a sign-in with a method it doesn't offer, the person's or an agent's, naming the ones it does, and asks its provider nothing", async () => {
     const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
       Effect.provideService(command, Caller, { origin: "agent" })

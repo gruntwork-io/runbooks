@@ -266,11 +266,13 @@ describe("the common auth view", () => {
 
   it("draws a field with a picker as today's region picker: its value beside its name, a search over both, a check by the one picked, and signs in with it", async () => {
     const user = userEvent.setup()
+    // As AwsAuth's: the method fills the field, and the picker has no row that empties it.
+    const { none: _none, ...withoutNone } = PICKER
     const regions = {
       ...CREDENTIALS,
       look: {
         help: [],
-        fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+        fields: { defaultRegion: { placeholder: "Select region...", picker: withoutNone } },
       },
     }
     const sent = drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
@@ -289,7 +291,7 @@ describe("the common auth view", () => {
       screen
         .getAllByRole("option")
         .map((option) => [option.textContent, option.getAttribute("aria-checked")])
-    // The method has a default, which an empty field signs in with: no row empties it.
+    // The picker has no row that empties it.
     expect(options()).toEqual([
       ["us-east-1US East (N. Virginia)", "false"],
       ["us-west-2US West (Oregon)", "false"],
@@ -331,7 +333,7 @@ describe("the common auth view", () => {
     expect(region === undefined ? undefined : Redacted.value(region)).toBe("us-west-2")
   })
 
-  it("offers the picker's row that empties a field while its method has no default, and signs in without the field once it is empty", async () => {
+  it("offers the picker's row that empties a field while its method has no default, and signs in with the field present and empty once it is", async () => {
     const user = userEvent.setup()
     const regions = {
       name: "key",
@@ -357,7 +359,78 @@ describe("the common auth view", () => {
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
+    // Present and empty says "no region from the block"; a field left out says nothing.
+    expect(Object.keys(request.action.fields)).toEqual(["defaultRegion"])
+    expect(
+      Redacted.value(request.action.fields["defaultRegion"] as Redacted.Redacted<string>),
+    ).toBe("")
+  })
+
+  it("signs in without a picker's field when the person never touched it", async () => {
+    const regions = {
+      name: "key",
+      label: "Service Account Key",
+      fields: [{ name: "defaultRegion", label: "Default Region", required: false, secret: false }],
+      defaults: {},
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [regions] })
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
     expect(request.action.fields).toEqual({})
+  })
+
+  it("draws a choice whose value is empty as the list's row for none, and signs in with the field present and empty only once the person picked it", async () => {
+    const user = userEvent.setup()
+    const gcloud = {
+      name: "gcloud",
+      label: "gcloud Config",
+      fields: [
+        {
+          name: "configuration",
+          label: "gcloud configuration",
+          required: false,
+          secret: false,
+          choices: [
+            { value: "", label: "No configuration" },
+            { value: "default", label: "default" },
+            { value: "prod", label: "prod" },
+          ],
+        },
+      ],
+      defaults: {},
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [gcloud] })
+    const select = screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
+    // One row for none, the provider's, not a second one of the form's own.
+    expect(Array.from(select.options, (option) => [option.value, option.textContent])).toEqual([
+      ["", "No configuration"],
+      ["default", "default"],
+      ["prod", "prod"],
+    ])
+    const fieldsOf = (at: number) => {
+      const request = sent[at]
+      if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+        throw new Error(`sent ${JSON.stringify(sent)}`)
+      return Object.entries(request.action.fields).map(
+        ([name, value]) => [name, Redacted.value(value)] as const,
+      )
+    }
+    // Never touched: nothing said.
+    await click("Authenticate")
+    expect(fieldsOf(0)).toEqual([])
+    await user.selectOptions(select, "prod")
+    await click("Authenticate")
+    expect(fieldsOf(1)).toEqual([["configuration", "prod"]])
+    // Picked: present and empty.
+    await user.selectOptions(select, "No configuration")
+    await click("Authenticate")
+    expect(fieldsOf(2)).toEqual([["configuration", ""]])
   })
 
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
@@ -694,8 +767,7 @@ describe("the common auth view", () => {
     expect(labels).toEqual(["Key JSON", "Key file", "Project ID (optional)", "Account*"])
   })
 
-  it("marks a picker optional only while the person can empty it: not when its method fills it with a default", () => {
-    const pick = { placeholder: "Select region...", picker: PICKER }
+  it("marks a picker optional only while the person can empty it: not when its method fills it and the picker has no row that empties it", () => {
     const region = {
       name: "defaultRegion",
       label: "Default Region",
@@ -703,39 +775,69 @@ describe("the common auth view", () => {
       secret: false,
     }
     const zone = { name: "zone", label: "Zone", required: false, secret: false }
-    drawn({
-      _tag: "SignedOut",
-      methods: [
-        {
-          name: "keys",
-          label: "Keys",
-          fields: [region, zone],
-          // A text field with a default can still be emptied, and stays optional.
-          defaults: { defaultRegion: "eu-west-1", zone: "eu-west-1a" },
-          look: { help: [], fields: { defaultRegion: pick } },
-        },
-      ],
-    })
-    expect(Array.from(document.querySelectorAll("label"), (label) => label.textContent)).toEqual([
+    const { none: _none, ...keepsOne } = PICKER
+    const labelsOf = (
+      defaults: Record<string, string>,
+      picker: typeof PICKER | typeof keepsOne,
+    ) => {
+      cleanup()
+      drawn({
+        _tag: "SignedOut",
+        methods: [
+          {
+            name: "keys",
+            label: "Keys",
+            fields: [region, zone],
+            // A text field with a default can still be emptied, and stays optional.
+            defaults: { ...defaults, zone: "eu-west-1a" },
+            look: {
+              help: [],
+              fields: { defaultRegion: { placeholder: "Select region...", picker } },
+            },
+          },
+        ],
+      })
+      return Array.from(document.querySelectorAll("label"), (label) => label.textContent)
+    }
+    // No row empties it, and the method fills it: it is never empty.
+    expect(labelsOf({ defaultRegion: "eu-west-1" }, keepsOne)).toEqual([
       "Default Region",
       "Zone (optional)",
     ])
-    cleanup()
-    drawn({
-      _tag: "SignedOut",
-      methods: [
-        {
-          name: "keys",
-          label: "Keys",
-          fields: [region],
-          defaults: {},
-          look: { help: [], fields: { defaultRegion: pick } },
-        },
-      ],
-    })
-    expect(Array.from(document.querySelectorAll("label"), (label) => label.textContent)).toEqual([
+    // A row empties it, with a default or none.
+    expect(labelsOf({ defaultRegion: "eu-west-1" }, PICKER)).toEqual([
       "Default Region (optional)",
+      "Zone (optional)",
     ])
+    expect(labelsOf({}, PICKER)).toEqual(["Default Region (optional)", "Zone (optional)"])
+  })
+
+  it("offers the picker's row that empties a field though its method fills a default, and signs in with the field present and empty once it is", async () => {
+    const user = userEvent.setup()
+    const regions = {
+      name: "key",
+      label: "Service Account Key",
+      fields: [{ name: "defaultRegion", label: "Default Region", required: false, secret: false }],
+      defaults: { defaultRegion: "eu-west-1" },
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: PICKER } },
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [regions] })
+    const picker = screen.getByRole("combobox", { name: "Default Region (optional)" })
+    expect(picker.textContent).toBe("eu-west-1Europe (Ireland)")
+    await user.click(picker)
+    await user.click(screen.getByRole("option", { name: "No default region" }))
+    expect(picker.textContent).toBe("Select region...")
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(Object.keys(request.action.fields)).toEqual(["defaultRegion"])
+    expect(
+      Redacted.value(request.action.fields["defaultRegion"] as Redacted.Redacted<string>),
+    ).toBe("")
   })
 
   it("names each field of a oneOf group by its label", () => {

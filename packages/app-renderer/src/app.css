@@ -1487,8 +1487,9 @@
   .form-choices-popover [cmdk-input] {
     @apply flex h-10 w-full border-b border-border bg-transparent px-3 py-3 text-sm outline-hidden placeholder:text-muted-foreground;
   }
+  /* Under <body>, outside the containers that set the color scheme: its scrollbar takes the dark theme's here. */
   .form-choices-popover [cmdk-list] {
-    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1;
+    @apply max-h-[300px] overflow-x-hidden overflow-y-auto p-1 dark:scheme-dark;
   }
   .form-choices-popover [cmdk-item] {
     @apply relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 font-mono text-xs outline-hidden select-none;

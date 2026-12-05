@@ -1676,8 +1676,10 @@ export interface FieldPicker {
   readonly noMatch: string
   /**
    * The row that empties the field, in these words. It shows while the
-   * method has no default for the field: a sign-in with the field empty
-   * gets its default. Absent: no such row.
+   * field holds a value, even one the method fills in. A sign-in the
+   * person emptied it for gives the provider the field present and empty,
+   * which a provider may read as "none", where a field the person never
+   * touched is the method's default, or left out. Absent: no such row.
    */
   readonly none?: string
 }
