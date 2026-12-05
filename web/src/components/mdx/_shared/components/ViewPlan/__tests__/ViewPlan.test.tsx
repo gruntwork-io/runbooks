@@ -3037,3 +3037,110 @@ describe("ViewPlan", () => {
     })
   })
 })
+
+// A plan restored from a run in an earlier session says so in its header, which
+// stays when the panel is folded. Whether a plan is restored is the hook's to
+// say (useScriptExecution); the panel only shows what it is told.
+describe("ViewPlan from an earlier run", () => {
+  const BADGE = "From an earlier run — run again to refresh"
+
+  function renderRestored(fromEarlierRun?: boolean, plan: PlanSummary | null = stack()) {
+    const user = userEvent.setup()
+    const view = render(
+      <ViewPlan
+        plan={plan}
+        logs={LOGS}
+        {...(fromEarlierRun === undefined ? {} : { fromEarlierRun })}
+      />,
+    )
+    return { ...view, user }
+  }
+
+  it("shows no badge unless it is told the plan is from an earlier run", () => {
+    const omitted = renderRestored()
+    expect(screen.queryByTestId("plan-earlier-run")).toBeNull()
+    omitted.unmount()
+
+    renderRestored(false)
+    expect(screen.queryByTestId("plan-earlier-run")).toBeNull()
+    expect(header()).not.toHaveTextContent(/earlier run/i)
+  })
+
+  it("puts the badge in the header, after the unit count", () => {
+    renderRestored(true)
+
+    const badge = screen.getByTestId("plan-earlier-run")
+    expect(badge).toHaveTextContent(BADGE)
+    expect(header()).toContainElement(badge)
+    expect(header()).toHaveTextContent(new RegExp(`7 units\\s*${BADGE}$`))
+    // On one line, whatever width the header has.
+    expect(badge).toHaveClass("whitespace-nowrap")
+  })
+
+  it("has the header's accessible name end with what the badge says, for a screen reader", () => {
+    renderRestored(true)
+
+    expect(header()).toHaveAccessibleName(new RegExp(`7 units\\s*${BADGE}$`))
+    // Unchanged otherwise: still names the panel and its totals first.
+    expect(header()).toHaveAccessibleName(/^View Plan\s*2 to destroy, 1 to replace, 3 to change/)
+  })
+
+  it("keeps the badge when the panel is folded, with the units gone, and when it opens again", async () => {
+    const { user } = renderRestored(true)
+    expect(queryUnitRow("subscriptions/dev")).not.toBeNull()
+
+    await user.click(header())
+    expect(header()).toHaveAttribute("aria-expanded", "false")
+    expect(queryUnitRow("subscriptions/dev")).toBeNull()
+    expect(screen.getByTestId("plan-earlier-run")).toHaveTextContent(BADGE)
+
+    await user.click(header())
+    expect(queryUnitRow("subscriptions/dev")).not.toBeNull()
+    expect(screen.getAllByTestId("plan-earlier-run")).toHaveLength(1)
+  })
+
+  it("keeps the badge while a unit is open, and as its tabs are picked", async () => {
+    const { user } = renderRestored(true)
+    const unit = await openUnit(user, "subscriptions/staging")
+
+    await user.click(tabOf(unit, "1 output"))
+    expect(screen.getByTestId("plan-earlier-run")).toHaveTextContent(BADGE)
+  })
+
+  it("puts no control inside the header's button for the badge", () => {
+    renderRestored(true)
+
+    expect(nestedInteractive(screen.getByTestId("view-plan"))).toEqual([])
+    expect(
+      screen.getByTestId("plan-earlier-run").querySelectorAll("button, a[href], [tabindex]"),
+    ).toHaveLength(0)
+  })
+
+  it("follows the flag as the plan is replaced by a run, and back", () => {
+    const { rerender } = renderRestored(true)
+    expect(screen.getByTestId("plan-earlier-run")).toBeInTheDocument()
+
+    rerender(<ViewPlan plan={stack()} fromEarlierRun={false} logs={LOGS} />)
+    expect(screen.queryByTestId("plan-earlier-run")).toBeNull()
+
+    rerender(<ViewPlan plan={stack()} fromEarlierRun logs={LOGS} />)
+    expect(screen.getByTestId("plan-earlier-run")).toBeInTheDocument()
+  })
+
+  it("shows nothing at all without a plan, even when told it is from an earlier run", () => {
+    const { container } = renderRestored(true, null)
+
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByTestId("plan-earlier-run")).toBeNull()
+  })
+
+  it("doesn't use the outputs' badge ids, which main's block and its outputs have", () => {
+    renderRestored(true)
+
+    expect(screen.queryByTestId("outputs-earlier-run")).toBeNull()
+    expect(screen.queryByTestId("deploy-earlier-run")).toBeNull()
+    expect(screen.getAllByTestId(/earlier-run$/).map((el) => el.dataset.testid)).toEqual([
+      "plan-earlier-run",
+    ])
+  })
+})
