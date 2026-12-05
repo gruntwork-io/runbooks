@@ -39,9 +39,14 @@ const RESULT_CHIPS: readonly { kind: ResultKind; label: string }[] = [
   { kind: "excluded", label: "excluded" },
 ]
 
-/** The overview's grid: unit, result (as wide as "Planned on retry") and bar. */
+/**
+ * The overview's grid: unit, result and bar. The result's column has room to
+ * spare for "Planned on retry", whatever the font, and cuts a longer one
+ * short. Where the panel is narrow, the unit and the bar share what's left,
+ * two to one, and the bar keeps room for seven segments.
+ */
 const ROW_GRID =
-  "grid grid-cols-[minmax(0,1fr)_7rem_7.5rem] @2xl:grid-cols-[minmax(0,1fr)_7rem_minmax(7.5rem,16rem)] items-center gap-x-2 px-2.5"
+  "grid grid-cols-[minmax(0,2fr)_8rem_minmax(3rem,1fr)] @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(7.5rem,16rem)] items-center gap-x-3 px-2.5"
 
 const barTotal = (counts: PlanCounts): number =>
   barPhrases(counts).reduce((sum, { count }) => sum + count, 0)
@@ -118,6 +123,8 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
           ? "Nothing changes"
           : unplannedNote(unit)
     const crumb = unitCrumb(unit.name)
+    // The parent without the " / " before the leaf, which stays whole.
+    const parent = crumb.parent.replace(/ \/ $/, "")
     const label = [`${unit.name}: ${result.text}`, ...phrases.map((p) => p.text)].join(", ")
     // A note that says more than the label (why a unit didn't plan, or that
     // only its outputs change) ends the label too.
@@ -126,84 +133,97 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
     const lastStop = barStops[unit.name]
     const stop = segments.some((s) => s.action === lastStop) ? lastStop : segments[0]?.action
     return (
-      <div key={unit.name} className="relative border-border not-first:border-t">
-        <button
-          type="button"
-          ref={(el) => {
-            if (el) rows.current.set(unit.name, el)
-            else rows.current.delete(unit.name)
-          }}
-          aria-expanded={isOpen}
-          aria-controls={isOpen ? detailId : undefined}
-          aria-label={noteSaysMore ? `${label}. ${note}` : label}
-          onClick={() => setChosen(isOpen ? null : unit.name)}
-          className={cn(
-            ROW_GRID,
-            "h-9 w-full cursor-pointer text-left text-[13px] hover:bg-foreground/5",
-            isOpen && "bg-panel-selected hover:bg-panel-selected",
-          )}
-        >
-          <span className="flex min-w-0 font-mono text-xs whitespace-pre">
-            {/* Not truncate: its nowrap would drop the space before the leaf. */}
-            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground">
-              {crumb.parent}
+      <div key={unit.name} className="border-border not-first:border-t">
+        {/* The row and its bar: hovering either shows the row as hovered. */}
+        <div className="group/row relative">
+          <button
+            type="button"
+            ref={(el) => {
+              if (el) rows.current.set(unit.name, el)
+              else rows.current.delete(unit.name)
+            }}
+            aria-expanded={isOpen}
+            aria-controls={isOpen ? detailId : undefined}
+            aria-label={noteSaysMore ? `${label}. ${note}` : label}
+            onClick={() => setChosen(isOpen ? null : unit.name)}
+            className={cn(
+              ROW_GRID,
+              "h-9 w-full cursor-pointer text-left text-[13px]",
+              isOpen ? "bg-panel-selected" : "group-hover/row:bg-foreground/5",
+            )}
+          >
+            <span className="flex min-w-0 font-mono text-xs whitespace-pre">
+              {/* Not truncate: its nowrap would drop the space before the leaf.
+              Cut from the left, so the part next to the leaf stays, and two
+              leaves of one name ("eastus / identity", "westus2 / identity")
+              still differ. */}
+              {parent && (
+                <>
+                  <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground [direction:rtl]">
+                    <bdi>{parent}</bdi>
+                  </span>
+                  <span className="shrink-0 text-panel-muted-foreground"> / </span>
+                </>
+              )}
+              <span className="shrink-0 font-semibold text-foreground">{crumb.leaf}</span>
             </span>
-            <span className="shrink-0 font-semibold text-foreground">{crumb.leaf}</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-foreground">
-            <ResultIcon kind={result.kind} />
-            {result.text}
-          </span>
-          {!counted && <span className="col-[3/-1] truncate text-xs text-foreground">{note}</span>}
-        </button>
-        {counted && (
-          // Over the row's bar column, beside the row's button rather than in
-          // it. Only the segments take clicks: one beside the bar reaches the row.
-          <div className={cn(ROW_GRID, "pointer-events-none absolute inset-x-0 top-0 h-9")}>
-            {/* As long as the unit's share of the largest total, and its
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
+              <ResultIcon kind={result.kind} />
+              <span className="min-w-0 truncate">{result.text}</span>
+            </span>
+            {!counted && (
+              <span className="col-[3/-1] truncate text-xs text-foreground">{note}</span>
+            )}
+          </button>
+          {counted && (
+            // Over the row's bar column, beside the row's button rather than in
+            // it. Only the segments take clicks: one beside the bar reaches the row.
+            <div className={cn(ROW_GRID, "pointer-events-none absolute inset-x-0 top-0 h-9")}>
+              {/* As long as the unit's share of the largest total, and its
               segments share that by count. One too small to see or hit keeps
               SEGMENT_MIN, which the larger ones give up, so the bar never
               runs past its column. Each segment is as tall as the row.
               The bar is one Tab stop, a toolbar: the arrows, Home and End
               move along its segments. */}
-            <span
-              role="toolbar"
-              aria-label={`Changes in ${unit.name}`}
-              className="col-start-3 flex h-9 gap-px"
-              style={{
-                width: `max(${segments.length * (SEGMENT_MIN + 1) - 1}px, ${(barTotal(unit.counts) / scale) * 100}%)`,
-              }}
-            >
-              {segments.map(({ action, count, text }, index) => {
-                const says = `${text} in ${unit.name}`
-                return (
-                  <BarTip key={action} text={says} side="top">
-                    <button
-                      type="button"
-                      aria-label={says}
-                      tabIndex={action === stop ? 0 : -1}
-                      onFocus={() => {
-                        if (action !== stop) setBarStops({ ...barStops, [unit.name]: action })
-                      }}
-                      onKeyDown={(event) => {
-                        const to = rovingMove(event.key, index, segments.length)
-                        if (to === null) return
-                        event.preventDefault()
-                        const next = event.currentTarget.parentElement?.children[to]
-                        if (next instanceof HTMLElement) next.focus()
-                      }}
-                      onClick={() => openOn(unit.name, action)}
-                      className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0"
-                      style={{ flex: `${count} 1 0`, minWidth: `${SEGMENT_MIN}px` }}
-                    >
-                      <SegmentFill action={action} />
-                    </button>
-                  </BarTip>
-                )
-              })}
-            </span>
-          </div>
-        )}
+              <span
+                role="toolbar"
+                aria-label={`Changes in ${unit.name}`}
+                className="col-start-3 flex h-9 gap-px"
+                style={{
+                  width: `max(${segments.length * (SEGMENT_MIN + 1) - 1}px, ${(barTotal(unit.counts) / scale) * 100}%)`,
+                }}
+              >
+                {segments.map(({ action, count, text }, index) => {
+                  const says = `${text} in ${unit.name}`
+                  return (
+                    <BarTip key={action} text={says} side="top">
+                      <button
+                        type="button"
+                        aria-label={says}
+                        tabIndex={action === stop ? 0 : -1}
+                        onFocus={() => {
+                          if (action !== stop) setBarStops({ ...barStops, [unit.name]: action })
+                        }}
+                        onKeyDown={(event) => {
+                          const to = rovingMove(event.key, index, segments.length)
+                          if (to === null) return
+                          event.preventDefault()
+                          const next = event.currentTarget.parentElement?.children[to]
+                          if (next instanceof HTMLElement) next.focus()
+                        }}
+                        onClick={() => openOn(unit.name, action)}
+                        className="pointer-events-auto flex cursor-pointer items-center rounded-[2px] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-0"
+                        style={{ flex: `${count} 1 0`, minWidth: `${SEGMENT_MIN}px` }}
+                      >
+                        <SegmentFill action={action} />
+                      </button>
+                    </BarTip>
+                  )
+                })}
+              </span>
+            </div>
+          )}
+        </div>
         {isOpen && (
           <div id={detailId} className="bg-panel-selected px-2 pb-2.5">
             <UnitDetail
