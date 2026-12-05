@@ -276,10 +276,16 @@ function emitNode(
   width: number,
   mode: Mode,
   forcesShown: boolean,
+  /** Whether the node is a resource's attribute, not a value nested in one */
+  top: boolean,
 ): void {
   // An object or list that is null on one side is created or removed whole.
+  // As an attribute, OpenTofu signs it as a create or a delete. Nested in a
+  // value, it's a change from or to null: `~ key = null -> {`, `} -> null`.
   const nullSide = node.attribute?.nullSide
   const own: Mode = nullSide === "before" ? "create" : nullSide === "after" ? "remove" : mode
+  const sign = nullSide && !top ? UPDATE : MODE_SIGN[own]
+  const fromNull = nullSide === "before" && !top ? [NULL, ARROW] : []
   if (node.children.size === 0) {
     if (node.attribute) emitLeaf(out, node.attribute, pad, key, width, own, !forcesShown)
     return
@@ -289,8 +295,9 @@ function emitNode(
   // "# forces replacement" goes on the outermost value that holds the cause.
   const forces = !forcesShown && forcesAny(node)
   out.push(
-    line(pad, MODE_SIGN[own], [
+    line(pad, sign, [
       ...keyTokens(key, width),
+      ...fromNull,
       { text: list ? "[" : "{", kind: "punct" },
       ...(forces ? [FORCES] : []),
     ]),
@@ -298,7 +305,9 @@ function emitNode(
   const childWidth = widthOf(keys)
   for (const childKey of keys) {
     const child = node.children.get(childKey)
-    if (child) emitNode(out, child, pad + 4, childKey, childWidth, own, forcesShown || forces)
+    if (child) {
+      emitNode(out, child, pad + 4, childKey, childWidth, own, forcesShown || forces, false)
+    }
   }
   out.push(
     line(pad + 2, NONE, [
@@ -440,6 +449,7 @@ export function planLines(resource: PlanResourceChange): PlanLine[] {
         width,
         resource.action === "create" ? "create" : "update",
         false,
+        true,
       )
     }
   }
