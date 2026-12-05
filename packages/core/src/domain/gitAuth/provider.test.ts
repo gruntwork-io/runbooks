@@ -1063,7 +1063,7 @@ describe("the git provider's targets and login", () => {
       await Effect.runPromise(provider.targets("host", Option.some("github"), Option.none())),
     ).toEqual([
       { id: "github.com", name: "github.com", foundIn: ["gh"] },
-      { id: "acme.ghe.com", name: "acme.ghe.com", foundIn: ["env", "gh"] },
+      { id: "acme.ghe.com", name: "acme.ghe.com", foundIn: ["env", "gh"], default: true },
       { id: "ghes.example.com", name: "ghes.example.com", foundIn: ["gh"] },
     ])
     expect(
@@ -1074,6 +1074,7 @@ describe("the git provider's targets and login", () => {
         id: "https://gitlab.corp.example",
         name: "gitlab.corp.example",
         foundIn: ["env", "glab"],
+        default: true,
       },
     ])
     expect(await run(provider.targets("host", Option.none(), Option.none()))).toMatchObject({
@@ -1082,6 +1083,83 @@ describe("the git provider's targets and login", () => {
     expect(await run(provider.targets("org", Option.none(), Option.none()))).toMatchObject({
       failure: { kind: "invalidParams" },
     })
+  })
+
+  /** The hosts listed under `under`, each as `[name, badges, whether it is the default]`. */
+  const listing = async (under: GitProvider, options: Options) =>
+    (
+      await Effect.runPromise(
+        (await open(options)).provider.targets("host", Option.some(under), Option.none()),
+      )
+    ).map((host) => [host.name, host.foundIn ?? [], host.default === true] as const)
+
+  it("marks the host today's picker starts on: the environment's, else the CLI's own default, else the public host", async () => {
+    // Nothing names one.
+    expect(await listing("gitlab", {})).toEqual([["gitlab.com", [], true]])
+    expect(await listing("github", {})).toEqual([["github.com", [], true]])
+    // The only login is a self-hosted instance, which the CLI uses by default: gitlab.com is not preselected.
+    expect(
+      await listing("gitlab", {
+        cliHosts: { gitlab: ["gitlab.corp.example"] },
+        cliDefaultHost: { gitlab: "gitlab.corp.example" },
+      }),
+    ).toEqual([
+      ["gitlab.com", [], false],
+      ["gitlab.corp.example", ["glab"], true],
+    ])
+    // The CLI's default is gitlab.com, though it is logged into another host too.
+    expect(
+      await listing("gitlab", {
+        cliHosts: { gitlab: ["gitlab.com", "gitlab.corp.example"] },
+        cliDefaultHost: { gitlab: "gitlab.com" },
+      }),
+    ).toEqual([
+      ["gitlab.com", ["glab"], true],
+      ["gitlab.corp.example", ["glab"], false],
+    ])
+    // The environment's host comes before the CLI's default.
+    expect(
+      await listing("gitlab", {
+        environment: { GITLAB_HOST: "gitlab.env.example" },
+        cliHosts: { gitlab: ["gitlab.corp.example"] },
+        cliDefaultHost: { gitlab: "gitlab.corp.example" },
+      }),
+    ).toEqual([
+      ["gitlab.com", [], false],
+      ["gitlab.env.example", ["env"], true],
+      ["gitlab.corp.example", ["glab"], false],
+    ])
+    expect(
+      await listing("github", {
+        environment: { GH_HOST: "ghes.example.com" },
+        cliHosts: { github: ["github.com"] },
+      }),
+    ).toEqual([
+      ["github.com", ["gh"], false],
+      ["ghes.example.com", ["env"], true],
+    ])
+    // A default the CLI names and does not list, or that is no host, leaves the public host.
+    expect(
+      await listing("gitlab", { cliDefaultHost: { gitlab: "gitlab.unlisted.example" } }),
+    ).toEqual([["gitlab.com", [], true]])
+    expect(
+      await listing("gitlab", {
+        cliHosts: { gitlab: ["gitlab.corp.example"] },
+        cliDefaultHost: { gitlab: "not a host" },
+      }),
+    ).toEqual([
+      ["gitlab.com", [], true],
+      ["gitlab.corp.example", ["glab"], false],
+    ])
+  })
+
+  it("lists the host a GITLAB_HOST over http:// names as the https one it is signed in at, badged env and the default, as today's picker lists the bare host", async () => {
+    expect(
+      await listing("gitlab", { environment: { GITLAB_HOST: "http://gitlab.plain.example" } }),
+    ).toEqual([
+      ["gitlab.com", [], false],
+      ["gitlab.plain.example", ["env"], true],
+    ])
   })
 
   it("lists only the pinned host", async () => {
