@@ -235,6 +235,7 @@ describe("a saved run", () => {
               address: "a.identity",
               action: "replace",
               actionReason: "replace_because_cannot_update",
+              createBeforeDestroy: true,
               attributes: [
                 {
                   path: "location",
@@ -243,7 +244,12 @@ describe("a saved run", () => {
                   forcesReplacement: true,
                 },
                 { path: "id", before: '"1"', unknownAfter: true },
+                { path: "policy", before: '…"a"…', after: '…"b"…', changesPastCut: true },
                 { path: "secret", sensitive: true },
+                { path: "config", nullSide: "before", forcesReplacement: true },
+                { path: "config.size", after: "2" },
+                { path: "legacy", nullSide: "after" },
+                { path: "legacy.env", before: '"dev"' },
               ],
               unchangedAttributes: 2,
               omittedAttributes: 3,
