@@ -534,6 +534,21 @@ export function totals(matrix: Matrix): { readonly [K in Cell["kind"]]: number }
   return counts
 }
 
+/** The interactions that aren't a client running a fixture. */
+const NOT_CLIENTS: ReadonlyArray<Interaction> = INTERACTIONS.filter(
+  (interaction) => interaction !== "cli" && interaction !== "mcp" && interaction !== "window",
+)
+
+/**
+ * Each block whose row covers no interaction but a client running it: no
+ * test of it reading or being read, feeding or being fed, waiting, reset,
+ * reloaded, trusted or in a chapter.
+ */
+export const emptyRows = (matrix: Matrix): ReadonlyArray<string> =>
+  [...matrix].flatMap(([tag, row]) =>
+    NOT_CLIENTS.some((interaction) => row.get(interaction)?.kind === "covered") ? [] : [tag],
+  )
+
 const describeEvidence = (evidence: Evidence): string =>
   evidence.kind === "fixture"
     ? `fixture ${evidence.folder} "${evidence.testCase}"`
@@ -606,11 +621,16 @@ export async function readFixtures(
 
 if (import.meta.main) {
   const { found, unread } = await readFixtures(registry)
+  const matrix = buildMatrix(registry, found)
   const problems = [
     ...unread.map(({ folder, why }) => `${folder}: ${why}`),
     ...ledgerProblems(registry),
+    ...emptyRows(matrix).map(
+      (tag) =>
+        `${tag}: no fixture or test of it covers an interaction but a client running it. Add a fixture where it reads or is read, waits, or runs in a chapter, or name its test of a reset, reload or trust in baseline/gate/coverageLedger.ts.`,
+    ),
   ]
   for (const problem of problems) console.error(problem)
-  process.stdout.write(toMarkdown(buildMatrix(registry, found)))
+  process.stdout.write(toMarkdown(matrix))
   if (problems.length > 0) process.exitCode = 1
 }

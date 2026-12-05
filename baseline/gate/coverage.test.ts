@@ -4,6 +4,7 @@ import type { TestCase } from "@runbooks/cli/testFile"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   buildMatrix,
+  emptyRows,
   type Found,
   INTERACTIONS,
   type Interaction,
@@ -27,6 +28,16 @@ describe("the block coverage matrix", () => {
 
   it("names in its ledger only tests that are there, of blocks the registry has", () => {
     expect(ledgerProblems(registry)).toEqual([])
+  })
+
+  it("covers, for every block, an interaction beyond a client running it", () => {
+    expect(emptyRows(buildMatrix(registry, found))).toEqual([])
+  })
+
+  it("names a block added with no fixture or test that covers such an interaction", () => {
+    expect(emptyRows(buildMatrix({ ...registry, Added: registry.Command }, found))).toEqual([
+      "Added",
+    ])
   })
 
   it("names a ledger's title its file doesn't hold, a file that isn't there, and a tag that is no block", () => {
