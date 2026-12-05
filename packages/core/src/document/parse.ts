@@ -73,7 +73,7 @@ import {
 } from "./mdx.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
-import { templateReferences } from "./templateReferences.ts"
+import { distinctOutputs, referencesIn, templateReferences } from "./templateReferences.ts"
 
 export interface ParseOptions {
   /** The runbook file, as every location names it. */
@@ -644,15 +644,19 @@ class Parse {
     })
   }
 
-  /** Each `{{ .outputs.<id>.<key> }}` in the files a block names, at its line in the file. */
+  /**
+   * Each `{{ .outputs.<id>.<key> }}` in the files a block names, once for
+   * each file, at its first line in it (`distinctOutputs`). The file's reads
+   * are taken as they are found, so a MiB of them is held only as the few
+   * outputs they read.
+   */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     for (const { path: relative, text } of texts) {
       const inFile = {
         path: relative,
         location: namedFileLocation(this.options.file, relative),
       }
-      for (const reference of templateReferences(text)) {
-        if (reference._tag !== "Output") continue
+      for (const reference of distinctOutputs(referencesIn(text))) {
         this.references.push({
           from: named.index,
           ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -1332,7 +1336,7 @@ class Parse {
   }
 
   /**
-   * Each `{{ .outputs.<id>.<key> }}` in the strings of one prop, as a
+   * Each `{{ .outputs.<id>.<key> }}` in the strings of one prop, once, as a
    * reference, `shown` when the block only shows the prop. Returns the
    * path of each `{{ .inputs.<path> }}` in them.
    */
@@ -1343,25 +1347,19 @@ class Parse {
     span: Span,
     shown: boolean,
   ): ReadonlyArray<string> {
-    const inputs: string[] = []
-    for (const text of strings(value)) {
-      for (const reference of templateReferences(text)) {
-        if (reference._tag === "Input") {
-          inputs.push(reference.path)
-          continue
-        }
-        this.references.push({
-          from,
-          prop,
-          target: reference.block,
-          targetAsWritten: reference.blockAsWritten,
-          source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
-          span,
-          ...(shown ? { shown } : {}),
-        })
-      }
+    const references = strings(value).flatMap((text) => templateReferences(text))
+    for (const reference of distinctOutputs(references)) {
+      this.references.push({
+        from,
+        prop,
+        target: reference.block,
+        targetAsWritten: reference.blockAsWritten,
+        source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
+        span,
+        ...(shown ? { shown } : {}),
+      })
     }
-    return inputs
+    return references.flatMap((reference) => (reference._tag === "Input" ? [reference.path] : []))
   }
 
   /**

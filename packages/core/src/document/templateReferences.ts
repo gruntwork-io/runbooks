@@ -46,6 +46,26 @@ export interface OutputReference {
 
 export type TemplateReference = InputReference | OutputReference
 
+/**
+ * The outputs `references` read, each once, in the order first read, at its
+ * first read's place: guarded only when every read of it is, as
+ * `outputsRead`'s `optional` is. An output is required if any read of it is
+ * not guarded, so one edge for it says what one for each read does.
+ */
+export function distinctOutputs(
+  references: Iterable<TemplateReference>,
+): ReadonlyArray<OutputReference> {
+  const reads = new Map<string, OutputReference>()
+  for (const reference of references) {
+    if (reference._tag !== "Output") continue
+    const id = guardKey(reference.block, reference.key)
+    const first = reads.get(id)
+    if (first === undefined) reads.set(id, reference)
+    else if (first.guarded && !reference.guarded) reads.set(id, { ...first, guarded: false })
+  }
+  return [...reads.values()]
+}
+
 /** An output that a set of templates reads, once. */
 export interface OutputRead {
   readonly block: BlockId
@@ -57,27 +77,35 @@ export interface OutputRead {
 
 /** Every reference in `template`, in the order written. Spans are 1-based, end exclusive. */
 export function templateReferences(template: string): ReadonlyArray<TemplateReference> {
+  return Array.from(referencesIn(template))
+}
+
+/**
+ * Each reference in `template`, in the order written, as it is asked for: a
+ * caller that keeps only some of a MiB's tens of thousands holds only those.
+ */
+export function* referencesIn(template: string): Generator<TemplateReference> {
   const position = positionsIn(template)
-  return scanGuarded(template).flatMap(({ code, guarded }) =>
-    Array.from(
-      blankConstants(code.text).matchAll(REFERENCE_PATTERN),
-      (match): TemplateReference => {
-        const start = code.at + match.index
-        const span = { start: position(start), end: position(start + match[0].length) }
-        const [, path, written, key] = match
-        if (path !== undefined) return { _tag: "Input", path, span }
-        const block = toBlockId(written!)
-        return {
-          _tag: "Output",
-          block,
-          blockAsWritten: written!,
-          key: key!,
-          guarded: guarded.has(guardKey(block, key!)),
-          span,
-        }
-      },
-    ),
-  )
+  for (const { code, guarded } of scanGuarded(template)) {
+    for (const match of blankConstants(code.text).matchAll(REFERENCE_PATTERN)) {
+      const start = code.at + match.index
+      const span = { start: position(start), end: position(start + match[0].length) }
+      const [, path, written, key] = match
+      if (path !== undefined) {
+        yield { _tag: "Input", path, span }
+        continue
+      }
+      const block = toBlockId(written!)
+      yield {
+        _tag: "Output",
+        block,
+        blockAsWritten: written!,
+        key: key!,
+        guarded: guarded.has(guardKey(block, key!)),
+        span,
+      }
+    }
+  }
 }
 
 /**
@@ -86,26 +114,14 @@ export function templateReferences(template: string): ReadonlyArray<TemplateRefe
  * one unguarded read in any of them makes the output required.
  */
 export function outputsRead(...templates: ReadonlyArray<string>): ReadonlyArray<OutputRead> {
-  const reads = new Map<string, OutputRead>()
-  for (const template of templates) {
-    for (const ref of templateReferences(template)) {
-      if (ref._tag !== "Output") continue
-      const id = guardKey(ref.block, ref.key)
-      const seen = reads.get(id)
-      reads.set(
-        id,
-        seen
-          ? { ...seen, optional: seen.optional && ref.guarded }
-          : {
-              block: ref.block,
-              blockAsWritten: ref.blockAsWritten,
-              key: ref.key,
-              optional: ref.guarded,
-            },
-      )
-    }
-  }
-  return [...reads.values()]
+  return distinctOutputs(templates.flatMap((template) => templateReferences(template))).map(
+    ({ block, blockAsWritten, key, guarded }) => ({
+      block,
+      blockAsWritten,
+      key,
+      optional: guarded,
+    }),
+  )
 }
 
 const toBlockId = Schema.decodeSync(BlockId)
@@ -192,8 +208,7 @@ interface Condition {
 }
 
 /** The code inside the template's actions, split by the guards in force. Comments are dropped. */
-function scanGuarded(template: string): GuardedCode[] {
-  const parts: GuardedCode[] = []
+function* scanGuarded(template: string): Generator<GuardedCode> {
   const branches: Branch[] = []
   const inForce = () => branches.at(-1)?.current ?? NONE
 
@@ -207,7 +222,7 @@ function scanGuarded(template: string): GuardedCode[] {
       case "if": {
         const outer = inForce()
         const condition = parseCondition(rest, outer)
-        parts.push(...condition.parts)
+        yield* condition.parts
         branches.push({
           current: union(outer, condition.holds),
           otherwise: union(outer, condition.fails),
@@ -221,12 +236,12 @@ function scanGuarded(template: string): GuardedCode[] {
         if (elseIf) {
           // `else if` runs only once every earlier condition has failed.
           const condition = parseCondition(suffix(rest, elseIf[1] ?? ""), branch.otherwise)
-          parts.push(...condition.parts)
+          yield* condition.parts
           branch.current = union(branch.otherwise, condition.holds)
           branch.otherwise = union(branch.otherwise, condition.fails)
         } else {
           // A plain `else`, or `else with <pipeline>`
-          if (rest.text) parts.push({ code: rest, guarded: branch.otherwise })
+          if (rest.text) yield { code: rest, guarded: branch.otherwise }
           branch.current = branch.otherwise
         }
         break
@@ -241,15 +256,13 @@ function scanGuarded(template: string): GuardedCode[] {
       case "with":
       case "range":
       case "block":
-        parts.push({ code: rest, guarded: inForce() })
+        yield { code: rest, guarded: inForce() }
         branches.push({ current: inForce(), otherwise: inForce() })
         break
       default:
-        parts.push({ code, guarded: inForce() })
+        yield { code, guarded: inForce() }
     }
   }
-
-  return parts
 }
 
 /**

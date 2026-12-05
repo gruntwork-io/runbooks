@@ -1401,6 +1401,27 @@ describe("parseRunbook", () => {
       ])
     })
 
+    // An output is required if any read of it is not guarded: the one edge
+    // for the reads of a file says it as the edge for each did.
+    it("makes one edge for the reads of an output in a file, required when any is not guarded", () => {
+      const edgesOf = (text: string) => {
+        const result = withFile(
+          text,
+          '<Run id="a" command="true" outputs={["k"]} />\n\n<Run id="t" path="files/t.txt" />',
+        )
+        if (result._tag === "Invalid") throw new Error("refused")
+        expect(configErrors(result)).toEqual([])
+        return result.document.edges.map((edge) => [edge.from, edge.to, edge.source])
+      }
+      const guarded = '{{ if hasKey .outputs.a "k" }}{{ .outputs.a.k }}{{ end }}'
+      expect(edgesOf(`${guarded}\n${guarded}`)).toEqual([
+        [1, 0, { _tag: "Output", key: "k", guarded: true }],
+      ])
+      expect(edgesOf(`${guarded}\n{{ .outputs.a.k }}\n${guarded}`)).toEqual([
+        [1, 0, { _tag: "Output", key: "k", guarded: false }],
+      ])
+    })
+
     it("searches for an unknown block's suggestion only for an error it lists", () => {
       const search = spyOn(nearestModule, "nearest")
       try {
