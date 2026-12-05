@@ -491,6 +491,20 @@ describe("the common auth view", () => {
       expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
     })
 
+    it("keeps the row of a configuration a block fills in that the provider does not list, once another is picked, so the person can return to it", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "prod" })],
+      })
+      await user.selectOptions(select(), "default")
+      expect(Array.from(select().options, (option) => option.textContent)).toContain("prod")
+      await user.selectOptions(select(), "prod")
+      expect(closed()).toBe("prod")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
+    })
+
     it("shows the row a block fills in when the provider lists it, and signs in with it", async () => {
       const sent = drawn({
         _tag: "SignedOut",
