@@ -1206,6 +1206,48 @@ describe("GoogleAuth against the fake", () => {
     })
   })
 
+  it("takes ChangeTarget on a Ready block at its project, Cancel going back to it, and names no level for a button", async () => {
+    // ChangeTarget is the credential engine's action: GoogleAuth's project, chosen after sign-in,
+    // takes it, though its window draws no button for it. Fails if Cancel signs a Ready
+    // GoogleAuth out, or if its Ready names a level to change.
+    const seen = await trusted(
+      `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="oauth" detectCredentials={false} oauthClientFile="/home/someone/fake-client.json" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", { _tag: "SignIn", method: "oauth", fields: {} })
+          yield* once(s, "google", "ChoosingTarget")
+          yield* act(s, "google", {
+            _tag: "ChooseTarget",
+            level: "project",
+            id: "fake-project-dev",
+          })
+          const before = yield* once(s, "google", "Ready")
+          yield* act(s, "google", { _tag: "ChangeTarget", level: "project" })
+          const choosing = yield* once(s, "google", "ChoosingTarget")
+          yield* act(s, "google", { _tag: "Cancel" })
+          const cancelled = yield* once(s, "google", "Ready")
+          yield* act(s, "google", { _tag: "ChangeTarget", level: "project" })
+          yield* once(s, "google", "ChoosingTarget")
+          yield* act(s, "google", {
+            _tag: "ChooseTarget",
+            level: "project",
+            id: "fake-project-prod",
+          })
+          const after = yield* once(s, "google", "Ready")
+          return { before, choosing, cancelled, after }
+        }),
+    )
+    expect(seen.before.credential).not.toHaveProperty("change")
+    expect(seen.choosing.credential).toMatchObject({
+      level: { name: "project" },
+      options: [{ id: "fake-project-dev" }, { id: "fake-project-prod" }],
+      current: "fake-project-dev",
+    })
+    expect(seen.cancelled.credential).toEqual(seen.before.credential)
+    expect(seen.after.outputs).toEqual(shown({ GOOGLE_CLOUD_PROJECT: "fake-project-prod" }))
+  })
+
   it("shows only the tabs it offers, in its order, and without gcloud Config doesn't look for gcloud's own login", async () => {
     const states = await trusted(
       [
