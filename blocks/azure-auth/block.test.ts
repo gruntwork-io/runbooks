@@ -69,6 +69,7 @@ describe("AzureAuth's request", () => {
       defaultMethod: Option.some("cli"),
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
       methodLooks: expect.any(Object),
+      offersChange: true,
     })
   })
 
@@ -1344,6 +1345,119 @@ describe("AzureAuth against the fake", () => {
       },
     })
     expect(seen.ready.outputs).toEqual(shown({ AZURE_TENANT_ID: FABRIKAM }))
+  })
+})
+
+describe("AzureAuth's Change tenant, against the fake", () => {
+  const CLI = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />'
+  /** Signs in with the Azure CLI's browser sign-in in Fake Contoso's Management subscription. */
+  const signedIn = (s: Opened) =>
+    Effect.gen(function* () {
+      yield* once(s, "azure", "SignedOut")
+      yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+      yield* choose(s, "azure", "tenant", CONTOSO)
+      yield* choose(s, "azure", "subscription", MANAGEMENT)
+      return yield* once(s, "azure", "Ready")
+    })
+
+  it("names the tenant as the level to change, or the subscription when the tenant is pinned", async () => {
+    const seen = await trusted(CLI, (s) => signedIn(s))
+    expect(seen.credential).toMatchObject({ change: { level: "tenant", label: "Tenant" } })
+    const pinned = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenantId="${CONTOSO}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SignedOut")
+          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+          yield* choose(s, "azure", "subscription", MANAGEMENT)
+          return yield* once(s, "azure", "Ready")
+        }),
+    )
+    expect(pinned.credential).toMatchObject({
+      change: { level: "subscription", label: "Subscription" },
+    })
+  })
+
+  it("lists both tenants with the current one marked, goes back on Cancel to the same sign-in, and changes the tenant and then the subscription it chooses", async () => {
+    const seen = await trusted(CLI, (s) =>
+      Effect.gen(function* () {
+        const before = yield* signedIn(s)
+        yield* act(s, "azure", { _tag: "ChangeTarget", level: "tenant" })
+        const picking = yield* once(s, "azure", "ChoosingTarget")
+        yield* act(s, "azure", { _tag: "Cancel" })
+        const cancelled = yield* once(s, "azure", "Ready")
+        yield* act(s, "azure", { _tag: "ChangeTarget", level: "tenant" })
+        yield* choose(s, "azure", "tenant", FABRIKAM)
+        const subscriptions = yield* once(s, "azure", "ChoosingTarget")
+        yield* act(s, "azure", { _tag: "ChooseTarget", level: "subscription", id: FABRIKAM_PROD })
+        const after = yield* once(s, "azure", "Ready")
+        return { before, picking, cancelled, subscriptions, after }
+      }),
+    )
+    expect(seen.picking.credential).toMatchObject({
+      level: { name: "tenant" },
+      options: [
+        { id: CONTOSO, name: "Fake Contoso" },
+        { id: FABRIKAM, name: "Fake Fabrikam" },
+      ],
+      current: CONTOSO,
+    })
+    expect(seen.cancelled).toEqual(seen.before)
+    // The subscription chosen in the tenant it left is not marked in the new one.
+    expect(seen.subscriptions.credential).toMatchObject({
+      level: { name: "subscription" },
+      options: [{ id: FABRIKAM_PROD }],
+    })
+    expect(seen.subscriptions.credential).not.toHaveProperty("current")
+    expect(seen.after.credential).toMatchObject({
+      identity: { targets: { tenant: { id: FABRIKAM }, subscription: { id: FABRIKAM_PROD } } },
+    })
+    expect(seen.after.outputs).toEqual(
+      shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
+    )
+  })
+
+  it("marks the subscription it has, or none for a tenant-level sign-in, and changes between them", async () => {
+    const seen = await trusted(CLI, (s) =>
+      Effect.gen(function* () {
+        yield* signedIn(s)
+        yield* act(s, "azure", { _tag: "ChangeTarget", level: "subscription" })
+        const named = yield* once(s, "azure", "ChoosingTarget")
+        yield* act(s, "azure", { _tag: "ChooseTarget", level: "subscription", id: null })
+        const tenantLevel = yield* once(s, "azure", "Ready")
+        yield* act(s, "azure", { _tag: "ChangeTarget", level: "subscription" })
+        const none = yield* once(s, "azure", "ChoosingTarget")
+        yield* act(s, "azure", { _tag: "ChooseTarget", level: "subscription", id: WORKLOAD })
+        const after = yield* once(s, "azure", "Ready")
+        return { named, tenantLevel, none, after }
+      }),
+    )
+    expect(seen.named.credential).toMatchObject({ current: MANAGEMENT })
+    expect(seen.tenantLevel.outputs).toEqual(shown({ AZURE_TENANT_ID: CONTOSO }))
+    expect(seen.none.credential).toMatchObject({ current: null })
+    expect(seen.after.outputs).toEqual(
+      shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
+    )
+  })
+
+  it("refuses the tenant it pins, which it keeps, and takes no change at a level it has not", async () => {
+    const refused = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenantId="${CONTOSO}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SignedOut")
+          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+          yield* choose(s, "azure", "subscription", MANAGEMENT)
+          yield* once(s, "azure", "Ready")
+          return yield* act(s, "azure", { _tag: "ChangeTarget", level: "tenant" })
+        }),
+    )
+    expect(refused).toEqual({
+      _tag: "NotOffered",
+      field: "level",
+      value: "tenant",
+      offered: ["subscription"],
+    })
   })
 })
 
