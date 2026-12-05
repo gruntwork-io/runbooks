@@ -283,6 +283,8 @@ describe("the GitHub browser", () => {
       "empty",
     ])
     expect(asked.map(({ _tag }) => _tag)).toEqual(["Source", "Owners", "Repositories"])
+    // The window's `.block` is a block's own frame, a card: nothing of the browser may take its class.
+    expect(screen.getByTestId("slot-gitUrl").querySelector(".block")).toBeNull()
   })
 
   it("fills the Git URL with the repository picked, clears the Ref, and fills the Ref with the repository's default branch once its refs are listed", async () => {

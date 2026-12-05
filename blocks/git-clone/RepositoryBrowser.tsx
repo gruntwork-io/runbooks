@@ -140,7 +140,8 @@ function Picker({
   }, [open, search])
   return (
     <div>
-      <label id={`${id}-label`} className="text-sm font-medium text-foreground mb-1 block">
+      {/* Not Tailwind's `block`: the window's `.block` is a block's own frame, a card. */}
+      <label id={`${id}-label`} className="mb-1 flex text-sm font-medium text-foreground">
         {label}
       </label>
       <Popover
