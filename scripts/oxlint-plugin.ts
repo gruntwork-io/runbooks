@@ -91,6 +91,15 @@
  * run, in a green run. Oxlint's own rule reads only the names a test
  * framework's module exports, and takes `it` from "bun:test" for no
  * test's. A key held in a variable (`test[key]`) can't be read.
+ *
+ * clipboard-outside-owner: the window (not its tests), the blocks and the
+ * kit copy through @runbooks/ui/clipboard, whose own file alone touches
+ * `navigator.clipboard`. `no-restricted-properties` in .oxlintrc.json
+ * refuses the member in each form it can be written; this refuses it read
+ * by a call with its name as a string: `Reflect.get(navigator,
+ * "clipboard")`, and `Reflect.getOwnPropertyDescriptor` and
+ * `Object.getOwnPropertyDescriptor` of it. A name held in a variable
+ * can't be read.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
@@ -904,6 +913,46 @@ const noFocusedTests = {
   },
 }
 
+/** The one file that reads the clipboard: the kit's. */
+const CLIPBOARD_OWNER = "packages/ui/src/clipboard.ts"
+/** Where the clipboard is copied to through the owner: the window, but not its tests, the blocks and the kit. */
+const clipboardScope = (file: string): boolean =>
+  file !== CLIPBOARD_OWNER &&
+  (file.startsWith("blocks/") ||
+    file.startsWith("packages/ui/") ||
+    (file.startsWith("packages/app-renderer/") && !isTest(file)))
+/** The calls that read a member by its name: `Reflect.get(object, "name")`, and the descriptor of it. */
+const READS_BY_NAME: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["Reflect", new Set(["get", "getOwnPropertyDescriptor"])],
+  ["Object", new Set(["getOwnPropertyDescriptor"])],
+])
+
+const clipboardOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "The clipboard is reached only through @runbooks/ui/clipboard" },
+    messages: {
+      read: "{{call}} reads the clipboard by its name. Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    if (!clipboardScope(file) || !/\.tsx?$/.test(file)) return {}
+    return {
+      CallExpression: (node: Node) => {
+        const callee = node.callee
+        if (callee?.type !== "MemberExpression" || callee.object?.type !== "Identifier") return
+        const receiver = callee.object.name ?? ""
+        const method = keyName(callee.property, callee.computed)
+        if (method === undefined || !READS_BY_NAME.get(receiver)?.has(method)) return
+        if (plainText(node.arguments?.[1]) === "clipboard")
+          context.report({ node, messageId: "read", data: { call: `${receiver}.${method}` } })
+      },
+    }
+  },
+}
+
 /** Reports each statement in `file` that is not one of its lines. `export {}` keeps an empty one a module. */
 function registryLines(
   program: Node,
@@ -937,5 +986,6 @@ export default {
     "no-test-import-in-core-or-blocks": noTestImportInCoreOrBlocks,
     "die-outside-bug-in-runbooks": dieOutsideBugInRunbooks,
     "no-focused-tests": noFocusedTests,
+    "clipboard-outside-owner": clipboardOutsideOwner,
   },
 }

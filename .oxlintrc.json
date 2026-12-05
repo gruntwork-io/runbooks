@@ -83,7 +83,8 @@
     "runbooks/no-import-meta-in-core-or-blocks": "error",
     "runbooks/no-test-import-in-core-or-blocks": "error",
     "runbooks/die-outside-bug-in-runbooks": "error",
-    "runbooks/no-focused-tests": "error"
+    "runbooks/no-focused-tests": "error",
+    "runbooks/clipboard-outside-owner": "error"
   },
   "overrides": [
     {
