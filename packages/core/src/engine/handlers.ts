@@ -146,6 +146,7 @@ const handlers = EngineProtocol.toLayer(
       GetRepositoryInfo: engine.getRepositoryInfo,
       GetRepositoryFolder: engine.getRepositoryFolder,
       GetRepositoryFile: engine.getRepositoryFile,
+      Lookup: engine.lookup,
       SetValues: engine.setValues,
       ConfirmValues: engine.confirmValues,
       RunBlock: engine.runBlock,

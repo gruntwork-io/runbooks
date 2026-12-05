@@ -28,6 +28,7 @@
       "@runbooks/ui/dialog": ["../ui/src/dialog.tsx"],
       "@runbooks/ui/dropdown-menu": ["../ui/src/dropdown-menu.tsx"],
       "@runbooks/ui/markdown-children": ["../ui/src/markdown-children.tsx"],
+      "@runbooks/ui/popover": ["../ui/src/popover.tsx"],
       "@runbooks/ui/test-dom": ["../ui/src/test-dom.ts"]
     }
   },

@@ -5,15 +5,19 @@ import { BlockStatus } from "@runbooks/blocks-core/status"
 import { codePointName } from "@runbooks/core/protocol"
 import { installClipboard, installDom } from "@runbooks/ui/test-dom"
 import type { CloneFindings } from "./findings.ts"
-import { GitCloneView } from "./View.tsx"
+
+// The view draws with Radix and cmdk, which decide as they load whether there
+// is a page: it loads once a page is installed (test-dom.ts), so that no test
+// after this one finds a popover that never opens. Its copy button is clicked
+// in the same page.
+const uninstall = installDom()
+afterAll(uninstall)
+const { GitCloneView } = await import("./View.tsx")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+afterEach(cleanup)
 
 // What GitClone's view draws from its status and what its run found. The view
 // in the window, with the frame's task view below it, is e2e/git-clone.spec.ts's.
-// Its copy button is clicked in a jsdom page (test-dom.ts).
-const uninstall = installDom()
-afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
-afterEach(cleanup)
 
 const status = Schema.decodeUnknownSync(BlockStatus)
 const DONE = status({ _tag: "Done", outcome: "success" })
@@ -33,6 +37,10 @@ const drawn = (shown: BlockStatus | undefined, findings: CloneFindings | undefin
     <GitCloneView
       status={shown}
       oneLine={oneLine}
+      instructionMode={false}
+      act={() => {}}
+      lookup={() => () => {}}
+      slot={() => null}
       {...(findings === undefined ? {} : { findings })}
     >
       <p>Clone the repository.</p>
@@ -171,7 +179,15 @@ describe("GitClone's copy button", () => {
     const written = installClipboard()
     const path = "/work/s1/ta\u202Erget\trepo\nx"
     render(
-      <GitCloneView status={DONE} oneLine={oneLine} findings={{ path }}>
+      <GitCloneView
+        status={DONE}
+        oneLine={oneLine}
+        instructionMode={false}
+        act={() => {}}
+        lookup={() => () => {}}
+        slot={() => null}
+        findings={{ path }}
+      >
         <p>Clone the repository.</p>
       </GitCloneView>,
     )
@@ -183,7 +199,15 @@ describe("GitClone's copy button", () => {
   it("puts the whole path on the clipboard for a clone in the working folder, not the `session/` label the summary shows", async () => {
     const written = installClipboard()
     render(
-      <GitCloneView status={DONE} oneLine={oneLine} findings={FOUND}>
+      <GitCloneView
+        status={DONE}
+        oneLine={oneLine}
+        instructionMode={false}
+        act={() => {}}
+        lookup={() => () => {}}
+        slot={() => null}
+        findings={FOUND}
+      >
         <p>Clone the repository.</p>
       </GitCloneView>,
     )

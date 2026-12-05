@@ -47,7 +47,7 @@
  *   checkout there (`checkResumed`): one that is gone starts the block
  *   over, and the block says so, as today's does.
  */
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Schema, type Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -56,6 +56,7 @@ import {
   type ReferencedBy,
   type RootedPath,
   requiredTitle,
+  type TaskFailed,
   type TaskValues,
 } from "@runbooks/blocks-core/contract"
 import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/form"
@@ -64,11 +65,12 @@ import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { labelInside } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { CLONE_DEADLINE_MS } from "@runbooks/core/services/GitClient"
+import { CLONE_DEADLINE_MS, type GitClient } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
 import { CloneFindings } from "./findings.ts"
-import { checkResumed, OUTPUTS, runGitClone } from "./run.ts"
+import { browseLookup, type LookupServices } from "./lookup.ts"
+import { checkResumed, type CloneEvent, OUTPUTS, runGitClone } from "./run.ts"
 
 /** The folded section a clone's optional settings are in, as today's form folds them. */
 const SETTINGS = "Additional Settings"
@@ -464,9 +466,15 @@ export const gitClone = defineTask({
     ask: (_p, { values, paths, roots }) =>
       sourceOf(values) === "clone" ? folderThere(paths.clone, roots.working) : Effect.succeedNone,
   },
-  run: (_p, input) => runGitClone(input),
+  run: (
+    _p,
+    input,
+  ): Stream.Stream<CloneEvent, TaskFailed, FileSystem | GitClient | LookupServices> =>
+    runGitClone(input),
   // What a run found, for the view's done summary: its files and its folder, and a local checkout's remote.
   findings: CloneFindings,
+  // What the repository browsers list, asked by the person's click.
+  lookup: browseLookup,
   // The whole run, a sparse clone's steps and an adoption's clone included. A local checkout's
   // run asks git a few questions, each stopped at 30 seconds, so it ends long before.
   timeLimit: () => CLONE_DEADLINE_MS,

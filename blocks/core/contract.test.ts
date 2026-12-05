@@ -12,9 +12,12 @@ import {
   defineCredential,
   defineDisplay,
   defineForm,
+  defineLookup,
   defineTask,
   endWithExitCode,
   labelsOf,
+  LookupBadRequest,
+  LookupFailed,
   MAX_CHECKED_TARGETS,
   MAX_TARGET_CHARS,
   type NestedMarkdownKey,
@@ -933,9 +936,64 @@ describe("writtenTrue", () => {
 })
 
 describe("BEFORE_TRUST", () => {
-  it("lets the engine call every function a block declares before trust, but the four that get services: checkResumed, a question's ask, view data's read, and run", () => {
+  it("lets the engine call every function a block declares before trust, but the five that get services: checkResumed, a question's ask, view data's read, a lookup's answer, and run", () => {
     const afterTrust = Object.entries(BEFORE_TRUST).filter(([, allowed]) => !allowed)
-    expect(afterTrust.map(([name]) => name)).toEqual(["checkResumed", "ask", "read", "run"])
+    expect(afterTrust.map(([name]) => name)).toEqual([
+      "checkResumed",
+      "ask",
+      "read",
+      "answer",
+      "run",
+    ])
+  })
+})
+
+describe("defineLookup", () => {
+  const lookup = defineLookup({
+    does: "list the toy's things",
+    request: Schema.Struct({ owner: Schema.String, limit: Schema.optionalKey(Schema.Int) }),
+    // A date, as a block's schema may carry one, goes out as the text JSON can.
+    reply: Schema.Struct({ names: Schema.Array(Schema.String), at: Schema.DateTimeUtcFromString }),
+    answer: (_p: unknown, _input, request) =>
+      request.owner === "gone"
+        ? Effect.fail(new LookupFailed({ message: "There is no such owner." }))
+        : Effect.succeed({
+            names: [request.owner],
+            at: Schema.decodeSync(Schema.DateTimeUtcFromString)("2026-12-05T00:00:00.000Z"),
+          }),
+  })
+  const input = { gitCredential: Option.none() }
+  const answer = (request: Schema.Json) =>
+    Effect.runPromise(Effect.result(lookup.answer({}, input, request)))
+
+  it("decodes the request with its schema and gives the reply encoded with its own, as JSON", async () => {
+    expect(await answer({ owner: "acme" })).toEqual(
+      Result.succeed({ names: ["acme"], at: "2026-12-05T00:00:00.000Z" }),
+    )
+  })
+
+  it("tells a request its schema refuses (LookupBadRequest) from a failure of the lookup itself (LookupFailed)", async () => {
+    const bad = await answer({ owner: 4 })
+    expect(Result.isFailure(bad) && bad.failure).toBeInstanceOf(LookupBadRequest)
+    const missing = await answer({})
+    expect(Result.isFailure(missing) && missing.failure).toBeInstanceOf(LookupBadRequest)
+    expect(await answer({ owner: "gone" })).toEqual(
+      Result.fail(new LookupFailed({ message: "There is no such owner." })),
+    )
+  })
+
+  it("fails the lookup, quoting nothing of the reply, when the block's reply is no value its schema encodes", async () => {
+    const wrong = defineLookup({
+      does: "answer what its schema refuses",
+      request: Schema.Struct({}),
+      reply: Schema.Struct({ count: Schema.Int }),
+      // A fault in the block, past what the compiler checks: a whole number's schema, and 1.5.
+      answer: (_p: unknown) => Effect.succeed({ count: 1.5 }),
+    })
+    const failed = await Effect.runPromise(Effect.result(wrong.answer({}, input, {})))
+    expect(failed).toEqual(
+      Result.fail(new LookupFailed({ message: "The lookup's answer doesn't fit its own schema." })),
+    )
   })
 })
 

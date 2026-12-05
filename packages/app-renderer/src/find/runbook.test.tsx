@@ -160,6 +160,7 @@ async function page(shown: DocumentView = DOCUMENT) {
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)

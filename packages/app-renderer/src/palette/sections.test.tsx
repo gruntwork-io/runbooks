@@ -129,6 +129,7 @@ describe("the runbook's sections", () => {
       hide: () => Effect.void,
       keepWidth: () => Effect.void,
       pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+      lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
     }
     const Content: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
       <section>{children}</section>

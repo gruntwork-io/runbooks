@@ -68,6 +68,7 @@
       "@runbooks/ui/dialog": ["./packages/ui/src/dialog.tsx"],
       "@runbooks/ui/dropdown-menu": ["./packages/ui/src/dropdown-menu.tsx"],
       "@runbooks/ui/markdown-children": ["./packages/ui/src/markdown-children.tsx"],
+      "@runbooks/ui/popover": ["./packages/ui/src/popover.tsx"],
       "@runbooks/ui/test-dom": ["./packages/ui/src/test-dom.ts"]
     }
   }

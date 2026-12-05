@@ -36,7 +36,7 @@ Nothing runs before the user trusts the runbook and clicks **Clone**: opening a 
 The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking **Clone**, as an [AI agent](/commands/mcp/) can with `set_inputs`. A `prefilled*` prop can read the values of the forms `inputsId` names, as `prefilledUrl="https://github.com/acme/{{ .inputs.repo }}"` does: the field starts from the value it comes to.
 
 - **Source**: two tabs, **Clone from remote** and **Use local checkout**. See [Using a local checkout](#using-a-local-checkout).
-- **Git URL**: the repository to clone. Required.
+- **Git URL**: the repository to clone. Required. When the block's git credential is signed in to GitHub or GitLab, a [repository browser](#browsing-repositories) sits under it.
 - In **Additional Settings**, folded until the user opens it, or open from the start when `prefilledRef`, `prefilledRepoPath` or `prefilledLocalPath` gives a value:
   - **Ref**: the branch or tag to clone. Empty: the repository's default branch.
   - **Repo Path**: one folder of the repository to check out, such as `modules/vpc`. Empty: all of it. See [Cloning one folder](#cloning-one-folder).
@@ -48,6 +48,36 @@ The block's form has these fields. The `prefilled*` props set their starting val
 The URL must be HTTPS (or HTTP), such as `https://github.com/acme/infra`, or SSH in git's short form, such as `git@github.com:acme/infra.git` or `gitlab@gitlab.example.com:group/sub/infra.git`, and must name an owner and a repository. Any other URL, such as a `file://` URL or a path, fails the run before any git runs.
 
 A ref that starts with `-` fails the run, since no git ref does, and so does a Repo Path that is absolute or has a `..` part.
+
+## Browsing repositories
+
+When the block names a git credential with `gitAuthId`, and that block is signed in to GitHub or GitLab, a button under **Git URL** opens a repository browser: **Browse GitHub repositories** for a GitHub sign-in, **Browse GitLab projects** for GitLab's. The user picks instead of typing the URL and the ref.
+
+```mdx
+<GitAuth id="git" title="Sign in to GitHub or GitLab" />
+
+<GitClone
+  id="infra"
+  title="Clone the infrastructure repository"
+  gitAuthId="git"
+/>
+```
+
+The browser has three lists, each searchable:
+
+1. **Organization** on GitHub, or **Group** on GitLab: the organizations the account belongs to, or its personal namespace, marked **personal**, and every group it is a member of, subgroups included.
+2. **Repository** on GitHub, or **Project** on GitLab: the repositories or projects of the one picked, a private one with a lock. On GitLab, a project is shown by its path inside the group.
+3. **Ref**: the repository's branches, then its tags, with the default branch marked **default**.
+
+Picking a repository fills **Git URL** with its HTTPS URL and clears **Ref**, and **Ref** takes the repository's default branch once the refs are listed. A repository with no commits has none, so **Ref** stays empty. Picking the repository that is already chosen keeps the **Ref**. Picking a ref fills **Ref**.
+
+The browser starts on the owner and repository of the runbook's own `prefilledUrl` when it is on the sign-in's host, and leaves **Git URL** and **Ref** as they are until the user picks. Its **Git URL** box suggests the sign-in's own instance, such as `https://gitlab.example.com/group/project.git`, where it would suggest `https://github.com/org/repo.git`.
+
+A list shows at most 500 entries, a repository's branches and tags 500 of each. Past that, the list says so, and typing in its search box asks GitHub or GitLab for the matches, once the typing settles. The calls go to the host the sign-in is for, with the sign-in's token, which the window never holds. Each call stops after 60 seconds, and at most four run at once. A list that can't be read, such as one a GitLab token without the `read_api` scope is refused, says why under its box.
+
+It lists by the provider the sign-in names, never by the host's name, so a self-hosted GitHub Enterprise or GitLab instance works as `github.com` does. A block that names no `gitAuthId`, or one signed in to another provider, has no browser: the user types the URL and the ref. A `GITHUB_TOKEN` or `GITLAB_TOKEN` among the block's variables clones private repositories (see [Private repositories](#private-repositories)) but isn't browsed with.
+
+Only the user browses. An [AI agent](/commands/mcp/) sets **Git URL** and **Ref** with `set_inputs`, and has no tool to list what the account can see: that is the user's to choose from.
 
 ## Where the clone goes
 
@@ -110,6 +140,8 @@ Git runs without the token variables gh and glab read: `GH_TOKEN`, `GITHUB_TOKEN
 ### SSH
 
 Git runs SSH without prompts. A host whose key isn't in `known_hosts` fails the clone, and the message says how to trust it, such as `ssh-keyscan github.com >> ~/.ssh/known_hosts`. A key with a passphrase works through the SSH agent.
+
+A sign-in's token goes only to an HTTPS URL, so an SSH URL on the host of the block's git credential uses the user's SSH keys, not the sign-in. A note under **Git URL** says so: "This URL uses your SSH keys, not your GitHub sign-in. Use the HTTPS URL to clone with the sign-in." Its **Use HTTPS URL** button puts the same repository's HTTPS URL in **Git URL**, as `git@gitlab.com:group/sub/project.git` becomes `https://gitlab.com/group/sub/project.git`, on the sign-in's host with its web port; there is no button for a path that has no HTTPS counterpart, such as `git@gitlab.com:/srv/git/project.git`. When such a clone fails for access, because no key is accepted or the host's key isn't known, its failure says the same, so an [AI agent](/commands/mcp/) sees it too.
 
 ## Using a local checkout
 
@@ -298,7 +330,8 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - A credential `gitAuthId` names is sent only when it signed in to the clone URL's host. For another host, the block uses a `GITHUB_TOKEN` or `GITLAB_TOKEN` among its variables, as for a block that names none. Before, the named block's token was used.
 - Git runs without the token variables gh and glab read (see [Private repositories](#private-repositories)). Before, git ran with them, so a credential helper that reads one could send it to any host.
 - `org_id` and `repo_id` are always given, and always empty: the block can't ask GitHub for them yet. Before, a GitHub clone with a token gave them.
-- The GitHub and GitLab repository browsers, the ref dropdown and the path preview aren't there: the user types the URL and the ref.
+- The [repository browsers](#browsing-repositories) list the account the block's `gitAuthId` names, by its provider. Before, the GitHub browser listed whatever GitHub token the session held, from any block or from the environment, and was hidden for an account in no organization, and the GitLab browser needed the block linked to a GitLab sign-in. A block with no `gitAuthId` has no browser now. A list is at most 500 long and searches the host past that, where GitHub's was not cut. The path preview under **Local Path** isn't there.
+- The note about an [SSH URL](#ssh) on the sign-in's host is there as before, and a clone by SSH that fails for access repeats it in its failure.
 - `showFileTree` has no effect: the window has no file workspace yet.
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `clone` and `use_local_checkout` actions.
 - In a resumed session, a repository whose folder git now finds inside another checkout is gone. Before, the block kept it.

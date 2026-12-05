@@ -697,6 +697,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   const session = Schema.decodeUnknownSync(SessionSummary)({
     session: "s-1",

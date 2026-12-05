@@ -33,7 +33,12 @@ import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentia
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
-import { gitClientOver, makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
+import {
+  gitClientOver,
+  makeTestBoilerplate,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { gitClone } from "./block.ts"
@@ -171,7 +176,13 @@ const fromWorking = (folder: string) => folder.replace(/^\/work\/[^/]+\/?/, "")
  * `files`.
  */
 const withGitClient = (files: FileSystemShape, spawner: Layer.Layer<ProcessSpawner>) => {
-  const both = Layer.merge(Layer.succeed(FileSystem, files), spawner)
+  // The forges' clients are the lookup's, which these tests ask nothing of (lookup.test.ts).
+  const both = Layer.mergeAll(
+    Layer.succeed(FileSystem, files),
+    spawner,
+    makeTestGitHubClient(),
+    makeTestGitLabClient(),
+  )
   return Layer.provideMerge(
     gitClientOver(spawner, { files: Layer.succeed(FileSystem, files) }),
     both,
@@ -3613,6 +3624,83 @@ describe("the token a clone sends", () => {
         GITLAB_HOST: "gitlab.acme.dev",
       }),
     ).toBeUndefined()
+  })
+})
+
+describe("an SSH URL on the host of the git credential the block names", () => {
+  // What ssh prints when no key it has is accepted, then git's own line.
+  const REFUSED = [
+    "git@gitlab.example: Permission denied (publickey).",
+    "fatal: Could not read from remote repository.",
+  ]
+
+  /** The message of the failure of a clone of `url`, with `credential` named, as git says `cloneError`. */
+  const failure = async (
+    url: string,
+    credential: { provider: string; host: string } | undefined,
+    cloneError: ReadonlyArray<string> = REFUSED,
+  ) => {
+    const fs = testFileSystem({}, ["/work/s"])
+    const git = fakeGit(fs, { cloneError })
+    const input: Parameters<typeof runGitClone>[0] = {
+      env: {},
+      cwd: "/work/s",
+      roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
+      paths: { clone: "/work/s/infra" },
+      ...(credential === undefined
+        ? {}
+        : { gitCredential: { block: blockId("git"), ...credential, token: Redacted.make(TOKEN) } }),
+      values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
+      outputs: new Map(),
+      files: new Map(),
+      envSources: new Map(),
+      answer: Option.none(),
+    }
+    const failed = await Effect.runPromise(
+      Effect.flip(Stream.runCollect(runGitClone(input))).pipe(
+        Effect.scoped,
+        Effect.provide(withGitClient(fs, git.spawner)),
+      ),
+    )
+    return failed.message
+  }
+
+  it("says the URL uses SSH keys, not the sign-in, and to use the HTTPS URL, when its access is refused", async () => {
+    const message = await failure("git@gitlab.example:acme/infra.git", {
+      provider: "gitlab",
+      host: "gitlab.example",
+    })
+    expect(message).toContain("not your GitLab sign-in")
+    expect(message).toContain("Use the HTTPS URL")
+  })
+
+  it("names the forge by the credential's provider, and the host of a self-hosted instance by its own", async () => {
+    const message = await failure("git@[git.acme.dev:2222]:acme/infra.git", {
+      provider: "github",
+      host: "git.acme.dev",
+    })
+    expect(message).toContain("not your GitHub sign-in")
+  })
+
+  it("says it for a host key ssh doesn't know too, after how to trust it", async () => {
+    const message = await failure(
+      "git@gitlab.example:acme/infra.git",
+      { provider: "gitlab", host: "gitlab.example" },
+      ["Host key verification failed.", "fatal: Could not read from remote repository."],
+    )
+    expect(message).toContain("Add it to known_hosts")
+    expect(message).toContain("not your GitLab sign-in")
+  })
+
+  it("says nothing of the sign-in for another host's URL, an HTTPS URL, a failure that is not about access, or a block that names no credential", async () => {
+    const credential = { provider: "gitlab", host: "gitlab.example" }
+    for (const [url, named, error] of [
+      ["git@other.example:acme/infra.git", credential, REFUSED],
+      ["https://gitlab.example/acme/infra.git", credential, REFUSED],
+      ["git@gitlab.example:acme/infra.git", credential, ["fatal: repository 'x' not found"]],
+      ["git@gitlab.example:acme/infra.git", undefined, REFUSED],
+    ] as const)
+      expect(await failure(url, named, error)).not.toContain("sign-in")
   })
 })
 

@@ -106,7 +106,7 @@
  * Classes, statuses, blockers and errors are closed sets: each switch over
  * one names every member, so a new one fails the build here.
  */
-import { Effect, Exit } from "effect"
+import { Effect, Exit, Fiber, type Schema } from "effect"
 import {
   AlertTriangle,
   Check,
@@ -133,6 +133,8 @@ import {
 import {
   type Hidden,
   type JsonViews,
+  type LookedUp,
+  type ViewProps,
   type ViewRequest,
   variantViewKey,
   views,
@@ -169,6 +171,7 @@ import {
   useSessionFolder,
   useShown,
 } from "./following.ts"
+import { FieldSlot, FieldSlots } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
@@ -196,6 +199,9 @@ type ShowCondition = NonNullable<Extract<Configured, { readonly class: "task" }>
  * document sends (`DocumentBlock.props`), as JSON. Tests give their own.
  */
 export const ViewsContext = createContext<JsonViews>(views)
+
+/** A display or credential block's `slot`: it has no form to draw in. */
+const noSlot = (): ReactNode => null
 
 /** `text` as one line, its invisible characters, tabs and line breaks marked: what each view gets as `oneLine`. */
 const oneLine = (text: string) => <ScriptText text={text} oneLine />
@@ -446,6 +452,20 @@ export function BlockFrame({
     } else if (request._tag === "ResetBlock") setRevealed(NONE_LEFT)
     Effect.runFork(ask(request))
   }
+  // A view's lookup of its block (`ViewProps.lookup`): `done` gets what came of it unless the view stopped it.
+  const lookup = (request: Schema.Json, done: (outcome: LookedUp) => void): (() => void) => {
+    const id = block.id
+    if (id === undefined) {
+      done({ _tag: "Failed", said: "This block has no id, so it can't look anything up." })
+      return () => {}
+    }
+    const fiber = Effect.runFork(
+      Effect.flatMap(following.lookup(id, request), (outcome) => Effect.sync(() => done(outcome))),
+    )
+    return () => {
+      Effect.runFork(Fiber.interrupt(fiber))
+    }
+  }
   // As `ask`, ending with what the frame says of the answer: undefined when the engine took the
   // request. For a view that waits on the answer; Body draws them, which instruction mode never does.
   const tell = (request: ViewRequest): Effect.Effect<string | undefined> =>
@@ -669,6 +689,7 @@ export function BlockFrame({
                         block={block}
                         view={view}
                         act={act}
+                        lookup={lookup}
                         hidden={hidden}
                         onPage={onPage}
                         runbook={runbook}
@@ -689,6 +710,7 @@ export function BlockFrame({
                     block={block}
                     view={view}
                     act={act}
+                    lookup={lookup}
                     answer={answer}
                     tell={tell}
                     cancel={cancel}
@@ -1262,6 +1284,7 @@ function Body({
   block,
   view,
   act,
+  lookup,
   answer,
   tell,
   cancel,
@@ -1280,6 +1303,8 @@ function Body({
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  /** The block's lookup, for its view (`ViewProps.lookup`). */
+  readonly lookup: ViewProps<Schema.Json>["lookup"]
   /** As `act`, and gives what to tell the person of the answer, for a view that says it itself. */
   readonly answer: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** As `act`, ending with what the frame said of the answer: undefined when the engine took it. */
@@ -1314,6 +1339,14 @@ function Body({
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} onPage={onPage} cancel={cancel} />
   )
+  // Drawn under a field of the block's own form, which a form's or a task's frame holds (`FieldSlots`).
+  const slotOf: ViewProps<Schema.Json>["slot"] = (field, { node, placeholder }) => (
+    <FieldSlot
+      field={field}
+      {...(node === undefined ? {} : { node })}
+      {...(placeholder === undefined ? {} : { placeholder })}
+    />
+  )
   // A display or credential block's own view is its whole body.
   if (
     Own !== undefined &&
@@ -1327,6 +1360,8 @@ function Body({
           markdown={markdownOf(block, runbook, session)}
           status={statusOf(view)}
           act={act}
+          lookup={lookup}
+          slot={noSlot}
           hidden={hidden}
           assetUrl={assetOf}
           blockers={blockersOf}
@@ -1342,6 +1377,8 @@ function Body({
   // A form's view gets its fields, and a task's what its latest run found.
   const form = view?.class === "form" ? view : undefined
   const task = view?.class === "task" ? view : undefined
+  // The fields of the block's own form, which a form block's and a task's both have.
+  const ownFields = form?.fields ?? task?.fields
   // A form's or a task's own view takes the place of its markdown children,
   // which it gets to draw where it chooses, and its class's default draws
   // below it. One that writes none of the props it shows gets none
@@ -1355,6 +1392,8 @@ function Body({
         markdown={markdownOf(block, runbook, session)}
         status={statusOf(view)}
         act={act}
+        lookup={lookup}
+        slot={slotOf}
         hidden={hidden}
         assetUrl={assetOf}
         blockers={blockersOf}
@@ -1362,7 +1401,7 @@ function Body({
         instructionMode={instructionMode}
         {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
-        {...(form?.fields === undefined ? {} : { fields: form.fields })}
+        {...(ownFields === undefined ? {} : { fields: ownFields })}
         {...(task?.findings === undefined ? {} : { findings: task.findings })}
       >
         {children}
@@ -1372,28 +1411,30 @@ function Body({
     case "task": {
       const ended = task?.status._tag === "Done" || task?.status._tag === "Failed"
       return (
-        <div className="block-body">
-          {own}
-          {fields}
-          {nextRun}
-          <TaskView
-            view={task}
-            blockers={
-              task?.status._tag === "Blocked" ? (
-                <Blockers by={task.status.by} onPage={onPage} cancel={cancel} />
-              ) : null
-            }
-            row={
-              task?.fields === undefined
-                ? { _tag: "script", runsProcess: block.effects.includes("process"), ended }
-                : { _tag: "ownForm", ended }
-            }
-            act={act}
-            tell={tell}
-            run={runLabel(task)}
-          />
-          {held}
-        </div>
+        <FieldSlots>
+          <div className="block-body">
+            {own}
+            {fields}
+            {nextRun}
+            <TaskView
+              view={task}
+              blockers={
+                task?.status._tag === "Blocked" ? (
+                  <Blockers by={task.status.by} onPage={onPage} cancel={cancel} />
+                ) : null
+              }
+              row={
+                task?.fields === undefined
+                  ? { _tag: "script", runsProcess: block.effects.includes("process"), ended }
+                  : { _tag: "ownForm", ended }
+              }
+              act={act}
+              tell={tell}
+              run={runLabel(task)}
+            />
+            {held}
+          </div>
+        </FieldSlots>
       )
     }
     // views.ts requires a view for every display block: this is one the document sent no props for.
@@ -1401,17 +1442,19 @@ function Body({
       return <div className="block-body">{children}</div>
     case "form":
       return (
-        <div className="block-body">
-          {own}
-          {fields}
-          {/* A task's own form has no Submit: the task's run uses its values. */}
-          {instructionMode || form === undefined || "nestedIn" in block ? null : (
-            <>
-              <Actions buttons={buttonsFor(form, { _tag: "form" }, LABELS.form)} act={act} />
-              {held}
-            </>
-          )}
-        </div>
+        <FieldSlots>
+          <div className="block-body">
+            {own}
+            {fields}
+            {/* A task's own form has no Submit: the task's run uses its values. */}
+            {instructionMode || form === undefined || "nestedIn" in block ? null : (
+              <>
+                <Actions buttons={buttonsFor(form, { _tag: "form" }, LABELS.form)} act={act} />
+                {held}
+              </>
+            )}
+          </div>
+        </FieldSlots>
       )
     case "credential": {
       const credential = view?.class === "credential" ? view : undefined
@@ -2020,6 +2063,7 @@ function InstructedView({
   block,
   view,
   act,
+  lookup,
   hidden,
   onPage,
   runbook,
@@ -2030,6 +2074,7 @@ function InstructedView({
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  readonly lookup: ViewProps<Schema.Json>["lookup"]
   readonly hidden: Hidden
   readonly onPage: ReadonlySet<string>
   readonly runbook: string
@@ -2047,6 +2092,8 @@ function InstructedView({
       markdown={markdownOf(block, runbook, session)}
       status={statusOf(view)}
       act={act}
+      lookup={lookup}
+      slot={noSlot}
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}

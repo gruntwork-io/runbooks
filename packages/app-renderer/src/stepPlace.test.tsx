@@ -138,6 +138,7 @@ async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)

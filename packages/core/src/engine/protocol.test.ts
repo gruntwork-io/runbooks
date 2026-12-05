@@ -16,6 +16,7 @@ import {
 import { ConfigError } from "../document/configError.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
+import { LookupFailed } from "@runbooks/blocks-core/contract"
 import { RUNBOOK_FILE_LIMITS } from "../document/files.ts"
 import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { MAX_SETTINGS_BYTES } from "../services/SettingsFile.ts"
@@ -54,6 +55,8 @@ import {
   GetRepositoryInfo,
   GetScriptFiles,
   type Instruction,
+  Lookup,
+  LookupRefused,
   ReviewGeneratedFiles,
   type FileChange,
   Forbidden,
@@ -206,6 +209,7 @@ const Handlers = EngineProtocol.toLayer({
   GetRepositoryInfo: unused,
   GetRepositoryFolder: unused,
   GetRepositoryFile: unused,
+  Lookup: unused,
   SetValues: unused,
   ConfirmValues: unused,
   RunBlock: ({ session: id }) =>
@@ -2850,6 +2854,31 @@ describe("engine protocol", () => {
     expect(decoded).toEqual(failure)
     expect(PERSON_ONLY).toContain("PickPath")
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("PickPath")
+  })
+
+  it("carries a person's lookup as JSON each way, with its refusals and its block's failure as the errors a client branches on", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(Lookup.payloadSchema))
+    expect(payload({ session: "s1", block: "clone", request: { _tag: "Owners" } })).toEqual({
+      session,
+      block: blockId("clone"),
+      request: { _tag: "Owners" },
+    })
+    expect(() => payload({ session: "s1", block: "clone" })).toThrow()
+    const reply = Schema.decodeUnknownSync(Schema.toCodecJson(Lookup.successSchema))
+    expect(reply({ _tag: "Owners", owners: [] })).toEqual({ _tag: "Owners", owners: [] })
+    expect(() => reply({ said: "x".repeat(LIMITS.maxLookupReplyChars) })).toThrow(/characters/)
+    const errors = Schema.toCodecJson(Lookup.errorSchema)
+    for (const failure of [
+      new LookupRefused({ block: blockId("clone"), reason: "busy", message: "Wait for one." }),
+      new LookupFailed({ message: "GitHub said 403." }),
+    ]) {
+      const decoded = Schema.decodeUnknownSync(errors)(
+        JSON.parse(JSON.stringify(Schema.encodeSync(errors)(failure))),
+      )
+      expect(decoded).toEqual(failure)
+    }
+    expect(PERSON_ONLY).toContain("Lookup")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("Lookup")
   })
 
   it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {

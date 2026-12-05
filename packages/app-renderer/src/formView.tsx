@@ -44,6 +44,7 @@
  * Field types are a closed set: the switch over them names every one.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
+import { SlotMount, usePlaceholder } from "./fieldSlots.tsx"
 import {
   Tooltip,
   TooltipArrow,
@@ -584,7 +585,7 @@ function readOnlyMark(readOnly: NonNullable<FieldView["readOnly"]>): string {
  * the label and the Reset.
  */
 function FormField({
-  field,
+  field: written,
   value,
   onChange,
   onPart,
@@ -605,6 +606,13 @@ function FormField({
 }) {
   const id = useId()
   const labelId = `${id}-label`
+  // The block's own view may say what to type in the empty box, as GitClone's does of its host.
+  const placeholder = usePlaceholder(
+    written.name,
+    written.type === "string" ? written.placeholder : undefined,
+  )
+  const field =
+    written.type === "string" && placeholder !== undefined ? { ...written, placeholder } : written
   // As a name or a tooltip says the label: no mark can be drawn there.
   const named = markedOneLine(fieldLabel(field.name))
   // While the dialog shows, and why the last Browse… brought no path.
@@ -747,6 +755,7 @@ function FormField({
         </p>
       )}
       {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
+      <SlotMount field={field.name} />
     </div>
   )
 }
