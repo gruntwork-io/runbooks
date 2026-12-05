@@ -2341,6 +2341,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ) => Effect.Effect<TimedRender>
   /** The prefix each credential block asks the environment under first (`EngineOptions.envPrefixes`). */
   readonly envPrefixes: ReadonlyMap<BlockId, string>
+  /** Whether a service principal's tenants hold a step (`EngineOptions.servicePrincipalTenants`). */
+  readonly servicePrincipalTenants: "check" | "ignore"
   /**
    * What the settings say of agents now: whether they may drive the app
    * (`agentAccess`), and whether the person approves what they start
@@ -3282,6 +3284,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return signIn === undefined || wanted.length === 0 ? undefined : { signIn, wanted }
   }
 
+  /** Whether a sign-in's tenants hold no step: it is a service principal and the engine is told to leave them (`EngineOptions.servicePrincipalTenants`). */
+  const ignoresTenantsOf = (state: { readonly identity: { readonly kind: string } }): boolean =>
+    options.servicePrincipalTenants === "ignore" && state.identity.kind === "servicePrincipal"
+
   /**
    * What holds a task for the roles it needs of its sign-in, once that is
    * Ready: for a role whose id reads what is not there yet, the block that
@@ -3295,6 +3301,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const { signIn, wanted } = needed
     const state = credentials.stateOf(signIn.index)
     if (state?._tag !== "Ready") return []
+    if (ignoresTenantsOf(state)) return []
     const reads = rolesOfCredential(signIn)
     return wanted.flatMap((name): ReadonlyArray<Blocker> => {
       const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
@@ -3322,7 +3329,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return waiting.length === 0 && empty.length === 0 ? [unreachable] : [...waiting, ...empty]
         }
         case "Own":
-        case "Known": {
+        case "Known":
+        case "TooLong": {
           const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
           return row !== undefined && UNREACHED.includes(row.status) ? [unreachable] : []
         }
@@ -3342,6 +3350,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const needed = rolesNeededBy(slot)
       if (needed === undefined) return undefined
+      const state = credentials.stateOf(needed.signIn.index)
+      if (state?._tag === "Ready" && ignoresTenantsOf(state)) return undefined
       yield* credentials.recheck(needed.signIn.index, needed.wanted)
       const by = tenantBlockersOf(slot)
       return Arr.isReadonlyArrayNonEmpty(by) ? ({ _tag: "Blocked", by } as const) : undefined

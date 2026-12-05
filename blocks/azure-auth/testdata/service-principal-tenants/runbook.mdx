@@ -1,0 +1,23 @@
+# AzureAuth's tenants, for a service principal
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this block in against the fake Azure provider (`blocks/azure-auth/fake.ts`), whose service principal, `fake-azure-secret-0001`, has no access to Fake Fabrikam. A service principal has no user to sign in again, so `runbooks test` and `runbooks mcp` don't make a step wait for its tenants, as today's runner didn't. The app does.
+
+`azure` takes that service principal from the environment, pinned to Fake Contoso and its management subscription, and lists a billing tenant it can't reach.
+
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  detectCredentials={["env"]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+  tenants={[{ role: "landing zone" }, { role: "billing", id: "00000000-0000-0000-0000-0000000fab01" }]}
+/>
+
+`billing_step` needs the billing tenant, and runs.
+
+<Command
+  id="billing_step"
+  envFrom={["azure"]}
+  azureTenants={["billing"]}
+  command={`test "$AZURE_TENANT_BILLING" = 00000000-0000-0000-0000-0000000fab01`}
+/>

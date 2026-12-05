@@ -5,6 +5,7 @@
  * waits for it, and each role waits for what its own id reads.
  */
 import type { BlockId, ReachRole } from "@runbooks/blocks-core/contract"
+import { MAX_ROLE_ID_LENGTH } from "../credential/lifecycle.ts"
 import { fill, type FillSources, referencesIn } from "../document/fill.ts"
 
 /** What a role names. */
@@ -12,6 +13,8 @@ export type RoleId =
   /** No `id`: the target the block signed in at the level. */
   | { readonly _tag: "Own" }
   | { readonly _tag: "Known"; readonly id: string }
+  /** An id longer than `MAX_ROLE_ID_LENGTH`: no provider is asked about it. */
+  | { readonly _tag: "TooLong" }
   /** An optional role whose id is empty: the runbook does not need it this time. */
   | { readonly _tag: "NotNeeded" }
   /**
@@ -47,6 +50,7 @@ export function roleIdOf(role: ReachRole, sources: FillSources): RoleId {
     return { _tag: "Pending", blocks: [...blocks], inputs: [...inputs] }
   }
   const id = filled.value.trim()
+  if (id.length > MAX_ROLE_ID_LENGTH) return { _tag: "TooLong" }
   if (id !== "") return { _tag: "Known", id }
   return role.optional === true
     ? { _tag: "NotNeeded" }

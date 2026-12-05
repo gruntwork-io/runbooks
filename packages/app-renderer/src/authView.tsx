@@ -248,7 +248,7 @@ export function AuthView({
     case "SigningInTo":
       return (
         <>
-          <p className="block-status">{`Signing in to ${tenantOfRole(state.reach, state.role)}.`}</p>
+          <p className="block-status">{`Signing in to ${signingInTo(state)}.`}</p>
           <Prompt url={state.url} code={state.code} waiting={state.waiting} />
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
@@ -257,6 +257,7 @@ export function AuthView({
       return (
         <>
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
+          {state.note === undefined ? null : <p className="block-status">{state.note}</p>}
           <Targets
             // A level of its own each time, so nothing typed at one shows at the next.
             key={state.level.name}
@@ -287,16 +288,25 @@ export function AuthView({
         </>
       )
     case "Ready": {
+      // A service principal has no user to sign in again.
+      const person = state.identity.kind !== "servicePrincipal"
       const signInTo = (state.reach ?? []).flatMap((row) =>
-        row.id !== undefined && SIGN_IN_FIXES.has(row.status)
+        person && row.id !== undefined && SIGN_IN_FIXES.has(row.status)
           ? [[`Sign in to ${tenantName(row)}`, { _tag: "SignInTo", role: row.role }] as const]
           : [],
       )
+      const cannotSignIn = !person && (state.reach ?? []).some((row) => NOT_REACHED.has(row.status))
       return (
         <>
           <p className="block-status">Signed in.</p>
           <IdentityCard identity={state.identity} />
           {state.reach === undefined ? null : <TenantRows rows={state.reach} onPage={onPage} />}
+          {cannotSignIn ? (
+            <p className="block-status">
+              A service principal can&apos;t sign in to another tenant here. Give it access to the
+              tenants it needs, then Check again.
+            </p>
+          ) : null}
           <Buttons
             buttons={[
               ...signInTo,
@@ -509,6 +519,27 @@ function Targets({
           )
         }
       />
+      {state.needsSignIn === undefined ? null : (
+        <div className="auth-needs-sign-in">
+          <p className="form-error" role="alert">
+            <ProviderText text={state.needsSignIn.name} />
+            {" needs you to sign in again."}
+          </p>
+          {state.needsSignIn.message === undefined ? null : (
+            <ProviderWords text={state.needsSignIn.message} />
+          )}
+          <Buttons
+            buttons={[
+              [
+                `Sign in to ${state.needsSignIn.name}`,
+                { _tag: "SignInTo", level: level.name, id: state.needsSignIn.id },
+              ],
+            ]}
+            send={send}
+            lead={FILLED}
+          />
+        </div>
+      )}
       {level.typed === undefined || !typing ? null : (
         <form
           id={`${id}-typed`}
@@ -1090,6 +1121,14 @@ function Prompt({
 /** The statuses a sign-in to the tenant may fix: it wants the person, or the check could not tell. */
 const SIGN_IN_FIXES: ReadonlySet<Row["status"]> = new Set(["needsMfa", "needsSignIn", "unknown"])
 
+/** The statuses of a row whose tenant the sign-in does not reach. */
+const NOT_REACHED: ReadonlySet<Row["status"]> = new Set([
+  "needsMfa",
+  "needsSignIn",
+  "noAccess",
+  "unknown",
+])
+
 /** How each status of a row reads, with the icon and colour it has. */
 const ROW_STATUS = {
   reachable: { words: "Ready", icon: CheckCircle2, tone: "text-success" },
@@ -1104,6 +1143,12 @@ const ROW_STATUS = {
 
 /** How a row names its tenant: its name, else its id, else what the role is for. */
 const tenantName = (row: Row): string => row.name ?? row.id ?? row.label ?? row.role
+
+/** The target a sign-in to one more is for, as a sentence names it. */
+const signingInTo = (state: Extract<State, { readonly _tag: "SigningInTo" }>): string =>
+  state.purpose._tag === "Role"
+    ? tenantOfRole(state.reach, state.purpose.role)
+    : state.purpose.target.name
 
 /** The tenant of the role `role` in `rows`, as a sentence names it: by its name, else the role. */
 const tenantOfRole = (rows: ReadonlyArray<Row> | undefined, role: string): string => {

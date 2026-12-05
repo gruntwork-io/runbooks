@@ -15,6 +15,7 @@ import {
   Option,
   Redacted,
   Result,
+  Schema,
   type Scope,
   Stream,
 } from "effect"
@@ -35,6 +36,8 @@ import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
   CREDENTIAL_LIMITS,
+  CREDENTIAL_PROTOCOL,
+  MAX_REACH_IDS,
   openPluginProvider,
   pluginCredentialProviders,
   stringsIn,
@@ -1067,10 +1070,22 @@ describe("the plugin's own time", () => {
       detect: 120_000,
       targets: 120_000,
       select: 120_000,
+      // The plugin's own deadline for it is 30 seconds, so its answer for the targets it did not reach in time arrives first.
+      reach: 45_000,
       env: 120_000,
       signOut: 60_000,
       signIn: 900_000,
+      signInTo: 900_000,
     })
+  })
+
+  it("calls reach and signInTo with a limit each, reach's past the 30 seconds the plugin gives itself", () => {
+    const limits = Object.fromEntries(
+      CREDENTIAL_PROTOCOL.methods.map(({ name, timeoutMillis }) => [name, timeoutMillis]),
+    )
+    expect(limits["reach"]).toBe(CREDENTIAL_LIMITS.reach)
+    expect(limits["signInTo"]).toBe(CREDENTIAL_LIMITS.signInTo)
+    expect(CREDENTIAL_LIMITS.reach).toBeGreaterThan(30_000)
   })
 
   it("runs out at the method's limit, which ends the plugin's process", async () => {
@@ -1087,5 +1102,260 @@ describe("the plugin's own time", () => {
     expect(result.error.kind).toBe("providerFailed")
     expect(result.error.message).toContain("did not answer detect within 120 seconds")
     expect(result.started).toBe(2)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Targets beyond the chosen one
+// ---------------------------------------------------------------------------
+
+/** A plugin whose `tenant` level checks targets and signs in to them. */
+const REACHING: Wire.ConfigureResult = {
+  ...CONFIGURED,
+  levels: [{ name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true }],
+}
+
+const reaching = { configured: [REACHING] }
+
+describe("reach and signInTo", () => {
+  it("describes a level that checks targets", async () => {
+    const info = await withProvider({}, (provider) => provider.describe, reaching)
+    expect(info.levels.map(({ name, reach }) => [name, reach])).toEqual([["tenant", true]])
+  })
+
+  it("asks which targets the sign-in reaches, and gives each answer in the order asked, with its id as asked", async () => {
+    const sent: Array<unknown> = []
+    const answered = await withProvider(
+      {
+        reach: (params) =>
+          Effect.sync(() => {
+            sent.push(params)
+            return {
+              targets: [
+                {
+                  id: "AAAAAAAA-0000-0000-0000-000000000001",
+                  status: "needsMfa",
+                  name: "Billing",
+                  message: "It wants MFA.",
+                },
+                { id: "bad", status: "unknown", message: "ids[1] is not a tenant id" },
+                { id: "00000000-0000-0000-0000-000000000003", status: "reachable" },
+              ],
+            }
+          }),
+      },
+      (provider) =>
+        provider.reach?.("tenant", [
+          "AAAAAAAA-0000-0000-0000-000000000001",
+          "bad",
+          "00000000-0000-0000-0000-000000000003",
+        ]) ?? Effect.die("no reach"),
+      reaching,
+    )
+    expect(sent).toEqual([
+      {
+        level: "tenant",
+        ids: [
+          "AAAAAAAA-0000-0000-0000-000000000001",
+          "bad",
+          "00000000-0000-0000-0000-000000000003",
+        ],
+      },
+    ])
+    expect(answered).toEqual([
+      {
+        id: "AAAAAAAA-0000-0000-0000-000000000001",
+        status: "needsMfa",
+        name: "Billing",
+        message: "It wants MFA.",
+      },
+      { id: "bad", status: "unknown", message: "ids[1] is not a tenant id" },
+      { id: "00000000-0000-0000-0000-000000000003", status: "reachable" },
+    ])
+  })
+
+  it("refuses a reach answer that holds a secret the client knows", async () => {
+    const error = await withProvider(
+      {
+        signIn: signingIn(),
+        reach: answers({
+          targets: [{ id: "t", status: "unknown", message: `It said ${SECRET}.` }],
+        }),
+      },
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider)
+          return yield* failureOf(provider.reach?.("tenant", ["t"]) ?? Effect.die("no reach"))
+        }),
+      reaching,
+    )
+    expect(error.kind).toBe("providerFailed")
+    expect(error.message).toContain("put a secret in a reach answer")
+    expect(error.message).not.toContain(SECRET)
+  })
+
+  it("gives a refused reach as the plugin's error, and keeps its process", async () => {
+    const result = await withProvider(
+      { reach: refuse("notSignedIn", "Sign in first.") },
+      (provider, processes) =>
+        Effect.gen(function* () {
+          const error = yield* failureOf(
+            provider.reach?.("tenant", ["t"]) ?? Effect.die("no reach"),
+          )
+          return { kind: error.kind, started: processes.envs.length }
+        }),
+      reaching,
+    )
+    expect(result).toEqual({ kind: "notSignedIn", started: 1 })
+  })
+
+  it("takes the most ids the wire takes, and refuses more before it starts the plugin", async () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, i) => `t${i}`)
+    expect(Schema.is(Wire.ReachParams)({ level: "tenant", ids: ids(MAX_REACH_IDS) })).toBe(true)
+    expect(Schema.is(Wire.ReachParams)({ level: "tenant", ids: ids(MAX_REACH_IDS + 1) })).toBe(
+      false,
+    )
+    const result = await withProvider(
+      { reach: answers({ targets: [] }) },
+      (provider, processes) =>
+        Effect.gen(function* () {
+          const before = processes.envs.length
+          const refused = yield* failureOf(
+            provider.reach?.("tenant", ids(MAX_REACH_IDS + 1)) ?? Effect.die("no reach"),
+          )
+          const started = processes.envs.length
+          const taken = yield* (
+            provider.reach?.("tenant", ids(MAX_REACH_IDS)) ?? Effect.die("no reach")
+          )
+          return { before, started, taken, kind: refused.kind, message: refused.message }
+        }),
+      reaching,
+    )
+    expect(result).toEqual({
+      before: 0,
+      started: 0,
+      taken: [],
+      kind: "invalidParams",
+      message: `reach takes at most ${MAX_REACH_IDS} targets, not ${MAX_REACH_IDS + 1}.`,
+    })
+  })
+
+  it("shows signInTo's prompts, as a sign-in's, then ends once the plugin answers", async () => {
+    const sent: Array<unknown> = []
+    const shown = await withProvider(
+      {
+        signInTo: (params, notify) =>
+          Effect.gen(function* () {
+            sent.push(params)
+            yield* notify("signIn.prompt", {
+              kind: "openUrl",
+              url: "https://login.example/device",
+              code: "ABCD-EFGH",
+            })
+            yield* notify("signIn.prompt", { kind: "waiting" })
+            return {}
+          }),
+      },
+      (provider) =>
+        Stream.runCollect(provider.signInTo?.("tenant", "t-2") ?? Stream.die("no signInTo")),
+      reaching,
+    )
+    expect(sent).toEqual([{ level: "tenant", id: "t-2" }])
+    expect(shown).toEqual([
+      { _tag: "OpenUrl", url: "https://login.example/device", code: Option.some("ABCD-EFGH") },
+      { _tag: "Waiting" },
+    ])
+  })
+
+  it("gives a refused signInTo as the plugin's error", async () => {
+    const error = await withProvider(
+      { signInTo: refuse("invalidParams", "A service principal has no person to sign in again.") },
+      (provider) =>
+        failureOf(
+          Stream.runCollect(provider.signInTo?.("tenant", "t") ?? Stream.die("no signInTo")),
+        ),
+      reaching,
+    )
+    expect(error).toMatchObject({
+      kind: "invalidParams",
+      message: "A service principal has no person to sign in again.",
+    })
+  })
+
+  it("ends the plugin's process with a signInTo given up, as it does a sign-in, and the next call starts a fresh one", async () => {
+    const result = await withProvider(
+      {
+        signInTo: (_params, notify) =>
+          Effect.andThen(notify("signIn.prompt", { kind: "waiting" }), Effect.never),
+        env: refuse("notSignedIn", "Sign in first."),
+      },
+      (provider, processes) =>
+        Effect.gen(function* () {
+          const shown = yield* Stream.runCollect(
+            Stream.take(provider.signInTo?.("tenant", "t") ?? Stream.die("no signInTo"), 1),
+          )
+          const after = yield* failureOf(provider.env)
+          return { shown, after: after.kind, processes }
+        }),
+      reaching,
+    )
+    expect(result.shown).toEqual([{ _tag: "Waiting" }])
+    expect(result.processes.envs).toHaveLength(2)
+    expect(result.processes.interrupted).toEqual([true, false])
+    expect(result.after).toBe("notSignedIn")
+  })
+
+  it("names the target a signInTo prompt must not hold a secret about", async () => {
+    const error = await withProvider(
+      {
+        signIn: signingIn(),
+        signInTo: (_params, notify) =>
+          Effect.as(notify("signIn.prompt", { kind: "showCode", code: SECRET }), {}),
+      },
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider)
+          return yield* failureOf(
+            Stream.runCollect(provider.signInTo?.("tenant", "t") ?? Stream.die("no signInTo")),
+          )
+        }),
+      reaching,
+    )
+    expect(error.kind).toBe("providerFailed")
+    expect(error.message).not.toContain(SECRET)
+  })
+})
+
+describe("interactionRequired", () => {
+  const needs = { kind: "interactionRequired", level: "tenant", id: "T-2" } as const
+  const calls: ReadonlyArray<
+    readonly [string, (provider: CredentialProvider) => Effect.Effect<unknown, CredentialError>]
+  > = [
+    ["detect", (provider) => provider.detect([], { pins: {}, requirements: [] })],
+    ["signIn", (provider) => signIn(provider)],
+    ["select", (provider) => provider.select({ tenant: "T-2" })],
+  ]
+
+  it.each(calls)("names the target %s needs the person to sign in to", async (method, call) => {
+    const error = await withProvider(
+      { [method]: refuse("interactionRequired", "Tenant T-2 wants MFA.", needs) },
+      (provider) => failureOf(call(provider)),
+      reaching,
+    )
+    expect(error).toMatchObject({
+      kind: "interactionRequired",
+      message: "Tenant T-2 wants MFA.",
+      interaction: { level: "tenant", id: "T-2" },
+    })
+  })
+
+  it("names no target when the plugin names none, rather than inventing one", async () => {
+    const error = await withProvider(
+      { select: refuse("interactionRequired", "It wants MFA.", { kind: "interactionRequired" }) },
+      (provider) => failureOf(provider.select({ tenant: "T-2" })),
+      reaching,
+    )
+    expect(error.kind).toBe("interactionRequired")
+    expect(error.interaction).toBeUndefined()
   })
 })

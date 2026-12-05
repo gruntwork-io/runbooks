@@ -1651,7 +1651,7 @@ describe("the tenant rows of a signed-in block", () => {
       _tag: "SigningInTo",
       identity: IDENTITY,
       source: "env",
-      role: "billing",
+      purpose: { _tag: "Role", role: "billing" },
       url: "https://fake.invalid/device",
       code: "FAKE-CODE",
       waiting: true,
@@ -1663,6 +1663,131 @@ describe("the tenant rows of a signed-in block", () => {
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
     await click("Cancel")
     expect(actions(sent)).toEqual(["Cancel"])
+  })
+})
+
+describe("a choice that names a target to sign in to", () => {
+  const FABRIKAM = { id: "00000000-0000-0000-0000-0000000fab01", name: "Fake Fabrikam" }
+  const CHOOSING = {
+    _tag: "ChoosingTarget",
+    level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+    options: [{ id: "00000000-0000-0000-0000-0000000c0501", name: "Fake Contoso" }, FABRIKAM],
+    chosen: {},
+    identity: IDENTITY,
+    needsSignIn: { ...FABRIKAM, message: "Sign in to Fake Fabrikam to use it." },
+  }
+
+  it("says the tenant needs the person to sign in again, with the provider's words, and sends a sign-in to it", async () => {
+    const sent = drawn(CHOOSING)
+    expect(screen.getByText("Fake Fabrikam needs you to sign in again.")).toBeDefined()
+    expect(screen.getByText("Sign in to Fake Fabrikam to use it.")).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Fake Contoso (00000000-0000-0000-0000-0000000c0501)",
+      `Fake Fabrikam (${FABRIKAM.id})`,
+      "Sign in to Fake Fabrikam",
+      "Cancel",
+    ])
+    await click("Sign in to Fake Fabrikam")
+    expect(sent).toEqual([
+      {
+        _tag: "ActOnCredential",
+        action: { _tag: "SignInTo", level: "tenant", id: FABRIKAM.id },
+      },
+    ])
+  })
+
+  it("draws no sign-in for a choice that names none", () => {
+    const { needsSignIn: _none, ...plain } = CHOOSING
+    drawn(plain)
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.queryByText(/needs you to sign in again/)).toBeNull()
+  })
+
+  it("shows a sign-in to the tenant a choice named as a sign-in is shown, and Cancel", async () => {
+    const sent = drawn({
+      _tag: "SigningInTo",
+      identity: IDENTITY,
+      source: "cli",
+      purpose: { _tag: "Choice", level: "tenant", target: FABRIKAM },
+      code: "FAKE-CODE",
+      waiting: true,
+    })
+    expect(screen.getByText("Signing in to Fake Fabrikam.")).toBeDefined()
+    expect(screen.getByText("FAKE-CODE")).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
+    await click("Cancel")
+    expect(actions(sent)).toEqual(["Cancel"])
+  })
+})
+
+describe("a block after a sign-in to one more tenant", () => {
+  const TENANTS = [
+    { id: "t-1", name: "Fake Contoso" },
+    { id: "t-2", name: "Fake Fabrikam" },
+  ]
+  const ROW = (more: object) => ({
+    role: "billing",
+    id: "t-2",
+    name: "Fake Fabrikam",
+    status: "needsMfa",
+    ...more,
+  })
+
+  it("is still Ready when the sign-in ended well: the tenant answers, and offers no sign-in", () => {
+    drawn({
+      _tag: "Ready",
+      identity: IDENTITY,
+      source: "env",
+      reach: [
+        { role: "landing zone", id: "t-1", status: "reachable" },
+        ROW({ status: "reachable" }),
+      ],
+    })
+    expect(screen.getByText("Signed in.")).toBeDefined()
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Check again",
+      "Sign out",
+    ])
+  })
+
+  it("asks for the choice again when the provider has none after it, saying why, and offers every tenant", async () => {
+    const sent = drawn({
+      _tag: "ChoosingTarget",
+      level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+      options: TENANTS,
+      chosen: {},
+      identity: { ...IDENTITY, targets: {} },
+      note: "What you had chosen is gone from the sign-in: choose again.",
+    })
+    expect(
+      screen.getByText("What you had chosen is gone from the sign-in: choose again."),
+    ).toBeDefined()
+    expect(screen.getByRole("group", { name: "Choose the Tenant" })).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Fake Contoso (t-1)",
+      "Fake Fabrikam (t-2)",
+      "Cancel",
+    ])
+    await click("Fake Contoso (t-1)")
+    expect(sent).toEqual([
+      { _tag: "ActOnCredential", action: { _tag: "ChooseTarget", level: "tenant", id: "t-1" } },
+    ])
+  })
+
+  it("is still Ready when the sign-in failed, the row saying why and offering the sign-in again", async () => {
+    const sent = drawn({
+      _tag: "Ready",
+      identity: IDENTITY,
+      source: "env",
+      reach: [ROW({ message: "Signing in to it did not finish: The page was closed." })],
+    })
+    expect(screen.getByText("Signed in.")).toBeDefined()
+    expect(screen.getByText(/Signing in to it did not finish: The page was closed\./)).toBeDefined()
+    await click("Sign in to Fake Fabrikam")
+    expect(sent).toEqual([
+      { _tag: "ActOnCredential", action: { _tag: "SignInTo", role: "billing" } },
+    ])
   })
 })
 
@@ -2021,5 +2146,47 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(signIns(sent)).toEqual([
       { method: "pat", fields: { token: "glpat-one" }, targets: undefined, typed: undefined },
     ])
+  })
+})
+
+describe("the tenant rows of a service principal", () => {
+  const SERVICE_PRINCIPAL = { ...IDENTITY, kind: "servicePrincipal" }
+  const ROWS = [
+    { role: "landing zone", id: "t-1", name: "Fake Contoso", status: "reachable" },
+    {
+      role: "billing",
+      id: "t-2",
+      name: "Fake Fabrikam",
+      status: "needsMfa",
+      message: "It wants MFA.",
+    },
+    { role: "other", id: "t-3", name: "Fake Other", status: "unknown", message: "No answer." },
+    { role: "denied", id: "t-4", status: "noAccess", message: "No access." },
+  ]
+  const HINT =
+    "A service principal can't sign in to another tenant here. Give it access to the tenants it needs, then Check again."
+
+  it("offers no sign-in to a tenant, which has no user to sign in, and says why", () => {
+    drawn({ _tag: "Ready", identity: SERVICE_PRINCIPAL, source: "env", reach: ROWS })
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.getByText(HINT)).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Check again",
+      "Sign out",
+    ])
+  })
+
+  it("says nothing of it when every tenant answers, and a user's login still offers the sign-in", () => {
+    drawn({
+      _tag: "Ready",
+      identity: SERVICE_PRINCIPAL,
+      source: "env",
+      reach: [ROWS[0]],
+    })
+    expect(screen.queryByText(HINT)).toBeNull()
+    cleanup()
+    drawn({ _tag: "Ready", identity: IDENTITY, source: "env", reach: ROWS })
+    expect(screen.queryByText(HINT)).toBeNull()
+    expect(screen.getByRole("button", { name: "Sign in to Fake Fabrikam" })).toBeDefined()
   })
 })

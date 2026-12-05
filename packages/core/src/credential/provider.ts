@@ -184,15 +184,9 @@ export type Level = typeof Level.Type
  * Where a target stands for the sign-in, as `reach` answers it: a token for
  * it is `reachable`; it `needsMfa` or `needsSignIn` first, which `signInTo`
  * does; the account has `noAccess` to it; or the provider could not tell
- * (`unknown`), as a network failure.
+ * (`unknown`), as a network failure. The wire's own set.
  */
-export const ReachStatus = Schema.Literals([
-  "reachable",
-  "needsMfa",
-  "needsSignIn",
-  "noAccess",
-  "unknown",
-])
+export const ReachStatus = Wire.ReachStatus
 export type ReachStatus = typeof ReachStatus.Type
 
 /** One target `reach` checked. */
@@ -271,12 +265,14 @@ export interface Detected {
   readonly source: string
 }
 
-/** What a sign-in shows the person while it runs, then its identity. */
-export type SignInEvent =
+/** What a sign-in shows the person while it runs. */
+export type SignInPrompt =
   | { readonly _tag: "OpenUrl"; readonly url: string; readonly code: Option.Option<string> }
   | { readonly _tag: "ShowCode"; readonly code: string }
   | { readonly _tag: "Waiting" }
-  | { readonly _tag: "SignedIn"; readonly identity: Identity }
+
+/** What a sign-in shows the person while it runs, then its identity. */
+export type SignInEvent = SignInPrompt | { readonly _tag: "SignedIn"; readonly identity: Identity }
 
 /** One value a run gets. A declared name that is not returned is unset. */
 export interface CredentialValue {
@@ -338,8 +334,9 @@ export interface CredentialProvider {
   /**
    * Where each target `ids` names at `level` stands for the sign-in
    * (`ReachStatus`), one answer for each. It asks for a token for each and
-   * changes nothing. Present only for a provider that describes `level`
-   * with `reach: true`. A call that fails fails the whole.
+   * changes nothing. A plugin-backed provider has it, and refuses a level it
+   * did not describe with `reach: true`; an in-process one has none. A call
+   * that fails fails the whole.
    */
   readonly reach?: (
     level: string,
@@ -347,13 +344,14 @@ export interface CredentialProvider {
   ) => Effect.Effect<ReadonlyArray<Reached>, CredentialError>
   /**
    * Signs in to one more target at `level`, with the sign-in's own method:
-   * the prompts of a sign-in, then exactly one `SignedIn`, whose identity
-   * is the block's, its targets as they were. The block's chosen target is
-   * still the one the sign-in uses afterwards, also when it fails or is
-   * cancelled. A sign-in with no person in it (a service principal) is
-   * refused. Present only where `reach` is.
+   * the prompts of a sign-in, and the stream ends once the person has
+   * signed in. The identity is the block's, as it was; the block's chosen
+   * target is still the one the sign-in uses afterwards, also when it fails
+   * or is cancelled, unless the provider says otherwise (`notSignedIn`
+   * until a choice is made again). A sign-in with no person in it (a
+   * service principal) is refused. Present where `reach` is.
    */
-  readonly signInTo?: (level: string, id: string) => Stream.Stream<SignInEvent, CredentialError>
+  readonly signInTo?: (level: string, id: string) => Stream.Stream<SignInPrompt, CredentialError>
 }
 
 export interface ProviderConfig {

@@ -84,3 +84,21 @@ describe("runbooks test, on a runbook that lists tenants", () => {
     expect(out).toContain("sign in to it")
   })
 })
+
+describe("runbooks test, on a runbook whose sign-in is a service principal", () => {
+  // A service principal has no user to sign in again, so its tenants are not checked, as today's runner left them.
+  const fixture = (file: string) =>
+    nodeFs.readFileSync(
+      nodePath.join(import.meta.dirname, "testdata/service-principal-tenants", file),
+      "utf8",
+    )
+
+  it("runs a step for a tenant the service principal can't reach, which a user's login would be blocked for", () => {
+    const { code, out } = runbooksTest("service-principal", {
+      "runbook.mdx": fixture("runbook.mdx"),
+      "runbook_test.yml": fixture("runbook_test.yml"),
+    })
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+  })
+})

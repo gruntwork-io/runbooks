@@ -126,6 +126,7 @@ import {
   EXPIRY_WARNING_MILLIS,
   type CredentialState,
   type CredentialStateTag,
+  MAX_ROLE_ID_LENGTH,
   MAX_ROW_NAME,
   type LevelChoice,
   MAX_FORM_TARGETS,
@@ -332,6 +333,12 @@ interface Credential {
   turn: number
   /** What the ChoosingTarget the block is in goes on to. */
   choosing: Option.Option<Choosing>
+  /**
+   * While it signs in to one more target: the Ready block that sign-in
+   * started from, which giving it up goes back to. None for a block whose
+   * first sign-in it is. Any other move of the block drops it.
+   */
+  returnTo: ToReady | undefined
   /** Opened by the block's next move, so a watch waiting on its expiry looks again. */
   moved: Latch.Latch
   /** The block a detection source names that detection waits for, while it waits. */
@@ -702,7 +709,7 @@ const TAKEN_IN: {
   ChooseTarget: ["ChoosingTarget", "Ready"],
   ChangeTarget: ["Ready"],
   CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable", "Ready"],
-  SignInTo: ["Ready"],
+  SignInTo: ["Ready", "ChoosingTarget"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
 
@@ -904,12 +911,18 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
         ...shownUnmet(next.unmet, secrets),
         ...(next.message === undefined ? {} : { message: words(next.message) }),
       }
+    case "ChoosingTarget":
+      return next.needsSignIn?.message === undefined
+        ? next
+        : {
+            ...next,
+            needsSignIn: { ...next.needsSignIn, message: words(next.needsSignIn.message) },
+          }
     case "Detecting":
     case "Found":
     case "Confirming":
     case "SigningIn":
     case "SigningInTo":
-    case "ChoosingTarget":
     case "Ready":
     case "Expired":
       return next
@@ -984,6 +997,15 @@ export const savedLoginOf = (
     ]),
   ),
 })
+
+/** Why a block asks for its choice again after a sign-in to one more target left the provider with none. */
+const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
+
+/** What a block's `env` gave, as a detection source for the provider to find its login in again. */
+const valuesOf = (env: CredentialEnv): { readonly [name: string]: SourceValue } =>
+  Object.fromEntries(
+    env.values.map(({ name, value, sensitive }) => [name, { value, secret: sensitive }]),
+  )
 
 const expiringError = (block: BlockId) =>
   new CredentialError({
@@ -1099,6 +1121,7 @@ export function makeCredentials(
     call: undefined,
     turn: 0,
     choosing: Option.none(),
+    returnTo: undefined,
     moved: Latch.makeUnsafe(false),
     waiting: undefined,
     answers: new Map(),
@@ -1168,6 +1191,7 @@ export function makeCredentials(
       )
     let state: CredentialState
     credential.choosing = Option.none()
+    if (next._tag !== "SigningInTo") credential.returnTo = undefined
     host.store.delete(credential.slot.id)
     if (!KEEPS_ANSWERS.includes(next._tag)) dropAnswers(credential)
     if (next._tag === "Ready") {
@@ -1216,6 +1240,12 @@ export function makeCredentials(
         ...(when === undefined ? {} : { when }),
       }
       if (id._tag === "NotNeeded") return { ...shown, status: "notNeeded" }
+      if (id._tag === "TooLong")
+        return {
+          ...shown,
+          status: "unknown",
+          message: `Its id is longer than ${MAX_ROLE_ID_LENGTH} characters, so it was not asked about.`,
+        }
       if (id._tag === "Pending")
         return {
           ...shown,
@@ -1585,6 +1615,70 @@ export function makeCredentials(
   })
 
   /**
+   * The choice asked again at the level the provider named, with the target
+   * it said wants the person to sign in first, when a commit answered
+   * `interactionRequired` for a target at a level the provider signs in to
+   * targets at. None for any other error.
+   */
+  const needsSignIn = (
+    credential: Credential,
+    opened: Opened,
+    error: CredentialError,
+    chosen: {
+      readonly identity: Identity
+      readonly source: string
+      readonly picked: Chosen
+      readonly from: ToReady | undefined
+    },
+  ): Effect.Effect<Move | undefined, CredentialError> =>
+    Effect.gen(function* () {
+      const { interaction } = error
+      if (error.kind !== "interactionRequired" || interaction === undefined) return undefined
+      const { levels } = opened.info
+      const level = levels.find(
+        (candidate) =>
+          candidate.name === interaction.level &&
+          candidate.chosen === "afterSignIn" &&
+          candidate.reach === true,
+      )
+      if (level === undefined) return undefined
+      const { identity, source, picked, from } = chosen
+      const before: Chosen = Object.fromEntries(
+        levels
+          .slice(0, levels.indexOf(level))
+          .flatMap((earlier) =>
+            Object.hasOwn(picked, earlier.name)
+              ? [[earlier.name, picked[earlier.name] ?? null] as const]
+              : [],
+          ),
+      )
+      const options = yield* bounded(
+        opened.provider.targets(
+          level.name,
+          parentOf(levels, level, before, requestOf(credential).pins),
+          Option.none(),
+        ),
+      )
+      const named = options.find((candidate) => candidate.id === interaction.id)
+      const current =
+        from === undefined ? undefined : currentOf(from.identity, levels, before, level)
+      return {
+        _tag: "ChoosingTarget",
+        level,
+        options,
+        chosen: before,
+        identity,
+        ...(current === undefined ? {} : { current }),
+        needsSignIn: {
+          id: interaction.id,
+          name: named?.name ?? interaction.id,
+          message: error.message,
+        },
+        toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },
+      } satisfies Move
+    })
+
+  /**
    * Takes an identity the block may use, with the targets chosen so far:
    * selects each pinned level after sign-in they do not name, and stops to
    * choose one that is neither chosen nor pinned; checks the pins; then gets
@@ -1617,11 +1711,25 @@ export function makeCredentials(
         )
           picked[level.name] = { id: pin, name: pin }
       }
+      /** The choice asked again for `error`, when it names a target to sign in to; else `error`. */
+      const askAgain = (error: CredentialError) =>
+        Effect.flatMap(
+          needsSignIn(credential, opened, error, { identity, source, picked, from }),
+          (asking) => (asking === undefined ? Effect.fail(error) : Effect.succeed(asking)),
+        )
       const level = nextLevel(levels, "afterSignIn", picked, pins)
       if (level !== undefined) {
-        const options = yield* bounded(
-          opened.provider.targets(level.name, parentOf(levels, level, picked, pins), Option.none()),
+        const listed = yield* Effect.result(
+          bounded(
+            opened.provider.targets(
+              level.name,
+              parentOf(levels, level, picked, pins),
+              Option.none(),
+            ),
+          ),
         )
+        if (Result.isFailure(listed)) return yield* askAgain(listed.failure)
+        const options = listed.success
         const current =
           from === undefined ? undefined : currentOf(from.identity, levels, picked, level)
         return {
@@ -1637,7 +1745,11 @@ export function makeCredentials(
       const changed = Object.entries(picked).some(
         ([name, target]) => idOf(identity.targets[name]) !== idOf(target),
       )
-      const selected = changed ? yield* bounded(opened.provider.select(idsOf(picked))) : identity
+      const committed = changed
+        ? yield* Effect.result(bounded(opened.provider.select(idsOf(picked))))
+        : Result.succeed(identity)
+      if (Result.isFailure(committed)) return yield* askAgain(committed.failure)
+      const selected = committed.success
       const unmet = unmetPins(pins, selected)
       if (unmet.length > 0) return signedOut(credential, opened, pinMismatch(unmet, selected))
       const env = yield* bounded(opened.provider.env)
@@ -1786,12 +1898,7 @@ export function makeCredentials(
           : yield* foundAgain(
               credential,
               opened,
-              Object.fromEntries(
-                last.values.map(({ name, value, sensitive }) => [
-                  name,
-                  { value, secret: sensitive },
-                ]),
-              ),
+              valuesOf(last),
               ready.source,
               ready.identity.targets,
             )
@@ -1951,10 +2058,96 @@ export function makeCredentials(
     state: Ready,
     role: string,
   ): { readonly row: Fixable } | { readonly offered: ReadonlyArray<string> } => {
-    const fixable = (state.reach ?? []).filter(isFixable)
+    // A service principal has no user to sign in again.
+    const fixable =
+      state.identity.kind === "servicePrincipal" ? [] : (state.reach ?? []).filter(isFixable)
     const row = fixable.find((candidate) => roleKey(candidate.role) === roleKey(role))
     return row === undefined ? { offered: fixable.map((candidate) => candidate.role) } : { row }
   }
+
+  /**
+   * The Ready block `from`, after a sign-in to one more target ended or was
+   * given up. The provider keeps the login and the target the block chose,
+   * so its values are read again. A plugin whose process ended with the
+   * sign-in (closing standard input is the protocol's only cancel) has
+   * lost the login: it is found again in the values `env` gave, as a
+   * resumed session's is. A provider that kept the login but has no target
+   * chosen, as one that could not put the default back, or a login that
+   * cannot be found again, has the choice asked for again.
+   */
+  const backTo = (credential: Credential, opened: Opened, from: ToReady) =>
+    accept(credential, opened, from.identity, from.source).pipe(
+      Effect.catchIf(
+        (error) => error.kind === "notSignedIn",
+        () =>
+          Effect.gen(function* () {
+            const found = yield* foundAgain(
+              credential,
+              opened,
+              valuesOf(from.env),
+              from.source,
+              from.identity.targets,
+            )
+            if (Option.isSome(found)) return found.value
+            const asked = yield* accept(
+              credential,
+              opened,
+              { ...from.identity, targets: {} },
+              from.source,
+              {},
+            )
+            return asked._tag === "ChoosingTarget" ? { ...asked, note: CHOICE_GONE } : asked
+          }),
+      ),
+    )
+
+  /**
+   * Runs the provider's sign-in to one more target at `level`, showing each
+   * prompt on `shown`, the SigningInTo the block is in, until it ends.
+   */
+  const runSignInTo = (
+    credential: Credential,
+    turn: number,
+    opened: Opened,
+    shown: SigningInTo,
+    level: string,
+    id: string,
+  ) =>
+    Effect.gen(function* () {
+      const run = opened.provider.signInTo
+      if (run === undefined)
+        return yield* new CredentialError({
+          kind: "providerFailed",
+          message: `The ${credential.slot.block.provider} credential provider cannot sign in to a tenant. The app and the provider do not match: update the app.`,
+        })
+      let showing = shown
+      /** Shows a prompt on top of what the earlier ones showed. */
+      const show = (prompt: Partial<Pick<SigningInTo, "url" | "code" | "waiting">>) => {
+        showing = { ...showing, ...prompt }
+        return record(credential, turn, showing)
+      }
+      return yield* Effect.result(
+        bounded(
+          Stream.runForEach(run(level, id), (event) => {
+            switch (event._tag) {
+              case "OpenUrl":
+                return show({
+                  url: event.url,
+                  ...Option.match(event.code, {
+                    onNone: () => ({}),
+                    onSome: (code) => ({ code }),
+                  }),
+                })
+              case "ShowCode":
+                return show({ code: event.code })
+              case "Waiting":
+                return show({ waiting: true })
+            }
+          }),
+          SIGN_IN_TIMEOUT_MILLIS,
+        ),
+      )
+    })
 
   /**
    * Signs in to the target of one role of a Ready block, with the sign-in's
@@ -1963,53 +2156,24 @@ export function makeCredentials(
    * sign-in that ends well has every target asked about again (`askAll`), as
    * a login to another tenant can change what the others answer; one that fails or
    * is given up leaves the row as it was, with why. The provider keeps the
-   * target the block chose, which `accept` reads again.
+   * target the block chose, which `backTo` reads again.
    */
-  const signInTo = (credential: Credential, opened: Opened, from: Ready, row: Fixable) =>
+  const signInTo = (credential: Credential, opened: Opened, from: ToReady, row: Fixable) =>
     start(credential, (turn) =>
       Effect.gen(function* () {
-        const { provider } = opened
-        const level = credential.slot.block.reach?.level
-        const run = provider.signInTo
-        if (level === undefined || run === undefined)
-          return yield* new CredentialError({
-            kind: "providerFailed",
-            message: `The ${credential.slot.block.provider} credential provider cannot sign in to a tenant. The app and the provider do not match: update the app.`,
-          })
-        let shown: SigningInTo = {
-          _tag: "SigningInTo",
-          identity: from.identity,
-          source: from.source,
-          role: row.role,
-          waiting: false,
-        }
-        /** Shows a prompt on top of what the earlier ones showed. */
-        const show = (prompt: Partial<Pick<SigningInTo, "url" | "code" | "waiting">>) => {
-          shown = { ...shown, ...prompt }
-          return record(credential, turn, shown)
-        }
-        const finished = yield* Effect.result(
-          bounded(
-            Stream.runForEach(run(level, row.id), (event) => {
-              switch (event._tag) {
-                case "SignedIn":
-                  return Effect.void
-                case "OpenUrl":
-                  return show({
-                    url: event.url,
-                    ...Option.match(event.code, {
-                      onNone: () => ({}),
-                      onSome: (code) => ({ code }),
-                    }),
-                  })
-                case "ShowCode":
-                  return show({ code: event.code })
-                case "Waiting":
-                  return show({ waiting: true })
-              }
-            }),
-            SIGN_IN_TIMEOUT_MILLIS,
-          ),
+        const finished = yield* runSignInTo(
+          credential,
+          turn,
+          opened,
+          {
+            _tag: "SigningInTo",
+            identity: from.identity,
+            source: from.source,
+            purpose: { _tag: "Role", role: row.role },
+            waiting: false,
+          },
+          credential.slot.block.reach?.level ?? "",
+          row.id,
         )
         yield* host.update(() => {
           if (credential.turn !== turn) return
@@ -2021,7 +2185,57 @@ export function makeCredentials(
               message: `Signing in to it did not finish: ${shownWords(finished.failure.message, secretsOf(credential))}`,
             })
         })
-        return yield* accept(credential, opened, from.identity, from.source)
+        return yield* backTo(credential, opened, from)
+      }),
+    )
+
+  /**
+   * Signs in to the target a choice named (`needsSignIn`), showing each
+   * prompt, then goes on with the choice as if the person had just chosen
+   * it: the next level, or the commit. A sign-in that fails asks again, with
+   * why.
+   */
+  const signInToChoice = (
+    credential: Credential,
+    opened: Opened,
+    state: ChoosingTarget & { readonly identity: Identity },
+    toward: Extract<Choosing, { readonly _tag: "Accept" }>,
+    needs: Target,
+  ) =>
+    start(credential, (turn) =>
+      Effect.gen(function* () {
+        const { identity } = state
+        const finished = yield* runSignInTo(
+          credential,
+          turn,
+          opened,
+          {
+            _tag: "SigningInTo",
+            identity,
+            source: toward.source,
+            purpose: { _tag: "Choice", level: state.level.name, target: needs },
+            waiting: false,
+          },
+          state.level.name,
+          needs.id,
+        )
+        if (Result.isFailure(finished))
+          return {
+            ...state,
+            needsSignIn: {
+              ...needs,
+              message: `Signing in to it did not finish: ${shownWords(finished.failure.message, secretsOf(credential))}`,
+            },
+            toward,
+          } satisfies Move
+        return yield* accept(
+          credential,
+          opened,
+          identity,
+          toward.source,
+          { ...state.chosen, [state.level.name]: needs },
+          toward.from,
+        )
       }),
     )
 
@@ -2342,10 +2556,18 @@ export function makeCredentials(
       case "ChangeTarget":
         return refused(levelChangeable(credential, opened.value, action.level))
       case "SignInTo": {
-        // `takes` lets SignInTo through in Ready alone.
-        if (state._tag !== "Ready") return undefined
-        const fixable = fixableRow(state, action.role)
-        return "offered" in fixable ? notOffered("role", action.role, fixable.offered) : undefined
+        // A role is a Ready block's row to sign in to; a level and id, the choice that named it.
+        if ("role" in action) {
+          if (state._tag !== "Ready") return { _tag: "NotAllowed", state: state._tag }
+          const fixable = fixableRow(state, action.role)
+          return "offered" in fixable ? notOffered("role", action.role, fixable.offered) : undefined
+        }
+        const needs = state._tag === "ChoosingTarget" ? state.needsSignIn : undefined
+        if (state._tag !== "ChoosingTarget" || needs === undefined)
+          return { _tag: "NotAllowed", state: state._tag }
+        if (action.level !== state.level.name)
+          return notOffered("level", action.level, [state.level.name])
+        return action.id === needs.id ? undefined : notOffered("id", action.id, [needs.id])
       }
       case "Confirm":
       case "Decline":
@@ -2819,12 +3041,19 @@ export function makeCredentials(
             // (credential/plugin.ts retires a session whose call is given up), so the block
             // looks for the login again, as CheckAgain does, rather than offering it as found.
             if (state._tag === "Confirming") return yield* checkAgain(credential, open)
-            // The login is as it was: it is read again, and the block is Ready.
+            // Back to the Ready block the sign-in started from, its login read again; a first sign-in is signed out.
             if (state._tag === "SigningInTo") {
+              const { returnTo } = credential
               yield* stop(credential)
-              yield* start(credential, () =>
-                accept(credential, provider, state.identity, state.source),
-              )
+              if (returnTo === undefined) {
+                yield* signOut(
+                  credential,
+                  provider,
+                  new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
+                )
+                return accepted
+              }
+              yield* start(credential, () => backTo(credential, provider, returnTo))
               return accepted
             }
             // A change of a Ready block's target selected nothing yet: Cancel goes back to the Ready it was.
@@ -2848,25 +3077,63 @@ export function makeCredentials(
             return accepted
           }
           case "SignInTo": {
+            // `refusalOf` took a role in a Ready block, and a level and id in a ChoosingTarget, alone.
+            if (!("role" in action)) {
+              const { choosing } = credential
+              if (state._tag !== "ChoosingTarget") break
+              const { needsSignIn: needs, identity } = state
+              if (
+                needs === undefined ||
+                identity === undefined ||
+                Option.isNone(choosing) ||
+                choosing.value._tag !== "Accept"
+              )
+                return yield* bugInRunbooks(
+                  "a choice that needs a sign-in has none to make: SignInTo with a level and id is taken only in one that names a target",
+                )
+              const toward = choosing.value
+              const target = { id: needs.id, name: needs.name }
+              yield* stop(credential)
+              yield* host.update((emit) => {
+                move(
+                  credential,
+                  {
+                    _tag: "SigningInTo",
+                    identity,
+                    source: toward.source,
+                    purpose: { _tag: "Choice", level: state.level.name, target },
+                    waiting: false,
+                  },
+                  emit,
+                )
+                credential.returnTo = toward.from
+              })
+              yield* signInToChoice(credential, provider, { ...state, identity }, toward, target)
+              return accepted
+            }
             if (state._tag !== "Ready") break
             const fixable = fixableRow(state, action.role)
             if ("offered" in fixable) return notOffered("role", action.role, fixable.offered)
             const { row } = fixable
+            const from = readyOf(credential, state)
+            if (from === undefined)
+              return yield* bugInRunbooks(`${credential.slot.id} is Ready and holds no values`)
             yield* stop(credential)
-            yield* host.update((emit) =>
+            yield* host.update((emit) => {
               move(
                 credential,
                 {
                   _tag: "SigningInTo",
                   identity: state.identity,
                   source: state.source,
-                  role: row.role,
+                  purpose: { _tag: "Role", role: row.role },
                   waiting: false,
                 },
                 emit,
-              ),
-            )
-            yield* signInTo(credential, provider, state, row)
+              )
+              credential.returnTo = from
+            })
+            yield* signInTo(credential, provider, from, row)
             return accepted
           }
           case "SignOut":
