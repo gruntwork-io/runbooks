@@ -175,6 +175,24 @@
       }
     },
     {
+      "files": ["packages/ui/**"],
+      "rules": {
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "clipboard",
+            "message": "Copy through @runbooks/ui/clipboard: useCopyToClipboard for a button, copyToClipboard where none shows. It owns the clipboard write and the timer that ends a copy's feedback, and gives the reason a copy failed."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/ui/src/clipboard.ts"],
+      "rules": {
+        "no-restricted-properties": "off"
+      }
+    },
+    {
       "files": ["blocks/**", "packages/core/**"],
       "rules": {
         "no-eval": "error",

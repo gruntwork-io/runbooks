@@ -1104,7 +1104,7 @@ describe(".oxlintrc.json", () => {
         [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-properties) ${file}:${line}`),
       ),
     )
-    expect(found.find(({ line }) => line === 1)?.message).toContain("@runbooks/ui/clipboard")
+    expect(found.find(({ line }) => line === 1)?.message).toContain("'clipboard' is restricted")
   })
 
   it("keeps the core and the blocks from importing process, module or bun, and not their tests", () => {
