@@ -634,6 +634,41 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("waits for each input its files read to have a value, from a form its inputsId names or its own, as an input a block's props read does", async () => {
+    const runbook = [
+      '<Form id="team">\n```yaml\n- name: Team\n  type: string\n```\n</Form>',
+      '<Template id="vpc" path="templates/vpc" inputsId="team" />',
+    ].join("\n\n")
+    const [blocked, ready, variables] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const before = statusOf(yield* s.view("vpc"))
+          yield* s.set("team", { Team: "infra" })
+          yield* s.run("team")
+          yield* s.set("vpc", { Owner: "ana" })
+          const after = statusOf(yield* s.view("vpc"))
+          yield* s.run("vpc")
+          return [before, after, s.renders[0]?.variables] as const
+        }),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": "variables:\n  - name: Owner\n    type: string\n",
+          "templates/vpc/main.tf": 'team = "{{ .inputs.Team }}"\nowner = "{{ .inputs.Owner }}"\n',
+        },
+      },
+    )
+    expect(blocked).toEqual({
+      _tag: "Blocked",
+      by: [
+        { _tag: "EmptyInput", block: blockId("team"), input: "Team" },
+        { _tag: "EmptyInput", block: blockId("vpc"), input: "Owner" },
+      ],
+    })
+    expect(ready).toEqual({ _tag: "Idle" })
+    expect(variables).toMatchObject({ inputs: { Team: "infra", Owner: "ana" } })
+  })
+
   it("shows instruction mode the boilerplate command that renders the same files, naming each value it reads and showing none", async () => {
     const runbook = [
       '<Echo id="config" />',
