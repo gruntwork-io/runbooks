@@ -187,6 +187,20 @@ describe("each action's fill on the panel", () => {
     }
   })
 
+  it("measures delete's and replace's destructive fill, which is darker than --destructive in dark mode", () => {
+    expect(edgeOf(ACTION_FILL.replace)).toBe("var(--panel-destructive-fill)")
+    expect(edgeOf(ACTION_FILL.delete)).toBe("var(--color-panel-destructive-fill)")
+    const dark = varsOf(MODES.dark)
+    expect(luminance(resolveVar("var(--panel-destructive-fill)", dark))).toBeLessThan(
+      luminance(resolveVar("var(--destructive)", dark)),
+    )
+    // In light mode they are one color.
+    const light = varsOf(MODES.light)
+    expect(resolveVar("var(--panel-destructive-fill)", light)).toBe(
+      resolveVar("var(--destructive)", light),
+    )
+  })
+
   for (const [mode, modeVars] of Object.entries(MODES)) {
     for (const [tone, toneVars] of Object.entries(TONES)) {
       const vars = varsOf(modeVars, toneVars)
@@ -204,6 +218,25 @@ describe("each action's fill on the panel", () => {
       )
     }
   }
+})
+
+describe("Update against Destroy for a deuteranope", () => {
+  // The case this was written for: the first light amber sat 1.13:1 from
+  // Destroy's red, and the dark one 1.55:1, so one read as the other.
+  const gap = (modeVars: Record<string, string>) => {
+    const vars = varsOf(modeVars)
+    const update = resolveVar(bodyOf(ACTION_FILL.update), vars)
+    const destroy = resolveVar(bodyOf(ACTION_FILL.delete), vars)
+    return ratio(seen(update, "deuteranopia"), seen(destroy, "deuteranopia"))
+  }
+
+  it("is at least 2:1 in light mode", () => {
+    expect(gap(MODES.light)).toBeGreaterThanOrEqual(2)
+  })
+
+  it("is at least 2:1 in dark mode too", () => {
+    expect(gap(MODES.dark)).toBeGreaterThanOrEqual(2)
+  })
 })
 
 describe("the fills that sit nearest in hue, told apart by lightness", () => {
