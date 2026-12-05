@@ -256,14 +256,16 @@ export const fakeName = (
 
 /** Every name the fake may set: its `configure`'s `names`. */
 export const fakeNames = (
-  script: Pick<FakeScript, "prefix" | "names" | "levels" | "settings" | "file">,
-) =>
-  [
+  script: Pick<FakeScript, "prefix" | "names" | "levels" | "settings" | "file" | "fieldNames">,
+) => [
+  ...[
     "token",
     ...script.levels.map((level) => level.name),
     ...Object.keys(script.settings ?? {}),
     ...(script.file === true ? ["credentialsFile"] : []),
-  ].flatMap((part) => fakeName(script, part) ?? [])
+  ].flatMap((part) => fakeName(script, part) ?? []),
+  ...Object.values(script.fieldNames ?? {}),
+]
 
 /** The file `env` names, in the state directory. */
 const CREDENTIALS_FILE = "credentials.json"
@@ -276,6 +278,8 @@ interface SignedIn {
   readonly login: FakeLogin
   readonly method: string
   readonly selected: Map<string, Wire.Target | null>
+  /** What the sign-in held in each field `fieldNames` names, by field: none for a detected login. */
+  readonly fields: ReadonlyMap<string, string>
   issuedAt: number
 }
 
@@ -417,9 +421,10 @@ export const fakeCredentialPlugin =
         login: FakeLogin,
         method: string,
         selected: Map<string, Wire.Target | null>,
+        fields: ReadonlyMap<string, string> = new Map(),
       ) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
-          signedIn = { login, method, selected, issuedAt: now }
+          signedIn = { login, method, selected, fields, issuedAt: now }
           return signedIn
         })
 
@@ -550,7 +555,15 @@ export const fakeCredentialPlugin =
                 : "The token is not one the fake knows.",
             )
           const selected = yield* accept(script, login, wire.pins, wire.requirements)
-          return identityOf(yield* signInWith(login, method.name, selected))
+          const held = new Map(
+            method.fields.flatMap(({ name, secret }) => {
+              const value = wire.fields[name] ?? ""
+              return secret || value === "" || !Object.hasOwn(script.fieldNames ?? {}, name)
+                ? []
+                : [[name, value] as const]
+            }),
+          )
+          return identityOf(yield* signInWith(login, method.name, selected, held))
         })
 
       const targets = (script: FakeScript, params: unknown) =>
@@ -628,6 +641,11 @@ export const fakeCredentialPlugin =
           }
           for (const [setting, value] of config.settings) {
             const name = fakeName(script, setting)
+            if (name !== undefined)
+              values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
+          }
+          for (const [field, value] of state.fields) {
+            const name = script.fieldNames?.[field]
             if (name !== undefined)
               values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
           }
