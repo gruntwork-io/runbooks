@@ -17,12 +17,15 @@
  * - A page is named by its title, as it shows, or by its noun and number
  *   when it has none: an untitled page is misconfigured, and still a page.
  * - A move by the bar, Contents or the links puts focus on the page shown,
- *   and brings its start into view when it is above.
+ *   and brings its start into view when it is above. The title bar says
+ *   where that is among the runbook's steps (`tellJumped`).
  * - A link to a block's frame (`BlockLink`) or to a fragment in a hidden
  *   page, and an agent's request for approval of a block in one, show that
- *   page, then scroll to what they name; a link to a block's frame focuses
- *   it too, as it does on the page shown. A request the window has not seen
- *   is new, one it finds as it reads the session too.
+ *   page, then scroll to what they name. A link to a block's frame focuses
+ *   it as well, since the page the link was on is hidden now; on the page
+ *   shown, only a waiting chip's does. A fragment link and an agent's
+ *   request leave focus where it is. A request the window has not seen is
+ *   new, one it finds as it reads the session too.
  *
  * They look as today's chapter bar and pager do (ChapterNav.tsx), drawn
  * with today's Button and DropdownMenu (`@runbooks/ui`).
@@ -54,6 +57,7 @@ import { focusFrame, frameId, type Pages } from "./blockLink.tsx"
 import { approvalOf, pageOf } from "./byClass.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
+import { tellJumped } from "./jumps.ts"
 import { framedBlocksIn } from "./markdown.tsx"
 import { progressOf, type Step, stepsAmong } from "./step.ts"
 
@@ -222,6 +226,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     )
       section.scrollIntoView({ block: "start" })
     section.focus({ preventScroll: true })
+    tellJumped(section)
   }, [at])
 
   const entries = pages.map((page, number): Entry => {

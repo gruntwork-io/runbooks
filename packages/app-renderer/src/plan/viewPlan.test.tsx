@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, jest, mock, spyOn } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { PlanSummary, PlanUnit } from "@runbooks/core/protocol"
@@ -12,6 +12,23 @@ const { userEvent } = await import("@testing-library/user-event")
 const { ViewPlan } = await import("./viewPlan.tsx")
 const { classesOf, nameOf, textOf } = await import("../test-utils/domText.ts")
 afterEach(cleanup)
+
+// The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`): Bun's
+// navigator has none, and keeps the one a test gives it, as user-event replaces jsdom's.
+beforeEach(() => {
+  let held = ""
+  Object.defineProperty(navigator, "clipboard", {
+    value: {
+      writeText: (text: string) => {
+        held = text
+        return Promise.resolve()
+      },
+      readText: () => Promise.resolve(held),
+    },
+    configurable: true,
+  })
+})
+afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
 // ---------------------------------------------------------------------------
 // A stack, summarized by the real summarizer from the real plans of
@@ -125,7 +142,6 @@ const propsOf = (plan: PlanSummary, logs: readonly LogEntry[] = LOGS) => ({
 
 function renderPlan(plan: PlanSummary = stack(), logs: readonly LogEntry[] = LOGS) {
   const props = propsOf(plan, logs)
-  // setup() installs user-event's clipboard stub, so the real copy helper runs.
   const user = userEvent.setup()
   const view = render(<ViewPlan {...props} />)
   return { ...view, user, onShowInLogs: props.onShowInLogs }
@@ -3212,7 +3228,7 @@ describe("ViewPlan", () => {
       expect(heading.querySelectorAll("wbr").length).toBeGreaterThan(1)
       expect(heading.textContent).toBe(LONG_ADDRESS)
       await user.click(copy)
-      expect(await window.navigator.clipboard.readText()).toBe(LONG_ADDRESS)
+      expect(await navigator.clipboard.readText()).toBe(LONG_ADDRESS)
     })
 
     it("lets a long output name wrap at its separators", async () => {
@@ -3247,7 +3263,7 @@ describe("ViewPlan", () => {
       await user.click(
         within(unit).getByRole("button", { name: "Copy address terraform_data.managed_identity" }),
       )
-      expect(await window.navigator.clipboard.readText()).toBe("terraform_data.managed_identity")
+      expect(await navigator.clipboard.readText()).toBe("terraform_data.managed_identity")
     })
 
     it("copies the unit's path", async () => {
@@ -3256,7 +3272,7 @@ describe("ViewPlan", () => {
       await user.click(
         within(unit).getByRole("button", { name: "Copy unit path subscriptions/staging" }),
       )
-      expect(await window.navigator.clipboard.readText()).toBe("subscriptions/staging")
+      expect(await navigator.clipboard.readText()).toBe("subscriptions/staging")
     })
   })
 

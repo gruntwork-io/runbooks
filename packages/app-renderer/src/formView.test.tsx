@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect"
 import { useState, useSyncExternalStore } from "react"
 import { type BlockView, FieldView, ValueLine } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
+import type { PathBrowse, Picked } from "./pickPath.ts"
 import { installDom } from "./testDom.ts"
 
 // The form as a person uses it: they type and click in a jsdom page, and the
@@ -87,6 +88,18 @@ function lateEngine(
   const sent: Array<Readonly<Record<string, FieldValue>>> = []
   const partsSent: Array<unknown> = []
   const waiting: Array<(effect: Effect.Effect<number | undefined>) => void> = []
+  // What the OS's dialog gives the next Browse…, and what each Browse… asked for.
+  let picked: Picked = { _tag: "Cancelled" }
+  const browsed: Array<PathBrowse> = []
+  // The dialog on screen, while the test holds it open.
+  let dialog: Promise<void> | undefined
+  const pick = (browse: PathBrowse) =>
+    Effect.suspend(() => {
+      browsed.push(browse)
+      return dialog === undefined
+        ? Effect.succeed(picked)
+        : Effect.promise(() => dialog!).pipe(Effect.map(() => picked))
+    })
   const subscribe = (listener: () => void) => {
     listeners.add(listener)
     return () => listeners.delete(listener)
@@ -109,6 +122,7 @@ function lateEngine(
         sections={sections}
         sequence={now.sequence}
         enter={enter}
+        pick={pick}
         runbook="/work/runbook.mdx"
         session="s-1"
         onPage={onPage}
@@ -124,6 +138,20 @@ function lateEngine(
     /** What was typed over parts, each `SetValues.parts` sent. */
     partsSent,
     waiting: () => waiting.length,
+    /** What each Browse… asked the dialog for. */
+    browsed,
+    /** Has the OS's dialog give `answer` to each Browse… from now on. */
+    picks: (answer: Picked) => {
+      picked = answer
+    },
+    /** Keeps the OS's dialog on screen from now on, until the function it gives is called. */
+    holdsDialog: () => {
+      let close = () => {}
+      dialog = new Promise<void>((resolve) => {
+        close = resolve
+      })
+      return close
+    },
     /** Draws the form; `asked`: the person pressed the block's run (Submit, Clone or Run). */
     page: (asked = false) => render(<Page asked={asked} />),
     /** Answers the oldest `SetValues` not yet answered, with the event its values logged. */
@@ -265,6 +293,109 @@ describe("FormView", () => {
     ]).page()
     expect(box("Git URL").placeholder).toBe("https://github.com/org/repo.git")
     expect(box("Ref").placeholder).toBe("")
+  })
+
+  it("draws today's Browse… beside the box of a field that takes a path, and none beside another", () => {
+    lateEngine([
+      field("localCheckout", "string", { browse: { kind: "folder", relativeTo: "working" } }),
+      field("ref", "string"),
+    ]).page()
+    const browse = inside(screen.getByTestId("field-localCheckout")).getByRole("button", {
+      name: "Browse for Local Checkout",
+    })
+    expect(browse.textContent).toBe("Browse…")
+    // Beside the box, in one row with it.
+    expect(browse.parentElement).toBe(box("Local Checkout").parentElement)
+    expect(inside(screen.getByTestId("field-ref")).queryByRole("button")).toBeNull()
+  })
+
+  it("enters the path picked as if it were typed, sending it, and shows the field's error at once, as a field the person left", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("localCheckout", "string", { browse: { kind: "folder", relativeTo: "working" } }),
+    ])
+    engine.page()
+    engine.picks({ _tag: "Picked", text: "/Users/me/src/infra" })
+    await user.click(screen.getByRole("button", { name: "Browse for Local Checkout" }))
+    expect(engine.browsed).toEqual([{ kind: "folder", relativeTo: "working" }])
+    expect(engine.sent).toEqual([{ localCheckout: "/Users/me/src/infra" }])
+    expect(box("Local Checkout").value).toBe("/Users/me/src/infra")
+    await engine.answer()
+    await engine.show(
+      [
+        field("localCheckout", "string", {
+          browse: { kind: "folder", relativeTo: "working" },
+          value: shown("/Users/me/src/infra"),
+          error: "Local Checkout is a folder in the session's working folder.",
+        }),
+      ],
+      1,
+    )
+    expect(
+      screen.getByTestId("field-localCheckout").querySelector(".form-error")?.textContent,
+    ).toBe("Local Checkout is a folder in the session's working folder.")
+  })
+
+  it("enters nothing when the person cancels the dialog, and says why when no path came, under the field, until a path is picked", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([field("keyFile", "string", { browse: { kind: "file" } })])
+    engine.page()
+    const browse = screen.getByRole("button", { name: "Browse for Key File" })
+    await user.click(browse)
+    expect(engine.sent).toEqual([])
+    expect(screen.queryByRole("alert")).toBeNull()
+    engine.picks({ _tag: "Failed", said: "The dialog couldn't open: the window is gone" })
+    await user.click(browse)
+    expect(engine.sent).toEqual([])
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The dialog couldn't open: the window is gone",
+    )
+    engine.picks({ _tag: "Picked", text: "/Users/me/keys/sa.json" })
+    await user.click(browse)
+    expect(engine.sent).toEqual([{ keyFile: "/Users/me/keys/sa.json" }])
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(engine.browsed).toEqual([{ kind: "file" }, { kind: "file" }, { kind: "file" }])
+  })
+
+  it("draws a field's Browse… disabled while the dialog shows, so a second click opens no second dialog, and enabled again once it closes", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([field("keyFile", "string", { browse: { kind: "file" } })])
+    engine.page()
+    const browse = screen.getByRole("button", { name: "Browse for Key File" }) as HTMLButtonElement
+    const closeDialog = engine.holdsDialog()
+    await user.click(browse)
+    expect(browse.disabled).toBe(true)
+    await user.click(browse)
+    expect(engine.browsed).toEqual([{ kind: "file" }])
+    await act(async () => closeDialog())
+    await waitFor(() => expect(browse.disabled).toBe(false))
+  })
+
+  it("draws no Browse… for a secret field, whatever it takes: a path picked would enter as text, and the box hides its text", () => {
+    lateEngine([
+      field("keyFile", "string", { sensitive: true, browse: { kind: "file" } }),
+      field("keyPath", "string", { browse: { kind: "file" } }),
+    ]).page()
+    expect(inside(screen.getByTestId("field-keyFile")).queryByRole("button")).toBeNull()
+    expect(
+      inside(screen.getByTestId("field-keyPath")).getByRole("button", {
+        name: "Browse for Key Path",
+      }),
+    ).toBeTruthy()
+  })
+
+  it("draws a field's Browse… disabled while the field takes no typing", () => {
+    lateEngine([
+      field("localCheckout", "string", {
+        browse: { kind: "folder", relativeTo: "working" },
+        readOnly: "locked",
+        value: shown("infra-live"),
+      }),
+    ]).page()
+    expect(
+      (screen.getByRole("button", { name: "Browse for Local Checkout" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
   })
 
   it("shows a description as a tip behind an (i) beside the label, not under the field, and another under its field", async () => {
