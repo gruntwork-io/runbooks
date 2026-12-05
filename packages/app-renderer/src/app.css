@@ -262,6 +262,12 @@
   .trust button {
     @apply mt-1 cursor-pointer rounded-md bg-destructive px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-destructive/90;
   }
+  .trust-remember {
+    @apply flex cursor-pointer items-center gap-2;
+  }
+  .trust-remember input {
+    @apply cursor-pointer;
+  }
 
   /*
    * The walked markdown: github-markdown.css draws it, as today's. These are

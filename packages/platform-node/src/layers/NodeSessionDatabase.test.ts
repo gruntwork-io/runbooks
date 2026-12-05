@@ -226,6 +226,56 @@ describe("the sessions database file", () => {
     expect(found).toEqual({ before: Option.some(session), after: Option.some(launched) })
   })
 
+  it("brings a database from before remembered trust up with none remembered, its sessions' trust kept, and remembers one once saved", async () => {
+    nodeFs.mkdirSync(data)
+    const earlier = new DatabaseSync(file)
+    earlier.exec(`
+      PRAGMA application_id = ${SESSIONS_APPLICATION_ID}; ${MIGRATIONS.slice(0, 4).join(" ")}
+      PRAGMA user_version = 4;
+      INSERT INTO sessions (id, name, runbook, created_at, used_at, trusted, next_sequence, finished_at, launched_from)
+        VALUES ('s1', 's1', '/rb/a.mdx', 1, 2, 'sha256:${"a".repeat(64)}', 0, NULL, NULL);`)
+    earlier.close()
+
+    const remembered = { runbook: "/rb/a.mdx", hashes: "{}", at: 3 }
+    const found = await run((db) =>
+      Effect.gen(function* () {
+        const before = yield* db.rememberedTrust("/rb/a.mdx")
+        yield* db.putRememberedTrust(remembered, 100)
+        return {
+          before,
+          after: yield* db.rememberedTrust("/rb/a.mdx"),
+          trusted: Option.flatMap(yield* db.session("s1"), (row) => row.trusted),
+        }
+      }),
+    )
+    expect(found).toEqual({
+      before: Option.none(),
+      after: Option.some(remembered),
+      trusted: Option.some(`sha256:${"a".repeat(64)}`),
+    })
+    const migrated = new DatabaseSync(file)
+    expect(migrated.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 })
+    migrated.close()
+  })
+
+  it("refuses a remembered trust whose time is text, as its table is strict", async () => {
+    await run((db) => db.rememberedTrust("/rb/a.mdx"))
+    const made = new DatabaseSync(file)
+    try {
+      const put = made.prepare(
+        "INSERT INTO remembered_trust (runbook, hashes, at) VALUES (?, ?, ?)",
+      )
+      expect(() => put.run("/rb/a.mdx", "{}", "soon")).toThrow(
+        "cannot store TEXT value in INTEGER column remembered_trust.at",
+      )
+      expect(made.prepare("SELECT count(*) AS rows FROM remembered_trust").get()).toEqual({
+        rows: 0,
+      })
+    } finally {
+      made.close()
+    }
+  })
+
   it("leaves a file that is not a database as it is, and keeps this run's sessions in memory", async () => {
     nodeFs.mkdirSync(data)
     nodeFs.writeFileSync(file, "not a database, ".repeat(512))

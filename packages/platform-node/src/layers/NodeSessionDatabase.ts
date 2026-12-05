@@ -72,6 +72,12 @@ export const MIGRATIONS = [
   // One saved before has none: a launch with no folder resumes it.
   `ALTER TABLE sessions ADD COLUMN launched_from TEXT;
    CREATE INDEX sessions_by_launch ON sessions (launched_from, used_at);`,
+  // The runbooks a person chose to trust until they change (`RememberedTrustRow`).
+  `CREATE TABLE remembered_trust (
+     runbook TEXT PRIMARY KEY,
+     hashes TEXT NOT NULL,
+     at INTEGER NOT NULL
+   ) STRICT;`,
 ]
 
 const SessionRecord = Schema.Struct({
@@ -97,6 +103,12 @@ const EventRecord = Schema.Struct({
   payload: Schema.Uint8Array,
 })
 
+const RememberedTrustRecord = Schema.Struct({
+  runbook: Schema.String,
+  hashes: Schema.String,
+  at: Schema.Number,
+})
+
 const UserVersion = Schema.Struct({ user_version: Schema.Number })
 const ApplicationId = Schema.Struct({ application_id: Schema.Number })
 const QuickCheck = Schema.Struct({ quick_check: Schema.String })
@@ -110,6 +122,7 @@ const decodeApplicationId = Schema.decodeUnknownSync(ApplicationId)
 const decodeQuickCheck = Schema.decodeUnknownSync(QuickCheck)
 const decodeId = Schema.decodeUnknownSync(Id)
 const decodeName = Schema.decodeUnknownSync(Name)
+const decodeRememberedTrust = Schema.decodeUnknownSync(RememberedTrustRecord)
 
 const toSessionRow = (row: unknown): SessionRow => {
   const record = decodeSession(row)
@@ -440,6 +453,43 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
 
         deleteSession: (id) =>
           attempt("delete a session", () => run("DELETE FROM sessions WHERE id = ?", id)),
+
+        rememberedTrust: (runbook) =>
+          attempt("find a runbook's remembered trust", () =>
+            Option.map(
+              Option.fromUndefinedOr(
+                db.prepare("SELECT * FROM remembered_trust WHERE runbook = ?").get(runbook),
+              ),
+              decodeRememberedTrust,
+            ),
+          ),
+
+        putRememberedTrust: (row, keep) =>
+          attempt("remember a runbook's trust", () =>
+            transaction(db, () => {
+              // Deleted first, so the row saved again is the latest saved, as its rowid says.
+              run("DELETE FROM remembered_trust WHERE runbook = ?", row.runbook)
+              run(
+                "INSERT INTO remembered_trust (runbook, hashes, at) VALUES (?, ?, ?)",
+                row.runbook,
+                row.hashes,
+                row.at,
+              )
+              run(
+                `DELETE FROM remembered_trust WHERE runbook IN (
+                   SELECT runbook FROM remembered_trust ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+                keep,
+              )
+            }),
+          ),
+
+        forgetTrust: (runbook) =>
+          attempt("forget a runbook's trust", () =>
+            transaction(db, () => {
+              run("DELETE FROM remembered_trust WHERE runbook = ?", runbook)
+              run("UPDATE sessions SET trusted = NULL WHERE runbook = ?", runbook)
+            }),
+          ),
       })
     }),
   )

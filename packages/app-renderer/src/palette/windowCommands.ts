@@ -68,6 +68,7 @@ export function makeWindowCommands(
     navigation: undefined,
     logs: undefined,
     files: undefined,
+    trust: undefined,
   })
   const sessions = makeSessionRequests()
   const now = (): CommandWindow => ({

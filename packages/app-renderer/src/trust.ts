@@ -1,7 +1,8 @@
 /**
  * The window asking the engine to trust the session it follows, for the
  * trust prompt: what came of the last ask, in a store React reads, and the
- * ask itself. Trust takes effect through the session's events
+ * ask itself; and asking it to forget that the person trusts the runbook
+ * until it changes. Trust takes effect through the session's events
  * (`TrustChanged`, then each block's status), which `live.ts` follows.
  */
 import { Effect } from "effect"
@@ -12,7 +13,7 @@ import type {
   TrustResult,
   TrustState,
 } from "@runbooks/core/protocol"
-import { catchUnlessInterrupted, failureLines } from "./defect.ts"
+import { catchUnlessInterrupted, defectText, failureLines } from "./defect.ts"
 import { makeStore, type Store } from "./store.ts"
 
 const NOT_TRUSTED = failureLines(", so nothing was trusted")
@@ -79,20 +80,29 @@ const answered = (
 
 /**
  * Asks the engine to trust `session` for `hash`, the one the person was
- * shown, while the page draws the runbook whose hash is `shown`, and gives
- * what the window keeps of the answer, `before` being what it kept of the
- * last. Every failure, the read after a change included, is a line that
- * says nothing was trusted, and keeps what the runbook was last said to
- * hold, so the prompt still shows it.
+ * shown, while the page draws the runbook whose hash is `shown`, and with
+ * `remember` until the runbook changes; and gives what the window keeps of
+ * the answer, `before` being what it kept of the last. Every failure, the
+ * read after a change included, is a line that says nothing was trusted,
+ * and keeps what the runbook was last said to hold, so the prompt still
+ * shows it.
  */
 export const askToTrust = (
   engine: EngineClient,
   session: SessionId,
-  { shown, hash }: { readonly shown: TrustState["hash"]; readonly hash: TrustState["hash"] },
+  {
+    shown,
+    hash,
+    remember,
+  }: {
+    readonly shown: TrustState["hash"]
+    readonly hash: TrustState["hash"]
+    readonly remember: boolean
+  },
   before: Trusting,
 ): Effect.Effect<Trusting> => {
   const failed = (line: string) => Effect.succeed<Trusting>({ ...before, failed: line })
-  return engine.TrustSession({ session, hash }).pipe(
+  return engine.TrustSession({ session, hash, ...(remember ? { remember } : {}) }).pipe(
     Effect.flatMap((result) => answered(engine, session, shown, result)),
     Effect.catchTags({
       UnknownSession: () => failed(NOT_TRUSTED.closed),
@@ -102,3 +112,18 @@ export const askToTrust = (
     catchUnlessInterrupted((cause) => failed(NOT_TRUSTED.failed(cause))),
   )
 }
+
+/**
+ * Asks the engine to forget that the person trusts `session`'s runbook
+ * until it changes (`ForgetTrust`). The session's events say what that
+ * changed. Refused or failed, the trust stays remembered, and the console
+ * says why, as it says why a settings change failed.
+ */
+export const askToForgetTrust = (engine: EngineClient, session: SessionId): Effect.Effect<void> =>
+  engine
+    .ForgetTrust({ session })
+    .pipe(
+      catchUnlessInterrupted((cause) =>
+        Effect.logWarning(`The runbook's trust was not forgotten: ${defectText(cause)}`),
+      ),
+    )

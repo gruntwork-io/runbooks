@@ -615,6 +615,27 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("holds a file a session's trust names as changed once, in its `$defs`, though a non-empty list names its element twice", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["open_session", "get_session", "read_events"]) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        expect([name, times('"added"'), times(`"$ref":"#/$defs/TrustChange"`)]).toEqual([
+          name,
+          1,
+          2,
+        ])
+        expect([name, JSON.stringify(defs["TrustChange"]).includes('"added"')]).toEqual([
+          name,
+          true,
+        ])
+      }
+    })
+  })
+
   it("holds in its `$defs`, once, each part a block's summary, view or place in the document repeats, and refers to it from each class that has it", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
@@ -914,6 +935,58 @@ describe("the MCP tools", () => {
       expect(getBlock).toContain(
         "the block's own, given under View data on its page: https://runbooks.gruntwork.io/authoring/blocks/ and the block's tag in lower case",
       )
+    })
+  })
+
+  it("opens an agent's session trusted on a runbook the person trusts until it changes, and says so, as open_session's words do", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      // The person's session stays open, so the agent's open starts a new one.
+      await person((client) =>
+        Effect.gen(function* () {
+          const result = yield* client.OpenSession({ path: RUNBOOK })
+          if (result._tag !== "Opened") throw new Error("the runbook did not open")
+          const { session, trust } = result.session
+          yield* client.TrustSession({ session, hash: trust.hash, remember: true })
+        }),
+      )
+      const opened = await call(mcp, "open_session", { path: RUNBOOK })
+      expect(opened.isError).toBe(false)
+      const trust = opened.structured?.["result"]?.session?.trust
+      expect(trust).toEqual({ trusted: true, hash: trust?.hash, remembered: true })
+      const { tools } = await mcp.listTools()
+      const words = tools.find((tool) => tool.name === "open_session")?.description
+      expect(words).toContain(
+        "unless they chose to trust this runbook until it changes and it hasn't (its `trust` says `remembered`)",
+      )
+      expect(words).toContain("its `trust` names what `changed`")
+    })
+  })
+
+  it("opens an agent's session untrusted when the person trusted the runbook only in their own session", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      await person((client) => Effect.asVoid(openTrusted(client)))
+      const opened = await call(mcp, "open_session", { path: RUNBOOK })
+      const trust = opened.structured?.["result"]?.session?.trust
+      expect(trust).toEqual({ trusted: false, hash: trust?.hash })
+    })
+  })
+
+  it("says, through each schema that gives a session's trust, whether it is remembered, and what changed since the person chose to trust it until it changed", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["open_session", "get_session", "read_events"]) {
+        const schema = JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema)
+        for (const part of [
+          '"remembered"',
+          '"changed"',
+          '"Named"',
+          '"Unnamed"',
+          '"added"',
+          '"removed"',
+          '"more"',
+        ])
+          expect(`${name}: ${schema.includes(part)}`).toBe(`${name}: true`)
+      }
     })
   })
 

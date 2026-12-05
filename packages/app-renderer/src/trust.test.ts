@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Queue, Schema } from "effect"
+import { Effect, Logger, Queue, Schema } from "effect"
 import { DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
@@ -135,7 +135,7 @@ const asking = (main: FakeMain, asks = 1) =>
     Effect.gen(function* () {
       const kept: Trusting[] = []
       for (let ask = 0; ask < asks; ask++) {
-        yield* following.trust()
+        yield* following.trust(false)
         kept.push(following.trusting.get())
       }
       return { kept, sent: sentTo(main) }
@@ -149,6 +149,21 @@ describe("the window asking the engine to trust the session", () => {
     )
     expect(sent).toEqual([{ session: SESSION, hash: SHOWN }])
     expect(kept).toEqual([{}])
+  })
+
+  it("trusts the runbook until it changes only when the person checked the box: `remember` is sent then, and only then", async () => {
+    const main = untrusted((tag) => (tag === "TrustSession" ? { _tag: "Trusted" } : undefined))
+    const sent = await followed(main, (following) =>
+      Effect.gen(function* () {
+        yield* following.trust(true)
+        yield* following.trust(false)
+        return sentTo(main)
+      }),
+    )
+    expect(sent).toEqual([
+      { session: SESSION, hash: SHOWN, remember: true },
+      { session: SESSION, hash: SHOWN },
+    ])
   })
 
   it.each([
@@ -288,7 +303,7 @@ describe("the window asking the engine to trust the session", () => {
         main.stream("Events", reloadedTo(NOW))
         yield* Queue.take(changes)
         expect<unknown>(following.live.get().trust?.hash).toBe(NOW)
-        yield* following.trust()
+        yield* following.trust(false)
         return sentTo(main)
       }),
     )
@@ -309,12 +324,12 @@ describe("the window asking the engine to trust the session", () => {
     })
     const { kept, sent } = await followed(main, (following, changes) =>
       Effect.gen(function* () {
-        yield* following.trust()
+        yield* following.trust(false)
         const changed = following.trusting.get()
         reloaded = true
         main.stream("Events", reloadedTo(LATER))
         yield* Queue.take(changes)
-        yield* following.trust()
+        yield* following.trust(false)
         return { kept: [changed, following.trusting.get()], sent: sentTo(main) }
       }),
     )
@@ -332,7 +347,7 @@ describe("the window asking the engine to trust the session", () => {
           yield* followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
             document: OPENED,
             settings: SETTINGS,
-          }).trust()
+          }).trust(false)
         }),
       ).pipe(Effect.timeout("2 seconds")),
     )
@@ -372,6 +387,33 @@ describe("the window asking the engine to trust the session", () => {
         failed:
           "The engine did not answer, so nothing was trusted: The engine bridge refused the message.",
       },
+    ])
+  })
+})
+
+describe("the window asking the engine to forget the runbook's trust", () => {
+  it("asks for the session it follows, and says why in the console when the engine refuses", async () => {
+    const refusal = fails({
+      _tag: "TrustNotForgotten",
+      message: "The session store could not forgetTrust: disk error",
+    })
+    const main = untrusted((tag) => (tag === "ForgetTrust" ? refusal : undefined))
+    const warnings: string[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn")
+        warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+    })
+    const asked = await followed(main, (following) =>
+      Effect.gen(function* () {
+        yield* following.forgetTrust().pipe(Effect.provide(Logger.layer([logger])))
+        return main.asked.flatMap(({ tag, payload }) => (tag === "ForgetTrust" ? [payload] : []))
+      }),
+    )
+    expect(asked).toEqual([{ session: SESSION }])
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        "The runbook's trust was not forgotten: The session store could not forgetTrust: disk error",
+      ),
     ])
   })
 })
