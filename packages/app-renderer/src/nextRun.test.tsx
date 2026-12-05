@@ -553,7 +553,7 @@ describe("the invisible characters in a next run's script", () => {
     expect(script.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
     expect(rawIn(script)).toEqual([])
     expect(script.textContent).toBe(
-      `${"xU+200B".repeat(MAX_MARKS)}x[The rest isn't drawn: it holds more invisible characters than the window marks, 1,000. A run runs all of it.]`,
+      `${"xU+200B".repeat(MAX_MARKS)}x[The rest isn't drawn: it holds more invisible characters than the window marks, 1,000. The text itself is whole.]`,
     )
   })
 
