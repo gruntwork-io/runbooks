@@ -15,9 +15,12 @@
  *     A token parameter's value (token=, private_token=) too.
  *  4. Token shape regexes (the gh_, github_pat_, and glpat- prefix families).
  *
- * Each looks at the text with its format characters taken out, so a zero
- * width space or a bidi override can't split a secret it would miss.
+ * Each looks at the text with the characters a reader doesn't see taken
+ * out (`SPLITTING_RUN`), so a zero-width space, a bidi override or a
+ * variation selector can't split a secret it would miss.
  */
+
+import { INVISIBLE_CLASS } from "../../document/invisible.ts"
 
 /**
  * Every ambient token env var across providers — the single statement of the
@@ -77,12 +80,18 @@ const TOKEN_PARAMETER_PATTERN = /((?<![A-Za-z0-9])(?:[A-Za-z]+_)?token=)[^\s&#"'
 const SHAPE_PATTERNS = [/gh[pousr]_[A-Za-z0-9_]{20,}/g, /github_pat_\w{20,}/g, /glpat-[\w-]{15,}/g]
 
 /**
- * A run of the characters redaction looks past: format characters
- * (`\p{Cf}`), zero-width spaces and bidi overrides. One draws as nothing,
- * so a secret it splits reads whole to a person, and once marked
- * (`markedInvisible`) its halves show either side of the mark.
+ * A run of the characters redaction looks past: each the window marks
+ * (`INVISIBLE_CHARACTER`, so one set of characters), and U+FE0F. One
+ * draws as nothing, so a secret it splits reads whole to a person, and once
+ * marked (`markedInvisible`) its halves show either side of the mark.
+ *
+ * Marking passes U+FE0F for an emoji's sake, and a secret it splits still
+ * reads whole, so redaction looks past it. Redaction keeps ESC, which
+ * marking marks: ESC starts an ANSI colour sequence in log text, so a
+ * pattern's value stops at it, and the sequence's reset is not taken out
+ * with the value.
  */
-export const SPLITTING_RUN = /\p{Cf}+/gu
+export const SPLITTING_RUN = new RegExp(String.raw`(?![\t\n\r\u001B])[${INVISIBLE_CLASS}]+`, "gu")
 
 /** Where a secret is in a text: from `start` up to `end`. */
 type Span = readonly [start: number, end: number]
@@ -118,11 +127,11 @@ function merged(spans: ReadonlyArray<Span>): Span[] {
 }
 
 /**
- * `text` without its format characters (`SPLITTING_RUN`), and where each of
+ * `text` without its splitting characters (`SPLITTING_RUN`), and where each of
  * its units is in `text`: so a secret is found as a person reads it, and
  * taken out of the text as written.
  */
-function withoutFormat(text: string): {
+function withoutSplitting(text: string): {
   readonly visible: string
   readonly inText: (index: number) => number
 } {
@@ -157,8 +166,8 @@ function withoutFormat(text: string): {
  * that holds a shorter one does, are taken out as one, not left with a
  * tail showing.
  *
- * Each is found in `input` and the values with their format characters
- * taken out (`withoutFormat`), so none can split a secret. Those outside a
+ * Each is found in `input` and the values with their splitting characters
+ * taken out (`withoutSplitting`), so none can split a secret. Those outside a
  * secret stay, for a reader's marks to show; those inside one go with it.
  */
 export function redactSecrets(input: string, values: Iterable<string> = []): string {
@@ -166,7 +175,7 @@ export function redactSecrets(input: string, values: Iterable<string> = []): str
     .map((value) => value.replace(SPLITTING_RUN, ""))
     .filter((value) => value.length >= MIN_SECRET_LENGTH)
     .sort((a, b) => b.length - a.length)
-  const { visible, inText } = withoutFormat(input)
+  const { visible, inText } = withoutSplitting(input)
   let output = ""
   let kept = 0
   for (const [start, end] of merged(secretSpans(visible, secrets))) {
