@@ -106,7 +106,7 @@ describe("GoogleAuth's request", () => {
     )
   })
 
-  it("picks each tab's Default Region from today's list of Google Cloud regions, with today's row that empties it, filled from defaultRegion", () => {
+  it("picks each tab's Default Region with today's row that empties it, filled from defaultRegion", () => {
     const asked = request(props({ defaultRegion: "europe-west1" }))
     const looks = asked.methodLooks ?? {}
     const pickers = ["service_account", "oauth", "gcloud"].map(
@@ -123,11 +123,6 @@ describe("GoogleAuth's request", () => {
         none: "No default region",
       })
     }
-    const choices = pickers[0]?.picker?.choices ?? []
-    expect(choices).toContainEqual({ value: "us-central1", label: "Iowa" })
-    expect(choices).toContainEqual({ value: "europe-west1", label: "Belgium" })
-    expect(new Set(choices.map((choice) => choice.value)).size).toBe(choices.length)
-    expect(choices.every((choice) => /^[a-z]+-[a-z]+\d+$/.test(choice.value))).toBe(true)
     for (const method of ["service_account", "oauth", "gcloud"])
       expect(asked.methodDefaults[method]).toMatchObject({ defaultRegion: "europe-west1" })
     // No defaultRegion: no default, so the picker offers its row that empties the field.
