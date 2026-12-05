@@ -11,20 +11,27 @@ import path from "node:path"
 
 const TEST_DOM = path.join(import.meta.dirname, "test-dom.ts")
 
-/** `bun test` with `flags`, over two test files that each install a page and use it. */
-function runTwo(flags: ReadonlyArray<string>): {
+/**
+ * `bun test` with `flags`, over test files named for their parts in `installs`,
+ * each of which installs a page and uses it. A file's part is the line that
+ * installs: `afterAll(installDom())`, as a test file does, unless it says other.
+ */
+function run(
+  flags: ReadonlyArray<string>,
+  installs: Readonly<Record<string, string>>,
+): {
   readonly exitCode: number
   readonly output: string
 } {
   const folder = mkdtempSync(path.join(tmpdir(), "test-dom-"))
   try {
-    for (const name of ["first", "second"])
+    for (const [name, install] of Object.entries(installs))
       writeFileSync(
         path.join(folder, `${name}.test.ts`),
         [
           'import { afterAll, expect, it } from "bun:test"',
           `import { installDom } from ${JSON.stringify(TEST_DOM)}`,
-          "afterAll(installDom())",
+          install,
           'it("has a page", () => {',
           '  document.body.append(document.createElement("p"))',
           '  expect(document.querySelectorAll("p")).toHaveLength(1)',
@@ -32,25 +39,44 @@ function runTwo(flags: ReadonlyArray<string>): {
           "",
         ].join("\n"),
       )
-    const run = Bun.spawnSync(
-      [process.execPath, "test", ...flags, "./first.test.ts", "./second.test.ts"],
+    const spawned = Bun.spawnSync(
+      [
+        process.execPath,
+        "test",
+        ...flags,
+        ...Object.keys(installs).map((name) => `./${name}.test.ts`),
+      ],
       { cwd: folder, stdout: "pipe", stderr: "pipe" },
     )
-    return { exitCode: run.exitCode, output: `${run.stdout.toString()}${run.stderr.toString()}` }
+    return {
+      exitCode: spawned.exitCode,
+      output: `${spawned.stdout.toString()}${spawned.stderr.toString()}`,
+    }
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
 }
 
+const INSTALL = "afterAll(installDom())"
+const TWO_FILES = { first: INSTALL, second: INSTALL }
+
 describe("installDom", () => {
   it("refuses a second test file's page in one global, and says to run with --isolate", () => {
-    const { exitCode, output } = runTwo([])
+    const { exitCode, output } = run([], TWO_FILES)
     expect(exitCode).toBe(1)
     expect(output).toContain("bun test --isolate")
   })
 
+  it("refuses a file's second page though each file runs in a global of its own, and says the file's own was the first", () => {
+    const { exitCode, output } = run(["--isolate"], {
+      again: "const restore = installDom()\nrestore()\nafterAll(installDom())",
+    })
+    expect(exitCode).toBe(1)
+    expect(output).toContain("this test file installed one before")
+  })
+
   it("gives each test file a page of its own when each runs in a global of its own", () => {
-    const { exitCode, output } = runTwo(["--isolate"])
+    const { exitCode, output } = run(["--isolate"], TWO_FILES)
     expect({ exitCode, passed: output.match(/^ *(\d+) pass$/m)?.[1] }).toEqual({
       exitCode: 0,
       passed: "2",
