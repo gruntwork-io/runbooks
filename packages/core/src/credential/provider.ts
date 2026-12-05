@@ -50,6 +50,11 @@ export type Identity = typeof Identity.Type
 /** The most choices one field lists, as the wire's `field.choices` allows. */
 const MAX_CHOICES = 1_000
 
+/** Values to pick a field's value from, each with the name shown beside it, at most MAX_CHOICES. */
+export const FieldChoices = Schema.Array(
+  Schema.Struct({ value: Schema.String, label: Schema.String }),
+).check(Schema.isMaxLength(MAX_CHOICES))
+
 const fieldParts = {
   name: Schema.String,
   label: Schema.String,
@@ -65,11 +70,7 @@ export const MethodField = Schema.Union([
     ...fieldParts,
     secret: Schema.Literal(false),
     /** The values the view offers to pick from: AWS profiles. The provider refuses any other. */
-    choices: Schema.optionalKey(
-      Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })).check(
-        Schema.isMaxLength(MAX_CHOICES),
-      ),
-    ),
+    choices: Schema.optionalKey(FieldChoices),
   }),
   Schema.Struct({
     ...fieldParts,

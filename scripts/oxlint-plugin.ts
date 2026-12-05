@@ -28,13 +28,12 @@
  * block-name-outside-its-folder: no file in the packages names a block
  * outside the block's folder and its lines in the registry files, so adding
  * or removing a block touches one folder and those lines. The blocks are the
- * tags in `blocks/index.ts` and the frozen baseline's blocks
- * (`baseline/props.json`), which the rebuild carries. Code names a block
- * when a string is its tag or holds `<Tag`, or a key, JSX element or export
- * is named for it. Comments and prose are not checked: "Check" and "Template"
- * are words too. blocks/index.ts, blocks/views.ts, blocks/fakes.ts and
- * blocks/inProcess.ts hold one line per block, view, fake or in-process
- * provider, and nothing else (`LINES`).
+ * tags in `blocks/index.ts`: a tag it doesn't have is no block. Code names a
+ * block when a string is its tag or holds `<Tag`, or a key, JSX element or
+ * export is named for it. Comments and prose are not checked: "Check" and
+ * "Template" are words too. blocks/index.ts, blocks/views.ts,
+ * blocks/fakes.ts and blocks/inProcess.ts hold one line per block, view,
+ * fake or in-process provider, and nothing else (`LINES`).
  *
  * plugin-binary-outside-owner: no file in the packages but the transport
  * owner names a plugin binary, so nothing else can start one. A binary is
@@ -73,6 +72,18 @@
  * no test file (`*.test.ts`, `*.spec.ts`). A test may reach the OS, through
  * `import.meta` or a global the I/O rules leave to tests, and what it
  * exports would run here, outside the tests' exemption.
+ *
+ * die-outside-bug-in-runbooks: in the core and the layers, only
+ * `bugInRunbooks` (packages/core/src/errors/bug.ts) ends an Effect with a
+ * defect. A person reads a defect as a block's or a call's unexpected
+ * error, and its message then says the fault is in Runbooks, not in the
+ * runbook. A member, import or key named `die`, `dieMessage`, `dieSync`,
+ * `makeDieReason`, `orDie` or `orDieWith` is reported, of any module, a
+ * computed key that is a string too. Tests and their support
+ * (`test-utils/`, `integration/`) may die. It can't see a key held in a
+ * variable (`Effect[key]`), or a `throw` in code an Effect runs
+ * (`Effect.sync`, `Effect.suspend`, a generator), which dies with what was
+ * thrown: such code throws `bugInRunbooksError`, by review.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
@@ -87,8 +98,6 @@ const REGISTRY = "blocks/index.ts"
 const VIEWS = "blocks/views.ts"
 /** The files a block adds its lines to. */
 const REGISTRY_FILES: ReadonlySet<string> = new Set([REGISTRY, VIEWS])
-/** The blocks the frozen baseline holds, by tag. */
-const BASELINE_BLOCKS = "baseline/props.json"
 
 /**
  * One registry line, `export { command as Command } from "./command/block.ts"`.
@@ -337,31 +346,26 @@ const noNodeInBlockTs = {
   },
 }
 
-/** Each block's tag, with the folder its registry line names, or none while it has no line. */
+/** Each block's tag, with the folder its registry line names. */
 interface Blocks {
-  readonly folders: ReadonlyMap<string, string | undefined>
+  readonly folders: ReadonlyMap<string, string>
   /** `<Tag`, for any tag, where it ends. */
   readonly tagInText: RegExp | undefined
 }
 
 const blocksByRoot = new Map<string, Blocks>()
 
-/** The blocks under `root`: the registry's tags, then the baseline's. Read once per root. */
+/** The blocks under `root`: the registry's tags. Read once per root. */
 function blocksOf(root: string): Blocks {
   const known = blocksByRoot.get(root)
   if (known !== undefined) return known
-  const folders = new Map<string, string | undefined>()
+  const folders = new Map<string, string>()
   const registry = path.join(root, REGISTRY)
   if (existsSync(registry)) {
     for (const line of readFileSync(registry, "utf8").split("\n")) {
       const [, , tag, folder] = REGISTRY_LINE.exec(line) ?? []
       if (tag !== undefined && folder !== undefined) folders.set(tag, folder)
     }
-  }
-  const baseline = path.join(root, BASELINE_BLOCKS)
-  if (existsSync(baseline)) {
-    const tags = Object.keys(JSON.parse(readFileSync(baseline, "utf8")) as Record<string, unknown>)
-    for (const tag of tags) if (!folders.has(tag)) folders.set(tag, undefined)
   }
   const tags = [...folders.keys()]
   const blocks: Blocks = {
@@ -381,8 +385,6 @@ const blockNameOutsideItsFolder = {
     messages: {
       named:
         "{{tag}} is the block in blocks/{{folder}}/. Only that folder and its lines in blocks/index.ts and blocks/views.ts may name it: elsewhere, ask the registry, or key on a class or capability.",
-      unregistered:
-        "{{tag}} is a block the rebuild carries ({{baseline}}). Only its folder and its registry lines may name it: elsewhere, ask the registry, or key on a class or capability.",
       notALine: "{{file}} holds {{holds}}, and nothing else.",
     },
     schema: ROOT_OPTION,
@@ -403,13 +405,9 @@ const blockNameOutsideItsFolder = {
       return REGISTRY_FILES.has(file) && line.includes(`"./${folder}/`)
     }
     const report = (tag: string, node: Node) => {
-      if (allowed(tag, node)) return
       const folder = folders.get(tag)
-      context.report(
-        folder === undefined
-          ? { node, messageId: "unregistered", data: { tag, baseline: BASELINE_BLOCKS } }
-          : { node, messageId: "named", data: { tag, folder } },
-      )
+      if (folder !== undefined && !allowed(tag, node))
+        context.report({ node, messageId: "named", data: { tag, folder } })
     }
     /** A key, element or export name that is a tag. */
     const name = (node: Node | undefined) => {
@@ -822,6 +820,55 @@ const noThrowInBlocks = {
   },
 }
 
+/** The one file of the core and the layers that ends an Effect with a defect. */
+const BUG_OWNER = "packages/core/src/errors/bug.ts"
+/** Members that end an Effect with a defect: `die` in its forms, and `orDie`, which makes any failure one. */
+const DEFECTS: ReadonlySet<string> = new Set([
+  "die",
+  "dieMessage",
+  "dieSync",
+  "makeDieReason",
+  "orDie",
+  "orDieWith",
+])
+/** The name of a member or key: as written, or, computed, the string it is. A variable's is unknown. */
+const keyName = (key: Node | undefined, computed: boolean | undefined): string | undefined =>
+  computed === true ? plainText(key) : nameOf(key)
+/** The packages whose defects reach a person: the engine's, and the layers under it. */
+const SAYS_BUG: ReadonlySet<PackageName> = new Set(["core", "platform-node"])
+/** A package's test support, which knip leaves out of production too. */
+const TEST_SUPPORT = /^packages\/[\w-]+\/src\/(?:test-utils|integration)\//
+
+const dieOutsideBugInRunbooks = {
+  meta: {
+    type: "problem",
+    docs: { description: "The core and the layers die only through bugInRunbooks" },
+    messages: {
+      die: "{{name}} ends the Effect with a defect, which a person reads as an unexpected error. In the core and the layers a defect is a bug in Runbooks: die through bugInRunbooks ({{owner}}), whose message says so. A failure a runbook, a person or the OS can cause goes in the Effect's error channel instead.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    const pkg = packageOf(file)
+    if (pkg === undefined || !SAYS_BUG.has(pkg) || !/\.tsx?$/.test(file)) return {}
+    if (isTest(file) || TEST_SUPPORT.test(file) || file === BUG_OWNER) return {}
+    const report = (node: Node | undefined, name: string | undefined) => {
+      if (node !== undefined && name !== undefined && DEFECTS.has(name))
+        context.report({ node, messageId: "die", data: { name, owner: BUG_OWNER } })
+    }
+    return {
+      MemberExpression: (node: Node) =>
+        report(node.property, keyName(node.property, node.computed)),
+      ImportSpecifier: (node: Node) => report(node.imported, nameOf(node.imported)),
+      ObjectPattern: (node: Node) => {
+        for (const property of node.properties ?? [])
+          report(property.key, keyName(property.key, property.computed))
+      },
+    }
+  },
+}
+
 /** Reports each statement in `file` that is not one of its lines. `export {}` keeps an empty one a module. */
 function registryLines(
   program: Node,
@@ -853,5 +900,6 @@ export default {
     "no-throw-in-blocks": noThrowInBlocks,
     "no-import-meta-in-core-or-blocks": noImportMetaInCoreOrBlocks,
     "no-test-import-in-core-or-blocks": noTestImportInCoreOrBlocks,
+    "die-outside-bug-in-runbooks": dieOutsideBugInRunbooks,
   },
 }

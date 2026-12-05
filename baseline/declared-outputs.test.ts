@@ -6,10 +6,11 @@
  * undeclared output, and each key a testdata Command's, Check's or Finish's
  * script writes, as written in it, is one the block declares.
  *
- * The read check is the new tree's own, through the registry: a block it
- * does not have yet is not checked, nor the reads inside it, until it is
- * added. The write check finds every Command, Check and Finish, through
- * the stand-ins for the tags the registry does not have yet (`standIns.ts`).
+ * Both checks load each runbook with the registry, which has every block,
+ * so the reads of each block whose props decode are checked: a Template's
+ * files, a TemplateInline's content and a ShowWhen's `output` among them.
+ * A block whose props don't decode is a configuration error, and none of
+ * its reads is checked.
  */
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
@@ -20,7 +21,6 @@ import { configErrors } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { appVersion } from "@runbooks/cli/appVersion"
-import { BLOCKS } from "./standIns.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 
@@ -126,7 +126,7 @@ const SCRIPT_TASKS = new Map([
  * a block with any error has no props to read.
  */
 const undeclaredWrites = (runbook: string) =>
-  loadRunbook(path.join(ROOT, runbook), BLOCKS, { appVersion: appVersion() }).pipe(
+  loadRunbook(path.join(ROOT, runbook), registry, { appVersion: appVersion() }).pipe(
     Effect.map((parsed) => {
       if (parsed._tag === "Invalid")
         return [`${runbook}: does not parse: ${configErrors(parsed)[0]?.message ?? ""}`]

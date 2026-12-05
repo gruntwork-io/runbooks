@@ -4136,6 +4136,48 @@ describe("Engine values", () => {
       )
     })
 
+    it("go with Undo Submit until the next Submit: a block that ran with them keeps its run, and every block that reads them waits", async () => {
+      const ship = "ship {{ .outputs.pick.PATH }}"
+      const later = "later {{ .outputs.pick.PATH }}"
+      const runbook = [
+        publisher("pick", '{ PATH: "path" }', [
+          "- name: path",
+          "  type: string",
+          "  required: true",
+        ]),
+        `<Run id="ship" command="${ship}" />`,
+        `<Run id="later" command="${later}" />`,
+      ].join("\n\n")
+      await withEngine(
+        runbook,
+        { [ship]: ok, [later]: ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          yield* rb.trust
+          yield* rb.set("pick", { path: "dev/region-1" })
+          yield* rb.run("pick")
+          yield* rb.run("ship")
+          yield* rb.wait("ship")
+          const blocked = { _tag: "Blocked", by: [waitingFor("pick")] } as const
+
+          // Undo Submit is the form's reset.
+          yield* rb.reset("pick")
+          expect(yield* rb.status("pick")).toEqual({ _tag: "Idle" })
+          expect(yield* rb.outputs).not.toHaveProperty("pick")
+          expect(((yield* rb.fields("pick")) ?? []).map(({ value }) => value)).toEqual([
+            shown("dev/region-1"),
+          ])
+          expect(yield* rb.status("ship")).toEqual({ _tag: "Done", outcome: "success" })
+          expect(yield* rb.run("ship")).toEqual({ _tag: "Refused", reason: blocked })
+          expect(yield* rb.status("later")).toEqual(blocked)
+
+          expect(yield* rb.run("pick")).toEqual({ _tag: "Submitted" })
+          expect(yield* rb.outputs).toMatchObject({ pick: { PATH: shown("dev/region-1") } })
+          expect(yield* rb.status("later")).toEqual({ _tag: "Idle" })
+        }),
+      )
+    })
+
     it("are sensitive when their field is, so GetOutputs and every event hide them", async () => {
       const secret = "fake-secret-form-output-7c1d"
       await withEngine(

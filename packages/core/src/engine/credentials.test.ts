@@ -62,7 +62,7 @@ import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { unchangedSystemTrust } from "../test-utils/TestSystemTrust.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
-import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { TOY_PICKER, TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import {
@@ -3624,6 +3624,38 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
     })
   })
 
+  it("gives a field the picker the block's look lists for it, but not a secret field, or one the provider lists choices for", async () => {
+    const keys = CLOUD_INFO.methods[1]!
+    const info: ProviderInfo = {
+      ...CLOUD_INFO,
+      methods: [
+        {
+          ...keys,
+          fields: [
+            ...keys.fields,
+            { name: "region", label: "Region", required: false, secret: false },
+            {
+              name: "zone",
+              label: "Zone",
+              required: false,
+              secret: false,
+              choices: [{ value: "a", label: "Zone A" }],
+            },
+          ],
+        },
+      ],
+    }
+    const view = await withCloud(
+      runbookOf('<CloudLogin id="cloud" detect={false} looks />'),
+      { cloud: cloud({ info }) },
+      (rb) => rb.until("cloud", "SignedOut"),
+    )
+    const fields = view._tag === "SignedOut" ? view.methods[0]?.look?.fields : undefined
+    expect(fields?.["region"]).toEqual({ placeholder: "Select region...", picker: TOY_PICKER })
+    expect(fields?.["secretKey"]).toEqual({ placeholder: "wJalrEXAMPLEKEY" })
+    expect(fields?.["zone"]).toEqual({})
+  })
+
   it("refuses a sign-in with a method it doesn't offer, the person's or an agent's, naming the ones it does, and asks its provider nothing", async () => {
     const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
       Effect.provideService(command, Caller, { origin: "agent" })
@@ -5635,10 +5667,12 @@ describe("the credential store", () => {
     )
   })
 
+  // The session makes the store from its own credential blocks, so another
+  // block's entry is a bug in Runbooks, and the message says so.
   it("takes no block the session did not make it for", () => {
     const store = makeCredentialStore([blockId("a")])
     expect(() => store.set(blockId("b"), cloudEnv("t"))).toThrow(
-      "b is not one of the session's credential blocks.",
+      "This is a bug in Runbooks, not in the runbook: b is not one of the session's credential blocks.",
     )
     store.set(blockId("a"), cloudEnv("one"))
     store.set(blockId("a"), cloudEnv("two"))

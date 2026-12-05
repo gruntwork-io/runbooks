@@ -85,6 +85,13 @@ test.describe("GoogleAuth in the window", () => {
     await expect(key.getByLabel(/^Project ID/)).toHaveValue("fake-project-prod")
     await expect(key.getByLabel(/^Service account key/)).toHaveAttribute("type", "password")
 
+    // The key, pasted or as a file: one of the two, so Authenticate is off until one holds a value.
+    await expect(key.getByText(/^Give one of:/)).toHaveText(
+      "Give one of: Service account key (JSON), Key file.",
+    )
+    await expect(key.getByLabel("Key file", { exact: true })).toBeVisible()
+    await expect(key.getByRole("button", { name: "Authenticate" })).toBeDisabled()
+
     // The deploy waits for the sign-in: its Run is drawn, and off.
     const deploy = blockOf(page, "deploy")
     await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
