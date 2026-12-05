@@ -51,6 +51,13 @@
  *   target. A block that started over while the provider answered takes
  *   nothing it answered: the action is NotAllowed in the state the block
  *   is in then.
+ * - ChangeTarget{level} takes a Ready block to ChoosingTarget at a level
+ *   after sign-in that the block does not pin: the provider lists the
+ *   level's targets, the one the block has is `current`, and nothing is
+ *   selected until one is chosen. The block is not Ready while it chooses,
+ *   so a block that needs its login waits. Cancel, there or at a later
+ *   level the choice goes on to, goes back to the Ready it was, with its
+ *   values and no call to the provider; Cancel of a first choice signs out.
  * - A Ready credential is Expired from `EXPIRY_WARNING_MILLIS` before its
  *   expiry, which withdraws its values. Before then the engine refreshes it
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
@@ -1796,6 +1803,12 @@ export function makeCredentials(
       return yield* typedTarget(opened, level, parent, choice.typed, offered, secrets)
     })
 
+  /** `state` with the values the block holds while it is Ready: what Cancel goes back to. None if it holds none. */
+  const readyOf = (credential: Credential, state: Ready): ToReady | undefined => {
+    const env = host.store.get(credential.slot.id)
+    return env === undefined ? undefined : { ...state, env }
+  }
+
   /**
    * Chooses another target, or none, for a Ready block, at a level after
    * sign-in it does not pin. At a level that takes a typed target, an id is
@@ -1819,6 +1832,7 @@ export function makeCredentials(
       const { identity, source } = state
       const before = targetsBefore(levels, level, identity)
       const parent = parentOf(levels, level, before, pins)
+      const from = readyOf(credential, state)
       if (id !== null && level.typed !== undefined) {
         const checked = yield* listedOrTyped(
           opened,
@@ -1833,7 +1847,14 @@ export function makeCredentials(
         if ("refused" in checked) return checked.refused
         yield* stop(credential)
         yield* start(credential, () =>
-          accept(credential, opened, identity, source, { ...before, [level.name]: checked.option }),
+          accept(
+            credential,
+            opened,
+            identity,
+            source,
+            { ...before, [level.name]: checked.option },
+            from,
+          ),
         )
         return accepted
       }
@@ -1841,35 +1862,40 @@ export function makeCredentials(
       yield* start(credential, () =>
         Effect.gen(function* () {
           if (id === null)
-            return yield* accept(credential, opened, identity, source, {
-              ...before,
-              [level.name]: null,
-            })
+            return yield* accept(
+              credential,
+              opened,
+              identity,
+              source,
+              { ...before, [level.name]: null },
+              from,
+            )
           const options = yield* bounded(opened.provider.targets(level.name, parent, Option.none()))
           const option = options.find((candidate) => candidate.id === id)
-          if (option === undefined)
+          if (option === undefined) {
+            const current = currentOf(identity, levels, before, level)
             return {
               _tag: "ChoosingTarget",
               level,
               options,
               chosen: before,
               identity,
-              toward: { _tag: "Accept", source },
+              ...(current === undefined ? {} : { current }),
+              toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },
             } satisfies Move
-          return yield* accept(credential, opened, identity, source, {
-            ...before,
-            [level.name]: option,
-          })
+          }
+          return yield* accept(
+            credential,
+            opened,
+            identity,
+            source,
+            { ...before, [level.name]: option },
+            from,
+          )
         }),
       )
       return accepted
     })
-
-  /** `state` with the values the block holds while it is Ready: what Cancel goes back to. None if it holds none. */
-  const readyOf = (credential: Credential, state: Ready): ToReady | undefined => {
-    const env = host.store.get(credential.slot.id)
-    return env === undefined ? undefined : { ...state, env }
-  }
 
   /**
    * Lists the targets at the level `name` of a Ready block, and waits for
@@ -2066,17 +2092,31 @@ export function makeCredentials(
             if (state._tag === "Ready")
               return yield* changeLevel(credential, provider, state, action.level)
             break
-          case "Cancel":
+          case "Cancel": {
             // Stopping the check can stop a plugin that held the found login in memory
             // (credential/plugin.ts retires a session whose call is given up), so the block
             // looks for the login again, as CheckAgain does, rather than offering it as found.
             if (state._tag === "Confirming") return yield* checkAgain(credential, open)
+            // A change of a Ready block's target selected nothing yet: Cancel goes back to the Ready it was.
+            const { choosing } = credential
+            const back =
+              state._tag === "ChoosingTarget" &&
+              Option.isSome(choosing) &&
+              choosing.value._tag === "Accept"
+                ? choosing.value.from
+                : undefined
+            if (back !== undefined) {
+              yield* stop(credential)
+              yield* start(credential, () => Effect.succeed(back))
+              return accepted
+            }
             yield* signOut(
               credential,
               provider,
               new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
             )
             return accepted
+          }
           case "SignOut":
             yield* signOut(credential, provider, undefined)
             return accepted
