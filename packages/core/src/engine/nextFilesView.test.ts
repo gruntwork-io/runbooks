@@ -49,6 +49,9 @@ const rendersInto: string[] = []
 /** While set, each render waits for it, so a test sees its next files `Rendering`. */
 let renderGate: Deferred.Deferred<void> | undefined
 
+/** While set, the next render fails with its text, and only that one: the next after it renders. */
+let failNextRender: string | undefined
+
 /**
  * A task that renders, for each value it reads that is not empty, the file
  * `<name>.txt` holding it, into the session's generated folder, as
@@ -83,6 +86,11 @@ const writer = defineTask({
       const fs = yield* FileSystem
       if (renderGate !== undefined) yield* Deferred.await(renderGate)
       rendersInto.push(into)
+      if (failNextRender !== undefined) {
+        const message = failNextRender
+        failNextRender = undefined
+        return yield* new TaskFailed({ message })
+      }
       if (p.fail !== undefined) return yield* new TaskFailed({ message: p.fail })
       for (const [name, value] of reads.values) {
         const text = JSON.stringify(Redacted.value(value)).slice(1, -1)
@@ -524,6 +532,50 @@ describe("a task's next files", () => {
           reason: { _tag: "NextFilesChanged" },
         })
       }),
+    )
+  })
+
+  it("fail a person's Update that sends no version while its check failed, with the reason the check gave, and write nothing: the files it would have written were never shown", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        // The check fails once, as a render that takes too long does under load: the next render would succeed.
+        failNextRender = "The template took over 2 seconds to render, so Runbooks stopped it."
+        yield* rb.set({ main: "two" })
+        const failed = yield* eventually(rb.state, (got) => got?._tag === "Failed")
+        expect(failed).toEqual({
+          _tag: "Failed",
+          message: "The template took over 2 seconds to render, so Runbooks stopped it.",
+        })
+        // The window offers Update with no version then. It must not write what nobody saw.
+        expect((yield* rb.start())._tag).toBe("Started")
+        expect((yield* rb.wait).status).toMatchObject({
+          _tag: "Failed",
+          error: {
+            _tag: "TaskFailed",
+            message: "The template took over 2 seconds to render, so Runbooks stopped it.",
+          },
+        })
+        expect(yield* rb.read("main.txt")).toBe("one\n")
+        // The run renewed the check: it shows what Update would write now, and Update at that version writes it.
+        const next = yield* rb.rendered()
+        expect(rb.listed(next)).toEqual([
+          ["main.txt", "modified", ["deletion one", "addition two"]],
+        ])
+        expect((yield* rb.start(next.version))._tag).toBe("Started")
+        yield* rb.wait
+        expect(yield* rb.read("main.txt")).toBe("two\n")
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            failNextRender = undefined
+          }),
+        ),
+      ),
     )
   })
 
