@@ -285,7 +285,7 @@ Each role has:
 | `optional` | An empty `id` then means the runbook doesn't need the tenant this time |
 | `when` | When the runbook needs it, in words: the window says "Needed when ...". At most 200 characters |
 
-A step names the roles it needs in `azureTenants`, a name or a list, on a [Command](/authoring/blocks/command/) or a [Check](/authoring/blocks/check/). Its `envFrom` (or `azureAuthId`) must name exactly one AzureAuth block, and that block must list each role, or the step is a configuration error at `azureTenants`. A role is the same however it is spelled: `Landing-Zone` is `landing zone`.
+A step names the roles it needs in `azureTenants`, a name or a list, on a [Command](/authoring/blocks/command/) or a [Check](/authoring/blocks/check/). Its `envFrom` must name exactly one AzureAuth block, and that block must list each role, or the step is a configuration error at `azureTenants`. A role is the same however it is spelled: `Landing-Zone` is `landing zone`.
 
 ### What the window shows
 
