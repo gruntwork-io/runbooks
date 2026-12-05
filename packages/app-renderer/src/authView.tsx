@@ -76,6 +76,7 @@ import {
   Fragment,
   type KeyboardEvent,
   type ReactNode,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -141,6 +142,16 @@ export function AuthView({
     setRefused(undefined)
   }
   const typedFields = useRef(new Map<string, HTMLInputElement>())
+  // The picker of a change takes the focus the Change button had, and gives it back where it closes.
+  const picking = state?._tag === "ChoosingTarget" && state.current !== undefined
+  const ready = state?._tag === "Ready"
+  const wasPicking = useRef(false)
+  useEffect(() => {
+    if (picking && !wasPicking.current) document.getElementById(`${formId}-picker`)?.focus()
+    else if (!picking && wasPicking.current && ready)
+      document.getElementById(`${formId}-change`)?.focus()
+    wasPicking.current = picking
+  }, [picking, ready, formId])
   if (state === undefined) return null
   switch (state._tag) {
     case "Detecting":
@@ -270,6 +281,7 @@ export function AuthView({
           <Targets
             // A level of its own each time, so nothing typed at one shows at the next.
             key={state.level.name}
+            id={`${formId}-picker`}
             state={state}
             send={send}
             ask={(action) => ask({ _tag: "ActOnCredential", action })}
@@ -338,6 +350,9 @@ export function AuthView({
                   ]),
               ["Sign out", { _tag: "SignOut" }],
             ]}
+            {...(state.change === undefined
+              ? {}
+              : { ids: { [`Change ${inSentence(state.change.label)}`]: `${formId}-change` } })}
             send={send}
           />
         </>
@@ -426,10 +441,13 @@ function Buttons({
   lead,
   last,
   current,
+  ids,
 }: {
   /** Each button's label, its action, and what to draw in place of the label's text, such as text with marks in it. */
   readonly buttons: ReadonlyArray<readonly [string, Action, ReactNode?]>
   readonly send: (action: Action) => void
+  /** The element id of the button with a label, for one the view moves the focus to. */
+  readonly ids?: Readonly<Record<string, string>>
   readonly lead?: string
   /** A button of the caller's own after them, in the same row. */
   readonly last?: ReactNode
@@ -441,6 +459,7 @@ function Buttons({
       {buttons.map(([label, action, shown], index) => (
         <Button
           key={label}
+          id={ids?.[label]}
           type="button"
           size="sm"
           {...(index === 0 && lead !== undefined
@@ -471,10 +490,13 @@ function Buttons({
  * it takes it: the block moves on. Escape closes the field.
  */
 function Targets({
+  id: groupId,
   state,
   send,
   ask,
 }: {
+  /** The group's id, which the view moves the focus to when a change opens it. */
+  readonly id: string
   readonly state: Extract<State, { readonly _tag: "ChoosingTarget" }>
   readonly send: (action: Action) => void
   readonly ask: (action: Action) => Effect.Effect<string | undefined>
@@ -510,7 +532,13 @@ function Targets({
     opener.current?.focus()
   }
   return (
-    <div role="group" aria-label={`Choose the ${level.label}`} className="auth-targets">
+    <div
+      id={groupId}
+      tabIndex={-1}
+      role="group"
+      aria-label={`Choose the ${level.label}`}
+      className="auth-targets"
+    >
       <p className="form-label">{`Choose the ${level.label}:`}</p>
       <Buttons
         buttons={[

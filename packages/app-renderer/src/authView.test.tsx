@@ -1072,6 +1072,39 @@ describe("the common auth view", () => {
       expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Sign out"])
     })
 
+    it("moves the focus into the picker a change opens, and back to the Change button where Cancel closes it", async () => {
+      const READY = {
+        _tag: "Ready",
+        identity: IDENTITY,
+        source: "env",
+        change: { level: "tenant", label: "Tenant" },
+      }
+      const { move } = lived(READY)
+      await click("Change tenant")
+      move({ ...CHOOSING, current: TENANTS[0]!.id })
+      expect(document.activeElement).toBe(screen.getByRole("group", { name: "Choose the Tenant" }))
+      // Another choice at the same level, or the picker saying why it did not go through, keeps the focus where it is.
+      const first = screen.getAllByRole("button")[0] ?? null
+      first?.focus()
+      move({
+        ...CHOOSING,
+        current: TENANTS[0]!.id,
+        lastError: { _tag: "CredentialError", kind: "accessDenied", message: "No." },
+      })
+      expect(document.activeElement).toBe(first)
+      move(READY)
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change tenant" }))
+    })
+
+    it("takes the focus nowhere when the block signs out instead of going back", () => {
+      const { move } = lived({
+        ...CHOOSING,
+        current: TENANTS[0]!.id,
+      })
+      move({ _tag: "SignedOut", methods: METHODS })
+      expect(document.activeElement).toBe(document.body)
+    })
+
     it("marks the target the block has among the options, by its name and ID, and None when it has none", async () => {
       drawn({ ...CHOOSING, current: TENANTS[0]!.id })
       const picker = screen.getByRole("group", { name: "Choose the Tenant" })

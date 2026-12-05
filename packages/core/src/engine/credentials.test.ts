@@ -3191,11 +3191,14 @@ describe("signing in", () => {
               }),
             { secrets: [Redacted.make("fake-entry-SECRET-0042")] },
           )
-          expect(answered).toMatchObject({ _tag: "NotOffered", message })
+          expect(answered).toMatchObject({
+            _tag: _case === "the level's listing fails" ? "ListingFailed" : "NotOffered",
+            message,
+          })
         },
       )
 
-      it("gives up on a provider that does not list the level, as on any call, and refuses the id, staying Ready", async () => {
+      it("gives up on a provider that does not list the level, as on any call, and says so, staying Ready", async () => {
         const asked = Effect.runSync(Deferred.make<void>())
         let answered: ActResult | undefined
         await withCloud(
@@ -3218,10 +3221,8 @@ describe("signing in", () => {
               expect(answered).toBeUndefined()
               yield* TestClock.adjust(1)
               expect(yield* Fiber.join(acting)).toEqual({
-                _tag: "NotOffered",
-                field: "id",
-                value: null,
-                offered: [],
+                _tag: "ListingFailed",
+                level: "role",
                 message: "The credential provider did not answer.",
               })
               expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
@@ -3277,8 +3278,13 @@ describe("signing in", () => {
         [
           "the provider refuses",
           { check: () => Effect.fail(credentialError("invalidParams", "No role Nope.")) },
-          ["Admin", "ReadOnly"],
-          "No role Nope.",
+          {
+            _tag: "NotOffered",
+            field: "id",
+            value: null,
+            offered: ["Admin", "ReadOnly"],
+            message: "No role Nope.",
+          },
         ],
         [
           "the provider cannot list the level",
@@ -3286,25 +3292,18 @@ describe("signing in", () => {
             check: () => Effect.succeed(ROLES),
             targets: () => Effect.fail(credentialError("providerFailed", "The list failed.")),
           },
-          [],
-          "The list failed.",
+          { _tag: "ListingFailed", level: "role", message: "The list failed." },
         ],
       ] as const)(
         "refuses an id %s and stays Ready, its values kept, watching its expiry",
-        async (_, { check, ...script }, offered, message) => {
+        async (_, { check, ...script }, answer) => {
           await withCloud(
             '<CloudLogin id="cloud" account="111" />',
             { cloud: typedCloud(check, { ...script, env: expiring(60) }) },
             (rb) =>
               Effect.gen(function* () {
                 yield* rb.until("cloud", "Ready")
-                expect(yield* rb.act("cloud", role("Nope"))).toEqual({
-                  _tag: "NotOffered",
-                  field: "id",
-                  value: null,
-                  offered,
-                  message,
-                })
+                expect(yield* rb.act("cloud", role("Nope"))).toEqual(answer)
                 expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
                   _tag: "Ready",
                   identity: who("111"),
@@ -3334,7 +3333,7 @@ describe("signing in", () => {
           ],
         ] as const)(
           "are redacted of its environment's secrets, cut and marked when %s refuses an id",
-          async (_, { check, ...script }) => {
+          async (label, { check, ...script }) => {
             let acted: unknown
             await withCloud(
               '<CloudLogin id="cloud" account="111" />',
@@ -3346,7 +3345,11 @@ describe("signing in", () => {
                 }),
               { processEnvironment: { CLOUD_TOKEN: TOKEN } },
             )
-            expect(acted).toMatchObject({ _tag: "NotOffered", field: "id", value: null })
+            expect(acted).toMatchObject(
+              label === "its check"
+                ? { _tag: "NotOffered", field: "id", value: null }
+                : { _tag: "ListingFailed", level: "role" },
+            )
             const message =
               acted !== null && typeof acted === "object" && "message" in acted
                 ? String(acted.message)
@@ -5157,10 +5160,8 @@ describe("changing a ready block's target", () => {
         Effect.gen(function* () {
           const wasReady = yield* rb.until("cloud", "Ready")
           expect(yield* rb.act("cloud", changeRole)).toEqual({
-            _tag: "NotOffered",
-            field: "level",
-            value: "role",
-            offered: [],
+            _tag: "ListingFailed",
+            level: "role",
             message: "Offline.",
           })
           expect((yield* credentialOf(rb, "cloud")).credential).toEqual(wasReady)
@@ -5254,6 +5255,38 @@ describe("changing a ready block's target", () => {
         }),
     )
     expect(argsOf("cloud", "select")).toEqual([])
+  })
+
+  it("redacts the provider's words when it cannot list the level, cuts them to a page and marks each invisible character", async () => {
+    const TOKEN = "tok-listing-SECRET-0042"
+    let acted: unknown
+    await withCloud(
+      BLOCK,
+      {
+        cloud: changing({
+          targets: () =>
+            Effect.fail(
+              credentialError(
+                "providerFailed",
+                `Down ${TOKEN}\u202e ${"x".repeat(1_048_000)}\u001b`,
+              ),
+            ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          acted = yield* rb.act("cloud", changeRole)
+        }),
+      { processEnvironment: { CLOUD_TOKEN: TOKEN } },
+    )
+    expect(acted).toMatchObject({ _tag: "ListingFailed", level: "role" })
+    const message =
+      acted !== null && typeof acted === "object" && "message" in acted ? String(acted.message) : ""
+    expect(message.startsWith("Down [REDACTED][U+202E] xxx")).toBe(true)
+    expect(message.length).toBe(MAX_PROVIDER_WORDS + "[U+202E]".length - 1)
+    expect(message).not.toContain(TOKEN)
+    expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
   })
 
   it("goes back to the Ready it was on Cancel: the same state and values, and no call to the provider", async () => {
@@ -5412,6 +5445,33 @@ describe("changing a ready block's target", () => {
     )
     expect(argsOf("cloud", "select")).toEqual([])
     expect(argsOf("cloud", "targets")).toHaveLength(1)
+  })
+
+  it("names every run that takes the block's login when it refuses a change, in the runbook's order", async () => {
+    await withCloud(
+      runbookOf(
+        BLOCK,
+        '<Script id="plan" label="plan" ends={["never"]} envFrom={["cloud"]} />',
+        '<Script id="apply" label="apply" ends={["never"]} envFrom={["cloud"]} />',
+      ),
+      { cloud: changing() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("apply")
+          yield* rb.start("plan")
+          expect(yield* rb.act("cloud", changeRole)).toEqual({
+            _tag: "InUse",
+            by: [blockId("plan"), blockId("apply")],
+          })
+          yield* rb.stop("plan")
+          expect(yield* rb.act("cloud", changeRole)).toEqual({
+            _tag: "InUse",
+            by: [blockId("apply")],
+          })
+          yield* rb.stop("apply")
+        }),
+    )
   })
 
   it("refuses a ChooseTarget on a Ready block while a run that takes its login is running, as a ChangeTarget is", async () => {
@@ -5615,6 +5675,31 @@ describe("changing a ready block's target", () => {
         }),
     )
     expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+  })
+
+  it("takes nothing the provider listed once the block was signed out while it listed", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const list = Effect.runSync(Deferred.make<ReadonlyArray<{ id: string; name: string }>>())
+    await withCloud(
+      BLOCK,
+      {
+        cloud: changing({
+          targets: () => Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(list)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const listing = yield* Effect.forkChild(rb.act("cloud", changeRole))
+          yield* Deferred.await(asked)
+          expect(yield* rb.act("cloud", { _tag: "SignOut" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "SignedOut")
+          yield* Deferred.succeed(list, CHANGEABLE_ROLES)
+          expect(yield* Fiber.join(listing)).toEqual({ _tag: "NotAllowed", state: "SignedOut" })
+          expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("SignedOut")
+        }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "SignedOut"])
   })
 
   it("answers a Stop of another block while the provider never lists the level", async () => {
