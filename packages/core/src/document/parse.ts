@@ -1838,9 +1838,12 @@ interface ScriptReference {
   readonly shown: string
   /** Whether it reads the values whole, so the `env` entry can only show the form of one. */
   readonly whole: boolean
-  /** The `env` entry that passes its value, as a message quotes it: a variable, and its template. */
-  readonly variable: string
-  readonly value: string
+  /**
+   * The `env` entry that passes its value: a variable, and its template.
+   * Undefined when a name in the reference is cut in `shown`, and the entry
+   * would not paste.
+   */
+  readonly entry: { readonly variable: string; readonly value: string } | undefined
   /** Where it is in the script. */
   readonly span: Span
 }
@@ -1859,21 +1862,23 @@ function* scriptReferences(script: string): Generator<ScriptReference> {
       case "Input": {
         const written = `{{ .inputs.${read.path} }}`
         const shown = `{{ .inputs.${said(read.path)} }}`
-        const variable = said(variableFor(read.path.split(".").at(-1) ?? read.path))
-        yield { written, shown, whole: false, variable, value: shown, span }
+        const variable = variableFor(read.path.split(".").at(-1) ?? read.path)
+        const entry = shown === written ? { variable, value: written } : undefined
+        yield { written, shown, whole: false, entry, span }
         break
       }
       case "Output": {
         const written = `{{ .outputs.${read.blockAsWritten}.${read.key} }}`
         const shown = `{{ .outputs.${said(read.blockAsWritten)}.${said(read.key)} }}`
-        const variable = said(variableFor(read.key))
-        yield { written, shown, whole: false, variable, value: shown, span }
+        const entry =
+          shown === written ? { variable: variableFor(read.key), value: written } : undefined
+        yield { written, shown, whole: false, entry, span }
         break
       }
       case "Whole": {
         const written = `.${read.root}`
         const value = read.root === "inputs" ? "{{ .inputs.NAME }}" : "{{ .outputs.BLOCK.NAME }}"
-        yield { written, shown: written, whole: true, variable: "NAME", value, span }
+        yield { written, shown: written, whole: true, entry: { variable: "NAME", value }, span }
         break
       }
     }
@@ -1914,12 +1919,13 @@ function* distinctReferences(references: Iterable<ScriptReference>): Generator<S
 /** A variable named for a value's last name, if a variable may take it. */
 const variableFor = (name: string): string => (envNameProblem(name) === undefined ? name : "VALUE")
 
-/** What a `referenceInScript` warning says: the reference, and the `env` entry to pass its value in. */
-const referenceInScript = (
-  where: Where,
-  { shown, whole, variable, value }: ScriptReference,
-): string =>
-  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script ${whole ? `reads \`${shown}\` in a \`{{ }}\`` : `holds \`${shown}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`, as env={{ ${variable}: "${value}" }}, and read the variable ${variable} in the script.`
+/** What a `referenceInScript` warning says: the reference, and the `env` entry to pass its value in, if it can be shown. */
+const referenceInScript = (where: Where, { shown, whole, entry }: ScriptReference): string =>
+  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script ${whole ? `reads \`${shown}\` in a \`{{ }}\`` : `holds \`${shown}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`${
+    entry === undefined
+      ? ", and read its variable in the script. A name in it is too long to show the entry."
+      : `, as env={{ ${entry.variable}: "${entry.value}" }}, and read the variable ${entry.variable} in the script.`
+  }`
 
 /**
  * The last fenced code block among `node`'s children, at any depth but not

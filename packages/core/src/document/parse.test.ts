@@ -1447,8 +1447,8 @@ describe("parseRunbook", () => {
       expect(messages).toHaveLength(1)
       expect(messages[0]?.length).toBeLessThan(MAX_QUOTING_MESSAGE)
       expect(messages[0]).toContain(`{{ .outputs.${"b".repeat(60)}….${"k".repeat(60)}… }}`)
-      // The variable that takes its value is named for the key, cut the same.
-      expect(messages[0]).toContain(`env={{ ${"k".repeat(60)}…: `)
+      // A cut name makes no entry to copy.
+      expect(messages[0]).not.toContain("env={{")
     })
 
     // A name cut at 60 characters ends in `…`, which no variable or template holds: an entry with one would not paste.
