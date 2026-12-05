@@ -509,6 +509,19 @@ describe("what changed since a person trusted a runbook until it changed", () =>
     })
   })
 
+  it(`names a path of exactly ${LIMITS.maxTrustChangePathChars} characters whole, and cuts one a character longer`, () => {
+    const max = LIMITS.maxTrustChangePathChars
+    const files = { ["a".repeat(max)]: "1", ["b".repeat(max + 1)]: "1" }
+    const then = hashes("a", files, "c")
+    const now = hashes("a", Object.fromEntries(Object.keys(files).map((key) => [key, "2"])), "d")
+    expect(trustChangesOf(RUNBOOK, then, now)).toEqual(
+      named([
+        ["a".repeat(max), "changed"],
+        [`${"b".repeat(max - 1)}…`, "changed"],
+      ]),
+    )
+  })
+
   it("can't name a file when only the hash of them all changed", () => {
     const then = hashes("a", { "deploy.sh": "1" }, "c")
     expect(trustChangesOf(RUNBOOK, then, { ...then, combined: hashOf("f") })).toEqual({

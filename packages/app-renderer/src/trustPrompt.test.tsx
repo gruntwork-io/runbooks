@@ -319,6 +319,39 @@ describe("the trust prompt", () => {
     expect(() => pageOf([COMMAND], changedOf(["x".repeat(max + 1)]))).toThrow()
   })
 
+  it("lists two paths the engine cut alike as two rows, each its own", () => {
+    const cut = `${"x".repeat(LIMITS.maxTrustChangePathChars - 1)}…`
+    const errors: unknown[] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      render(
+        pageOf([COMMAND], {
+          trust: {
+            trusted: false,
+            changed: {
+              _tag: "Named",
+              files: [
+                { path: cut, change: "removed" },
+                { path: cut, change: "removed" },
+              ],
+              more: 0,
+            },
+          },
+        }),
+      )
+    } finally {
+      console.error = error
+    }
+    expect(
+      within(screen.getByRole("list", { name: "What changed since you trusted it" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([`${cut} removed`, `${cut} removed`])
+    // React says nothing of two rows with one key.
+    expect(errors).toEqual([])
+  })
+
   it("says the runbook changed since, when it can't name a file, and says nothing of it for a runbook never trusted so", () => {
     expect(page([COMMAND], { trust: { trusted: false, changed: { _tag: "Unnamed" } } })).toContain(
       "You chose to trust this runbook until it changed, and it has. Runbooks can&#x27;t say which of its files changed.",
