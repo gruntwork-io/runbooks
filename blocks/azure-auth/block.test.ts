@@ -1006,7 +1006,7 @@ const needy = defineTask({
       _tag: "Output",
       key: "TENANTS",
       value: Object.keys(env)
-        .filter((name) => name.startsWith("AZURE_TENANT_"))
+        .filter((name) => /^AZURE_TENANT_(?!ID$|NAME$)/.test(name))
         .sort()
         .map((name) => `${name}=${Redacted.value(env[name] ?? Redacted.make(""))}`)
         .join(" "),

@@ -106,6 +106,7 @@ import {
   type DetectSource,
   type MethodLook,
   type OutputDecls,
+  roleEnvName,
   roleKey,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -915,6 +916,11 @@ export interface Credentials {
   readonly syncRows: (emit: (event: EngineEvent) => void) => ReadonlyArray<Asked>
   /** Asks the provider about each target of `asked`, one check at a time, in fibers of the session's scope. */
   readonly check: (asked: ReadonlyArray<Asked>) => Effect.Effect<void>
+  /**
+   * The variable of each role the block lists (`Reach`) and the id of its
+   * target, empty for a role not needed or not known yet.
+   */
+  readonly roleEnv: (index: number) => ReadonlyMap<string, string>
 }
 
 export function makeCredentials(
@@ -2427,6 +2433,17 @@ export function makeCredentials(
     storeSizes: () => ({ credentials: credentials.size, resuming: resuming.size }),
 
     syncRows,
+
+    roleEnv: (index) => {
+      const { slot, state } = at(index)
+      const { reach } = slot.block
+      const rows = state?._tag === "Ready" ? state.reach : undefined
+      return new Map(
+        reach === undefined
+          ? []
+          : (rows ?? []).map((row) => [roleEnvName(reach.env, row.role), row.id ?? ""] as const),
+      )
+    },
 
     check: (asked) =>
       Effect.forEach(

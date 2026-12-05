@@ -827,9 +827,12 @@ const toyHandle = (
       : Effect.fail(error),
 })
 
+/** A credential block that lists no roles. */
+const NO_ROLES = () => new Map<string, string>()
+
 /** The toy GitLogin through its seam, declaring what the toy registry's GitLogin does. */
 const gitLogin = (values: ReadonlyArray<CredentialValue>, block = GIT): EnvSource =>
-  credentialSource(block, TOY_REGISTRY.GitLogin.envNames, toyHandle(values))
+  credentialSource(block, TOY_REGISTRY.GitLogin.envNames, toyHandle(values), NO_ROLES)
 
 /** Builds a run's environment from `layers`, no variable of its own `env` reading a sensitive value unless they say. */
 const build = (
@@ -1141,7 +1144,7 @@ describe("a credential source", () => {
     const expired = new CredentialError({ kind: "expired", message: "The token has expired." })
     const result = await build({
       base: new Map(),
-      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], expired))],
+      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], expired), NO_ROLES)],
       own: {},
     })
     expect(Result.isFailure(result) && result.failure).toMatchObject({
@@ -1156,7 +1159,7 @@ describe("a credential source", () => {
     const down = new CredentialError({ kind: "network", message: "The network is down." })
     const result = await build({
       base: new Map(),
-      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], down))],
+      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], down), NO_ROLES)],
       own: {},
     })
     expect(Result.isFailure(result) && result.failure).toMatchObject({
@@ -1174,7 +1177,7 @@ describe("a credential source", () => {
     })
     const result = await build({
       base: new Map(),
-      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], hostile))],
+      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], hostile), NO_ROLES)],
       own: {},
     })
     expect(Result.isFailure(result) && result.failure).toMatchObject({
@@ -1222,6 +1225,7 @@ describe("the layers", () => {
             GIT,
             ["RUNBOOK_LOG", "TOKEN"],
             toyHandle([value("RUNBOOK_LOG", "/credential/log"), value("TOKEN", "t")]),
+            NO_ROLES,
           ),
         ],
         own: {},
@@ -1233,6 +1237,33 @@ describe("the layers", () => {
       OK: "1",
       TOKEN: "t",
       RUNBOOK_ENV: "/run/env",
+    })
+  })
+
+  it("gives the variables of a credential block's roles beside its provider's values, each an empty text where its role names no target, and over the machine's own", async () => {
+    const { env } = await Effect.runPromise(
+      buildRunEnv({
+        base: new Map([["AZURE_TENANT_BILLING", Redacted.make("from the machine")]]),
+        sources: [
+          credentialSource(
+            GIT,
+            ["GITHUB_TOKEN"],
+            toyHandle([value("GITHUB_TOKEN", "t")]),
+            () =>
+              new Map([
+                ["AZURE_TENANT_LANDING_ZONE", "tenant-1"],
+                ["AZURE_TENANT_BILLING", ""],
+              ]),
+          ),
+        ],
+        own: {},
+        sensitive: new Set(),
+      }),
+    )
+    expect(revealed(env)).toEqual({
+      GITHUB_TOKEN: "t",
+      AZURE_TENANT_LANDING_ZONE: "tenant-1",
+      AZURE_TENANT_BILLING: "",
     })
   })
 

@@ -5166,7 +5166,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
       if (target !== undefined && credential !== undefined)
         return Effect.succeed(
-          credentialSource(block, credential.block.envNames, credentials.handle(target.index)),
+          credentialSource(block, credential.block.envNames, credentials.handle(target.index), () =>
+            credentials.roleEnv(target.index),
+          ),
         )
       const state = target === undefined ? undefined : runAt(target.index)?.state
       // `notReady` waits for every source to be done; a credential's handle
