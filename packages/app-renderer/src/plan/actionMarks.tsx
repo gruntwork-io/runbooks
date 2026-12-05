@@ -81,12 +81,18 @@ export const ACTION_FILL: Record<TabKey, string> = {
  */
 export const KEEP_COLORS = "[forced-color-adjust:none]"
 
+/**
+ * Tailwind's `block`, by its property: app.css's `.block` is a block's
+ * frame, which would draw a mark as a padded, bordered card.
+ */
+const DISPLAY_BLOCK = "[display:block]"
+
 /** A bar segment's fill: as tall as the bar, whatever the height of what holds it. */
 export function SegmentFill({ action }: { action: TabKey }) {
   return (
     <span
       aria-hidden
-      className={cn("block h-2.5 w-full rounded-[1px]", KEEP_COLORS, ACTION_FILL[action])}
+      className={cn(DISPLAY_BLOCK, "h-2.5 w-full rounded-[1px]", KEEP_COLORS, ACTION_FILL[action])}
     />
   )
 }
@@ -111,7 +117,7 @@ export function NoneMark({ action }: { action: PlanAction }) {
   return (
     <span
       aria-hidden
-      className={cn("block h-0.5 w-full rounded-full", KEEP_COLORS, NONE_LINE[action])}
+      className={cn(DISPLAY_BLOCK, "h-0.5 w-full rounded-full", KEEP_COLORS, NONE_LINE[action])}
     />
   )
 }
