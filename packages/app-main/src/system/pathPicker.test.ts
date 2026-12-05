@@ -86,6 +86,38 @@ describe("main's dialog to pick a path (PickPath)", () => {
     )
   })
 
+  it("refuses a path with a control character in it, marking where, as a box would strip or hide it and show another path than the one entered, and takes the other characters a name may hold", async () => {
+    // A line break, a tab, a carriage return, NUL, ESC, DEL and a C1 character.
+    for (const [name, mark] of [
+      ["\n", "[U+000A]"],
+      ["\t", "[U+0009]"],
+      ["\r", "[U+000D]"],
+      ["\u0000", "[U+0000]"],
+      ["\u001B", "[U+001B]"],
+      ["\u007F", "[U+007F]"],
+      ["\u0085", "[U+0085]"],
+    ] as const) {
+      const { picker } = pickerAnswering(picked(`/Users/me/in${name}fra`))
+      expect(await Effect.runPromise(Effect.flip(picker.pick({ kind: "folder" })))).toEqual(
+        new PickPathError({
+          message: `The path picked has a control character in it, which a field can't hold: /Users/me/in${mark}fra. Rename it, or pick another.`,
+        }),
+      )
+    }
+    // Spaces, accents, a right-to-left name and a bidi override are no control characters: a name may hold them.
+    for (const path of [
+      "/Users/me/my infra",
+      "/Users/me/caf\u00E9",
+      "/Users/me/\u05E9\u05DC\u05D5\u05DD\u202Efra",
+    ]) {
+      const { picker } = pickerAnswering(picked(path))
+      expect(await Effect.runPromise(picker.pick({ kind: "folder" }))).toEqual({
+        _tag: "Picked",
+        path,
+      })
+    }
+  })
+
   it("says why when the dialog can't open", async () => {
     const { picker } = pickerAnswering(() => Promise.reject(new Error("the window is gone")))
     expect(await Effect.runPromise(Effect.flip(picker.pick({ kind: "folder" })))).toEqual(
