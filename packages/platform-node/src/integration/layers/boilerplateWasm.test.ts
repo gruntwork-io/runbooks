@@ -9,8 +9,8 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Layer, ManagedRuntime, Result } from "effect"
+import { type FieldValue, isTemplateTrue } from "@runbooks/blocks-core/form"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
-import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import { nodeWasmRuntime } from "../../layers/NodeWasmRuntime.ts"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
@@ -103,6 +103,35 @@ describe("the boilerplate WASM in the folder it is given", () => {
     )
   })
 
+  // The fill decides the `if` in a block's text with isTemplateTrue, so a
+  // title takes the branch a <Template> takes on the same value.
+  it("decides an `if` on each value as isTemplateTrue does", async () => {
+    const values: ReadonlyArray<FieldValue> = [
+      false,
+      true,
+      0,
+      -0,
+      1,
+      -1,
+      0.5,
+      "",
+      " ",
+      "\u00a0",
+      "\u200b",
+      "false",
+      "0",
+      [],
+      [""],
+      [false],
+      {},
+      { a: "" },
+    ]
+    const decided: Array<readonly [FieldValue, string]> = []
+    for (const value of values)
+      decided.push([value, await succeeds("{{ if .v }}true{{ else }}false{{ end }}", { v: value })])
+    expect(decided).toEqual(values.map((value) => [value, String(isTemplateTrue(value))]))
+  })
+
   it("runs no shell, reads no environment variable and opens no file", async () => {
     const marker = path.join(os.tmpdir(), `runbooks-wasm-shell-${process.pid}`)
     try {
@@ -124,15 +153,7 @@ describe("the boilerplate WASM in the folder it is given", () => {
     const runtime = ManagedRuntime.make(rendererIn(folder))
     const once = () => runtime.runPromise(renderWith("{{ .a }}", { a: "b" }))
     try {
-      const ready = () =>
-        runtime.runPromise(
-          Effect.gen(function* () {
-            const wasm = yield* WasmRuntime
-            return yield* wasm.isReady
-          }),
-        )
       const missing = await once()
-      expect(await ready()).toBe(false)
       expect(Result.isFailure(missing)).toBe(true)
       if (Result.isFailure(missing)) {
         expect(missing.failure.message).toContain(`"${folder}"`)
@@ -140,16 +161,6 @@ describe("the boilerplate WASM in the folder it is given", () => {
       }
       for (const file of FILES) copyFileSync(path.join(VENDORED, file), path.join(folder, file))
       expect(await once()).toEqual(Result.succeed("b"))
-      // That render ran in a worker: this thread's runtime, which the bundle
-      // renders use, loads on their first call, from the same folder.
-      expect(await ready()).toBe(false)
-      await runtime.runPromise(
-        Effect.gen(function* () {
-          const wasm = yield* WasmRuntime
-          return yield* Effect.result(wasm.prepareBundle("{}"))
-        }),
-      )
-      expect(await ready()).toBe(true)
     } finally {
       await runtime.dispose()
     }

@@ -32,6 +32,15 @@
  *   looks, as today's did when a tool was missing; new: before every
  *   check, and a read that fails leaves PATH as it was and says so in the
  *   block.
+ * - New: a read of PATH that fails says so in the window too, in a notice,
+ *   once for each failure, through a reload, until a read ends well.
+ * - A runbook file or folder dropped onto the window opens in place of the
+ *   one shown, as the welcome screen's Drag & drop card says: dropped as
+ *   the OS drops a file, through Chromium's own drag events, and waits for
+ *   the person's trust as any runbook opened does. New: a drop that doesn't
+ *   open, or isn't a runbook by its name, keeps the runbook shown and says
+ *   why in a box on the window, and of several files dropped the first
+ *   opens, and a box says so.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -39,7 +48,7 @@ import fs from "node:fs"
 import * as net from "node:net"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import { clickMenuItem, expect, runbookHeading, test, trust } from "./fixtures.ts"
 
 /** Where the docs say the command is installed on macOS and Linux. */
@@ -77,6 +86,24 @@ async function expectRunbook(page: Page, heading: string): Promise<void> {
 }
 
 const welcome = (page: Page) => page.getByRole("heading", { name: "Open a runbook" })
+
+/**
+ * Drops `files` onto the middle of the window as the OS does: Chromium's
+ * drag events with the files in them (`Input.dispatchDragEvent`), not
+ * events the page makes, whose files are on no disk.
+ */
+async function dropFile(page: Page, ...files: ReadonlyArray<string>): Promise<void> {
+  const cdp = await page.context().newCDPSession(page)
+  const { width, height } = await page.evaluate(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }))
+  const at = { x: Math.round(width / 2), y: Math.round(height / 2) }
+  const data = { items: [], files: [...files], dragOperationsMask: 1 }
+  for (const type of ["dragEnter", "dragOver", "drop"] as const)
+    await cdp.send("Input.dispatchDragEvent", { type, ...at, data })
+  await cdp.detach()
+}
 
 /** Has main record each URL it opens outside the app, and returns a reader of them. */
 async function recordOpened(app: ElectronApplication): Promise<() => Promise<string[]>> {
@@ -235,6 +262,80 @@ test.describe("the application menu", () => {
     )
     await page.getByRole("button", { name: /^Open Runbook/ }).click()
     await expectRunbook(page, "Chosen runbook")
+  })
+
+  test("a runbook dropped onto the window opens in place of the one shown, a file onto the welcome screen and a folder onto a runbook", async ({
+    launch,
+  }, testInfo) => {
+    const first = writeRunbook(testInfo, "first", "# First dropped\n\nDropped as a file.\n")
+    const second = writeRunbook(testInfo, "second", "# Second dropped\n\nDropped as a folder.\n")
+    const { page } = await launch()
+    await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
+    await dropFile(page, path.join(first, "runbook.mdx"))
+    await expectRunbook(page, "First dropped")
+    await dropFile(page, second)
+    await expectRunbook(page, "Second dropped")
+    await expect(runbookHeading(page, "First dropped")).toHaveCount(0)
+  })
+
+  test("a dropped runbook waits for the person's trust, with Run off", async ({
+    launch,
+  }, testInfo) => {
+    const dir = writeRunbook(
+      testInfo,
+      "untrusted",
+      '# Dropped command\n\n<Command id="hello" command="echo hello" />\n',
+    )
+    const { page } = await launch()
+    await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
+    await dropFile(page, dir)
+    await expectRunbook(page, "Dropped command")
+    await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
+    const hello = page.locator("#runbook-block-hello")
+    await expect(hello.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(hello.getByRole("button", { name: "Run" })).toBeDisabled()
+  })
+
+  test("a drop that isn't a runbook, or doesn't open, keeps the one shown and says why in a box; of several files the first opens, and a box says so", async ({
+    launch,
+  }, testInfo) => {
+    const shown = writeRunbook(testInfo, "shown", "# Shown runbook\n\nStays.\n")
+    const notes = testInfo.outputPath("notes.txt")
+    fs.writeFileSync(notes, "# Notes\n")
+    const empty = testInfo.outputPath("empty")
+    fs.mkdirSync(empty)
+    const first = writeRunbook(testInfo, "first", "# First of two\n")
+    const second = writeRunbook(testInfo, "second", "# Second of two\n")
+    const { app, page } = await launch({ args: [shown] })
+    await expectRunbook(page, "Shown runbook")
+    await recordDialogs(app)
+
+    await dropFile(page, notes)
+    await expect
+      .poll(() => shownDialogs(app))
+      .toEqual([
+        {
+          kind: "error",
+          text: `\nRunbooks could not open ${notes}\nIt isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.`,
+        },
+      ])
+    await dropFile(page, empty)
+    await expect
+      .poll(async () => (await shownDialogs(app)).at(-1))
+      .toEqual({
+        kind: "error",
+        text: `\nRunbooks could not open ${empty}\nThe folder has no runbook.mdx.`,
+      })
+    await expectRunbook(page, "Shown runbook")
+
+    await dropFile(page, path.join(first, "runbook.mdx"), path.join(second, "runbook.mdx"))
+    await expectRunbook(page, "First of two")
+    await expect
+      .poll(async () => (await shownDialogs(app)).at(-1))
+      .toEqual({
+        kind: "info",
+        text: `\n2 files dropped; opened the first\nRunbooks opens one runbook at a time. It opened ${path.join(first, "runbook.mdx")}.`,
+      })
   })
 
   test("File > Open from URL…, Switch Session… and Rename Session… open what they name", async ({
@@ -514,16 +615,111 @@ tools:
     await expect(tool).toContainText(`Found at ${path.join(bin, "runbooks-e2e-profile-tool")}`)
 
     // A profile that ends the shell before it prints PATH: the check looks on
-    // the PATH from before, which still has the tool, and says so.
+    // the PATH from before, which still has the tool, and the block says so
+    // under its description and in its log.
     fs.writeFileSync(path.join(home, ".bash_profile"), "exit 3\n")
-    const words =
-      "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH. The check used the PATH from before."
+    const why =
+      "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH."
+    const notice = block.getByRole("region", { name: "The run used the PATH from before" })
     await again.click()
-    await expect(block.getByText(words, { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(notice.getByText(why, { exact: true })).toBeVisible({ timeout: 30_000 })
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(block).toHaveAttribute("data-outcome", "success")
     await expect(tool).toHaveAttribute("data-status", "found")
-    await expect(block.getByLabel("Log")).toContainText(`[WARN]  ${words}`)
+    await expect(block.getByLabel("Log output", { exact: true })).toContainText(
+      `${why} The run used the PATH from before.`,
+    )
+  })
+
+  test("a read of PATH that fails says so in a notice in the window, once for each failure, until a read ends well", async ({
+    launch,
+  }, testInfo) => {
+    const home = testInfo.outputPath("home")
+    fs.mkdirSync(home, { recursive: true })
+    const profile = path.join(home, ".bash_profile")
+    // A profile that ends the shell before it prints PATH.
+    const broken = "exit 3\n"
+    // One that prints more than a read takes, 1 MiB: it fails another way.
+    const loud = "head -c 2000000 /dev/zero | tr '\\0' x\n"
+    fs.writeFileSync(profile, broken)
+    const runbookDir = writeRunbook(
+      testInfo,
+      "path-notice",
+      `# PATH notice
+
+<Prerequisites id="tools" title="Tools this runbook needs">
+
+\`\`\`yaml
+tools:
+  - sh
+\`\`\`
+
+</Prerequisites>
+`,
+    )
+    // A terminal launch: no capture at start, and each check reads PATH.
+    const { app, page } = await launch({
+      args: [runbookDir],
+      env: { HOME: home, SHELL: "/bin/bash", TERM: "xterm-256color", TERM_PROGRAM: "runbooks-e2e" },
+    })
+    await expectRunbook(page, "PATH notice")
+    await trust(page)
+    const block = page.locator("#runbook-block-tools")
+    const notice = page.getByRole("status", { name: "PATH wasn't read again" })
+    const said = (why: string) =>
+      block
+        .getByRole("region", { name: "The run used the PATH from before" })
+        .getByText(`Runbooks couldn't read PATH again from your login shell: /bin/bash ${why}`, {
+          exact: true,
+        })
+    const noPath = "printed no PATH."
+    const tooMuch = "printed more than 1048576 bytes, the most a read of PATH takes."
+
+    // The check's read fails: the block says so, and so does the window.
+    await block.getByRole("button", { name: "Check the tools", exact: true }).click()
+    await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText(
+      "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH.",
+    )
+    await expect(notice).toContainText(
+      "Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.",
+    )
+    await expect(notice).toContainText("$SHELL -ilc env must finish")
+
+    // A read that ends well: the notice goes.
+    fs.writeFileSync(profile, "")
+    const again = block.getByRole("button", { name: "Check again", exact: true })
+    await again.click()
+    await expect(said(noPath)).toHaveCount(0, { timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-status", "Done")
+    await expect(notice).toHaveCount(0)
+
+    // A new failure shows it again. Dismissed, it stays hidden while the
+    // reads fail, another way too: main says so before the block's run
+    // starts, so once the run has ended, the window has heard it.
+    fs.writeFileSync(profile, broken)
+    await again.click()
+    await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
+    await expect(notice).toBeVisible()
+    await notice.getByRole("button", { name: "Dismiss" }).click()
+    await expect(notice).toHaveCount(0)
+    fs.writeFileSync(profile, loud)
+    await again.click()
+    await expect(said(tooMuch)).toBeVisible({ timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-status", "Done")
+    await expect(notice).toHaveCount(0)
+
+    // Nor does a reload of the page bring it back while the failure lasts.
+    const reloaded = page.waitForEvent("domcontentloaded")
+    await clickMenuItem(app, ["View", "Reload"])
+    await reloaded
+    await expectRunbook(page, "PATH notice")
+    fs.writeFileSync(profile, broken)
+    await again.click()
+    await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-status", "Done")
+    await expect(notice).toHaveCount(0)
   })
 
   test("a terminal launch gives scripts the value it was started with, over the profile's", async ({

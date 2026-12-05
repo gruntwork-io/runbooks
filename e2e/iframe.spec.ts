@@ -23,8 +23,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
-import { inGuest } from "../electron/e2e/webview-guests.ts"
+import { readFromMain } from "./main-process.ts"
+import { inGuest } from "./webview-guests.ts"
 import { expect, expectCleanRunbook, recordBrowserOpens, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
@@ -61,9 +61,9 @@ test.describe("Iframe in the window", () => {
     await expect(docs.getByText(GATE)).toBeVisible()
     await expect(docs.getByRole("link", { name: "Open in browser" })).toBeVisible()
     await expect(docs.getByRole("button", { name: "Reload" })).toHaveCount(0)
-    // A display block: no header, status or tag of the frame's.
+    // A display block: no header, status or id badge of the frame's.
     await expect(docs.locator(".block-header")).toHaveCount(0)
-    await expect(docs.locator(".block-tag")).toHaveCount(0)
+    await expect(docs.locator(".block-corner")).toHaveCount(0)
 
     await expect(blockOf(page, "half").getByTestId("iframe-location")).toHaveText(
       "runbooks.gruntwork.io",
@@ -233,7 +233,7 @@ test.describe("Iframe in the window", () => {
     const pick = (selector: string) => inPicker(`document.querySelector('${selector}').click()`)
 
     // A form step whose fields only the page sets.
-    await expect(status).toHaveText("Needs input: Region, Zone")
+    await expect(picker).toHaveAttribute("data-status", "NeedsInput")
     await expect(picker.getByText("(set above)")).toHaveCount(2)
     await picker.getByRole("button", { name: "Load page" }).click()
     await expect.poll(sent).toBe('{"environment":"staging","token":"<redacted>"}')
@@ -243,7 +243,7 @@ test.describe("Iframe in the window", () => {
     await pick('[data-region="eu-west-1"]')
     await expect(field("Region")).toHaveValue("eu-west-1")
     await expect(field("Zone")).toHaveValue("")
-    await expect(status).toHaveText("Needs input: Zone")
+    await expect(picker).toHaveAttribute("data-status", "NeedsInput")
 
     // The last output the page sets submits the form, with no click on Submit.
     await pick('[data-zone="b"]')
@@ -279,12 +279,12 @@ test.describe("Iframe in the window", () => {
 
     // Reload withdraws the outputs, keeps the values, and the new page sets them again.
     await picker.getByRole("button", { name: "Reload" }).click()
-    await expect(status).toHaveText("Ready")
+    await expect(picker).toHaveAttribute("data-status", "Idle")
     await expect(picker.getByRole("alert")).toHaveCount(0)
     await expect.poll(sent).toBe('{"environment":"production","token":"<redacted>"}')
     await pick('[data-region="us-east-1"]')
     await expect(field("Region")).toHaveValue("us-east-1")
-    await expect(status).toHaveText("Ready")
+    await expect(picker).toHaveAttribute("data-status", "Idle")
     await pick('[data-zone="a"]')
     await expect(status).toHaveText("Done")
     await expect(field("Zone")).toHaveValue("a")
@@ -294,9 +294,10 @@ test.describe("Iframe in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
-    const errorsOf = (id: string) => blockOf(page, id).getByLabel("Configuration errors")
+    const errorsOf = (id: string) =>
+      blockOf(page, id).getByLabel("Configuration errors", { exact: true })
 
-    await expect(blockOf(page, "no_src").locator(".block-header")).toContainText("<Iframe>")
+    await expect(blockOf(page, "no_src")).toHaveAttribute("aria-label", "<Iframe> block")
     await expect(errorsOf("no_src")).toHaveText("Line 7: <Iframe> needs the `src` prop.")
     await expect(errorsOf("plain_http")).toContainText(
       "the `src` prop of <Iframe>: use an https:// URL, an http:// URL on localhost or 127.0.0.1",

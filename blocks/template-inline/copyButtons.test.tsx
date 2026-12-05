@@ -1,13 +1,12 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { PreviewView } from "@runbooks/core/protocol"
 import { installDom } from "@runbooks/ui/test-dom"
+import { RenderedFile } from "./block.ts"
 
 // TemplateInline's two copy buttons, today's (CodeFileHeader.tsx), in a
 // jsdom page (@runbooks/ui/test-dom): what a click puts on the clipboard,
 // and what the button says of it. user-event's setup gives the page its
-// clipboard. The human's ruling of 2026-12-02 (5): "Bring back today's two
-// buttons now."
+// clipboard.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
@@ -15,9 +14,14 @@ const { userEvent } = await import("@testing-library/user-event")
 const { TemplateInlineView } = await import("./View.tsx")
 afterEach(cleanup)
 
-const decode = Schema.decodeUnknownSync(PreviewView)
+const decode = Schema.decodeUnknownSync(RenderedFile)
 
-const draw = (preview: unknown) => render(<TemplateInlineView preview={decode(preview)} />)
+/** The view of the file the engine rendered, `file`, as its view data. */
+const draw = (file: unknown) =>
+  render(<TemplateInlineView viewData={{ _tag: "Read", data: decode(file) }} />)
+
+/** The view while the engine reads the file. */
+const drawReading = () => render(<TemplateInlineView viewData={{ _tag: "Reading" }} />)
 
 const button = (name: string) => screen.getByRole("button", { name })
 const checked = (name: string) => button(name).querySelector(".lucide-check") !== null
@@ -75,12 +79,14 @@ describe("TemplateInline's copy buttons", () => {
   })
 
   it("are not there before the file renders, or when it can't", () => {
-    for (const preview of [
-      { _tag: "Rendering", file: "app.yaml" },
+    drawReading()
+    expect(screen.queryAllByRole("button")).toEqual([])
+    cleanup()
+    for (const file of [
       { _tag: "Failed", file: "app.yaml", message: "boom" },
       { _tag: "TookTooLong", file: "app.yaml" },
     ]) {
-      draw(preview)
+      draw(file)
       expect(screen.queryAllByRole("button")).toEqual([])
       cleanup()
     }

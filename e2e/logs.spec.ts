@@ -17,7 +17,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Locator, Page } from "@playwright/test"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 /** count writes `[time] [INFO]  counting`, then step 1 to step 300. */

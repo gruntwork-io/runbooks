@@ -52,7 +52,12 @@ import {
   oauthUnavailableMessage,
   resolveOAuthClientId,
 } from "../github/auth.ts"
-import { GITLAB_TOKEN_ENV_VARS, mayAutoSendEnvToken, envTokenHost } from "../gitlab/auth.ts"
+import {
+  configuredEnvHost,
+  envTokenHost,
+  GITLAB_TOKEN_ENV_VARS,
+  mayAutoSendEnvToken,
+} from "../gitlab/auth.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import {
   CLI_SOURCE,
@@ -331,6 +336,17 @@ const providerTarget = (provider: GitProvider): Target => ({
 const hostTarget = (host: string): Target => ({ id: host, name: shownHost(host) })
 
 /**
+ * Whether a source's GitLab host is an instance over plain http://, in any
+ * case of the scheme. A token sent there goes unencrypted, so a source
+ * gives no token for one: a block's values only at the instance the block
+ * pins, which it can over http:// only with `allowPlainHttp`; the
+ * environment's never, as it goes only over https. Neither is upgraded to
+ * https://: that reaches a server the source didn't name.
+ */
+const overPlainHttp = (host: string | undefined): boolean =>
+  host !== undefined && normalizeHost("gitlab", host)?.startsWith("http://") === true
+
+/**
  * The host the person typed at the host level, normalized as a `host` pin
  * is, or why it is no host to send their token to: it must be no token
  * (`redactSecrets` leaves it as it is), have a dot in its name unless it
@@ -356,7 +372,7 @@ const typedHostOf = (
   if (host.startsWith("http://"))
     return {
       refused:
-        "Runbooks sends a typed host's token only over https://. The runbook's author can set an http:// instance in the runbook.",
+        "Runbooks sends a typed host's token only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp.",
     }
   return { host }
 }
@@ -577,6 +593,10 @@ export const makeGitProvider =
         const name = names.find((each) => given(environment[each]) !== undefined)
         const bound = envTokenHost(environment, prefix)
         if (name === undefined || bound === undefined) return []
+        // A host variable that names an instance over http:// gives no
+        // token: the environment's goes only over https, and is not sent to
+        // an https:// the variable didn't name. See `overPlainHttp`.
+        if (overPlainHttp(configuredEnvHost(environment, prefix))) return []
         const target = host ?? hostToBaseUrl(bound)
         if (!mayAutoSendEnvToken(target, environment, prefix)) return []
         return [
@@ -618,7 +638,11 @@ export const makeGitProvider =
           }))
         })
 
-      /** A block's values: GitHub's token and host, or GitLab's; refused at a host the pin doesn't name. */
+      /**
+       * A block's values: GitHub's token and host, or GitLab's; refused at a
+       * host the pin doesn't name, and at a GitLab instance over http://
+       * unless it is the one the block pins (`overPlainHttp`).
+       */
       const fromValues = (
         provider: GitProvider,
         values: { readonly [name: string]: { readonly value: Redacted.Redacted<string> } },
@@ -639,6 +663,7 @@ export const makeGitProvider =
         const target = host ?? valuesHost ?? DEFAULT_HOSTS[provider]
         if (host !== undefined && valuesHost !== undefined && valuesHost !== host)
           return Option.none()
+        if (host === undefined && overPlainHttp(valuesHost)) return Option.none()
         return Option.some({
           provider,
           host: target,
@@ -873,10 +898,10 @@ export const makeGitProvider =
        * and refused as a `host` pin is, and as `typedHostOf` says: a
        * token the person types goes to a host they typed only over https.
        * An author reaches an http:// GitLab instance by pinning it with
-       * `instanceUrl`. A GitHub host is always reached over https. The host
-       * is checked here and nowhere else: no token goes to it, and no CLI
-       * is asked about it, until the person signs in there with one of
-       * their own.
+       * `instanceUrl` and setting `allowPlainHttp`. A GitHub host is
+       * always reached over https. The host is checked here and nowhere
+       * else: no token goes to it, and no CLI is asked about it, until the
+       * person signs in there with one of their own.
        */
       const targets = (
         level: string,

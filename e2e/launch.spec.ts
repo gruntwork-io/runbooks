@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import { call } from "./bridge.ts"
 import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 
@@ -91,45 +91,62 @@ function githubOnDisk(testInfo: TestInfo): GitHubOnDisk {
 
 /** What is left in the clones folder of `userDataDir`. */
 function leftInClones(userDataDir: string): string[] {
-  const clones = path.join(userDataDir, "v0", "clones")
+  const clones = path.join(userDataDir, "v1", "clones")
   return fs.existsSync(clones) ? fs.readdirSync(clones) : []
 }
 
 test.describe("launching the rebuilt app", () => {
-  test("with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons", async ({
-    launch,
-  }) => {
-    const { page } = await launch()
-    const welcome = page.getByRole("region", { name: "Open a runbook" })
-    await expect(welcome).toContainText("on the command line")
-    await expect(welcome).toContainText("runbook.mdx")
-    // The header's Menu shows outside it, as today's does. Main runs Open
-    // Runbook and Install (system.spec.ts), and Open from URL opens the
-    // window's dialog (system/openFromUrl.test.tsx): it holds no other
-    // button.
-    await expect(welcome.getByRole("button")).toHaveText([
-      /^Open Runbook/,
-      /^Open from URL/,
-      /^Install command line tool/,
-    ])
-    expect(await openRunbooks(page)).toEqual([])
-  })
+  test(
+    "with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons",
+    { tag: "@packaged" },
+    async ({ launch }) => {
+      const { page } = await launch()
+      const welcome = page.getByRole("region", { name: "Open a runbook" })
+      // Today's logo above the ways, and the app's version under them.
+      await expect(welcome.getByRole("img", { name: "Gruntwork Runbooks" })).toBeVisible()
+      await expect(welcome).toContainText(/Runbooks v\d+\.\d+\.\d+/)
+      // Centred, as today's, in the window's height less 5rem from its top:
+      // a little above the middle of the window.
+      const logo = await welcome.getByRole("img", { name: "Gruntwork Runbooks" }).boundingBox()
+      const version = await welcome.getByText(/^Runbooks v/).boundingBox()
+      const height = await page.evaluate(() => window.innerHeight)
+      if (logo === null || version === null) throw new Error("The welcome screen is not laid out.")
+      const middle = (logo.y + version.y + version.height) / 2
+      expect(Math.abs(middle - (height - 80) / 2)).toBeLessThan(4)
+      // The header's Menu shows outside it, as today's does. Main runs Open
+      // Runbook and Install (system.spec.ts), and Open from URL opens the
+      // window's dialog (system/openFromUrl.test.tsx): it holds no other
+      // button.
+      await expect(welcome.getByRole("button")).toHaveText([
+        /^Open Runbook/,
+        /^Open from URL/,
+        /^Install command line tool/,
+      ])
+      expect(await openRunbooks(page)).toEqual([])
+    },
+  )
 
-  test("with a runbook file's path, opens that runbook", async ({ launch }) => {
-    const runbook = path.join(WALK, "runbook.mdx")
-    const { page } = await launch({ args: [runbook] })
-    await expectCleanRunbook(page)
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
-    expect(await openRunbooks(page)).toEqual([runbook])
-  })
+  test(
+    "with a runbook file's path, opens that runbook",
+    { tag: "@packaged" },
+    async ({ launch }) => {
+      const runbook = path.join(WALK, "runbook.mdx")
+      const { page } = await launch({ args: [runbook] })
+      await expectCleanRunbook(page)
+      await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
+      expect(await openRunbooks(page)).toEqual([runbook])
+    },
+  )
 
-  test("with a relative path, opens the runbook in the folder it names from where it started", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: ["walk"], cwd: RUNBOOKS })
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
-    expect(await openRunbooks(page)).toEqual([path.join(WALK, "runbook.mdx")])
-  })
+  test(
+    "with a relative path, opens the runbook in the folder it names from where it started",
+    { tag: "@packaged" },
+    async ({ launch }) => {
+      const { page } = await launch({ args: ["walk"], cwd: RUNBOOKS })
+      await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
+      expect(await openRunbooks(page)).toEqual([path.join(WALK, "runbook.mdx")])
+    },
+  )
 
   test("with a path to nothing, says so and shows the welcome screen", async ({ launch }) => {
     const missing = path.join(RUNBOOKS, "missing")
@@ -150,12 +167,25 @@ test.describe("launching the rebuilt app", () => {
       env,
       args: ["https://github.com/acme/runbooks/tree/main/walk"],
     })
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+    await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
     const [clone] = leftInClones(userDataDir)
     expect(await openRunbooks(page)).toEqual([
-      path.join(userDataDir, "v0", "clones", String(clone), "runbooks", "walk", "runbook.mdx"),
+      path.join(userDataDir, "v1", "clones", String(clone), "runbooks", "walk", "runbook.mdx"),
     ])
   })
+
+  // The test below reads main's output, so it runs only unpackaged. Once
+  // packaged, a launch has no start gate (fixtures.ts) and the fixture can
+  // miss any of main's output, so an assertion that it holds no secret
+  // would pass on nothing: output() throws instead.
+  test(
+    "hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
+    { tag: "@packaged-only" },
+    async ({ launch }) => {
+      const { output } = await launch()
+      expect(() => output()).toThrow("A packaged launch has no start gate")
+    },
+  )
 
   test("with a URL that can't be cloned, says why in one line without its credentials, and shows the welcome screen", async ({
     launch,
@@ -172,7 +202,7 @@ test.describe("launching the rebuilt app", () => {
     await expect
       .poll(output)
       .toContain(
-        "Runbooks could not open https://github.com/acme/missing/tree/main/walk: authentication failed for github.com/acme/missing (token may be invalid or expired): verify GITHUB_TOKEN, or re-run 'gh auth login'\n",
+        "Runbooks could not open https://github.com/acme/missing/tree/main/walk: authentication failed for github.com/acme/missing (token may be invalid or expired): verify GITHUB_TOKEN, check that the repository exists, or re-run: gh auth login\n",
       )
     expect(
       output()
@@ -190,7 +220,7 @@ test.describe("launching the rebuilt app", () => {
     userDataDir,
   }, testInfo) => {
     const { env } = githubOnDisk(testInfo)
-    const left = path.join(userDataDir, "v0", "clones", "left-by-a-crash", "runbooks")
+    const left = path.join(userDataDir, "v1", "clones", "left-by-a-crash", "runbooks")
     fs.mkdirSync(left, { recursive: true })
     fs.writeFileSync(path.join(left, "runbook.mdx"), "# Left behind\n")
 
@@ -198,61 +228,63 @@ test.describe("launching the rebuilt app", () => {
       env,
       args: ["https://github.com/acme/runbooks/tree/main/walk"],
     })
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+    await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
     const cloned = leftInClones(userDataDir)
     expect(cloned).toHaveLength(1)
     expect(cloned).not.toContain("left-by-a-crash")
 
     await app.close()
-    expect(fs.existsSync(path.join(userDataDir, "v0", "clones"))).toBe(false)
+    expect(fs.existsSync(path.join(userDataDir, "v1", "clones"))).toBe(false)
   })
 
-  test("again with a runbook's path, from another folder, shows that runbook in the first window", async ({
-    launch,
-    launchAgain,
-  }) => {
-    const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
-    await expect(page.getByRole("heading", { level: 1, name: "Command, end to end" })).toBeVisible()
+  test(
+    "again with a runbook's path, from another folder, shows that runbook in the first window",
+    { tag: "@packaged" },
+    async ({ launch, launchAgain }) => {
+      const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
+      await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
 
-    const second = await launchAgain(["walk"], { cwd: RUNBOOKS })
+      const second = await launchAgain(["walk"], { cwd: RUNBOOKS })
 
-    expect(second.code, second.output).toBe(0)
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
-    expect(app.windows()).toHaveLength(1)
-    expect(await openRunbooks(page)).toEqual([
-      path.join(RUNBOOK_FOLDER, "runbook.mdx"),
-      path.join(WALK, "runbook.mdx"),
-    ])
-  })
+      expect(second.code, second.output).toBe(0)
+      await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
+      expect(app.windows()).toHaveLength(1)
+      expect(await openRunbooks(page)).toEqual([
+        path.join(RUNBOOK_FOLDER, "runbook.mdx"),
+        path.join(WALK, "runbook.mdx"),
+      ])
+    },
+  )
 
-  test("again with no runbook focuses the first window and opens nothing", async ({
-    launch,
-    launchAgain,
-  }) => {
-    const { app, page } = await launch()
-    await runInMain(
-      app,
-      ({ BrowserWindow }) => {
-        const [appWindow] = BrowserWindow.getAllWindows()
-        if (!appWindow) throw new Error("the app has no window")
-        const focused: string[] = []
-        Object.assign(globalThis, { focused })
-        const focus = appWindow.focus.bind(appWindow)
-        appWindow.focus = () => {
-          focused.push("focus")
-          focus()
-        }
-      },
-      undefined,
-    )
+  test(
+    "again with no runbook focuses the first window and opens nothing",
+    { tag: "@packaged" },
+    async ({ launch, launchAgain }) => {
+      const { app, page } = await launch()
+      await runInMain(
+        app,
+        ({ BrowserWindow }) => {
+          const [appWindow] = BrowserWindow.getAllWindows()
+          if (!appWindow) throw new Error("the app has no window")
+          const focused: string[] = []
+          Object.assign(globalThis, { focused })
+          const focus = appWindow.focus.bind(appWindow)
+          appWindow.focus = () => {
+            focused.push("focus")
+            focus()
+          }
+        },
+        undefined,
+      )
 
-    const second = await launchAgain([])
+      const second = await launchAgain([])
 
-    expect(second.code, second.output).toBe(0)
-    await expect
-      .poll(() => readFromMain(app, () => Reflect.get(globalThis, "focused"), undefined))
-      .toEqual(["focus"])
-    expect(app.windows()).toHaveLength(1)
-    expect(await openRunbooks(page)).toEqual([])
-  })
+      expect(second.code, second.output).toBe(0)
+      await expect
+        .poll(() => readFromMain(app, () => Reflect.get(globalThis, "focused"), undefined))
+        .toEqual(["focus"])
+      expect(app.windows()).toHaveLength(1)
+      expect(await openRunbooks(page)).toEqual([])
+    },
+  )
 })

@@ -20,6 +20,7 @@ import {
   SchemaRepresentation,
   Scope,
   Stream,
+  SubscriptionRef,
 } from "effect"
 import { FetchHttpClient, HttpEffect } from "effect/http"
 import { type Rpc, RpcClient, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
@@ -47,7 +48,8 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
-import { Engine } from "./engine.ts"
+import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
+import { Engine, type LiveEnvironment } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { makeInProcessClient } from "./inProcess.ts"
 import {
@@ -64,6 +66,7 @@ import {
   type EventEnvelope,
   Forbidden,
   LIMITS,
+  type LoginPathState,
   PERSON_ONLY,
   SessionId,
   type SessionView,
@@ -241,7 +244,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     outputs: (): OutputDecls<string> => ({}),
     run: () => Stream.empty,
     instruction: () => [],
-    plugins: [],
     labels: (p) =>
       p.provider === "gitlab"
         ? { run: "Create Merge Request", running: "Creating Merge Request..." }
@@ -258,6 +260,10 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
   /** An alias of Tells, which has its messages. */
   Teller: { name: "Teller", since: "0.1.0", of: "Tells", locked: { shell: "sh" } },
+  /** A task with a picture of its own, as Command's terminal. */
+  Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "square-terminal" }),
+  /** An alias of Pictured, which has its picture. */
+  PicturedAlias: { name: "PicturedAlias", since: "0.1.0", of: "Pictured", locked: { shell: "sh" } },
   /** A task whose run finishes the session, as Finish's does. */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
   /** An alias of Wrap, whose runs finish it too. */
@@ -284,7 +290,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
         ).join(" "),
       },
     ],
-    plugins: [],
   }),
   /** A task whose instruction is its `markdown` prop, as written. */
   Writes: defineTask({
@@ -300,24 +305,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     outputs: (): OutputDecls<string> => ({}),
     run: () => Stream.empty,
     instruction: (p) => [{ kind: "text", markdown: p.markdown }],
-    plugins: [],
-  }),
-  /** A task that is a progress step only when its props say it makes something, as TemplateInline is. */
-  Preview: defineTask({
-    name: "Preview",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({ generates: Schema.optionalKey(Schema.Boolean) }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: () => [],
-    plugins: [],
-    step: (p) => p.generates === true,
   }),
   /** A display block whose prop is a number written as text, as a client is sent it. */
   Gauge: defineDisplay({
@@ -352,7 +339,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     outputs: (): OutputDecls<string> => ({}),
     run: () => Stream.empty,
     instruction: () => [],
-    plugins: [],
   }),
   /** A display block whose schema encodes its prop as a `Date`, which JSON cannot carry: a bug in a block. */
   Dated: defineDisplay({
@@ -389,7 +375,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
       Effect.fail([
         new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
       ]),
-    plugins: [],
   }),
 })
 
@@ -449,13 +434,21 @@ interface Harness {
   readonly signedInWith?: Array<Readonly<Record<string, Redacted.Redacted<string>>>>
   /** The settings as a person set them: none, so agent access is off, by default. */
   readonly settings?: SettingsChange
+  /** What the entry point sets over the environment, and its reads of PATH: none by default. */
+  readonly liveEnvironment?: LiveEnvironment
 }
 
 /** What a test that drives the engine as an agent sets: agents may. */
 const AGENTS_ALLOWED: SettingsChange = { agentAccess: true }
 
 /** The engine, served by `EngineHandlers`, for a folder that holds `runbook` at `/rb/runbook.mdx`. */
-const served = ({ runbook, scripts = {}, signedInWith = [], settings = {} }: Harness) =>
+const served = ({
+  runbook,
+  scripts = {},
+  signedInWith = [],
+  settings = {},
+  liveEnvironment,
+}: Harness) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
       Engine.layer({
@@ -464,6 +457,7 @@ const served = ({ runbook, scripts = {}, signedInWith = [], settings = {} }: Har
         workingFolders: "/work",
         stateFolders: "/state",
         processEnvironment: {},
+        ...(liveEnvironment === undefined ? {} : { liveEnvironment }),
       }),
     ),
     Layer.provideMerge(testSettingsStore(settings)),
@@ -771,14 +765,14 @@ describe("the in-process transport", () => {
         if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
         const done = yield* person.WaitForBlock({ ...target, timeoutMillis: 5000 })
         expect(done.timedOut).toBe(false)
-        expect(done.block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf(done.block)).toEqual({ _tag: "Done", outcome: "success" })
 
-        const page = yield* person.GetBlock({ ...target, logOffset: 1, logLimit: 1 })
+        const page = asTask(yield* person.GetBlock({ ...target, logOffset: 1, logLimit: 1 }))
         expect(page.log).toEqual({
           run: started.run,
           offset: 1,
           total: 2,
-          lines: [{ stream: "stderr", text: "warn" }],
+          lines: [{ stream: "stderr", text: "warn", at: expect.anything() }],
         })
         const shown = {
           greeting: { _tag: "Shown", value: "hi" },
@@ -788,7 +782,7 @@ describe("the in-process transport", () => {
         expect(yield* person.GetOutputs({ session: view.session })).toEqual({ greet: shown })
 
         yield* person.ResetBlock(target)
-        expect((yield* person.GetBlock(target)).status).toEqual({ _tag: "Idle" })
+        expect(statusOf(yield* person.GetBlock(target))).toEqual({ _tag: "Idle" })
 
         yield* person.CloseSession({ session: view.session })
         const events = yield* recording
@@ -838,11 +832,13 @@ describe("the in-process transport", () => {
           yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
           yield* person.RunBlock(on("bad"))
           const failed = (yield* person.WaitForBlock({ ...on("bad"), timeoutMillis: 5000 })).block
-          expect(failed.status).toEqual({
+          expect(statusOf(failed)).toEqual({
             _tag: "Failed",
             error: new TaskFailed({ message: "exit 2", exitCode: 2 }),
           })
-          const git = (yield* person.WaitForBlock({ ...on("git"), timeoutMillis: 5000 })).block
+          const git = asCredential(
+            (yield* person.WaitForBlock({ ...on("git"), timeoutMillis: 5000 })).block,
+          )
           expect(git.credential).toMatchObject({ _tag: "Unavailable" })
           expect(git.credential?._tag === "Unavailable" && git.credential.error).toBeInstanceOf(
             CredentialError,
@@ -884,7 +880,7 @@ describe("the in-process transport", () => {
         )
         yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
         const signedOut = yield* person.WaitForBlock({ ...cloudBlock, timeoutMillis: 5000 })
-        expect(signedOut.block.credential?._tag).toBe("SignedOut")
+        expect(asCredential(signedOut.block).credential?._tag).toBe("SignedOut")
 
         const fields = { accessKey: Redacted.make("AKIA-ID"), secretKey: Redacted.make("hunter2") }
         expect(
@@ -894,7 +890,7 @@ describe("the in-process transport", () => {
           }),
         ).toEqual({ _tag: "Accepted" })
         const ready = yield* person.WaitForBlock({ ...cloudBlock, timeoutMillis: 5000 })
-        expect(ready.block.credential?._tag).toBe("Ready")
+        expect(asCredential(ready.block).credential?._tag).toBe("Ready")
         const outputs = yield* person.GetOutputs({ session: view.session })
         expect(outputs.cloud).toEqual({
           account: { _tag: "Shown", value: "111" },
@@ -984,9 +980,55 @@ describe("the in-process transport", () => {
     )
   })
 
+  it("tells a person whether main's reads of PATH fail, now and at each change, and refuses an agent", async () => {
+    const reads = Effect.runSync(SubscriptionRef.make<LoginPathState>({ _tag: "Read" }))
+    const liveEnvironment: LiveEnvironment = {
+      now: Effect.succeed({}),
+      freshPath: Effect.succeedNone,
+      reads: SubscriptionRef.changes(reads),
+    }
+    const failing: LoginPathState = {
+      _tag: "NotRead",
+      failure: 1,
+      message: "Runbooks couldn't read PATH again from your login shell: /bin/zsh printed no PATH.",
+    }
+    await withClients(
+      { runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED, liveEnvironment },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const watched = yield* person.WatchLoginPath(undefined, { asQueue: true })
+          expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+          yield* SubscriptionRef.set(reads, failing)
+          expect(yield* Queue.take(watched)).toEqual(failing)
+          yield* SubscriptionRef.set(reads, { _tag: "Read" })
+          expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+          // A watch opened while the reads fail hears so first.
+          yield* SubscriptionRef.set(reads, { ...failing, failure: 2 })
+          const later = yield* person.WatchLoginPath(undefined, { asQueue: true })
+          expect(yield* Queue.take(later)).toEqual({ ...failing, failure: 2 })
+          expect(yield* Effect.flip(Stream.runCollect(agent.WatchLoginPath()))).toEqual(
+            new Forbidden({ command: "WatchLoginPath", origin: "agent", reason: "personOnly" }),
+          )
+        }),
+    )
+  })
+
+  it("tells a person PATH is read, and nothing more, where the entry point reads no PATH again", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const watched = yield* person.WatchLoginPath(undefined, { asQueue: true })
+        expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+        // The stream stays open, and says nothing more.
+        expect(yield* Queue.take(watched).pipe(Effect.timeoutOption(Duration.millis(50)))).toEqual(
+          Option.none(),
+        )
+      }),
+    )
+  })
+
   it("reads a person the custom CA file the settings name, and refuses an agent", async () => {
     const ca = readFileSync(
-      new URL("../../../../test/fixtures/tls/ca.pem", import.meta.url),
+      new URL("../../../../testdata/test-fixtures/tls/ca.pem", import.meta.url),
       "utf8",
     )
     await Effect.runPromise(
@@ -1214,7 +1256,9 @@ describe("a task's words for its run", () => {
     ids: ReadonlyArray<string>,
   ) =>
     Effect.forEach(ids, (id) =>
-      Effect.map(person.GetBlock({ session, block: blockId(id) }), (block) => block.labels),
+      Effect.map(person.GetBlock({ session, block: blockId(id) }), (block) =>
+        "labels" in block ? block.labels : undefined,
+      ),
     )
 
   it("are in its view, an alias's its block's, and none for a block without or a misconfigured one", async () => {
@@ -1315,7 +1359,7 @@ describe("a task's words for its run", () => {
             { run: 'Ship (note="hi!")', running: "Shipping" },
           ])
           const ship = { session, block: blockId("ship") }
-          const [key] = (yield* person.GetBlock(ship)).fields ?? []
+          const [key] = asTask(yield* person.GetBlock(ship)).fields ?? []
           expect(key?.resolvedValue).toEqual({ _tag: "Hidden" })
           const seen = JSON.stringify([
             yield* person.GetBlock(ship),
@@ -1351,7 +1395,7 @@ describe("what a task's run found", () => {
   ) =>
     Effect.gen(function* () {
       for (let tries = 0; tries < 500; tries += 1) {
-        const view = yield* person.GetBlock(target)
+        const view = asTask(yield* person.GetBlock(target))
         if ((view.log?.total ?? 0) > 0) return view
         yield* Effect.sleep(Duration.millis(10))
       }
@@ -1367,12 +1411,12 @@ describe("what a task's run found", () => {
         const view = yield* opened(person)
         const on = (block: string) => ({ session: view.session, block: blockId(block) })
         yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
-        expect((yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+        expect(asTask(yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
         yield* ranAll(person, view.session, ["twice", "fails"])
-        const twice = yield* person.GetBlock(on("twice"))
+        const twice = asTask(yield* person.GetBlock(on("twice")))
         expect(twice.status).toEqual({ _tag: "Done", outcome: "success" })
         expect(twice.findings).toEqual({ count: "2" })
-        const fails = yield* person.GetBlock(on("fails"))
+        const fails = asTask(yield* person.GetBlock(on("fails")))
         expect(fails.status).toEqual({
           _tag: "Failed",
           error: new TaskFailed({ message: "the check failed" }),
@@ -1385,8 +1429,9 @@ describe("what a task's run found", () => {
         expect(running.status).toEqual({ _tag: "Running" })
         expect(running.findings).toBeUndefined()
         expect(yield* person.CancelBlock(on("hangs"))).toBe("cancelled")
-        const cancelled = (yield* person.WaitForBlock({ ...on("hangs"), timeoutMillis: 5000 }))
-          .block
+        const cancelled = asTask(
+          (yield* person.WaitForBlock({ ...on("hangs"), timeoutMillis: 5000 })).block,
+        )
         expect(cancelled.status).toMatchObject({ _tag: "Failed" })
         expect(cancelled.findings).toEqual({ count: "4" })
 
@@ -1394,12 +1439,14 @@ describe("what a task's run found", () => {
         yield* person.RunBlock(on("hangs"))
         expect((yield* onceLogged(person, on("hangs"))).findings).toBeUndefined()
         const counts = () =>
-          Effect.map(ranAll(person, view.session, ["counts"]), ([ran]) => ran?.block.findings)
+          Effect.map(ranAll(person, view.session, ["counts"]), ([ran]) =>
+            ran === undefined ? undefined : asTask(ran.block).findings,
+          )
         expect(yield* counts()).toEqual({ count: "1" })
         expect(yield* counts()).toEqual({ count: "2" })
         expect(yield* counts()).toBeUndefined()
         yield* person.ResetBlock(on("twice"))
-        expect((yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+        expect(asTask(yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
       }),
     )
   })
@@ -1427,26 +1474,26 @@ describe("what a task's run found", () => {
           "nan",
           "bigint",
         ])
-        const fits = yield* person.GetBlock(on("fits"))
+        const fits = asTask(yield* person.GetBlock(on("fits")))
         expect(JSON.stringify(fits.findings).length).toBe(LIMITS.maxFindingsChars)
         expect(fits.log?.total).toBe(0)
-        const logOf = (block: BlockView) =>
+        const logOf = (block: Extract<BlockView, { readonly class: "task" }>) =>
           (block.log?.lines ?? []).map(({ text }) => text).join("\n")
         for (const block of ["large", "thenLarge"]) {
-          const dropped = yield* person.GetBlock(on(block))
+          const dropped = asTask(yield* person.GetBlock(on(block)))
           expect(dropped.status).toEqual({ _tag: "Done", outcome: "success" })
           expect(dropped.findings).toBeUndefined()
           expect(logOf(dropped)).toContain(`over the limit of ${LIMITS.maxFindingsChars}`)
         }
-        const infinite = yield* person.GetBlock(on("infinite"))
+        const infinite = asTask(yield* person.GetBlock(on("infinite")))
         expect(infinite.findings).toBeUndefined()
         expect(logOf(infinite)).toContain("its block could not encode it")
-        const undeclared = yield* person.GetBlock(on("undeclared"))
+        const undeclared = asTask(yield* person.GetBlock(on("undeclared")))
         expect(undeclared.findings).toBeUndefined()
         expect(logOf(undeclared)).toContain("its block declares no findings")
         // An encoding that isn't JSON: JSON holds no NaN, and JSON.stringify throws on a bigint.
         for (const block of ["nan", "bigint"]) {
-          const notJson = yield* person.GetBlock(on(block))
+          const notJson = asTask(yield* person.GetBlock(on(block)))
           expect(notJson.status).toEqual({ _tag: "Done", outcome: "success" })
           expect(notJson.findings).toBeUndefined()
           expect(logOf(notJson)).toContain("its block could not encode it (Expected JSON value")
@@ -1476,7 +1523,7 @@ describe("the session's document", () => {
           { question: "Region?" },
         ])
         const where = { session, block: blockId("where") }
-        expect((yield* person.GetBlock(where)).fields?.map((f) => f.name)).toEqual(["region"])
+        expect(asForm(yield* person.GetBlock(where)).fields?.map((f) => f.name)).toEqual(["region"])
         yield* person.SetValues({ ...where, values: { region: "eu-west-1" } })
         yield* person.TrustSession({ session, hash: view.trust.hash })
         expect(yield* person.RunBlock(where)).toMatchObject({ _tag: "Submitted" })
@@ -1494,7 +1541,7 @@ describe("the session's document", () => {
         const view = yield* opened(person)
         const where = { session: view.session, block: blockId("where") }
         yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
-        const field = (yield* agent.GetBlock(where)).fields?.find((f) => f.name === "region")
+        const field = asForm(yield* agent.GetBlock(where)).fields?.find((f) => f.name === "region")
         expect([field?.readOnly, field?.reviewed]).toEqual(["view", true])
 
         const set = yield* agent.SetValues({ ...where, values: { region: "us-east-1" } })
@@ -1593,13 +1640,56 @@ describe("the session's document", () => {
     )
   })
 
-  it("says which blocks are progress steps: no display block, and a task or form unless its props say not", async () => {
+  it("gives each block's id as the author wrote it beside the normalized one where they differ, a misconfigured block's too", async () => {
+    const runbook = [
+      '<Note title="Heads up">\n\nRead this.\n\n</Note>',
+      '<Bash id="say-hi" command="echo hi" />',
+      '<Run id="broken-run" args="not-a-list" />',
+      '<Bash id="plain" command="echo hi" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(blocks.map((block) => [block._tag, block.id, block.idAsWritten])).toEqual([
+          ["Configured", undefined, undefined],
+          ["Configured", "say_hi", "say-hi"],
+          ["Misconfigured", "broken_run", "broken-run"],
+          ["Configured", "plain", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("names the picture a task's block draws, for an alias its block's, a misconfigured task's too, and none for a block that names none", async () => {
+    const runbook = [
+      FORM,
+      '<Pictured id="pictured" />',
+      '<PicturedAlias id="alias" />',
+      '<Pictured id="broken" args="not-a-list" />',
+      '<Probe id="tools" command="x" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        // Only a task has an icon.
+        expect(
+          blocks.map((block) => [block.tag, block._tag, "icon" in block ? block.icon : undefined]),
+        ).toEqual([
+          ["Form", "Configured", undefined],
+          ["Pictured", "Configured", "square-terminal"],
+          ["PicturedAlias", "Configured", "square-terminal"],
+          ["Pictured", "Misconfigured", "square-terminal"],
+          ["Probe", "Configured", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("says which blocks are progress steps: no display block or misconfigured one, and every other", async () => {
     const runbook = [
       '<Note title="Heads up">\n\nRead this.\n\n</Note>',
       FORM,
       '<Bash id="greet" command="echo hi" />',
-      '<Preview id="peek" />',
-      '<Preview id="made" generates={true} />',
       '<CloudLogin id="cloud" detect={false} />',
       '<Run id="broken" args="not-a-list" />',
     ].join("\n\n")
@@ -1612,8 +1702,6 @@ describe("the session's document", () => {
           ["Note", false],
           ["Form", true],
           ["Bash", true],
-          ["Preview", false],
-          ["Preview", true],
           ["CloudLogin", true],
           ["Run", "Misconfigured"],
         ])
@@ -1667,7 +1755,7 @@ describe("the session's document", () => {
           blocks.map((block) => [
             block.tag,
             block._tag,
-            block._tag === "Configured" ? block.messages : undefined,
+            "messages" in block ? block.messages : undefined,
           ]),
         ).toEqual([
           ["Form", "Configured", undefined],
@@ -1695,7 +1783,7 @@ describe("the session's document", () => {
           blocks.map((block) => [
             block.tag,
             block._tag,
-            block._tag === "Configured" ? block.finishesSession : undefined,
+            "finishesSession" in block ? block.finishesSession : undefined,
           ]),
         ).toEqual([
           ["Form", "Configured", undefined],
@@ -1708,7 +1796,7 @@ describe("the session's document", () => {
     )
   })
 
-  it("says which block previews a file, a display's or a task's, and no other block", async () => {
+  it("says what a read of a block's view data may do, a display's or a task's, and no other block's", async () => {
     const runbook = [
       FORM,
       '<Snippet file="a.txt">\n```\na\n```\n</Snippet>',
@@ -1723,12 +1811,12 @@ describe("the session's document", () => {
           blocks.map((block) => [
             block.tag,
             block._tag,
-            block._tag === "Configured" ? block.previews : undefined,
+            "viewDataDoes" in block ? block.viewDataDoes : undefined,
           ]),
         ).toEqual([
           ["Form", "Configured", undefined],
-          ["Snippet", "Configured", true],
-          ["Render", "Configured", true],
+          ["Snippet", "Configured", "render the file its template shows"],
+          ["Render", "Configured", "render the file its template shows"],
           ["Probe", "Configured", undefined],
           ["Snippet", "Misconfigured", undefined],
         ])
@@ -1828,7 +1916,7 @@ describe("the session's document", () => {
         expect((yield* person.GetOutputs({ session })).greet?.secret_token).toEqual({
           _tag: "Hidden",
         })
-        const fields = (yield* person.GetBlock({ session, block: blockId("config") })).fields
+        const fields = asForm(yield* person.GetBlock({ session, block: blockId("config") })).fields
         expect(fields?.map((f) => [f.name, f.value])).toEqual([
           ["token", { _tag: "Hidden" }],
           ["password", { _tag: "Hidden" }],
@@ -1951,7 +2039,7 @@ describe("the session's document", () => {
     )
   })
 
-  it("sends a form's and a credential block's view only the props they show, beside no secret", async () => {
+  it("sends a form's view only the props it shows, and a credential block's none, beside no secret", async () => {
     const runbook = [
       '<Publisher id="pick" outputs={{ PATH: "path" }} label="Pick **one**">',
       "```yaml",
@@ -1987,7 +2075,7 @@ describe("the session's document", () => {
           },
         })
         expect(pick?._tag === "Configured" && pick.props).toEqual({ label: "Pick **one**" })
-        expect(login?._tag === "Configured" && login.props).toEqual({ note: "Signs in" })
+        expect(login?._tag === "Configured" && login.props).toBeUndefined()
         expect(login).not.toHaveProperty("markdown")
         for (const text of printed(document))
           for (const secret of [SECRET_DEFAULT, SECRET_SIGN_IN_DEFAULT])
@@ -2035,7 +2123,8 @@ describe("agent access", () => {
       ListSessions: agent.ListSessions(),
       GetSession: agent.GetSession({ session }),
       GetDocument: agent.GetDocument({ session }),
-      TrustSession: agent.TrustSession({ session, hash: view.trust.hash }),
+      TrustSession: agent.TrustSession({ session, hash: view.trust.hash, remember: true }),
+      ForgetTrust: agent.ForgetTrust({ session }),
       RenameSession: agent.RenameSession({ session, name: "agent-session" }),
       ListSavedSessions: agent.ListSavedSessions(),
       LaunchRunbook: agent.LaunchRunbook({}),
@@ -2076,6 +2165,7 @@ describe("agent access", () => {
       ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
       WatchSettings: Stream.runCollect(agent.WatchSettings()),
       WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
+      WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
       SendWindowCommand: agent.SendWindowCommand({ command: "find" }),
       WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
       SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
@@ -2200,6 +2290,7 @@ const UNUSED = {
   GetSession: unused,
   GetDocument: unused,
   TrustSession: unused,
+  ForgetTrust: unused,
   RenameSession: unused,
   ListSavedSessions: unused,
   LaunchRunbook: unused,
@@ -2233,6 +2324,7 @@ const UNUSED = {
   ChangeSettings: unused,
   WatchSettings: () => Stream.die("not used in this test"),
   WatchAgentListener: () => Stream.die("not used in this test"),
+  WatchLoginPath: () => Stream.die("not used in this test"),
   SendWindowCommand: unused,
   WatchWindowCommands: () => Stream.die("not used in this test"),
   SendAppCommand: unused,
@@ -2425,10 +2517,10 @@ describe("a block's instruction", () => {
         const on = (block: string) =>
           person.GetBlock({ session: view.session, block: blockId(block) })
 
-        expect((yield* on("deploy")).instruction).toEqual([
+        expect(asTask(yield* on("deploy")).instruction).toEqual([
           { kind: "code", language: "bash", code: "tofu apply" },
         ])
-        expect((yield* on("cloud")).instruction).toEqual([
+        expect(asCredential(yield* on("cloud")).instruction).toEqual([
           { kind: "text", markdown: "Sign in to the account 111.", tree: expect.anything() },
           { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
         ])
@@ -2442,7 +2534,9 @@ describe("a block's instruction", () => {
     await withClients({ runbook: INSTRUCTED }, ({ person }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
-        const says = yield* person.GetBlock({ session: view.session, block: blockId("says") })
+        const says = asTask(
+          yield* person.GetBlock({ session: view.session, block: blockId("says") }),
+        )
         expect(says.instruction).toEqual([
           {
             kind: "text",
@@ -2470,7 +2564,7 @@ describe("a block's instruction", () => {
         const on = (block: string) =>
           person.GetBlock({ session: view.session, block: blockId(block) })
         const text = (value: string) => ({ type: "text", value })
-        expect((yield* on("marked")).instruction).toEqual([
+        expect(asTask(yield* on("marked")).instruction).toEqual([
           {
             kind: "text",
             markdown: "Run **this** with `tofu`.",
@@ -2491,7 +2585,7 @@ describe("a block's instruction", () => {
             },
           },
         ])
-        expect((yield* on("deep")).instruction).toEqual([{ kind: "text", markdown: deep }])
+        expect(asTask(yield* on("deep")).instruction).toEqual([{ kind: "text", markdown: deep }])
       }),
     )
   })

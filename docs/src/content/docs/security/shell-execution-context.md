@@ -43,7 +43,9 @@ On macOS and Linux, however you started it, Runbooks reads `PATH` again from you
 
 It adds the folders your login shell's `PATH` has and Runbooks' doesn't to the end of the `PATH` every script starts with. It removes and reorders none, and changes no other variable. So a tool you install in a terminal, even into a folder your profile only now puts on `PATH`, is found once you come back to Runbooks.
 
-One read runs at a time. A read asked for while one runs, by the window or by a check, starts when that one ends, and a check waits for it, so it sees what changed before you clicked. A login shell that doesn't finish within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. A read that is stopped or fails leaves `PATH` as it was. A Prerequisites check that waited for it says so below its tools and in its log, and looks on the `PATH` from before; the app's log says why too.
+One read runs at a time. A read asked for while one runs, by the window or by a check, starts when that one ends, and a check waits for it, so it sees what changed before you clicked. A login shell that doesn't finish within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. A read that is stopped or fails leaves `PATH` as it was. A Prerequisites check that waited for it says so under its block's description and in its log, and looks on the `PATH` from before; the app's log says why too.
+
+The window says so too, in a notice at the top: why the read failed, that scripts keep the `PATH` from before, and what a read needs: `SHELL` names a login shell that is installed, and `$SHELL -ilc env` finishes soon in a terminal and prints your environment, `PATH` among it, without much else. It shows once for each failure, which lasts until a read ends well. While your login shell keeps failing, coming back to Runbooks doesn't bring back a notice you closed, nor does opening another runbook. The notice goes once a read ends well, and the next read that fails shows it again.
 
 On Windows, Runbooks doesn't read `PATH` again: restart it to pick up a changed `PATH`.
 

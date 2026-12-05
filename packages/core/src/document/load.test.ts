@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
-import { Effect, Schema } from "effect"
-import { RunbookPath } from "@runbooks/blocks-core/contract"
+import { Effect, Schema, Stream } from "effect"
+import { defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
 import { FileNotFoundError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { errorsOf } from "../test-utils/blockNode.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { configErrors, type ParseResult, type RunbookDocument } from "./document.ts"
@@ -12,7 +13,7 @@ import { loadRunbook } from "./load.ts"
 import { parseRunbook } from "./parse.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
-/** The most a runbook file may hold, as the human ruled it (2026-11-28): 256 KiB. */
+/** `MAX_RUNBOOK_BYTES`, written out: load.ts says why it is 256 KiB. */
 const CAP = 256 * 1024
 
 /** Loads `/rb/runbook.mdx` from an in-memory folder holding `files`, with `dirs` as folders. */
@@ -150,12 +151,12 @@ describe("loadRunbook", () => {
       "/rb/scripts/ok.sh": "echo ok\n",
     })
     if (result._tag === "Invalid") throw new Error("refused")
-    expect(result.document.blocks.map((b) => [b.idAsWritten, b.errors.map((e) => e.code)])).toEqual(
-      [
-        ["missing", ["badFile"]],
-        ["working", []],
-      ],
-    )
+    expect(
+      result.document.blocks.map((b) => [b.idAsWritten, errorsOf(b).map((e) => e.code)]),
+    ).toEqual([
+      ["missing", ["badFile"]],
+      ["working", []],
+    ])
     expect(fileHashes(result.document)).toEqual([
       ["scripts/ok.sh", fileHash(Buffer.from("echo ok\n"))],
     ])
@@ -304,7 +305,7 @@ describe("parseRunbook, given a path the loader could not use", () => {
       new Map([[toPath(path), fact]]),
     )
     if (result._tag === "Invalid") throw new Error("refused")
-    const errors = result.document.blocks[0]?.errors ?? []
+    const errors = errorsOf(result.document.blocks[0])
     expect(errors.map((e) => [e.code, e.location.prop])).toEqual([["badFile", "path"]])
     for (const part of parts) expect(errors[0]?.message).toContain(part)
     expect(fileHashes(result.document)).toEqual([])
@@ -319,7 +320,7 @@ describe("parseRunbook without the files", () => {
       appVersion: "0.31.0",
     })
     if (result._tag === "Invalid") throw new Error("refused")
-    expect(result.document.blocks[0]?.errors.map((e) => e.message)).toEqual([
+    expect(errorsOf(result.document.blocks[0]).map((e) => e.message)).toEqual([
       '`path` on <Run id="a"> names a.sh, which was not read. Load the runbook with loadRunbook, which reads the files its blocks name.',
     ])
     expect(fileHashes(result.document)).toEqual([])
@@ -391,7 +392,7 @@ describe("a block whose files name further files", () => {
     if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
     const [node] = result.document.blocks
     // A further file's template references are checked as the block's own files' are.
-    expect(node?.errors.map((e) => e.message)).toEqual([
+    expect(errorsOf(node).map((e) => e.message)).toEqual([
       'shared/b.txt, a file <Bundle id="b"> names, reads {{ .outputs.b.x }}, and <Bundle id="b"> doesn\'t declare `x`. It declares no outputs.',
     ])
     expect(node?.files.map(String)).toEqual(["main", "shared", "deep"])
@@ -428,7 +429,7 @@ describe("a block whose files name further files", () => {
       { "/rb/hooks": "/rb/.git/hooks" },
     )
     if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
-    expect(result.document.blocks[0]?.errors.map((e) => [e.code, e.message])).toEqual([
+    expect(errorsOf(result.document.blocks[0]).map((e) => [e.code, e.message])).toEqual([
       [
         "badFile",
         "<Bundle id=\"b\"> names ../outside, which is outside the runbook's folder. A block can only name files in its runbook's folder.",
@@ -461,5 +462,103 @@ describe("a block whose files name further files", () => {
     if (again._tag === "Invalid") throw new Error("refused")
     expect(again.document.blocks[0]?.files.map(String)).toEqual(["main", "shared"])
     expect(again.document.hash).toEqual(first.document.hash)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A block's files: what `runbookFiles` names, then its script files
+// ---------------------------------------------------------------------------
+
+const PathsProps = Schema.Struct({
+  path: Schema.optionalKey(RunbookPath),
+  script: Schema.optionalKey(RunbookPath),
+})
+type PathsProps = typeof PathsProps.Type
+
+/** A toy task named `name` whose `runbookFiles` are what `named` gives, and whose script files what `runs` gives. */
+const pathsToy = (
+  name: string,
+  named: (p: PathsProps) => ReadonlyArray<RunbookPath>,
+  runs: (p: PathsProps) => ReadonlyArray<RunbookPath>,
+) =>
+  defineTask({
+    name,
+    since: "0.1.0",
+    class: "task",
+    props: PathsProps,
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: named,
+    scripts: (p) => runs(p).map((path) => ({ _tag: "File", path }) as const),
+    provides: ["run"],
+    effects: ["process"],
+    outputs: () => ({}),
+    run: () => Stream.empty,
+    instruction: () => [],
+  })
+
+const pathOf = (p: PathsProps) => (p.path === undefined ? [] : [p.path])
+const scriptOf = (p: PathsProps) => (p.script === undefined ? [] : [p.script])
+
+const PATHS_REGISTRY = {
+  ...TOY_REGISTRY,
+  // Names its `path` both ways, as a block that runs a file its form also reads.
+  Both: pathsToy("Both", pathOf, pathOf),
+  NamedTwice: pathsToy(
+    "NamedTwice",
+    (p) => [...pathOf(p), ...pathOf(p)],
+    () => [],
+  ),
+  RunsTwice: pathsToy(
+    "RunsTwice",
+    () => [],
+    (p) => [...pathOf(p), ...pathOf(p)],
+  ),
+  // Names its `path` as a file and runs its `script`.
+  Apart: pathsToy("Apart", pathOf, scriptOf),
+}
+
+/** The one block of `runbook`, loaded from an in-memory folder that holds `files`: its files, and its errors' codes. */
+const onlyBlock = async (runbook: string, files: Record<string, string> = {}) => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      yield* fs.mkdir("/rb")
+      return yield* loadRunbook(RUNBOOK, PATHS_REGISTRY, { appVersion: "0.31.0" })
+    }).pipe(Effect.provide(makeTestFileSystem({ [RUNBOOK]: runbook, ...files }))),
+  )
+  if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
+  const [block] = result.document.blocks
+  return { files: block?.files.map(String), errors: errorsOf(block).map((e) => e.code) }
+}
+
+describe("a block's files", () => {
+  it("hold a path once that it names both in `runbookFiles` and as a script, and one that is missing is one error", async () => {
+    expect(await onlyBlock('<Both id="b" path="a.sh" />', { "/rb/a.sh": "echo a\n" })).toEqual({
+      files: ["a.sh"],
+      errors: [],
+    })
+    expect(await onlyBlock('<Both id="b" path="a.sh" />')).toEqual({
+      files: ["a.sh"],
+      errors: ["badFile"],
+    })
+  })
+
+  it("hold a path once that `runbookFiles` names twice", async () => {
+    expect(
+      await onlyBlock('<NamedTwice id="b" path="a.sh" />', { "/rb/a.sh": "echo a\n" }),
+    ).toEqual({ files: ["a.sh"], errors: [] })
+  })
+
+  it("hold a script file once that the block runs twice", async () => {
+    expect(await onlyBlock('<RunsTwice id="b" path="a.sh" />', { "/rb/a.sh": "echo a\n" })).toEqual(
+      { files: ["a.sh"], errors: [] },
+    )
+  })
+
+  it("hold each path as written: ./a.sh and a.sh are two", async () => {
+    expect(
+      await onlyBlock('<Apart id="b" path="./a.sh" script="a.sh" />', { "/rb/a.sh": "echo a\n" }),
+    ).toEqual({ files: ["./a.sh", "a.sh"], errors: [] })
   })
 })

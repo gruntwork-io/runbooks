@@ -1,0 +1,222 @@
+# The kitchen sink as a frozen fixture.
+# Its tests run on a copy with baseline/behaviour-changes/kitchen-sink.patch
+# applied, as the baseline gate and e2e/kitchen-sink.spec.ts run it: the
+# patch gives verify-env its envFrom, pr-test the `repository` it now
+# requires, and merged-inputs-cmd outputs the test reads, and rewrites the
+# scripts it names. Unpatched, verify-env fails, verify-workdir fails (it
+# wants change-dir's cd to carry over into it), merged-inputs-cmd
+# publishes no output, and pr-test is a configuration error.
+#
+# clone-test clones https://github.com/gruntwork-io/runbooks.git, which
+# the clone-and-pull-request test has git read as
+# testdata/test-fixtures/git-remotes/infra.bundle: see its README.
+
+version: 1
+
+settings:
+  use_temp_working_dir: true
+  timeout: 2m
+  parallelizable: true
+
+tests:
+  - name: env-and-working-folder
+    description: |
+      A run's $RUNBOOK_ENV reaches a block that names it in envFrom, and a
+      cd in one script doesn't reach the next block. verify-env waits for
+      set-env until it has run.
+    steps:
+      - block: verify-env
+        expect: blocked
+      - block: set-env
+        expect: success
+      - block: verify-env
+        expect: success
+      - block: change-dir
+        expect: success
+      - block: verify-workdir
+        expect: success
+
+  - name: commands-checks-and-outputs
+    description: |
+      The scripted Commands and Checks run, their outputs reach the blocks
+      that read them, a Check that exits 2 warns, and later Inputs blocks
+      override earlier ones in an inputsId list: merged-inputs-cmd gets
+      color from defaults-merge and size from overrides-merge. The
+      DirPicker takes its path as a form takes a value; it checks no folder
+      is there, so its PATH is the value typed.
+    inputs:
+      all-types.required_string: "given"
+      dir-picker-test.path: templates/sample-config
+    steps:
+      - block: simple-inline-cmd
+        expect: success
+      - block: consume-outputs
+        expect: blocked
+        missing_outputs: ["outputs.setup_outputs.account_id", "outputs.setup_outputs.region"]
+      - block: setup-outputs
+        expect: success
+        assertions:
+          - type: output_equals
+            block: setup-outputs
+            output: account_id
+            value: "123456789012"
+          - type: output_equals
+            block: setup-outputs
+            output: region
+            value: us-west-2
+      - block: consume-outputs
+        expect: success
+      - block: cmd-with-inputs
+        expect: success
+      - block: cmd-inline-inputs
+        expect: success
+        assertions:
+          - type: output_equals
+            block: cmd-inline-inputs
+            output: result
+            value: mixed-success
+      - block: list-complex-data
+        expect: success
+      - block: check-pass
+        expect: success
+      - block: check-warn
+        expect: warn
+      - block: check-with-inputs
+        expect: success
+      - block: capture-files
+        expect: success
+        assertions:
+          - type: files_generated
+            block: capture-files
+            min_count: 2
+      - block: logging-demo
+        expect: success
+      - block: merged-inputs-cmd
+        expect: success
+        assertions:
+          - type: output_equals
+            block: merged-inputs-cmd
+            output: color
+            value: blue
+          - type: output_equals
+            block: merged-inputs-cmd
+            output: size
+            value: large
+      - block: expr-test
+        expect: success
+      - block: expr-check
+        expect: success
+      - block: dir-picker-test
+        expect: success
+        assertions:
+          - type: output_equals
+            block: dir-picker-test
+            output: PATH
+            value: templates/sample-config
+    assertions:
+      - type: file_contains
+        path: config.json
+        contains: '"source": "kitchen-sink"'
+      - type: file_exists
+        path: scripts/deploy.sh
+
+  - name: templates
+    description: |
+      The Template and each TemplateInline render the inputs and outputs
+      they read; one with generateFile writes its file.
+    inputs:
+      all-types.required_string: "given"
+      all-types.plain_string: "kitchen"
+      all-types.enum_field: "staging"
+    steps:
+      - block: setup-outputs
+        expect: success
+      - block: list-complex-data
+        expect: success
+      - block: sample-config
+        expect: success
+      - block: users-list
+        expect: success
+      - block: teams-list
+        expect: success
+      - block: simple-inline-tpl
+        expect: success
+      - block: output-preview
+        expect: success
+      - block: gen-file-tpl
+        expect: success
+        assertions:
+          - type: files_generated
+            block: gen-file-tpl
+      - block: combined-tpl
+        expect: success
+    assertions:
+      - type: file_contains
+        path: generated.yaml
+        contains: "env: staging"
+      - type: file_contains
+        path: generated.yaml
+        contains: "name: kitchen"
+
+  - name: without-logins
+    description: |
+      aws-auth-test and google-auth-test look for no login
+      (detectCredentials={false}), so they skip whatever the environment
+      holds. gh-auth-test looks, and skips because the test's env empties
+      every variable a GitHub token is read from: `runbooks test` never
+      asks gh, so a gh login doesn't sign it in, and only a token in the
+      environment would. The blocks that name a sign-in block wait.
+    env:
+      GITHUB_TOKEN: ""
+      GH_TOKEN: ""
+      RUNBOOKS_GITHUB_TOKEN: ""
+      GH_ENTERPRISE_TOKEN: ""
+      GITHUB_ENTERPRISE_TOKEN: ""
+    steps:
+      - block: aws-auth-test
+        expect: skip
+      - block: gh-auth-test
+        expect: skip
+      - block: google-auth-test
+        expect: skip
+      - block: aws-cmd
+        expect: blocked
+      - block: gh-cmd
+        expect: blocked
+      - block: gcp-cmd
+        expect: blocked
+      - block: pr-test
+        expect: blocked
+
+  - name: clone-and-pull-request
+    description: |
+      With a GitHub token, gh-auth-test signs in and gh-cmd runs; clone-test
+      clones its prefilled URL, and pr-test, which names both, would run.
+    env:
+      GITHUB_TOKEN: fake-token
+      GH_TOKEN: ""
+      RUNBOOKS_GITHUB_TOKEN: ""
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/../test-fixtures/git-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/gruntwork-io/runbooks.git
+      # A dead proxy: a clone the mapping misses fails, and never reaches GitHub.
+      HTTPS_PROXY: http://127.0.0.1:9
+      https_proxy: http://127.0.0.1:9
+    steps:
+      - block: pr-test
+        expect: blocked
+      - block: gh-auth-test
+        expect: success
+      - block: gh-cmd
+        expect: success
+      - block: clone-test
+        expect: success
+        assertions:
+          - type: output_matches
+            block: clone-test
+            output: clone_path
+            pattern: "/runbooks$"
+          - type: file_exists
+            path: "../runbooks/README.md"
+      - block: pr-test
+        expect: ready

@@ -73,7 +73,7 @@ export const scriptProps = {
         "A script file, relative to the runbook's folder, such as `scripts/deploy.sh`. A path that leaves the folder, such as `../deploy.sh`, is a configuration error. Write `command` or `path`, not both.",
     }),
   ),
-  /** The outputs the script writes to `$RUNBOOK_OUTPUT` (open decision 8). */
+  /** The outputs the script writes to `$RUNBOOK_OUTPUT`, the only ones the engine keeps. */
   outputs: Schema.optionalKey(
     Schema.Array(
       Schema.String.check(
@@ -111,7 +111,7 @@ export const scriptProps = {
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
-        "ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done.",
+        "ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script.",
     }),
   ),
 }
@@ -138,14 +138,10 @@ export const oneScript = Schema.makeFilter((p: ScriptProps) => {
   return undefined
 })
 
-/** The script file it names, which the engine reads and hashes when the runbook opens. */
-export const scriptFiles = (p: ScriptProps): ReadonlyArray<RunbookPath> =>
-  p.path === undefined ? [] : [p.path]
-
-/** What `scriptFiles` names are (`runbookFileNoun`): today's app said "Script file not found". */
+/** What its `path` names is (`runbookFileNoun`): today's app said "Script file not found". */
 export const SCRIPT_FILE_NOUN = "script file"
 
-/** Where its script is: `scripts`. */
+/** Where its script is (`scripts`): its `path`, a file the engine reads, hashes and watches as one of its files. */
 export const scriptSources = (p: ScriptProps): ReadonlyArray<ScriptSource<ScriptProps>> =>
   p.command !== undefined
     ? [{ _tag: "Prop", prop: "command" }]

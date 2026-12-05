@@ -1,0 +1,12 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # Without the links the CLI's test makes, a path is still typed and submitted.
+  - name: links
+    inputs:
+      envs.path: prod
+    steps:
+      - block: envs
+        expect: success

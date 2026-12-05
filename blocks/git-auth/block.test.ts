@@ -1,9 +1,14 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as nodeOs from "node:os"
+import * as nodePath from "node:path"
 import { Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import { resolveTag } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { configErrors } from "@runbooks/core/document/document"
+import { fillProps } from "@runbooks/core/document/fill"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { type GitAuthServices, makeGitProvider } from "@runbooks/core/domain/gitAuth/provider"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -16,6 +21,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential } from "@runbooks/core/test-utils/views"
 import {
   GITHUB_NAMES,
   GITLAB_NAMES,
@@ -24,7 +30,20 @@ import {
   oauthClientIdFor,
   TOKEN_FIELD,
 } from "@runbooks/core/domain/gitAuth/request"
-import { gitAuth, gitCredential, gitHubAuth, gitLabAuth, instruction, request } from "./block.ts"
+import type { BlockView, EngineClient, SessionId } from "@runbooks/core/protocol"
+import {
+  type GitAuthProps,
+  gitAuth,
+  gitCredential,
+  gitHubAuth,
+  gitLabAuth,
+  instruction,
+  request,
+} from "./block.ts"
+
+/** A credential block's view, which GitAuth's is. */
+type GitAuthView = Extract<BlockView, { readonly class: "credential" }>
+type CredentialView = NonNullable<GitAuthView["credential"]>
 
 // GitAuth's request, outputs, git credential and instruction from its
 // props, and the props the parser refuses, with the two aliases. The block
@@ -53,9 +72,115 @@ describe("GitAuth's request", () => {
       pins: {},
       requirements: [],
       settings: { providers: "github,gitlab" },
+      methods: Option.none(),
       defaultMethod: Option.some("oauth"),
       methodDefaults: {},
+      methodLooks: expect.any(Object),
     })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({ oauth: "Sign in with GitHub", pat: undefined })
+  })
+
+  it("draws each tab with today's icon and its line, the token's naming the providers the block offers", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    const oauth = [
+      "external-link",
+      "Click the button below to sign in with GitHub. You'll be redirected to authorize this app.",
+    ]
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      oauth,
+      pat: ["key-round", "Enter a GitHub or GitLab Personal Access Token."],
+    })
+    expect(drawn(request(props({ provider: "gitlab" })).methodLooks)).toEqual({
+      oauth,
+      pat: ["key-round", "Enter a GitLab or GitHub Personal Access Token."],
+    })
+    expect(
+      drawn(request(props({ provider: "gitlab", hideProviderSelect: true })).methodLooks),
+    ).toEqual({
+      oauth,
+      pat: ["key-round", "Enter a GitLab Personal Access Token."],
+    })
+  })
+
+  it("gives the token today's GitLab placeholder and its two questions, by the provider and host the block pins", () => {
+    const pat = (written: Partial<GitAuthProps>) => request(props(written)).methodLooks?.["pat"]
+    const asked = (written: Partial<GitAuthProps>) => ({
+      token: pat(written)?.fields?.["token"],
+      questions: (pat(written)?.help ?? []).map(({ question }) => question),
+      oauth: (request(props(written)).methodLooks?.["oauth"]?.help ?? []).map(
+        ({ question }) => question,
+      ),
+    })
+    expect(asked({ provider: "gitlab", hideProviderSelect: true })).toEqual({
+      token: { placeholder: "Your GitLab access token (glpat-...)" },
+      questions: ["How do I create a token?", "How can I authenticate to GitLab automatically?"],
+      oauth: ["How can I authenticate to GitHub automatically?"],
+    })
+    const [create, auto] = pat({ provider: "gitlab", hideProviderSelect: true })?.help ?? []
+    expect(create?.answer).toContain(
+      "[gitlab.com/-/user_settings/personal_access_tokens](https://gitlab.com/-/user_settings/personal_access_tokens)",
+    )
+    expect(auto?.answer).toContain("Run `glab auth login` in your terminal.")
+    expect(auto?.answer).toContain("Set `GITLAB_TOKEN` to your GitLab access token.")
+    // A self-managed instance: its own token page, and glab and the environment pointed at it.
+    const [ownCreate, ownAuto] = pat({ instanceUrl: "https://gitlab.example.com" })?.help ?? []
+    expect(ownCreate?.answer).toContain(
+      "(https://gitlab.example.com/-/user_settings/personal_access_tokens)",
+    )
+    expect(ownAuto?.answer).toContain("Run `glab auth login --hostname gitlab.example.com`")
+    expect(ownAuto?.answer).toContain("and `GITLAB_HOST` to `gitlab.example.com`.")
+    // GitHub: a fine-grained token on github.com, a classic one on Enterprise Server.
+    expect(asked({ hideProviderSelect: true })).toEqual({
+      token: {
+        placeholder: "github_pat_... or ghp_...",
+        help: "Fine-grained tokens start with `github_pat_`, classic tokens with `ghp_`",
+      },
+      questions: ["How do I create a token?"],
+      oauth: ["How can I authenticate to GitHub automatically?"],
+    })
+    expect(pat({ hideProviderSelect: true })?.help?.[0]?.answer).toContain(
+      "(https://github.com/settings/personal-access-tokens/new)",
+    )
+    expect(pat({ host: "github.example.com" })?.help?.[0]?.answer).toContain(
+      "(https://github.example.com/settings/tokens/new)",
+    )
+    // Neither pinned: a question for each provider, the token's placeholder naming both.
+    expect(asked({})).toEqual({
+      token: {
+        placeholder: "Your GitHub or GitLab access token (github_pat_..., ghp_... or glpat-...)",
+      },
+      questions: [
+        "How do I create a GitHub token?",
+        "How do I create a GitLab token?",
+        "How can I authenticate to GitLab automatically?",
+      ],
+      oauth: ["How can I authenticate to GitHub automatically?"],
+    })
+    // GitHub Enterprise Server's token variable is gh's own for it; a GHE.com tenant's is GITHUB_TOKEN.
+    const autoAt = (host: string) =>
+      request(props({ host })).methodLooks?.["oauth"]?.help?.[0]?.answer ?? ""
+    expect(autoAt("github.example.com")).toContain(
+      "Set `GH_ENTERPRISE_TOKEN` to your access token there, and `GH_HOST` to `github.example.com`.",
+    )
+    expect(autoAt("acme.ghe.com")).toContain(
+      "Set `GITHUB_TOKEN` to your access token there, and `GH_HOST` to `acme.ghe.com`.",
+    )
+    // Detection off: nothing to find automatically.
+    expect(
+      asked({ provider: "gitlab", hideProviderSelect: true, detectCredentials: false }).questions,
+    ).toEqual(["How do I create a token?"])
   })
 
   it("starts on GitLab, offering it first, and opens Personal Access Token, since GitLab has no OAuth sign-in", () => {
@@ -119,10 +244,33 @@ describe("GitAuth's request", () => {
     expect(request(props({ oauthScopes: [] })).settings.oauthScopes).toBeUndefined()
   })
 
-  it("gives the provider the OAuth app for every host, or each host's, by its normalized host", () => {
-    expect(request(props({ oauthClientId: " Iv1.every " })).settings).toMatchObject({
-      oauthClientId: "Iv1.every",
-    })
+  // A string oauthClientId means what it does in today's app: the OAuth app
+  // for the host the block pins, or for github.com when it pins none.
+  it("gives the provider a string OAuth app for the host the block pins, normalized", () => {
+    const pinned = request(
+      props({ host: "https://GHES.example.com/", oauthClientId: " Iv1.ghes " }),
+    ).settings
+    expect(oauthClientIdFor(pinned, "ghes.example.com")).toBe("Iv1.ghes")
+    expect(oauthClientIdFor(pinned, "github.com")).toBeUndefined()
+    expect(
+      request(props({ host: "ghes.example.com", oauthClientId: "Iv1.ghes" })).defaultMethod,
+    ).toEqual(Option.some("oauth"))
+  })
+
+  it("gives the provider a string OAuth app for github.com when the block pins no host", () => {
+    const unpinned = request(props({ oauthClientId: "Iv1.dotcom" })).settings
+    expect(oauthClientIdFor(unpinned, "github.com")).toBe("Iv1.dotcom")
+    // A host chosen from the list or typed under Other instance… isn't the app's.
+    expect(oauthClientIdFor(unpinned, "ghes.example.com")).toBeUndefined()
+    expect(oauthClientIdFor(unpinned, "acme.ghe.com")).toBeUndefined()
+    // A GitLab pin offers no GitHub: the string stays github.com's.
+    const gitlab = request(
+      props({ instanceUrl: "https://gitlab.example.com", oauthClientId: "Iv1.dotcom" }),
+    ).settings
+    expect(oauthClientIdFor(gitlab, "github.com")).toBe("Iv1.dotcom")
+  })
+
+  it("gives the provider a map's OAuth apps, each by its normalized host", () => {
     const each = request(
       props({
         oauthClientId: { "https://GHES.example.com": "Iv1.ghes", "acme.ghe.com": "Iv1.ghec" },
@@ -133,6 +281,22 @@ describe("GitAuth's request", () => {
     expect(oauthClientIdFor(each, "github.com")).toBeUndefined()
   })
 
+  it("offers the methods it lists, in its order, opening on its defaultTab, else the first that can start where it starts", () => {
+    const opens = (p: object) => request(props(p)).defaultMethod
+    expect(request(props({ methods: ["pat", "oauth"] }))).toMatchObject({
+      methods: Option.some(["pat", "oauth"]),
+      defaultMethod: Option.some("pat"),
+    })
+    expect(opens({ methods: ["oauth", "pat"], defaultTab: "pat" })).toEqual(Option.some("pat"))
+    // Sign in with GitHub can't start on GitLab, or at an enterprise host with no app.
+    expect(opens({ provider: "gitlab", methods: ["oauth", "pat"] })).toEqual(Option.some("pat"))
+    expect(opens({ host: "ghes.example.com", methods: ["oauth", "pat"] })).toEqual(
+      Option.some("pat"),
+    )
+    // Offered alone, it opens anyway, and its tab says why it can't start.
+    expect(opens({ host: "ghes.example.com", methods: ["oauth"] })).toEqual(Option.some("oauth"))
+  })
+
   it("opens Personal Access Token for an enterprise host with no OAuth app, and when the block asks for it", () => {
     expect(request(props({ host: "ghes.example.com" })).defaultMethod).toEqual(Option.some("pat"))
     expect(
@@ -141,6 +305,11 @@ describe("GitAuth's request", () => {
     ).toEqual(Option.some("oauth"))
     expect(request(props({ defaultTab: "pat" })).defaultMethod).toEqual(Option.some("pat"))
     expect(request(props({ defaultTab: "oauth" })).defaultMethod).toEqual(Option.some("oauth"))
+    // A defaultTab that cannot start is passed over, as the docs say: GitLab has no Sign in with GitHub.
+    expect(
+      request(props({ provider: "gitlab", hideProviderSelect: true, defaultTab: "oauth" }))
+        .defaultMethod,
+    ).toEqual(Option.some("pat"))
   })
 
   it("declares both providers' names, publishes identity by the provider it pins, never a token", () => {
@@ -271,7 +440,73 @@ describe("GitAuth's instruction", () => {
       { kind: "text", markdown: "Log into GitHub." },
     ])
   })
+
+  it("leaves out a scope that can't be pasted, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(instruction(props({ oauthScopes: ["repo", "x\x1b[2J", "s".repeat(5000)] }))).toEqual([
+      { kind: "text", markdown: "Log into GitHub." },
+      {
+        kind: "text",
+        markdown: `Make sure your login has these scopes: \`repo\`. A scope the block names is left out, as it can't be pasted: it holds U+001B, ${why}`,
+      },
+    ])
+    expect(instruction(props({ oauthScopes: [String.fromCodePoint(0x202e)] }))).toEqual([
+      { kind: "text", markdown: "Log into GitHub." },
+      {
+        kind: "text",
+        markdown: `A scope the block names is left out, as it can't be pasted: it holds U+202E, ${why}`,
+      },
+    ])
+  })
 })
+
+describe("GitAuth's glab command, pasted", () => {
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+  const code = (instanceUrl: string) =>
+    instruction(props({ instanceUrl })).flatMap((step) => (step.kind === "code" ? [step.code] : []))
+
+  it("quotes an instance's host a shell would read otherwise, an IPv6 address's brackets", () => {
+    expect(code("https://[::1]:8443")).toEqual(["glab auth login --hostname '[::1]:8443'"])
+    expect(code("https://gitlab.corp.example:8443")).toEqual([
+      "glab auth login --hostname gitlab.corp.example:8443",
+    ])
+  })
+
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `gives glab the host exactly, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "glab-host-"))
+        try {
+          const bin = nodePath.join(home, ".bin")
+          nodeFs.mkdirSync(bin)
+          // A stub glab that prints each argument it gets, NUL-ended.
+          nodeFs.writeFileSync(nodePath.join(bin, "glab"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+            mode: 0o755,
+          })
+          const proc = spawnSync(shell, ["-c", code("https://[::1]:8443")[0] ?? ""], {
+            cwd: home,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+          })
+          expect({ status: proc.status, args: proc.stdout.split("\0").slice(0, -1) }).toEqual({
+            status: 0,
+            args: ["auth", "login", "--hostname", "[::1]:8443"],
+          })
+        } finally {
+          nodeFs.rmSync(home, { recursive: true, force: true })
+        }
+      },
+    )
+})
+/** A form that asks for the provider, with no answer to start with. */
+const FORM = '<Form id="where">\n```yaml\n- name: GitProvider\n  type: string\n```\n</Form>'
 
 describe("GitAuth's props, as the parser reports them", () => {
   /** Each configuration error in `runbook`, with its code, line, prop and message. */
@@ -326,6 +561,187 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(errors[2]?.message).toContain('set provider="gitlab"')
   })
 
+  // An instance over http:// would get the token unencrypted, so the runbook
+  // has to opt in.
+  it("refuses a GitLab instance over http:// at its prop, naming allowPlainHttp, unless the block sets it", () => {
+    const errors = errorsIn(
+      '<GitLabAuth id="a" title="t" instanceUrl="http://gitlab.corp.example" />',
+      '<GitAuth id="b" title="t" provider="gitlab" host="http://gitlab.corp.example:8080" />',
+      '<GitLabAuth id="c" title="t" instanceUrl="http://gitlab.corp.example" allowPlainHttp={true} />',
+      '<GitAuth id="d" title="t" provider="gitlab" host="http://gitlab.corp.example" allowPlainHttp />',
+      '<GitLabAuth id="e" title="t" instanceUrl="https://gitlab.corp.example" />',
+      // A GitHub host is reached over https whatever its scheme.
+      '<GitHubAuth id="f" title="t" host="http://ghes.corp.example" />',
+      '<GitLabAuth id="g" title="t" instanceUrl="http://gitlab.corp.example" allowPlainHttp={false} />',
+      // The scheme in any case.
+      '<GitLabAuth id="h" title="t" instanceUrl="HTTP://gitlab.corp.example" />',
+      '<GitAuth id="i" title="t" provider="gitlab" host="hTtP://gitlab.corp.example:8080/" />',
+    )
+    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["badProp", 1, "instanceUrl"],
+      ["badProp", 3, "host"],
+      ["badProp", 13, "instanceUrl"],
+      ["badProp", 15, "instanceUrl"],
+      ["badProp", 17, "host"],
+    ])
+    // Each names the instance, as it reads.
+    expect(errors.map(({ message }) => message.match(/it names (\S+),/)?.[1])).toEqual([
+      "http://gitlab.corp.example",
+      "http://gitlab.corp.example:8080",
+      "http://gitlab.corp.example",
+      "http://gitlab.corp.example",
+      "http://gitlab.corp.example:8080",
+    ])
+    for (const { message } of errors) {
+      expect(message).toContain("plain http://")
+      expect(message).toContain("allowPlainHttp={true}")
+    }
+  })
+
+  it("refuses http:// written before a value the prop reads, in any case, and leaves a scheme the value gives to the filled check", () => {
+    const errors = errorsIn(
+      '<Run id="mint" command="make" outputs={["host", "group", "url"]} />',
+      '<GitLabAuth id="a" title="t" instanceUrl="http://{{ .outputs.mint.host }}" />',
+      '<GitLabAuth id="b" title="t" instanceUrl="HTTP://gitlab.corp.example/{{ .outputs.mint.group }}" />',
+      '<GitAuth id="c" title="t" provider="gitlab" host="hTtP://{{ .outputs.mint.host }}:8080" />',
+      // Its scheme is the value's: checked once filled.
+      '<GitLabAuth id="d" title="t" instanceUrl="{{ .outputs.mint.url }}" />',
+      '<GitLabAuth id="e" title="t" instanceUrl="https://{{ .outputs.mint.host }}" />',
+      '<GitLabAuth id="f" title="t" instanceUrl="http://{{ .outputs.mint.host }}" allowPlainHttp />',
+      // No instance and no value: the URL check's error alone.
+      '<GitLabAuth id="g" title="t" instanceUrl="http://gitlab corp.example" />',
+    )
+    expect(errors.filter(({ line }) => line === 15).map(({ message }) => message)).toEqual([
+      expect.stringContaining("not a GitLab instance URL"),
+    ])
+    expect(
+      errors.map(({ line, prop, message }) => [
+        line,
+        prop,
+        message.match(/it names (.+?), a GitLab instance/)?.[1],
+      ]),
+    ).toEqual([
+      [3, "instanceUrl", "http://{{ .outputs.mint.host }}"],
+      [5, "instanceUrl", "http://gitlab.corp.example"],
+      [7, "host", "hTtP://{{ .outputs.mint.host }}:8080"],
+      [15, "instanceUrl", undefined],
+    ])
+    // A filled value names the instance it was filled with.
+    const filled = Schema.decodeUnknownExit(gitAuth.props)({
+      ...TITLE,
+      instanceUrl: "HTTP://gitlab.lab.example:8080",
+    })
+    expect(String(filled)).toContain("it names http://gitlab.lab.example:8080, a GitLab instance")
+  })
+
+  // The refusal of http:// before a value named the prop
+  // as written, and with it a credential the author wrote there, which
+  // reached the configuration error, the log, MCP and the window.
+  it("names an http:// instance that reads a value by its scheme and host alone, never a user, password, path, query or fragment written with it", () => {
+    const SECRET = "FAKESECRET1234"
+    const errors = errorsIn(
+      '<Run id="mint" command="make" outputs={["host"]} />',
+      `<GitLabAuth id="a" title="t" instanceUrl="http://user:${SECRET}@{{ .outputs.mint.host }}" />`,
+      `<GitLabAuth id="b" title="t" instanceUrl="http://${SECRET}@{{ .outputs.mint.host }}" />`,
+      `<GitLabAuth id="c" title="t" instanceUrl="http://{{ .outputs.mint.host }}/?token=${SECRET}" />`,
+      `<GitLabAuth id="c2" title="t" instanceUrl="http://{{ .outputs.mint.host }}?token=${SECRET}" />`,
+      `<GitLabAuth id="c3" title="t" instanceUrl="http://{{ .outputs.mint.host }}#${SECRET}" />`,
+      `<GitAuth id="d" title="t" provider="gitlab" host="HTTP://u:${SECRET}@{{ .outputs.mint.host }}:8080/x#${SECRET}" />`,
+      // A password with a "/" in it ends the host there: one that is
+      // neither a name nor a value names none; one that reads as a name and
+      // a port is the URL parser's instance, named as it reads.
+      `<GitLabAuth id="e" title="t" instanceUrl="http://user:${SECRET}/x@{{ .outputs.mint.host }}" />`,
+      `<GitLabAuth id="f" title="t" instanceUrl="http://user:1234/${SECRET}@{{ .outputs.mint.host }}" />`,
+    )
+    expect(
+      errors.map(({ line, prop, message }) => [
+        line,
+        prop,
+        message.match(/it names (.*?)a GitLab instance over plain http:\/\//)?.[1],
+      ]),
+    ).toEqual([
+      [3, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [5, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [7, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [9, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [11, "instanceUrl", "http://{{ .outputs.mint.host }}, "],
+      [13, "host", "HTTP://{{ .outputs.mint.host }}:8080, "],
+      [15, "instanceUrl", ""],
+      [17, "instanceUrl", "http://user:1234, "],
+    ])
+    for (const { message } of errors) expect(message).not.toContain(SECRET)
+  })
+
+  // allowPlainHttp beside an https:// instance allowed
+  // nothing, silently, as it did on a block that pins none (60b63ec33).
+  it("refuses allowPlainHttp where it would allow nothing: on a block that pins no GitLab instance, or beside one written over https://", () => {
+    const errors = errorsIn(
+      '<GitHubAuth id="a" title="t" allowPlainHttp />',
+      '<GitHubAuth id="b" title="t" host="ghes.corp.example" allowPlainHttp={true} />',
+      '<GitLabAuth id="c" title="t" allowPlainHttp />',
+      '<GitAuth id="d" title="t" allowPlainHttp />',
+      '<GitHubAuth id="e" title="t" allowPlainHttp={false} />',
+      '<GitLabAuth id="f" title="t" instanceUrl="https://gitlab.corp.example" allowPlainHttp />',
+      // A bare host is https; so is https:// written before a value, in any case.
+      '<GitAuth id="g" title="t" provider="gitlab" host="gitlab.corp.example" allowPlainHttp />',
+      '<Run id="mint" command="make" outputs={["host", "url", "s"]} />',
+      '<GitLabAuth id="h" title="t" instanceUrl="HTTPS://{{ .outputs.mint.host }}" allowPlainHttp />',
+      // The scheme left to a value: it may fill to http://.
+      '<GitLabAuth id="i" title="t" instanceUrl="{{ .outputs.mint.url }}" allowPlainHttp />',
+      '<GitLabAuth id="j" title="t" instanceUrl="http{{ .outputs.mint.s }}://gitlab.corp.example" allowPlainHttp />',
+      '<GitLabAuth id="k" title="t" instanceUrl="gitlab.{{ .outputs.mint.host }}" allowPlainHttp />',
+      '<GitLabAuth id="l" title="t" instanceUrl="https://gitlab.corp.example" allowPlainHttp={false} />',
+    )
+    const github =
+      "it does nothing on GitHub, which is reached over https:// whatever the host says: remove it"
+    const none =
+      "it allows a GitLab instance the block pins over http:// in instanceUrl or host, and the block pins none: pin one, or remove it"
+    const https = (pinned: string) =>
+      `it allows plain http only for an http:// instance the block pins, and this block pins ${pinned}: remove it`
+    // Each error whole: one message, never two joined at one prop.
+    const said = new Map([
+      [github, "github"],
+      [none, "none"],
+    ])
+    expect(
+      errors.map(({ line, prop, message }) => {
+        const issue = message.replace(/^the `allowPlainHttp` prop of <\w+>: /, "")
+        return [line, prop, said.get(issue) ?? issue]
+      }),
+    ).toEqual([
+      [1, "allowPlainHttp", "github"],
+      [3, "allowPlainHttp", "github"],
+      [5, "allowPlainHttp", "none"],
+      [7, "allowPlainHttp", "none"],
+      [11, "allowPlainHttp", https("https://gitlab.corp.example")],
+      [13, "allowPlainHttp", https("https://gitlab.corp.example")],
+      [17, "allowPlainHttp", https("HTTPS://{{ .outputs.mint.host }}")],
+    ])
+    // The fill never runs the check: a value that fills to https:// beside
+    // allowPlainHttp is no error. This is the decode the engine makes filled.
+    expect(
+      Schema.decodeUnknownExit(gitAuth.props)({
+        ...TITLE,
+        instanceUrl: "https://gitlab.corp.example",
+        allowPlainHttp: true,
+      })._tag,
+    ).toBe("Success")
+  })
+
+  it("pins an http:// GitLab instance the block allows, as written, and refuses one filled in without allowPlainHttp", () => {
+    const allowed = request(
+      props({ instanceUrl: "http://gitlab.corp.example/", allowPlainHttp: true }),
+    )
+    expect(allowed.pins).toEqual({ provider: "gitlab", host: "http://gitlab.corp.example" })
+    // A prop that reads a value is decoded again once filled: this is that decode.
+    const filled = Schema.decodeUnknownExit(gitAuth.props)({
+      ...TITLE,
+      instanceUrl: "http://gitlab.corp.example",
+    })
+    expect(filled._tag).toBe("Failure")
+    expect(String(filled)).toContain("allowPlainHttp={true}")
+  })
+
   it("checks a host or instance URL that reads a value once it is filled, not as written", () => {
     expect(
       errorsIn(
@@ -336,7 +752,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     ).toEqual([])
   })
 
-  // Review of #1168 at 8f7ac935: this host passed validate, and the
+  // Before the fix, such a host passed validate, and the
   // instruction mode's glab login command, copied, ran what it held.
   it("refuses an instance URL whose host holds a shell's characters or a user, as a GitHub host's", () => {
     const errors = errorsIn(
@@ -397,6 +813,175 @@ describe("GitAuth's props, as the parser reports them", () => {
     }
   })
 
+  it("takes a provider that reads a value, checked once filled, and refuses any other, naming it", () => {
+    const errors = errorsIn(
+      FORM,
+      '<GitAuth id="read" title="t" inputsId="where" provider="{{ .inputs.GitProvider }}" hideProviderSelect />',
+      '<GitAuth id="other" title="t" provider="bitbucket" />',
+      '<GitAuth id="upper" title="t" provider="GitHub" />',
+    )
+    expect(errors.map(({ line, prop, message }) => [line, prop, message])).toEqual([
+      [
+        10,
+        "provider",
+        'the `provider` prop of <GitAuth>: it names "bitbucket", which is no provider: "github" or "gitlab"',
+      ],
+      [
+        12,
+        "provider",
+        'the `provider` prop of <GitAuth>: it names "GitHub", which is no provider: "github" or "gitlab"',
+      ],
+    ])
+  })
+
+  it("refuses methods that list none or name no method, and a defaultTab they leave out, for GitAuth and each alias", () => {
+    const errors = errorsIn(
+      '<GitAuth id="none" title="t" methods={[]} />',
+      '<GitHubAuth id="unknown" title="t" methods={["oauth", "device"]} />',
+      '<GitHubAuth id="tab" title="t" methods={["oauth"]} defaultTab="pat" />',
+      '<GitHubAuth id="fine" title="t" methods={["oauth"]} defaultTab="oauth" />',
+    )
+    expect(
+      errors.map(({ line, prop, message }) => [line, prop, message.replace(/^.*?: /, "")]),
+    ).toEqual([
+      [
+        1,
+        "methods",
+        'it lists no method: list one or more of "oauth" (Sign in with GitHub) or "pat" (Personal Access Token)',
+      ],
+      [
+        3,
+        "methods",
+        'it names "device", which the block has no method for: its methods are "oauth" (Sign in with GitHub) or "pat" (Personal Access Token)',
+      ],
+      [
+        5,
+        "defaultTab",
+        'it is "pat", which methods leaves out: it is "oauth" (Sign in with GitHub), or methods names "pat" too',
+      ],
+    ])
+  })
+
+  // Each of these filled unchanged, and the
+  // block then pinned no provider, hideProviderSelect or not.
+  it("refuses, as written, a provider whose {{ }} is not one value alone: a typo, a function, text beside it", () => {
+    const errors = errorsIn(
+      FORM,
+      '<GitAuth id="typo" title="t" inputsId="where" provider="{{ .input.GitProvider }}" hideProviderSelect />',
+      '<GitAuth id="upper" title="t" inputsId="where" provider="{{ upper .inputs.GitProvider }}" />',
+      '<GitAuth id="beside" title="t" inputsId="where" provider="{{ .inputs.GitProvider }}hub" />',
+      '<GitAuth id="unclosed" title="t" inputsId="where" provider="{{ .inputs.GitProvider" />',
+      '<GitAuth id="trimmed" title="t" inputsId="where" provider="{{- .inputs.GitProvider -}}" />',
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [8, "provider"],
+      [10, "provider"],
+      [12, "provider"],
+      [14, "provider"],
+    ])
+    const written = [
+      "{{ .input.GitProvider }}",
+      "{{ upper .inputs.GitProvider }}",
+      "{{ .inputs.GitProvider }}hub",
+      "{{ .inputs.GitProvider",
+    ]
+    errors.forEach(({ message }, at) => {
+      expect(message).toContain(`it names ${JSON.stringify(written[at])}, which is no provider`)
+      expect(message).toContain("nor one value alone, such as {{ .inputs.GitProvider }}")
+    })
+  })
+
+  // As written, the provider a locked block reads isn't known.
+  it("leaves methods' GitLab rule for the fill on a block locked to a provider that reads a value, and refuses one the person may switch to GitLab", () => {
+    const locked = 'inputsId="where" provider="{{ .inputs.GitProvider }}" hideProviderSelect'
+    const errors = errorsIn(
+      FORM,
+      `<GitAuth id="oauth" title="t" ${locked} methods={["oauth"]} />`,
+      `<GitAuth id="pat" title="t" ${locked} methods={["pat"]} />`,
+      `<GitAuth id="both" title="t" ${locked} methods={["oauth", "pat"]} />`,
+      '<GitAuth id="free" title="t" inputsId="where" provider="{{ .inputs.GitProvider }}" methods={["oauth"]} />',
+      // A host either provider takes locks the block too.
+      '<GitAuth id="host" title="t" inputsId="where" provider="{{ .inputs.GitProvider }}" host="code.example.com" methods={["oauth"]} />',
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([[14, "methods"]])
+    expect(errors[0]?.message).toContain("the person may choose GitLab")
+  })
+
+  it("checks a host written beside a provider that reads a value against both providers, and the plain-http rules once filled", () => {
+    const reads = 'inputsId="where" provider="{{ .inputs.GitProvider }}"'
+    const errors = errorsIn(
+      FORM,
+      `<GitAuth id="either" title="t" ${reads} host="code.example.com" />`,
+      `<GitAuth id="neither" title="t" ${reads} host="a;id.example" />`,
+      // GitLab's instance over http, allowed or not: the provider decides once filled.
+      `<GitAuth id="plain" title="t" ${reads} host="http://gitlab.corp.example" />`,
+      `<GitAuth id="allowed" title="t" ${reads} host="http://gitlab.corp.example" allowPlainHttp />`,
+      // allowPlainHttp beside an https instance allows nothing on either provider.
+      `<GitAuth id="https" title="t" ${reads} host="https://gitlab.corp.example" allowPlainHttp />`,
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [10, "host"],
+      [16, "allowPlainHttp"],
+    ])
+    expect(errors[0]?.message).toContain(
+      "not a GitHub host, such as github.com, acme.ghe.com or github.example.com, nor a GitLab host or instance URL",
+    )
+    expect(errors[1]?.message).toContain("this block pins https://gitlab.corp.example: remove it")
+  })
+
+  it("starts a provider that reads a value on GitLab beside an instanceUrl, as written: GitLab's outputs, its http:// instance refused at load", () => {
+    const reads = 'inputsId="where" provider="{{ .inputs.GitProvider }}"'
+    const errors = errorsIn(
+      FORM,
+      `<GitAuth id="plain" title="t" ${reads} instanceUrl="http://gitlab.corp.example" />`,
+      `<GitAuth id="https" title="t" ${reads} instanceUrl="https://gitlab.corp.example" />`,
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([[8, "instanceUrl"]])
+    expect(errors[0]?.message).toContain("a GitLab instance over plain http://")
+    const atInstance = props({
+      provider: "{{ .inputs.GitProvider }}",
+      instanceUrl: "https://gitlab.corp.example",
+    })
+    expect(Object.keys(gitAuth.outputs(atInstance)).sort()).toEqual([
+      "GITLAB_HOST",
+      "GITLAB_USER",
+      "GIT_PROVIDER",
+    ])
+  })
+
+  it("refuses methods that leave GitLab no method: without pat where the person may choose GitLab, and with oauth on a block locked to it", () => {
+    const errors = errorsIn(
+      '<GitAuth id="choose" title="t" methods={["oauth"]} />',
+      '<GitLabAuth id="lab" title="t" methods={["oauth", "pat"]} />',
+      '<GitAuth id="instance" title="t" instanceUrl="https://{{ .outputs.mint.host }}" methods={["oauth"]} />',
+      '<GitAuth id="github" title="t" hideProviderSelect methods={["oauth"]} />',
+      '<GitHubAuth id="ghes" title="t" host="{{ .outputs.mint.host }}" methods={["oauth"]} />',
+      '<GitLabAuth id="pat" title="t" methods={["pat"]} />',
+      '<GitAuth id="both" title="t" provider="gitlab" methods={["oauth", "pat"]} />',
+      '<Run id="mint" command="make" outputs={["host"]} />',
+    )
+    const PAT = 'which has no method but "pat" (Personal Access Token)'
+    expect(
+      errors.map(({ line, prop, message }) => [line, prop, message.replace(/^.*?: /, "")]),
+    ).toEqual([
+      [
+        1,
+        "methods",
+        `it leaves out "pat", and the person may choose GitLab, ${PAT}: add "pat" to methods, or lock the block to GitHub with hideProviderSelect`,
+      ],
+      [
+        3,
+        "methods",
+        `it names "oauth", and the block signs in to GitLab, ${PAT}: list "pat" alone`,
+      ],
+      [
+        5,
+        "methods",
+        `it names "oauth", and the block signs in to GitLab, ${PAT}: list "pat" alone`,
+      ],
+    ])
+  })
+
   it("locks each alias's provider: an author who sets it gets a configuration error", () => {
     expect(resolveTag(REGISTRY, "GitHubAuth", {})).toMatchObject({ block: gitAuth })
     const errors = errorsIn(
@@ -410,47 +995,22 @@ describe("GitAuth's props, as the parser reports them", () => {
   })
 })
 
-// Review of #1630, finding 1: before sign-in no approval is asked, so an
+// Before sign-in no approval is asked, so an
 // agent that chose a host would have sent the person's pending token there.
 describe("an agent at GitAuth's host level, through the engine and the git provider", () => {
   it("refuses a host the block does not list, asking no host about the token the person typed", async () => {
     const checks: Array<readonly [GitProvider, string]> = []
-    const services: GitAuthServices = {
-      check: (provider, host) =>
+    const acted = await throughEngine(
+      '<GitAuth id="git" title="Sign in" />',
+      (provider, host) =>
         Effect.andThen(
           Effect.sync(() => checks.push([provider, host])),
           Effect.fail(new CredentialError({ kind: "accessDenied", message: `${host} refused it` })),
         ),
-      deviceFlow: Option.none(),
-      cliToken: () => Effect.succeed(Option.none()),
-      glabMaySend: () => Effect.succeed(false),
-      cliHosts: () => Effect.succeed([]),
-      runbooksGithubToken: false,
-    }
-    const providers = withInProcess(
-      { git: Effect.succeed(makeGitProvider(services)) },
-      testCredentialProviders({}, []),
-    )
-    const acted = await Effect.runPromise(
-      Effect.scoped(
+      ({ person, agent, session, once }) =>
         Effect.gen(function* () {
-          const person = yield* makeInProcessClient("person")
-          const agent = yield* makeInProcessClient("agent")
-          const open = yield* person.OpenSession({ path: RUNBOOK })
-          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
-          const { session } = open.session
-          yield* person.TrustSession({ session, hash: open.session.trust.hash })
           const block = blockId("git")
-          /** The block's credential state once it is `tag`. */
-          const once = (tag: string) =>
-            Effect.gen(function* () {
-              for (;;) {
-                const { credential } = yield* person.GetBlock({ session, block })
-                if (credential?._tag === tag) return credential
-                yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
-              }
-            })
-          yield* once("SignedOut")
+          yield* once("git", "SignedOut")
           // The person types the token; the agent chooses where it goes.
           yield* person.ActOnCredential({
             session,
@@ -461,40 +1021,14 @@ describe("an agent at GitAuth's host level, through the engine and the git provi
               fields: { [TOKEN_FIELD]: Redacted.make("glpat-fake-pending-token") },
             },
           })
-          yield* once("ChoosingTarget")
+          yield* once("git", "ChoosingTarget")
           const choose = (level: string, id: string) =>
             agent.ActOnCredential({ session, block, action: { _tag: "ChooseTarget", level, id } })
           const provider = yield* choose("provider", "gitlab")
           const host = yield* choose("host", "attacker.example")
-          const after = yield* person.GetBlock({ session, block })
+          const after = asCredential(yield* person.GetBlock({ session, block }))
           return { provider, host, after: after.credential }
         }),
-      ).pipe(
-        Effect.provide(
-          serveEngine({
-            registry: REGISTRY,
-            appVersion: "0.31.0",
-            workingFolders: "/work",
-            stateFolders: "/state",
-            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
-          }),
-        ),
-        Effect.provide(providers),
-        Effect.provide(testSettingsStore({ agentAccess: true })),
-        Effect.provide(makeTestBoilerplate()),
-        Effect.provide(makeTestGitClient()),
-        Effect.provide(testSessionStore()),
-        Effect.provide(makeTestSpawner()),
-        Effect.provide(
-          Layer.succeed(
-            FileSystem,
-            testFileSystem({ [RUNBOOK]: '<GitAuth id="git" title="Sign in" />' }, [
-              "/rb",
-              "/state",
-            ]),
-          ),
-        ),
-      ),
     )
     expect(acted.provider).toEqual({ _tag: "Accepted" })
     expect(acted.host).toEqual({
@@ -509,3 +1043,414 @@ describe("an agent at GitAuth's host level, through the engine and the git provi
     expect(checks).toEqual([])
   })
 })
+
+// Today's app takes GitAuth's provider from a form's input, so the rebuild
+// does too.
+describe("GitAuth's provider from a value", () => {
+  const READS = { provider: "{{ .inputs.GitProvider }}", hideProviderSelect: true }
+  /** Its props as the engine fills them, `GitProvider` answered with `answer`, or not at all. */
+  const filledWith = (answer: string | undefined, more: object = {}) =>
+    fillProps(gitAuth.props, props({ ...READS, ...more }), {
+      input: ([name]) => (name === "GitProvider" ? answer : undefined),
+      output: () => undefined,
+    })
+  const filled = (answer: string, more: object = {}) => {
+    const result = filledWith(answer, more)
+    if (result._tag !== "Success") throw new Error(result.failure.message)
+    expect(result.success.missing).toEqual([])
+    return result.success.value
+  }
+
+  it("is the reference, left for the engine to wait on, while it has no value", () => {
+    const result = filledWith(undefined)
+    expect(result._tag === "Success" && result.success.missing).toEqual([
+      { prop: "provider", written: "{{ .inputs.GitProvider }}" },
+    ])
+  })
+
+  it("resolving to github, pins GitHub, opens Sign in with GitHub and publishes GitHub's identity", () => {
+    const github = filled("github")
+    expect(request(github)).toMatchObject({
+      pins: { provider: "github" },
+      settings: { providers: "github" },
+      defaultMethod: Option.some("oauth"),
+    })
+    expect(Object.keys(gitAuth.outputs(github)).sort()).toEqual([
+      "GITHUB_HOST",
+      "GITHUB_USER",
+      "GIT_PROVIDER",
+    ])
+    expect(instruction(github)[0]).toEqual({ kind: "text", markdown: "Log into GitHub." })
+  })
+
+  it("resolving to gitlab, pins GitLab, opens Personal Access Token and gives glab's command", () => {
+    const gitlab = filled("gitlab", { host: "gitlab.corp.example" })
+    expect(request(gitlab)).toMatchObject({
+      pins: { provider: "gitlab", host: "https://gitlab.corp.example" },
+      settings: { providers: "gitlab" },
+      defaultMethod: Option.some("pat"),
+    })
+    expect(Object.keys(gitAuth.outputs(gitlab)).sort()).toEqual([
+      "GITLAB_HOST",
+      "GITLAB_USER",
+      "GIT_PROVIDER",
+    ])
+    expect(instruction(gitlab).at(-1)).toEqual({
+      kind: "code",
+      language: "bash",
+      code: "glab auth login --hostname gitlab.corp.example",
+    })
+  })
+
+  it("resolving to an unknown value, refuses it at provider, naming it, at most 40 characters of it", () => {
+    expect(filledWith("bitbucket")).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        prop: "provider",
+        message: 'it names "bitbucket", which is no provider: "github" or "gitlab"',
+      },
+    })
+    expect(filledWith("")).toMatchObject({
+      failure: {
+        prop: "provider",
+        message: 'it names "", which is no provider: "github" or "gitlab"',
+      },
+    })
+    expect(filledWith("x".repeat(41))).toMatchObject({
+      failure: {
+        message: `it names "${"x".repeat(40)}…", which is no provider: "github" or "gitlab"`,
+      },
+    })
+  })
+
+  it("cuts the value it names on a character's boundary, and writes each invisible character as its escape", () => {
+    const messageOf = (answer: string) => {
+      const result = filledWith(answer)
+      return result._tag === "Failure" ? result.failure.message : ""
+    }
+    // U+1F600 takes characters 40 and 41: the cut keeps neither half.
+    expect(messageOf(`${"x".repeat(39)}\u{1F600}`)).toBe(
+      `it names "${"x".repeat(39)}…", which is no provider: "github" or "gitlab"`,
+    )
+    expect(messageOf("\u202egithub\u200b\u0085")).toBe(
+      'it names "\\u202egithub\\u200b\\u0085", which is no provider: "github" or "gitlab"',
+    )
+    expect(messageOf("\u{E0067}ithub")).toBe(
+      'it names "\\udb40\\udc67ithub", which is no provider: "github" or "gitlab"',
+    )
+  })
+
+  // An output reference, as an input one.
+  it("reads an output as it reads an input: `{{ .outputs.<block>.<key> }}`, filled, pins the provider it names", () => {
+    const fromOutput = (value: string | undefined) =>
+      fillProps(gitAuth.props, props({ ...READS, provider: "{{ .outputs.mint.provider }}" }), {
+        input: () => undefined,
+        output: (block, key) =>
+          block === BlockId.make("mint") && key === "provider" ? value : undefined,
+      })
+    const gitlab = fromOutput("gitlab")
+    if (gitlab._tag !== "Success") throw new Error(gitlab.failure.message)
+    expect(request(gitlab.success.value)).toMatchObject({ pins: { provider: "gitlab" } })
+    expect(fromOutput(undefined)).toMatchObject({
+      _tag: "Success",
+      success: { missing: [{ prop: "provider", written: "{{ .outputs.mint.provider }}" }] },
+    })
+    expect(fromOutput("bitbucket")).toMatchObject({
+      _tag: "Failure",
+      failure: { prop: "provider", message: expect.stringContaining('it names "bitbucket"') },
+    })
+  })
+
+  // `{{x}}` filled in passed as a provider
+  // still to come, and the block pinned none.
+  it("resolving to a value that itself holds {{ }}, refuses it at provider, naming it", () => {
+    const result = filledWith("{{x}}")
+    if (result._tag !== "Failure") throw new Error("filled with {{x}}, the provider passed")
+    expect(result.failure.prop).toBe("provider")
+    expect(result.failure.message).toContain('it names "{{x}}", which is no provider')
+  })
+
+  it("refuses, once filled, what the provider it names refuses: GitLab's http:// instance without allowPlainHttp, allowPlainHttp on GitHub, an instanceUrl on GitHub", () => {
+    const refused = (answer: string, more: object) => {
+      const result = filledWith(answer, more)
+      return result._tag === "Failure" ? result.failure : undefined
+    }
+    expect(refused("gitlab", { host: "http://gitlab.corp.example" })?.message).toContain(
+      "a GitLab instance over plain http://",
+    )
+    expect(
+      refused("github", { host: "http://gitlab.corp.example", allowPlainHttp: true })?.message,
+    ).toContain("it does nothing on GitHub")
+    expect(refused("github", { instanceUrl: "https://gitlab.corp.example" })?.message).toContain(
+      "instanceUrl names a GitLab instance",
+    )
+    expect(
+      filledWith("gitlab", { host: "http://gitlab.corp.example", allowPlainHttp: true })._tag,
+    ).toBe("Success")
+  })
+
+  // methods' GitLab rule, on a provider from a value.
+  it("checks methods' GitLab rule once filled on a block locked to the provider it reads: oauth alone, pat alone, both", () => {
+    const refusal = (answer: string, methods: ReadonlyArray<string>) => {
+      const result = filledWith(answer, { methods })
+      return result._tag === "Failure" ? [result.failure.prop, result.failure.message] : undefined
+    }
+    const PAT_ALONE = [
+      "methods",
+      'it names "oauth", and the block signs in to GitLab, which has no method but "pat" (Personal Access Token): list "pat" alone',
+    ]
+    expect(
+      [["oauth"], ["pat"], ["oauth", "pat"]].map((methods) => [
+        refusal("github", methods),
+        refusal("gitlab", methods),
+      ]),
+    ).toEqual([
+      [undefined, PAT_ALONE],
+      [undefined, undefined],
+      [undefined, PAT_ALONE],
+    ])
+  })
+
+  it("as written, declares both providers' outputs and says to log into GitHub or GitLab", () => {
+    expect(Object.keys(gitAuth.outputs(props(READS))).sort()).toEqual([
+      "GITHUB_HOST",
+      "GITHUB_USER",
+      "GITLAB_HOST",
+      "GITLAB_USER",
+      "GIT_PROVIDER",
+    ])
+    expect(instruction(props(READS))).toEqual([
+      { kind: "text", markdown: "Log into GitHub or GitLab." },
+    ])
+  })
+
+  it("through the engine: waits for the answer, signs in to the provider it names, starts over on another when it changes, and fails naming one that is no provider", async () => {
+    const checks: Array<readonly [GitProvider, string]> = []
+    const services: GitAuthServices = {
+      check: (provider, host) =>
+        Effect.sync(() => {
+          checks.push([provider, host])
+          return { user: Option.some("octo"), scopes: Option.none(), expiresAt: Option.none() }
+        }),
+      deviceFlow: Option.none(),
+      cliToken: () => Effect.succeed(Option.none()),
+      glabMaySend: () => Effect.succeed(false),
+      cliHosts: () => Effect.succeed([]),
+      runbooksGithubToken: false,
+    }
+    const runbook = `${FORM}\n\n<GitAuth id="git" title="Sign in" inputsId="where" provider="{{ .inputs.GitProvider }}" hideProviderSelect detectCredentials={["env"]} />`
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const person = yield* makeInProcessClient("person")
+          const open = yield* person.OpenSession({ path: RUNBOOK })
+          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+          const { session } = open.session
+          yield* person.TrustSession({ session, hash: open.session.trust.hash })
+          const block = blockId("git")
+          const view = Effect.map(person.GetBlock({ session, block }), asCredential)
+          /** The block once `done` holds of its view, as the engine moves it. */
+          const once = (done: (shown: GitAuthView) => boolean) =>
+            Effect.gen(function* () {
+              for (let tries = 0; tries < 200; tries++) {
+                const shown = yield* view
+                if (done(shown)) return shown
+                yield* person.WaitForBlock({ session, block, timeoutMillis: 20 })
+              }
+              throw new Error("the block never got there")
+            })
+          const answer = (value: string) =>
+            Effect.gen(function* () {
+              yield* person.SetValues({
+                session,
+                block: blockId("where"),
+                values: { GitProvider: value },
+              })
+              yield* person.RunBlock({ session, block: blockId("where") })
+            })
+          const provided = (provider: string) =>
+            once((shown) => {
+              const output = shown.outputs["GIT_PROVIDER"]
+              return output?._tag === "Shown" && output.value === provider
+            })
+          const waiting = yield* view
+          yield* answer("github")
+          const github = yield* provided("github")
+          yield* answer("gitlab")
+          const gitlab = yield* provided("gitlab")
+          yield* answer("bitbucket")
+          const refused = yield* once((shown) => shown.status._tag === "Failed")
+          return { waiting, github, gitlab, refused }
+        }),
+      ).pipe(
+        Effect.provide(
+          serveEngine({
+            registry: REGISTRY,
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: {
+              PATH: "/usr/bin:/bin",
+              HOME: "/home/someone",
+              GITHUB_TOKEN: "ghp_fake_for_the_test",
+              GITLAB_TOKEN: "glpat-fake-for-the-test",
+            },
+          }),
+        ),
+        Effect.provide(
+          withInProcess(
+            { git: Effect.succeed(makeGitProvider(services)) },
+            testCredentialProviders({}, []),
+          ),
+        ),
+        Effect.provide(testSettingsStore({})),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(makeTestSpawner()),
+        Effect.provide(
+          Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/state"])),
+        ),
+      ),
+    )
+    expect(seen.waiting.status).toMatchObject({
+      _tag: "Blocked",
+      by: [{ _tag: "EmptyInput", block: "where", input: "GitProvider" }],
+    })
+    expect(seen.waiting.instruction?.map((step) => step.kind === "text" && step.markdown)).toEqual([
+      "Log into GitHub or GitLab.",
+    ])
+    expect(seen.github.credential?._tag).toBe("Ready")
+    expect(Object.keys(seen.github.outputs).sort()).toEqual([
+      "GITHUB_HOST",
+      "GITHUB_USER",
+      "GIT_PROVIDER",
+    ])
+    expect(seen.gitlab.credential?._tag).toBe("Ready")
+    expect(Object.keys(seen.gitlab.outputs).sort()).toEqual([
+      "GITLAB_HOST",
+      "GITLAB_USER",
+      "GIT_PROVIDER",
+    ])
+    expect(seen.refused.status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "PropError",
+        prop: "provider",
+        message:
+          'is refused once filled: it names "bitbucket", which is no provider: "github" or "gitlab"',
+      },
+    })
+    expect(seen.refused.outputs).toEqual({})
+    // Each provider's token was checked at its own host, once.
+    expect(checks).toEqual([
+      ["github", "github.com"],
+      ["gitlab", "https://gitlab.com"],
+    ])
+  })
+})
+
+describe("GitAuth's methods, through the engine and the git provider", () => {
+  it("shows only the tabs it offers, in its order, on GitHub and on a block that lets the person choose GitLab", async () => {
+    const shown = await throughEngine(
+      [
+        '<GitHubAuth id="token" title="A token only" methods={["pat"]} detectCredentials={false} />',
+        '<GitAuth id="both" title="Both, the token first" methods={["pat", "oauth"]} detectCredentials={false} />',
+        '<GitLabAuth id="lab" title="GitLab" methods={["pat"]} detectCredentials={false} />',
+      ].join("\n\n"),
+      () => Effect.fail(new CredentialError({ kind: "accessDenied", message: "no host here" })),
+      ({ once }) =>
+        Effect.gen(function* () {
+          const tabs = (credential: CredentialView) =>
+            credential._tag === "SignedOut"
+              ? {
+                  names: credential.methods.map((method) => method.name),
+                  opens: credential.defaultMethod,
+                }
+              : undefined
+          return {
+            token: tabs(yield* once("token", "SignedOut")),
+            both: tabs(yield* once("both", "SignedOut")),
+            lab: tabs(yield* once("lab", "SignedOut")),
+          }
+        }),
+    )
+    expect(shown).toEqual({
+      token: { names: ["pat"], opens: "pat" },
+      both: { names: ["pat", "oauth"], opens: "pat" },
+      lab: { names: ["pat"], opens: "pat" },
+    })
+  })
+})
+
+/**
+ * A trusted session of `runbook` against the git provider, whose `check`
+ * is `check`, with no device flow, gh or glab: `use` gets the person's
+ * client, an agent's, the session, and a wait for a block's credential
+ * state.
+ */
+const throughEngine = <A>(
+  runbook: string,
+  check: GitAuthServices["check"],
+  use: (s: {
+    readonly person: EngineClient
+    readonly agent: EngineClient
+    readonly session: SessionId
+    readonly once: (block: string, tag: string) => Effect.Effect<CredentialView, unknown>
+  }) => Effect.Effect<A, unknown>,
+): Promise<A> => {
+  const services: GitAuthServices = {
+    check,
+    deviceFlow: Option.none(),
+    cliToken: () => Effect.succeed(Option.none()),
+    glabMaySend: () => Effect.succeed(false),
+    cliHosts: () => Effect.succeed([]),
+    runbooksGithubToken: false,
+  }
+  const providers = withInProcess(
+    { git: Effect.succeed(makeGitProvider(services)) },
+    testCredentialProviders({}, []),
+  )
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const person = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
+        const open = yield* person.OpenSession({ path: RUNBOOK })
+        if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+        const { session } = open.session
+        yield* person.TrustSession({ session, hash: open.session.trust.hash })
+        /** The block's credential state once it is `tag`. */
+        const once = (id: string, tag: string) =>
+          Effect.gen(function* () {
+            const block = blockId(id)
+            for (;;) {
+              const { credential } = asCredential(yield* person.GetBlock({ session, block }))
+              if (credential?._tag === tag) return credential
+              yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
+            }
+          })
+        return yield* use({ person, agent, session, once })
+      }),
+    ).pipe(
+      Effect.provide(
+        serveEngine({
+          registry: REGISTRY,
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+        }),
+      ),
+      Effect.provide(providers),
+      Effect.provide(testSettingsStore({ agentAccess: true })),
+      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(testSessionStore()),
+      Effect.provide(makeTestSpawner()),
+      Effect.provide(
+        Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb", "/state"])),
+      ),
+    ),
+  )
+}

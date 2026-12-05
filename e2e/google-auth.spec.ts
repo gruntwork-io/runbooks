@@ -59,7 +59,7 @@ test.describe("GoogleAuth in the window", () => {
 
     // kitchen-sink: GoogleAuth renders, its own title heading it, with no errors.
     await expect(key.locator(".block-title")).toHaveText("Google Cloud Authentication (Optional)")
-    await expect(key.getByLabel("Configuration errors")).toHaveCount(0)
+    await expect(key.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(key.getByRole("alert")).toHaveCount(0)
 
     // A long description wraps inside the block, which stays inside the runbook.
@@ -85,13 +85,13 @@ test.describe("GoogleAuth in the window", () => {
     await expect(key.getByLabel(/^Project ID/)).toHaveValue("fake-project-prod")
     await expect(key.getByLabel(/^Service account key/)).toHaveAttribute("type", "password")
 
-    // The deploy waits for the sign-in.
+    // The deploy waits for the sign-in: its Run is drawn, and off.
     const deploy = blockOf(page, "deploy")
-    await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
     // A key the fake knows no login for: the alert says the engine's lastError.
     await key.getByLabel(/^Service account key/).fill(WRONG_KEY)
-    await key.getByRole("button", { name: "Sign in" }).click()
+    await key.getByRole("button", { name: "Authenticate" }).click()
     await expect(key.getByRole("alert")).toContainText(
       "Not signed in: The token is not one the fake knows.",
     )
@@ -101,7 +101,7 @@ test.describe("GoogleAuth in the window", () => {
     await expect(key.getByLabel(/^Service account key/)).toHaveValue("")
 
     await key.getByLabel(/^Service account key/).fill(KEY)
-    await key.getByRole("button", { name: "Sign in" }).click()
+    await key.getByRole("button", { name: "Authenticate" }).click()
     await expect(key.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "key")).toHaveText([
       "signed in as",
@@ -155,7 +155,7 @@ test.describe("GoogleAuth in the window", () => {
     await expect(browser.getByRole("tab", { selected: true })).toHaveText("Google Sign-In")
     await expect(browser.getByLabel(/^OAuth client file/)).toHaveValue("~/fake-client-secret.json")
     await expect(browser.getByLabel(/^OAuth client secret/)).toHaveAttribute("type", "password")
-    await browser.getByRole("button", { name: "Sign in" }).click()
+    await browser.getByRole("button", { name: "Sign in with Google" }).click()
 
     const projects = browser.getByRole("group", { name: "Choose the Project" })
     await expect(projects.getByRole("button")).toHaveText([
@@ -175,7 +175,7 @@ test.describe("GoogleAuth in the window", () => {
     const gcloud = blockOf(page, "gcloud")
     await expect(gcloud.getByRole("tab", { selected: true })).toHaveText("gcloud Config")
     await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveValue("fake-dev")
-    await gcloud.getByRole("button", { name: "Sign in" }).click()
+    await gcloud.getByRole("button", { name: "Continue" }).click()
     await expect(gcloud.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "gcloud")).toHaveText([
       "signed in as",
@@ -256,7 +256,7 @@ test.describe("GoogleAuth in the window", () => {
 
     // The project it pins is the form's: Google Sign-In selects it without asking.
     await google.getByRole("tab", { name: "Google Sign-In" }).click()
-    await google.getByRole("button", { name: "Sign in" }).click()
+    await google.getByRole("button", { name: "Sign in with Google" }).click()
     await expect(google.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "google")).toHaveText([
       "signed in as",

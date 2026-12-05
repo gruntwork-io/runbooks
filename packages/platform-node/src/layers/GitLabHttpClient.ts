@@ -17,7 +17,7 @@
  * Each request goes through `forgeHttp` (cancelled with its call, bounded in
  * time and size, its answer decoded by a schema).
  */
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitLabClientShape, GitLabProject } from "@runbooks/core/services/GitLabClient"
 import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
@@ -277,6 +277,17 @@ const MergeRequest = Schema.Struct({
   source_branch: Schema.String,
 })
 
+/** A merge request as GitLab lists one: its state, and the branch and project on each side. */
+const ListedMergeRequest = Schema.Struct({
+  web_url: Schema.String,
+  iid: Schema.Number,
+  state: Schema.String,
+  source_branch: Schema.String,
+  target_branch: Schema.String,
+  source_project_id: Schema.Number,
+  target_project_id: Schema.Number,
+})
+
 const Group = Schema.Struct({
   id: Schema.Number,
   full_path: Schema.String,
@@ -481,6 +492,36 @@ export const makeGitLabHttpClient = (
         if (!query) return refs
         const q = query.toLowerCase()
         return refs.filter((r) => r.ref.toLowerCase().includes(q))
+      }),
+    findOpenPullRequest: (token, query, host) =>
+      Effect.gen(function* () {
+        const apiBase = yield* apiBaseFor(host)
+        const projectId = projectIdOf(query.owner, query.repo)
+        const search = new URLSearchParams({
+          state: "opened",
+          source_branch: query.headBranch,
+          target_branch: query.baseBranch,
+        })
+        // A project's merge requests are those into it, a fork's among them.
+        const requests = yield* paginateAll(
+          `${apiBase}/projects/${projectId}/merge_requests?${search.toString()}`,
+          token,
+          ListedMergeRequest,
+          "merge requests",
+        )
+        const open = requests.find(
+          (request) =>
+            request.state === "opened" &&
+            request.source_branch === query.headBranch &&
+            request.target_branch === query.baseBranch &&
+            request.source_project_id === request.target_project_id,
+        )
+        // `iid` is the project's own number (!42), as createPullRequest's.
+        return Option.map(Option.fromUndefinedOr(open), (request) => ({
+          url: request.web_url,
+          number: request.iid,
+          branch: request.source_branch,
+        }))
       }),
   }
 }

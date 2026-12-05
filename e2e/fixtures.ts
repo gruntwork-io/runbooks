@@ -7,6 +7,9 @@
  * (`MOCK_KEYCHAIN`), so the app's safeStorage never opens the macOS
  * Keychain, whose prompt would block main. Each launch holds the app's start
  * until the fixture reads main's output (`START_GATE`).
+ *
+ * With `packagedApp` set (e2e/playwright.packaged.config.ts), each launch is
+ * that packaged executable's instead, on the same switches.
  */
 import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
@@ -20,8 +23,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test"
-import { MOCK_KEYCHAIN } from "../electron/e2e/launch.ts"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import {
   APP_PAGES,
   CONSOLE_ERRORS_OPTION,
@@ -37,6 +39,13 @@ export { expect }
 const OUT = path.join(import.meta.dirname, "..", "app-out")
 const MAIN = path.join(OUT, "main", "index.js")
 
+/**
+ * Chromium's switch for an in-memory safeStorage key. macOS asks for the
+ * login Keychain once the Electron binary changes, and that prompt blocks
+ * main until someone answers it. Other platforms ignore it.
+ */
+const MOCK_KEYCHAIN = "--use-mock-keychain"
+
 /** Loaded into main ahead of the app: `app.whenReady()` waits for `runbooksE2eStart()`. */
 const START_GATE = path.join(import.meta.dirname, "start-gate.mjs")
 
@@ -49,7 +58,10 @@ export interface Launched {
   /**
    * What the main process has written to its standard output and error so
    * far, from when its app starts: all of it but what main writes as it
-   * loads, before `app.whenReady()`.
+   * loads, before `app.whenReady()`. A packaged launch's throws: with no
+   * start gate the fixture listens only once the app runs, so it can miss
+   * any of main's output, and an assertion that output holds no secret
+   * would pass on nothing.
    */
   readonly output: () => string
   /**
@@ -90,11 +102,30 @@ export interface Ended {
 /** How long a launch that opens no window may take to end. */
 const ENDED_WITHIN = 30_000
 
+/**
+ * The wait for a page's first draw after it loads. Its first render, which
+ * draws the title bar, waits for the settings' theme or 2 seconds
+ * (FIRST_THEME_WAIT_MILLIS, packages/app-renderer/src/main.tsx), and the
+ * runbook follows the engine's answer; on a cold start under CI's Xvfb that
+ * render can come past expect's 5 seconds. The old kitchen-sink spec gave
+ * its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75), which here
+ * is the whole test's (e2e/playwright.config.ts); half leaves the rest of
+ * the test its time, and a page that never draws still fails.
+ */
+export const FIRST_DRAW = { timeout: 30_000 }
+
 /** What the teardown's check of the window's errors says when it fails. */
 const CONSOLE_CHECK =
   "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: { named: [...] } })"
 
 export const test = base.extend<{
+  /**
+   * The packaged app's executable to launch in place of the build in
+   * app-out/, from a config's `use`; none unless set. A packaged app loads
+   * no `-r` module, so its launches have no start gate: `output` throws,
+   * and the window's first page may log before the fixture hears it.
+   */
+  packagedApp: string | undefined
   /**
    * The errors the window logs on purpose in this test, each a pattern its
    * text matches, set with `test.use({ consoleErrors: { named: [...] } })`
@@ -121,6 +152,7 @@ export const test = base.extend<{
    */
   launchAgain: (args: ReadonlyArray<string>, options?: { readonly cwd?: string }) => Promise<Ended>
 }>({
+  packagedApp: [undefined, { option: true }],
   consoleErrors: CONSOLE_ERRORS_OPTION,
   userDataDir: async ({}, use, testInfo) => {
     const made = testInfo.outputPath("user-data")
@@ -130,7 +162,7 @@ export const test = base.extend<{
     await use(dir)
     fs.rmSync(dir, { recursive: true, force: true })
   },
-  launch: async ({ userDataDir, consoleErrors }, use) => {
+  launch: async ({ userDataDir, consoleErrors, packagedApp }, use) => {
     const named = namedIn(consoleErrors)
     const open = new Set<ElectronApplication>()
     const logged: LoggedError[] = []
@@ -145,11 +177,14 @@ export const test = base.extend<{
         )
       }
       const added = { ...defaultUserData?.env, ...env }
+      const switches = defaultUserData
+        ? [MOCK_KEYCHAIN, ...args]
+        : [MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args]
       // On Linux, Playwright adds --no-sandbox unless it's told to keep Chromium's sandbox.
       const app = await electron.launch({
-        args: defaultUserData
-          ? ["-r", START_GATE, MAIN, MOCK_KEYCHAIN, ...args]
-          : ["-r", START_GATE, MAIN, MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args],
+        ...(packagedApp === undefined
+          ? { args: ["-r", START_GATE, MAIN, ...switches] }
+          : { executablePath: packaged(packagedApp), args: switches }),
         ...(Object.keys(added).length > 0 && { env: { ...definedEnvironment(), ...added } }),
         ...(cwd !== undefined && { cwd }),
         chromiumSandbox: true,
@@ -186,18 +221,35 @@ export const test = base.extend<{
       }
       app.process().stdout?.on("data", keep)
       app.process().stderr?.on("data", keep)
-      await runInMain(
-        app,
-        () => {
-          const start: unknown = Reflect.get(globalThis, "runbooksE2eStart")
-          if (typeof start !== "function") throw new Error("start-gate.mjs did not load")
-          start()
-        },
-        undefined,
+      if (packagedApp === undefined)
+        await runInMain(
+          app,
+          () => {
+            const start: unknown = Reflect.get(globalThis, "runbooksE2eStart")
+            if (typeof start !== "function") throw new Error("start-gate.mjs did not load")
+            start()
+          },
+          undefined,
+        )
+      if (
+        packagedApp !== undefined &&
+        !(await readFromMain(app, ({ app: electronApp }) => electronApp.isPackaged, undefined))
       )
+        throw new Error(`${packagedApp} started an app that is not packaged.`)
       const page = await app.firstWindow()
-      await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
-      return { app, page, output: () => output, errors: () => ofTheApp(heard) }
+      await expectFirstDraw(page)
+      return {
+        app,
+        page,
+        output: () => {
+          if (packagedApp !== undefined)
+            throw new Error(
+              "A packaged launch has no start gate, so its output() may miss any of main's output: read it in a spec that isn't tagged @packaged.",
+            )
+          return output
+        },
+        errors: () => ofTheApp(heard),
+      }
     })
     // A page's console messages reach Playwright over that page's own
     // session, and what a test reads through main (runAsPage) over another,
@@ -214,14 +266,15 @@ export const test = base.extend<{
     for (const app of open) await app.close()
     expect(verdict, CONSOLE_CHECK).toEqual({ unexpected: [], unmatched: [] })
   },
-  launchAgain: async ({ userDataDir }, use) => {
+  launchAgain: async ({ userDataDir, packagedApp }, use) => {
     await use(
       (args, options = {}) =>
         new Promise((resolve, reject) => {
+          const switches = [MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args]
           // Chromium's sandbox stays on: nothing here passes --no-sandbox.
           const child = spawn(
-            electronBinary(),
-            [MAIN, MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args],
+            packagedApp === undefined ? electronBinary() : packaged(packagedApp),
+            packagedApp === undefined ? [MAIN, ...switches] : switches,
             {
               stdio: ["ignore", "pipe", "pipe"],
               env: definedEnvironment(),
@@ -244,6 +297,13 @@ export const test = base.extend<{
     )
   },
 })
+
+/** `executable`, a packaged app's, once it is there. */
+function packaged(executable: string): string {
+  if (!fs.existsSync(executable))
+    throw new Error(`No packaged app at ${executable}: \`just app-package\` makes it.`)
+  return executable
+}
 
 /** The Electron binary, as Playwright finds it: the electron package's main export. */
 function electronBinary(): string {
@@ -304,14 +364,20 @@ export function clickMenuItem(app: ElectronApplication, labels: readonly string[
 }
 
 /**
- * A heading in the runbook's own text, by its name. The runbook's name
- * above it is a heading too (runbook.tsx: the document's title, or its
- * folder's name), and `getByRole`'s `name` matches any heading whose name
- * holds it, case aside: a runbook in a folder named `scrollbar` that opens
- * with "# Scrollbar" has two. So this looks in the runbook's body alone.
+ * A heading in the runbook's own text, by its name. `getByRole`'s `name`
+ * matches any heading whose name holds it, case aside, and a note or prompt
+ * outside the runbook's body may have one. So this looks in the body alone.
  */
 export const runbookHeading = (page: Page, name: string): Locator =>
   page.locator(".runbook-body").getByRole("heading", { name })
+
+/** Waits for `page`'s first draw after it loads: the window launched or reloaded, or another opened. */
+export async function expectFirstDraw(page: Page): Promise<void> {
+  await expect(
+    page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
+    "the window drew its title bar",
+  ).toBeVisible(FIRST_DRAW)
+}
 
 /** Trusts the runbook through the trust prompt. */
 export async function trust(page: Page) {
@@ -486,7 +552,7 @@ export async function recordReceivedByPage(
     filePath,
   )
   await launched.page.reload()
-  await expect(launched.page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+  await expectFirstDraw(launched.page)
   return () =>
     launched.page.evaluate(() =>
       (Reflect.get(window, "receivedByPage") as { read: () => ReceivedByPage }).read(),
@@ -494,20 +560,43 @@ export async function recordReceivedByPage(
 }
 
 /**
- * Drags `handle` `dx` pixels to the right, or to the left when negative,
- * from its middle. It moves in steps of a quarter of the handle's width, so
- * each move lands on the handle even once it has lost the pointer capture:
- * on the Linux CI runner the X server can send a move with no button held
- * mid-drag, which releases it.
+ * How far a press moves before the divider drags: the window's
+ * `DRAG_THRESHOLD` (packages/app-renderer/src/files/width.ts), which
+ * e2e/dragThreshold.test.ts holds this to.
+ */
+const DRAG_THRESHOLD = 4
+
+/** How far inside the handle's edge `dragBy` presses: past any rounding of the point to a whole pixel. */
+const PRESS_INSET = 2
+
+/**
+ * Drags `handle` `dx` pixels to the right, or to the left when negative.
+ * Each move lands on the handle even once it has lost the pointer capture:
+ * on the Linux CI runner the X server sends a move with no button held, at
+ * its own pointer, mid-drag, which releases it. The handle stays put until
+ * a press moves past `DRAG_THRESHOLD`, so the press starts `PRESS_INSET`
+ * inside the edge the drag leaves from (at a device scale of 1, a point
+ * half a pixel inside rounds onto the Files panel) and its first move goes
+ * just past the threshold, still on the handle. From there the handle
+ * follows the pointer, in steps of a quarter of its width.
  */
 export async function dragBy(page: Page, handle: Locator, dx: number): Promise<void> {
   const box = await handle.boundingBox()
   if (!box) throw new Error("The handle isn't on screen")
-  const x = box.x + box.width / 2
+  const past = DRAG_THRESHOLD + 0.5
+  if (PRESS_INSET + past > box.width - PRESS_INSET)
+    throw new Error(
+      `The handle is ${box.width}px wide: a press can't pass the ${DRAG_THRESHOLD}px drag threshold on it`,
+    )
+  const x = dx < 0 ? box.x + box.width - PRESS_INSET : box.x + PRESS_INSET
   const y = box.y + box.height / 2
+  const first = Math.abs(dx) > past ? Math.sign(dx) * past : 0
   await page.mouse.move(x, y)
   await page.mouse.down()
-  await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
+  if (first !== 0) await page.mouse.move(x + first, y)
+  await page.mouse.move(x + dx, y, {
+    steps: Math.max(1, Math.ceil(Math.abs(dx - first) / (box.width / 4))),
+  })
   await page.mouse.up()
 }
 
@@ -570,4 +659,19 @@ export async function recordBrowserOpens(
     undefined,
   )
   return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
+}
+
+/**
+ * Does `action`, then waits until `block`'s frame draws a new next run, its
+ * version (`data-next-run`) another: a Run then sends the new one. For an
+ * action that renews the version and changes nothing else the frame draws,
+ * as a value typed in a form before its first Submit, whose readers get
+ * its starting values until then. A Run clicked before would be refused.
+ */
+export async function renewing(block: Locator, action: () => Promise<unknown>): Promise<void> {
+  const nextRun = block.locator(".next-run")
+  const before = await nextRun.getAttribute("data-next-run")
+  if (before === null) throw new Error("The block draws no next run.")
+  await action()
+  await expect(nextRun).not.toHaveAttribute("data-next-run", before)
 }

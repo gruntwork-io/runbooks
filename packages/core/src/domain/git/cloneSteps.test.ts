@@ -52,7 +52,7 @@ describe("buildCloneSteps", () => {
         args: [
           "clone",
           "--progress",
-          "--local",
+          "--no-local",
           "--origin",
           "origin",
           "--no-checkout",
@@ -65,13 +65,13 @@ describe("buildCloneSteps", () => {
       },
       { args: ["-C", DEST, "checkout"], skipIfNoCommits: true },
     ])
-    // Sparse, but not blobless: a local clone takes every object, and git ignores --filter there.
+    // Sparse, but not blobless: the clone of a checkout takes every object, so it never fetches one later.
     expect(local({ repoPath: "modules/vpc" })).toEqual([
       {
         args: [
           "clone",
           "--progress",
-          "--local",
+          "--no-local",
           "--origin",
           "origin",
           "--no-checkout",

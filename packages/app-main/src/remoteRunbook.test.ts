@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodeNet from "node:net"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Layer } from "effect"
+import { parseRemoteSource } from "@runbooks/core/remote-source"
 import {
   ERROR_TEXT_BOUNDS,
   ProcessSpawner,
@@ -19,50 +20,9 @@ import {
   authHintForHost,
   classifyCloneError,
   clonesFolder,
-  isAuthError,
   removeClones,
   resolveRemoteRunbook,
 } from "./remoteRunbook.ts"
-
-// ---------------------------------------------------------------------------
-// isAuthError: the golang parity table (beta-v0.9.0 cmd/remote_open_test.go
-// TestIsAuthError) plus this side's extra git patterns.
-// ---------------------------------------------------------------------------
-
-describe("isAuthError (golang parity)", () => {
-  it.each([
-    // golang table rows
-    "fatal: Authentication failed for 'https://...'",
-    "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
-    "fatal: repository 'https://github.com/...' not found (HTTP 404)",
-    "remote: Repository not found.",
-    "fatal: could not read from remote repository",
-    "The requested URL returned error: 403",
-    "AUTHENTICATION FAILED", // case insensitive
-    // extra patterns this side recognizes
-    "fatal: unable to access 'https://...': The requested URL returned error: 401",
-    "remote: Invalid credentials",
-    "fatal: Permission denied (publickey)",
-    "error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403",
-    "git@github.com: Permission denied (publickey,password).",
-  ])("classifies %s as auth", (stderr) => {
-    expect(isAuthError(stderr)).toBe(true)
-  })
-
-  it.each([
-    "", // empty string
-    "fatal: not a git repository", // normal git error
-    "fatal: unable to access: connection timed out", // timeout error
-    "fatal: unable to find a suitable file for index pack",
-    // 401/403 outside an HTTP status: --progress counters, temp path, repo name
-    "Cloning into '/tmp/runbooks-remote-ab403c/repo'...\nReceiving objects:  89% (403/452)\nfatal: early EOF",
-    "fatal: unable to access 'https://github.com/acme/svc-4013.git/': Could not resolve host: github.com",
-    // a filesystem permission error, not SSH's "Permission denied (<methods>)"
-    "fatal: could not create work tree dir '/tmp/x/repo': Permission denied",
-  ])("returns false for non-auth stderr: %s", (stderr) => {
-    expect(isAuthError(stderr)).toBe(false)
-  })
-})
 
 // ---------------------------------------------------------------------------
 // authHintForHost: golang parity (TestAuthHintForHost)
@@ -93,6 +53,109 @@ describe("authHintForHost (golang parity)", () => {
 })
 
 // ---------------------------------------------------------------------------
+// The host in the command a hint names: a person pastes it, so the owner
+// quotes it (`shellWord`), and the command ends the hint, in no quotes of
+// its own, which a copy could take with it.
+// ---------------------------------------------------------------------------
+
+describe("the host in the command an auth hint names", () => {
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+
+  /** The hint a failed clone of `source` gives, from the source as parsed. */
+  const hintFor = (source: string, opts: { hadToken: boolean; provider?: "github" | "gitlab" }) => {
+    const parsed = Effect.runSync(parseRemoteSource(source))
+    return classifyCloneError({
+      host: parsed.host,
+      owner: parsed.owner ?? "",
+      repo: parsed.repo ?? "",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
+      ...opts,
+    }).hint
+  }
+
+  /**
+   * Each argument `command` gives the program it names, run by `shell` in a
+   * fresh folder with a stub of that program on PATH printing each one
+   * NUL-ended, and a stub `id` that leaves a file if anything runs it.
+   */
+  const run = (shell: string, command: string) => {
+    const home = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "auth-hint-"))
+    try {
+      const bin = nodePath.join(home, ".bin")
+      nodeFs.mkdirSync(bin)
+      for (const program of ["gh", "glab"])
+        nodeFs.writeFileSync(nodePath.join(bin, program), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+          mode: 0o755,
+        })
+      nodeFs.writeFileSync(nodePath.join(bin, "id"), `#!/bin/sh\ntouch "$HOME/ran-id"\n`, {
+        mode: 0o755,
+      })
+      const proc = spawnSync(shell, ["-c", command], {
+        cwd: home,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+      })
+      return { args: proc.stdout.split("\0").slice(0, -1), left: nodeFs.readdirSync(home) }
+    } finally {
+      nodeFs.rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it("quotes a host a shell would read, in the variable and the command, which ends the hint", () => {
+    expect(hintFor("https://gitlab.evil.com;id/o/r.git", { hadToken: false })).toBe(
+      "authentication required for gitlab.evil.com;id/o/r: set GITLAB_TOKEN and GITLAB_HOST='gitlab.evil.com;id', or run: glab auth login --hostname 'gitlab.evil.com;id'",
+    )
+    expect(
+      hintFor("https://ghe.example$(id)/o/r.git", { hadToken: true, provider: "github" }),
+    ).toBe(
+      "authentication failed for ghe.example$(id)/o/r (token may be invalid or expired): verify GH_ENTERPRISE_TOKEN and GH_HOST='ghe.example$(id)', or re-run: gh auth login --hostname 'ghe.example$(id)'",
+    )
+  })
+
+  it("names no command for a host that can't be pasted, and the generic hint", () => {
+    expect(authHintForHost(`gitlab.${"a".repeat(5000)}.example`)).toBeUndefined()
+    expect(authHintForHost("ghes.example.com", "github")).toEqual({
+      envRemedy: "GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com",
+      cliCmd: "gh auth login --hostname ghes.example.com",
+    })
+  })
+
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `gives the CLI the host exactly, running nothing it holds, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const cases = [
+          [
+            hintFor("https://gitlab.evil.com;id/o/r.git", { hadToken: false }),
+            "gitlab.evil.com;id",
+          ],
+          [
+            hintFor("https://ghe.example$(id)/o/r.git", { hadToken: true, provider: "github" }),
+            "ghe.example$(id)",
+          ],
+          [
+            hintFor("https://[::1]:8443/o/r.git", { hadToken: false, provider: "gitlab" }),
+            "[::1]:8443",
+          ],
+        ] as const
+        for (const [hint, host] of cases) {
+          const command = hint.split(/, or (?:re-)?run: /)[1] ?? ""
+          expect({ host, ...run(shell, command) }).toEqual({
+            host,
+            args: ["auth", "login", "--hostname", host],
+            left: [".bin"],
+          })
+        }
+      },
+    )
+})
+
+// ---------------------------------------------------------------------------
 // classifyCloneError: golang parity (TestClassifyCloneError); the
 // remote-open strings are contracts.
 // ---------------------------------------------------------------------------
@@ -108,7 +171,7 @@ describe("classifyCloneError (golang parity)", () => {
     })
     expect(result.kind).toBe("auth")
     expect(result.hint).toBe(
-      "authentication required for github.com/org/repo: set GITHUB_TOKEN, or run 'gh auth login'",
+      "authentication required for github.com/org/repo: set GITHUB_TOKEN, or run: gh auth login",
     )
   })
 
@@ -117,11 +180,11 @@ describe("classifyCloneError (golang parity)", () => {
       host: "github.com",
       owner: "org",
       repo: "repo",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: true,
     })
     expect(result.hint).toBe(
-      "authentication failed for github.com/org/repo (token may be invalid or expired): verify GITHUB_TOKEN, or re-run 'gh auth login'",
+      "authentication failed for github.com/org/repo (token may be invalid or expired): verify GITHUB_TOKEN, or re-run: gh auth login",
     )
   })
 
@@ -130,11 +193,11 @@ describe("classifyCloneError (golang parity)", () => {
       host: "gitlab.com",
       owner: "group",
       repo: "proj",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: false,
     })
     expect(result.hint).toBe(
-      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run 'glab auth login'",
+      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run: glab auth login",
     )
   })
 
@@ -143,11 +206,11 @@ describe("classifyCloneError (golang parity)", () => {
       host: "gitlab.corp.example",
       owner: "group",
       repo: "proj",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: false,
     })
     expect(result.hint).toBe(
-      "authentication required for gitlab.corp.example/group/proj: set GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example, or run 'glab auth login --hostname gitlab.corp.example'",
+      "authentication required for gitlab.corp.example/group/proj: set GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example, or run: glab auth login --hostname gitlab.corp.example",
     )
   })
 
@@ -156,7 +219,7 @@ describe("classifyCloneError (golang parity)", () => {
       host: "bitbucket.org",
       owner: "o",
       repo: "r",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: false,
     })
     expect(result.hint).toBe(
@@ -174,8 +237,70 @@ describe("classifyCloneError (golang parity)", () => {
       hadToken: false,
     })
     expect(result.kind).toBe("auth")
-    expect(result.hint).toContain("authentication required for github.com/o/r")
+    // git can't tell a private repository from none: the hint says both.
+    expect(result.hint).toBe(
+      "authentication required for github.com/o/r: set GITHUB_TOKEN, check that the repository exists, or run: gh auth login",
+    )
   })
+
+  it("reads a host's plain 404, git's `repository '<url>' not found`, as the same AUTH signal", () => {
+    // git 2.54 against a host that answers 404 with no word of its own.
+    const result = classifyCloneError({
+      host: "git.example.com",
+      owner: "o",
+      repo: "r",
+      stderr: "remote: no\nfatal: repository 'https://git.example.com/o/r.git/' not found",
+      hadToken: false,
+    })
+    expect(result.kind).toBe("auth")
+    expect(result.hint).toBe(
+      "authentication required for git.example.com/o/r: provide an access token for git.example.com, or check that the repository exists",
+    )
+  })
+
+  it.each([
+    {
+      sent: "a token",
+      host: "github.com",
+      stderr:
+        "remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found",
+      hadToken: true,
+      transport: "https" as const,
+      hint: "authentication failed for github.com/o/r (token may be invalid or expired): verify GITHUB_TOKEN, check that the repository exists, or re-run: gh auth login",
+    },
+    {
+      sent: "a token, to a host with no CLI",
+      host: "git.example.com",
+      stderr: "remote: no\nfatal: repository 'https://git.example.com/o/r.git/' not found",
+      hadToken: true,
+      transport: "https" as const,
+      hint: "authentication failed for git.example.com/o/r (token may be invalid or expired): check that the repository exists",
+    },
+    {
+      sent: "nothing, over http",
+      host: "git.example.com",
+      stderr: "remote: no\nfatal: repository 'http://git.example.com/o/r.git/' not found",
+      hadToken: false,
+      transport: "http" as const,
+      hint: "authentication required for git.example.com/o/r: access tokens are sent only over https, so use an https:// URL, or check that the repository exists",
+    },
+    {
+      sent: "an ssh key",
+      host: "github.com",
+      stderr:
+        "ERROR: Repository not found.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.",
+      hadToken: false,
+      transport: "ssh" as const,
+      hint: "SSH authentication failed for github.com/o/r: check that your SSH key is loaded (ssh-add) and has access to the repository, use an https:// URL, or check that the repository exists",
+    },
+  ])(
+    "says a repository not found may not exist, having sent $sent",
+    ({ host, stderr, hadToken, transport, hint }) => {
+      expect(
+        classifyCloneError({ host, owner: "o", repo: "r", stderr, hadToken, transport }),
+      ).toEqual({ kind: "auth", hint })
+    },
+  )
 
   it("classifies DNS / network errors", () => {
     const result = classifyCloneError({
@@ -250,7 +375,7 @@ describe("classifyCloneError (golang parity)", () => {
       owner: "o",
       repo: "r",
       stderr:
-        "fatal: unable to access 'https://github.com/o/r': Failed to connect to host: Connection refused",
+        "fatal: unable to access 'https://github.com/o/r': Failed to connect to github.com port 443: Connection refused",
       hadToken: false,
     })
     expect(result.kind).toBe("network")
@@ -315,7 +440,7 @@ describe("authHintForHost: GitHub enterprise hosts", () => {
 })
 
 describe("classifyCloneError: threads provider", () => {
-  const authFail = "fatal: Authentication failed"
+  const authFail = "fatal: Authentication failed for 'https://git.example.com/o/r.git/'"
 
   it("GHES with provider github, no token → GitHub enterprise hint", () => {
     const result = classifyCloneError({
@@ -328,7 +453,7 @@ describe("classifyCloneError: threads provider", () => {
     })
     expect(result).toEqual({
       kind: "auth",
-      hint: "authentication required for ghes.example.com/o/r: set GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or run 'gh auth login --hostname ghes.example.com'",
+      hint: "authentication required for ghes.example.com/o/r: set GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or run: gh auth login --hostname ghes.example.com",
     })
   })
 
@@ -342,7 +467,7 @@ describe("classifyCloneError: threads provider", () => {
       provider: "github",
     })
     expect(result.hint).toBe(
-      "authentication failed for ghes.example.com/o/r (token may be invalid or expired): verify GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or re-run 'gh auth login --hostname ghes.example.com'",
+      "authentication failed for ghes.example.com/o/r (token may be invalid or expired): verify GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or re-run: gh auth login --hostname ghes.example.com",
     )
   })
 
@@ -369,7 +494,7 @@ describe("classifyCloneError: threads provider", () => {
       provider: "github",
     })
     expect(result.hint).toBe(
-      "authentication required for acme.ghe.com/o/r: set GITHUB_TOKEN and GH_HOST=acme.ghe.com, or run 'gh auth login --hostname acme.ghe.com'",
+      "authentication required for acme.ghe.com/o/r: set GITHUB_TOKEN and GH_HOST=acme.ghe.com, or run: gh auth login --hostname acme.ghe.com",
     )
   })
 })
@@ -463,7 +588,7 @@ describe("classifyCloneError: SSH and owner-less sources", () => {
       host: "git.corp.net",
       owner: "",
       repo: "infra",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: false,
     })
     expect(result.hint).toBe(
@@ -477,8 +602,8 @@ describe("classifyCloneError: SSH and owner-less sources", () => {
 // ---------------------------------------------------------------------------
 
 describe("clonesFolder", () => {
-  it("is v0/clones in the user data folder", () => {
-    expect(clonesFolder("/data/runbooks")).toBe(nodePath.join("/data/runbooks", "v0", "clones"))
+  it("is v1/clones in the user data folder", () => {
+    expect(clonesFolder("/data/runbooks")).toBe(nodePath.join("/data/runbooks", "v1", "clones"))
   })
 })
 
@@ -600,7 +725,7 @@ describe("resolveRemoteRunbook (real git)", () => {
     root = nodeFs.realpathSync(
       nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "runbooks-remote-open-")),
     )
-    clones = nodePath.join(root, "user data", "v0", "clones")
+    clones = nodePath.join(root, "user data", "v1", "clones")
 
     // git runs sandboxed: a HOME of its own, the test's global config and no
     // system config, and only the file and ssh transports, so no test can
@@ -843,11 +968,11 @@ describe("resolveRemoteRunbook (real git)", () => {
   }, 30_000)
 
   it("an http:// auth failure says tokens need https, not which token to set", async () => {
-    // The fixture has no such repo; git's "Could not read from remote
-    // repository" reads as an auth failure.
+    // The fixture has no such repo; git's "does not appear to be a git
+    // repository" reads as not found, which a hidden repository also is.
     const err = await openError("git::http://git.example.com/org/missing.git//runbooks/vpc")
     expect(err.message).toBe(
-      "authentication required for git.example.com/org/missing: access tokens are sent only over https, so use an https:// URL",
+      "authentication required for git.example.com/org/missing: access tokens are sent only over https, so use an https:// URL, or check that the repository exists",
     )
   }, 30_000)
 
@@ -897,12 +1022,13 @@ describe("resolveRemoteRunbook (real git)", () => {
 
   it("a failed ref lookup gets the classified hint and never clones on a guessed ref", async () => {
     // The fixture has no such repo, so the ls-remote that splits the browser
-    // URL's ref and path fails ("Could not read from remote repository").
+    // URL's ref and path fails ("does not appear to be a git repository").
     const err = await openError("https://git.example.com/org/missing/tree/main/runbooks/vpc")
 
     expect(err.message).toBe(
       "authentication failed for git.example.com/org/missing (token may be invalid or expired): " +
-        "verify GH_ENTERPRISE_TOKEN and GH_HOST=git.example.com, or re-run 'gh auth login --hostname git.example.com'",
+        "verify GH_ENTERPRISE_TOKEN and GH_HOST=git.example.com, check that the repository exists, " +
+        "or re-run: gh auth login --hostname git.example.com",
     )
     expect(spawns.some((s) => s.args[0] === "ls-remote")).toBe(true)
     expect(spawns.some((s) => s.args[0] === "clone")).toBe(false)

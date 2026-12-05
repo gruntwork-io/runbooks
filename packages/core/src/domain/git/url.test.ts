@@ -36,7 +36,20 @@ describe("stripUrlCredentials", () => {
       "https://gitlab.example.com:8443/group/sub/proj.git",
     ],
     [`http://${TOKEN}@git.corp.net/team/repo`, "http://git.corp.net/team/repo"],
-  ])("removes the userinfo from %s", (input, expected) => {
+    // Another scheme keeps its user, which is part of the address, and loses its password.
+    [
+      `ssh://git:${TOKEN}@gitlab.example.com:2222/group/proj.git`,
+      "ssh://git@gitlab.example.com:2222/group/proj.git",
+    ],
+    [`git://anon:${TOKEN}@example.com/x.git`, "git://anon@example.com/x.git"],
+    // A query or a fragment, where a token may ride too.
+    [
+      `https://gitlab.example.com/group/proj.git?private_token=${TOKEN}`,
+      "https://gitlab.example.com/group/proj.git",
+    ],
+    [`https://github.com/owner/repo.git#${TOKEN}`, "https://github.com/owner/repo.git"],
+    [`ssh://git:${TOKEN}@example.com/x.git?token=${TOKEN}#${TOKEN}`, "ssh://git@example.com/x.git"],
+  ])("removes what may be a secret from %s", (input, expected) => {
     const result = stripUrlCredentials(input)
     expect(result).toBe(expected)
     expect(result).not.toContain(TOKEN)

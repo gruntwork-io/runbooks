@@ -1,7 +1,14 @@
-import { Effect } from "effect"
-import { GitError, type SpawnError } from "../../errors/index.ts"
-import { FileSystem } from "../../services/FileSystem.ts"
-import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+/**
+ * The environment every git Runbooks starts runs with (gitSpawnEnv), and
+ * what the owner, gitCliClient.ts, makes of the config and gitlinks it reads
+ * with git for a git that runs in a checkout (gitSpawnEnvIn there): which
+ * commands to override, and the bounds of that reading. Nothing here starts
+ * git.
+ */
+import { Effect, Result, Stream } from "effect"
+import { GitError, OutputTooLarge } from "../../errors/index.ts"
+import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpawner.ts"
+import { namedWord, shellQuote } from "../exec/blockEnv.ts"
 import { withGitConfig } from "./url.ts"
 
 /**
@@ -25,9 +32,8 @@ import { withGitConfig } from "./url.ts"
  *    git refuses it by default, and a repository's config can allow it.
  *
  * An older git ignores some or all of this without a word, so code that points
- * git at a directory the user has not chosen yet checks the version first
- * (inspectLocalRepo), and does the bare-repository check itself on a git that
- * ignores `safe.bareRepository`.
+ * git at a directory the user has not chosen yet checks the version first,
+ * and refuses a git older than SAFE_BARE_REPOSITORY_GIT_VERSION.
  */
 const UNTRUSTED_REPO_CONFIG = [
   ["core.fsmonitor", "false"],
@@ -36,16 +42,10 @@ const UNTRUSTED_REPO_CONFIG = [
 ] as const
 
 /**
- * The oldest git that takes command-scope config from the environment
- * (GIT_CONFIG_COUNT), so it honours `core.fsmonitor=false`. A git older than
- * this can't be pointed at an untrusted directory at all.
- */
-export const MIN_UNTRUSTED_REPO_GIT_VERSION = "2.31"
-
-/**
- * The oldest git that honours `safe.bareRepository`. For a git between
- * MIN_UNTRUSTED_REPO_GIT_VERSION and this one, inspectLocalRepo does git's
- * bare-repository discovery check itself before running git in the directory.
+ * The oldest git that honours `safe.bareRepository`, and so the oldest that
+ * may look at a directory the user has not chosen yet. It also takes
+ * command-scope config from the environment (GIT_CONFIG_COUNT, since 2.31),
+ * so it honours `core.fsmonitor=false`.
  */
 export const SAFE_BARE_REPOSITORY_GIT_VERSION = "2.38"
 
@@ -81,9 +81,6 @@ const commandProgram = (commandLine: string) => {
   const m = /^\s*(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(commandLine)
   return m?.[1] ?? m?.[2] ?? m?.[3] ?? ""
 }
-
-/** Quote a path for the shell git runs GIT_SSH_COMMAND through. */
-const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
 /**
  * GIT_SSH as a command line. It names a bare program that git runs without a
@@ -166,6 +163,9 @@ const withSshOptions = (command: string) => {
  * http waits as long as the system lets it (75 seconds on macOS): git has no
  * setting for curl's connect timeout.
  *
+ * LC_MESSAGES=C makes git say its messages in English, which is what
+ * gitFailureOf reads; withEnglishMessages says how.
+ *
  * It also sets UNTRUSTED_REPO_CONFIG. A git that runs in a repository needs
  * gitSpawnEnvIn on top of this, which reads that repository's config.
  *
@@ -190,24 +190,44 @@ export const gitSpawnEnv = (
   const command = GIT_SSH_COMMAND || sshCommand || (GIT_SSH ? gitSshCommand(GIT_SSH) : "ssh")
   if (command) env.GIT_SSH_COMMAND = withSshOptions(command)
   else delete env.GIT_SSH_COMMAND
+  withEnglishMessages(env)
   return withGitConfig(env, UNTRUSTED_REPO_CONFIG)
 }
 
+/** The locale categories other than LC_MESSAGES that LC_ALL sets. */
+const OTHER_CATEGORIES = ["LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "LC_MONETARY"]
+
+/**
+ * Has git say its messages in English, and changes nothing else about its
+ * locale: LC_MESSAGES=C is the C library's messages, untranslated, while
+ * LANG and LC_CTYPE keep how git reads characters (a path's, a commit's).
+ * LANGUAGE, which gettext reads before LC_MESSAGES, goes. An LC_ALL the
+ * person set would outrank LC_MESSAGES, so its value goes to each other
+ * category in its place, which is what it set them to.
+ */
+const withEnglishMessages = (env: Record<string, string | undefined>) => {
+  const all = env.LC_ALL
+  delete env.LC_ALL
+  delete env.LANGUAGE
+  if (all) for (const category of OTHER_CATEGORIES) env[category] = all
+  env.LC_MESSAGES = "C"
+}
+
 /** One config entry as git reads it, with the scope of the file it came from. */
-interface ScopedConfigEntry {
+export interface ScopedConfigEntry {
   readonly scope: string
   readonly key: string
   readonly value: string
 }
 
 /** The scopes of config that comes with the repository's directory, not from the user. */
-const REPO_SCOPES: ReadonlySet<string> = new Set(["local", "worktree"])
+export const REPO_SCOPES: ReadonlySet<string> = new Set(["local", "worktree"])
 
 /**
  * `git config --list --show-scope -z`: `<scope>\0<key>\n<value>\0` for each
  * entry, in the order git reads them, a key set with no value printed alone.
  */
-const parseConfigList = (text: string): ScopedConfigEntry[] => {
+export const parseConfigList = (text: string): ScopedConfigEntry[] => {
   const fields = text.split("\0")
   const entries: ScopedConfigEntry[] = []
   for (let i = 0; i + 1 < fields.length; i += 2) {
@@ -224,7 +244,10 @@ const parseConfigList = (text: string): ScopedConfigEntry[] => {
 }
 
 /** The value the user's own config (any scope but the repository's) gives `key`: the last one git reads. */
-const userValue = (entries: ReadonlyArray<ScopedConfigEntry>, key: string): string | undefined =>
+export const userValue = (
+  entries: ReadonlyArray<ScopedConfigEntry>,
+  key: string,
+): string | undefined =>
   entries.filter((entry) => entry.key === key && !REPO_SCOPES.has(entry.scope)).at(-1)?.value
 
 /**
@@ -287,7 +310,7 @@ const CREDENTIAL_HELPER = /^credential\.(?:.+\.)?helper$/
  *    its place. Any other ssh gitSpawnEnv chooses is a GIT_SSH_COMMAND,
  *    which outranks both.
  */
-const repoCommandOverrides = (
+export const repoCommandOverrides = (
   entries: ReadonlyArray<ScopedConfigEntry>,
   gitSsh: string | undefined,
 ): Array<readonly [string, string]> => {
@@ -326,7 +349,7 @@ const repoCommandOverrides = (
 }
 
 /** How long Runbooks waits on each git that reads config or gitlinks before giving up. */
-const CONFIG_READ_TIMEOUT_MS = 5_000
+export const CONFIG_READ_TIMEOUT_MS = 5_000
 
 /**
  * The most gitlinks gitSpawnEnvIn looks at under one work tree, nested
@@ -352,255 +375,209 @@ export const MAX_GITLINK_DEPTH = 8
  */
 export const GITLINK_CONCURRENCY = 16
 
-const LIST_CONFIG = ["config", "--list", "--show-scope", "-z"]
+export const LIST_CONFIG = ["config", "--list", "--show-scope", "-z"]
 
 /**
  * Every entry of the index of the work tree git finds in a folder, `:/`
- * from its top, each path from the folder: `<mode> <object> <stage>\t<path>\0`.
- * Only the index is read: no filter or hook runs, and gitSpawnEnv turns off
- * the fsmonitor a repository's config could name.
+ * from its top, each path from the folder: `<mode> <object> <stage>\t<path>`,
+ * a line each, run with QUOTED_PATHS. Only the index is read: no filter or
+ * hook runs, and gitSpawnEnv turns off the fsmonitor a repository's config
+ * could name.
  */
-const LIST_INDEX = ["ls-files", "--stage", "-z", "--", ":/"]
-
-/** An index entry that is a gitlink: a commit of another repository, as a submodule is. */
-const GITLINK = /^160000 [0-9a-f]+ \d\t/
-
-/** The gitlinks' paths in `ls-files --stage -z` output, once each (a conflict lists one at each stage). */
-const parseGitlinks = (text: string): string[] => [
-  ...new Set(
-    text.split("\0").flatMap((entry) => {
-      const found = GITLINK.exec(entry)
-      return found === null ? [] : [entry.slice(found[0].length)]
-    }),
-  ),
-]
+export const LIST_INDEX = ["ls-files", "--stage", "--", ":/"]
 
 /**
- * The exit code and output of git with `args` in `cwd` (or the process's
- * own cwd), run with gitSpawnEnv. A SpawnError when git can't start there,
- * a GitError when it doesn't finish within CONFIG_READ_TIMEOUT_MS.
- * `command` names it in the error.
+ * Has git print every byte of a path that isn't printable ASCII as an
+ * escape (gitlinkPath), whatever the repository's config says: it then
+ * prints only printable ASCII, which the spawner hands over exactly. `-z`
+ * prints a path's bytes as they are, and the spawner ends a line at a
+ * carriage return too and decodes UTF-8, so a path read back from it can
+ * be another path.
  */
-const runGit = (
-  inherited: Readonly<Record<string, string | undefined>>,
-  args: ReadonlyArray<string>,
-  command: string,
-  cwd?: string,
-): Effect.Effect<
-  { readonly exitCode: number; readonly stdout: string; readonly stderr: string },
-  GitError | SpawnError,
-  ProcessSpawner
-> =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const proc = yield* spawner.spawn("git", [...args], { cwd, env: gitSpawnEnv(inherited) })
-    const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS)
-    const from = (source: "stdout" | "stderr") =>
-      lines
-        .filter((l) => l.source === source)
-        .map((l) => l.line)
-        .join("\n")
-    return { exitCode, stdout: from("stdout"), stderr: from("stderr") }
-  }).pipe(
-    Effect.scoped,
-    Effect.catchTag("TimeoutError", () =>
-      Effect.fail(
-        new GitError({
-          command,
-          stderr: `${command} did not finish within ${CONFIG_READ_TIMEOUT_MS / 1000} seconds.`,
-          exitCode: 1,
-        }),
-      ),
+export const QUOTED_PATHS = [["core.quotePath", "true"]] as const
+
+/**
+ * An index entry as git lists it: its mode in octal, as the index holds
+ * it (32 bits, at most 11 digits), its object and its stage.
+ */
+const ENTRY = /^([0-7]{1,11}) [0-9a-f]+ \d\t/
+
+/** The bits of a mode that give an entry's type (S_IFMT). */
+const TYPE_BITS = 0o170000
+
+/**
+ * A gitlink's type, a commit of another repository, as a submodule is:
+ * git enters any entry whose type bits are these (S_ISGITLINK), whatever
+ * its other bits. git writes 160000, and a crafted index can hold others.
+ */
+const GITLINK_TYPE = 0o160000
+
+/** Whether `mode`, octal as git lists it, is a gitlink's. */
+const isGitlinkMode = (mode: string) => (Number.parseInt(mode, 8) & TYPE_BITS) === GITLINK_TYPE
+
+/**
+ * Whether `start`, the start of an entry, may be a gitlink's: its mode
+ * isn't over and may still be one, or it is over and is one.
+ */
+const mayBeGitlink = (start: string) => {
+  const end = start.indexOf(" ")
+  if (end === -1) return /^[0-7]{0,11}$/.test(start)
+  const mode = start.slice(0, end)
+  return /^[0-7]{1,11}$/.test(mode) && isGitlinkMode(mode)
+}
+
+/** A path git prints as it is with core.quotePath on: printable ASCII but `"` and `\`. */
+const UNQUOTED_PATH = /^[\x20\x21\x23-\x5b\x5d-\x7e]+$/
+
+/**
+ * What git prints for one of a path's bytes inside its quotes: three
+ * octal digits, an escape (ESCAPED_BYTES), or the byte itself.
+ */
+const QUOTED_BYTE = /\\([0-3][0-7]{2})|\\(.)|([\x20\x21\x23-\x5b\x5d-\x7e])/gs
+
+/** The bytes git's C-style escapes stand for (quote.c, cq_lookup). */
+const ESCAPED_BYTES: Readonly<Record<string, number>> = {
+  a: 0x07,
+  b: 0x08,
+  t: 0x09,
+  n: 0x0a,
+  v: 0x0b,
+  f: 0x0c,
+  r: 0x0d,
+  '"': 0x22,
+  "\\": 0x5c,
+}
+
+/** Keeps a byte order mark that starts a path, which is part of its name. */
+const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true })
+const UTF8_ENCODER = new TextEncoder()
+
+/** Why gitlinkPath can't read a path git printed. */
+type Unreadable = "not UTF-8" | "unknown"
+
+/**
+ * The path git printed as `printed` with QUOTED_PATHS, as UTF-8 text: as
+ * it is (UNQUOTED_PATH), or the bytes of its quoted form (QUOTED_BYTE).
+ * Fails with "not UTF-8" where those bytes aren't UTF-8 text, which a
+ * string can't name, so the text they decode to would be another path's,
+ * and with "unknown" for any other form.
+ */
+const gitlinkPath = (printed: string): Result.Result<string, Unreadable> => {
+  if (UNQUOTED_PATH.test(printed)) return Result.succeed(printed)
+  if (printed.length < 3 || !printed.startsWith('"') || !printed.endsWith('"'))
+    return Result.fail("unknown")
+  const inside = printed.slice(1, -1)
+  const bytes: number[] = []
+  let read = 0
+  for (const [whole, octal, escape, byte] of inside.matchAll(QUOTED_BYTE)) {
+    read += whole.length
+    const value =
+      octal !== undefined
+        ? Number.parseInt(octal, 8)
+        : escape !== undefined
+          ? ESCAPED_BYTES[escape]
+          : byte?.charCodeAt(0)
+    if (value === undefined) return Result.fail("unknown")
+    bytes.push(value)
+  }
+  if (read !== inside.length) return Result.fail("unknown")
+  const text = UTF8_DECODER.decode(Uint8Array.from(bytes))
+  const back = UTF8_ENCODER.encode(text)
+  return back.length === bytes.length && back.every((b, i) => b === bytes[i])
+    ? Result.succeed(text)
+    : Result.fail("not UTF-8")
+}
+
+/** How much of a path a failure names: a checkout's or a gitlink's fits, a longer one is cut. */
+export const NAMED_PATH_CHARS = 200
+
+/** A GitError for where gitSpawnEnvIn stops `command` on its own, saying why in `stderr`. */
+export const stopped = (command: string, stderr: string) =>
+  new GitError({ command, stderr, exitCode: 1, stoppedByRunbooks: true })
+
+/** A GitError for where gitSpawnEnvIn stops reading gitlinks: past a bound, or at a path it can't read. */
+export const stoppedReading = (stderr: string) => stopped("git ls-files", stderr)
+
+/** The failure past MAX_GITLINKS gitlinks under the work tree, or in `folder` alone. */
+export const pastMaxGitlinks = (folder: string) =>
+  stoppedReading(
+    `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${namedWord(folder, NAMED_PATH_CHARS)} holds more.`,
+  )
+
+/**
+ * The failure where the index of `folder` lists a gitlink at `printed`,
+ * as git prints it, whose path gitlinkPath can't read (`why`): its folder
+ * can't be looked in for the commands its config names.
+ */
+const unreadableGitlink = (folder: string, printed: string, why: Unreadable) => {
+  const at = `${namedWord(printed, NAMED_PATH_CHARS)} (as git ls-files prints it)`
+  const where = namedWord(folder, NAMED_PATH_CHARS)
+  return stoppedReading(
+    why === "not UTF-8"
+      ? `The index of ${where} lists a submodule at ${at}, a path that isn't UTF-8 text. Runbooks can't look in its folder for commands the submodule's config names, so it runs no git there. Rename the submodule to a UTF-8 path, or use a checkout without it.`
+      : `The index of ${where} lists a submodule at ${at}, a form of path Runbooks doesn't know, so it can't look in its folder for commands the submodule's config names, and runs no git there.`,
+  )
+}
+
+/** Where gitlinksIn is in a listing: the entry it holds, whether it drops the rest of it, and the gitlinks it found. */
+interface IndexRead {
+  readonly entry: string
+  readonly dropping: boolean
+  readonly found: ReadonlySet<string>
+}
+
+/**
+ * `output`, git's listing of LIST_INDEX in `folder`, with its stdout cut to
+ * the gitlinks' paths (gitlinkPath), a line each and each once (a conflict
+ * lists one at each stage), as their entries end. Every other entry is
+ * dropped as it comes, once its mode shows it is no gitlink, so an index
+ * of any size costs one gitlink's entry at a time. Fails past MAX_GITLINKS
+ * gitlinks, where a gitlink's path can't be read (unreadableGitlink), and
+ * with OutputTooLarge for a gitlink's entry longer than
+ * MAX_WHOLE_LINE_CHARS: no path is that long.
+ */
+export const gitlinksIn = <E, R>(
+  output: Stream.Stream<OutputLine, E, R>,
+  folder: string,
+): Stream.Stream<OutputLine, E | OutputTooLarge | GitError, R> =>
+  output.pipe(
+    Stream.mapAccumEffect(
+      (): IndexRead => ({ entry: "", dropping: false, found: new Set() }),
+      (
+        read,
+        piece,
+      ): Effect.Effect<
+        readonly [IndexRead, ReadonlyArray<OutputLine>],
+        OutputTooLarge | GitError
+      > => {
+        if (piece.source !== "stdout") return Effect.succeed([read, [piece]] as const)
+        let { entry, dropping, found } = read
+        if (!dropping) entry += piece.line
+        if (!dropping && !mayBeGitlink(entry)) {
+          entry = ""
+          dropping = true
+        }
+        if (!dropping && entry.length > MAX_WHOLE_LINE_CHARS)
+          return Effect.fail(
+            new OutputTooLarge({
+              message: `it listed a gitlink of more than ${MAX_WHOLE_LINE_CHARS.toLocaleString("en-US")} characters`,
+            }),
+          )
+        if (piece.continues) return Effect.succeed([{ entry, dropping, found }, []] as const)
+        const gitlink = dropping ? null : ENTRY.exec(entry)
+        const lines: OutputLine[] = []
+        if (gitlink !== null && isGitlinkMode(gitlink[1] ?? "")) {
+          const printed = entry.slice(gitlink[0].length)
+          const at = gitlinkPath(printed)
+          if (Result.isFailure(at))
+            return Effect.fail(unreadableGitlink(folder, printed, at.failure))
+          if (!found.has(at.success)) {
+            found = new Set(found).add(at.success)
+            if (found.size > MAX_GITLINKS) return Effect.fail(pastMaxGitlinks(folder))
+            lines.push({ line: at.success, source: "stdout" })
+          }
+        }
+        return Effect.succeed([{ entry: "", dropping: false, found }, lines] as const)
+      },
     ),
-  )
-
-/** What git prints for `args`, as runGit runs it, or a GitError when it exits non-zero. */
-const gitStdout = (
-  inherited: Readonly<Record<string, string | undefined>>,
-  args: ReadonlyArray<string>,
-  command: string,
-  cwd?: string,
-) =>
-  Effect.flatMap(runGit(inherited, args, command, cwd), ({ exitCode, stdout, stderr }) =>
-    exitCode === 0
-      ? Effect.succeed(stdout)
-      : Effect.fail(new GitError({ command, stderr, exitCode })),
-  )
-
-/** Every config entry git reads in `cwd` (or the process's own cwd), with its scope. Fails as gitStdout does. */
-const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd?: string) =>
-  Effect.map(gitStdout(inherited, LIST_CONFIG, "git config --list", cwd), parseConfigList)
-
-/**
- * Whether `cwd` is in a work tree, as git finds it: false outside a
- * repository, or in a `.git` directory or a bare one. Fails when git can't
- * start there or doesn't answer within CONFIG_READ_TIMEOUT_MS.
- */
-const insideWorkTree = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
-  Effect.map(
-    runGit(inherited, ["rev-parse", "--is-inside-work-tree"], "git rev-parse", cwd),
-    ({ exitCode, stdout }) => exitCode === 0 && stdout.trim() === "true",
-  )
-
-/**
- * `gitlink`, a path git lists with `/` between its parts, in `folder`. Not
- * node:path, which a block's code may not load (this module is a block's).
- */
-const inFolder = (folder: string, gitlink: string) =>
-  folder.endsWith("/") ? `${folder}${gitlink}` : `${folder}/${gitlink}`
-
-/**
- * Whether git enters the gitlink at `gitlink`, a path from `cwd`: whether
- * its `.git` is a repository, or a file naming one. With no `.git` there
- * (the empty folder a fresh clone leaves, or no folder) git enters nothing,
- * and no git runs to ask. Where there is one, git's own test answers
- * (is_submodule_populated_gently): git enters no `.git` folder or file
- * that names no repository either.
- */
-const populated = (
-  inherited: Readonly<Record<string, string | undefined>>,
-  cwd: string,
-  gitlink: string,
-) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem
-    // A `.git` that can't be read counts as not there. That is safe here:
-    // git runs as the same user, so it can't enter one either (API audit B7).
-    if (!(yield* fs.exists(`${inFolder(cwd, gitlink)}/.git`))) return false
-    const { exitCode } = yield* runGit(
-      inherited,
-      ["rev-parse", "--resolve-git-dir", `${gitlink}/.git`],
-      "git rev-parse",
-      cwd,
-    )
-    return exitCode === 0
-  })
-
-/** A GitError for a bound gitSpawnEnvIn stops at. */
-const pastBound = (stderr: string) => new GitError({ command: "git ls-files", stderr, exitCode: 1 })
-
-/**
- * What readSubmoduleConfig reads of the gitlink at `gitlink`, a path from
- * `parent`, `depth` gitlinks below the work tree: its folder, config and
- * own gitlinks, or undefined where git does not enter it. Fails where its
- * config or index can't be read, and past MAX_GITLINK_DEPTH.
- */
-const readGitlink = (
-  inherited: Readonly<Record<string, string | undefined>>,
-  parent: string,
-  gitlink: string,
-  depth: number,
-) =>
-  Effect.gen(function* () {
-    if (!(yield* populated(inherited, parent, gitlink))) return undefined
-    const folder = inFolder(parent, gitlink)
-    if (depth > MAX_GITLINK_DEPTH)
-      return yield* pastBound(
-        `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${folder} is deeper.`,
-      )
-    const config = yield* readConfig(inherited, folder)
-    const index = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", folder)
-    return { folder, config, gitlinks: parseGitlinks(index) }
-  })
-
-/**
- * The repository's own config (local and worktree scopes) of each
- * populated gitlink of the work tree `cwd` is in, nested ones too: those
- * .gitmodules names (submodules) and those it doesn't alike. git runs
- * status, diff and add again inside each, and that git reads the gitlink's
- * own config, so the overrides must cover its keys too.
- *
- * The gitlinks come from the index (LIST_INDEX), and each git enters
- * (populated) has its config read and its own gitlinks followed, one level
- * at a time, GITLINK_CONCURRENCY at once, the entries in the index's order.
- * None outside a work tree, where git enters no gitlink. Fails as
- * readConfig does where the index can't be read in a work tree (or git
- * can't say whether `cwd` is in one), where a populated gitlink's config
- * or index can't be read, and past MAX_GITLINKS or MAX_GITLINK_DEPTH: a
- * level that would take the count past MAX_GITLINKS before any of it is
- * read.
- */
-const readSubmoduleConfig = (
-  inherited: Readonly<Record<string, string | undefined>>,
-  cwd: string,
-) =>
-  Effect.gen(function* () {
-    const top = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", cwd).pipe(
-      Effect.map(parseGitlinks),
-      Effect.catchTag("GitError", (error) =>
-        insideWorkTree(inherited, cwd).pipe(
-          Effect.mapError(() => error),
-          Effect.flatMap((inside) => (inside ? Effect.fail(error) : Effect.succeed([]))),
-        ),
-      ),
-    )
-    const entries: ScopedConfigEntry[] = []
-    let seen = 0
-    // One level's gitlinks, each with the folder it is a path from.
-    let level = top.map((gitlink) => ({ parent: cwd, gitlink }))
-    for (let depth = 1; level.length > 0; depth += 1) {
-      seen += level.length
-      if (seen > MAX_GITLINKS)
-        return yield* pastBound(
-          `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${cwd} holds more.`,
-        )
-      const read = yield* Effect.forEach(
-        level,
-        ({ parent, gitlink }) => readGitlink(inherited, parent, gitlink, depth),
-        { concurrency: GITLINK_CONCURRENCY },
-      )
-      const entered = read.filter((gitlink) => gitlink !== undefined)
-      for (const { config } of entered)
-        entries.push(...config.filter((entry) => REPO_SCOPES.has(entry.scope)))
-      level = entered.flatMap(({ folder, gitlinks }) =>
-        gitlinks.map((gitlink) => ({ parent: folder, gitlink })),
-      )
-    }
-    return entries
-  })
-
-/**
- * The user's core.sshCommand as git resolves it in `cwd`, includeIf rules
- * included, from every scope but the repository's own: a checkout's config
- * can't choose the command Runbooks starts ssh with. Undefined when it is
- * unset or cannot be read. Without `cwd` the lookup runs in the process's own
- * cwd, like a git spawned without one.
- *
- * For a git that runs in a repository, gitSpawnEnvIn reads it. A caller with
- * no repository (ls-remote of a URL) passes this to gitSpawnEnv.
- */
-export const resolveSshCommand = (
-  inherited: Readonly<Record<string, string | undefined>>,
-  cwd?: string,
-) =>
-  readConfig(inherited, cwd).pipe(
-    Effect.map((entries) => userValue(entries, "core.sshcommand")),
-    Effect.orElseSucceed(() => undefined),
-  )
-
-/**
- * The environment for a git that runs in `cwd`: gitSpawnEnv, with the user's
- * core.sshCommand, plus repoCommandOverrides of the config git reads there
- * and of each populated gitlink's own config (readSubmoduleConfig). Every git Runbooks runs in
- * a repository (or in a directory a clone lands under) is spawned with it,
- * so none runs a command the repository's own config, or a submodule's,
- * names, or a hook either keeps. Command-scope config reaches the git that
- * runs inside a submodule, so one set of overrides covers them all. Fails as
- * readConfig does, since which commands they name is then unknown.
- */
-export const gitSpawnEnvIn = (
-  cwd: string,
-  inherited: Readonly<Record<string, string | undefined>>,
-): Effect.Effect<
-  Record<string, string | undefined>,
-  GitError | SpawnError,
-  ProcessSpawner | FileSystem
-> =>
-  Effect.map(
-    Effect.all([readConfig(inherited, cwd), readSubmoduleConfig(inherited, cwd)]),
-    ([entries, submodules]) =>
-      withGitConfig(
-        gitSpawnEnv(inherited, userValue(entries, "core.sshcommand")),
-        repoCommandOverrides([...entries, ...submodules], inherited.GIT_SSH),
-      ),
   )

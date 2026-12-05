@@ -1,11 +1,19 @@
 /**
  * The session's name, as today's title bar has it (web/src/components/
- * layout/SessionName.tsx): a click on it, or File > Rename Session…
- * (`onRenameRequest`), turns it into a field. Enter renames the session, and
+ * layout/SessionName.tsx): a pill, which says "Rename session" on hover. A
+ * click on it, or File > Rename Session… (`onRenameRequest`), turns it into
+ * a field. Enter renames the session, and
  * Escape or clicking elsewhere keeps the name. The field lowercases what is
  * typed, and says why a name is refused, in the engine's words
  * (`sessionNameProblem`) for one it can check itself.
  */
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@radix-ui/react-tooltip"
 import { Effect } from "effect"
 import { Pencil } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -64,16 +72,27 @@ export function SessionName({
       onDone={() => setEditing(false)}
     />
   ) : (
-    <button
-      type="button"
-      className="session-name"
-      data-testid="session-name"
-      aria-label={`Rename session ${name}`}
-      onClick={() => setEditing(true)}
-    >
-      {name}
-      <Pencil aria-hidden />
-    </button>
+    <TooltipProvider delayDuration={400}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            className="session-name"
+            data-testid="session-name"
+            aria-label={`Rename session ${name}`}
+            onClick={() => setEditing(true)}
+          >
+            {name}
+            <Pencil aria-hidden />
+          </button>
+        </TooltipTrigger>
+        <TooltipPortal>
+          <TooltipContent side="bottom" className="session-tooltip">
+            Rename session
+          </TooltipContent>
+        </TooltipPortal>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 

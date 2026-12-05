@@ -4,15 +4,18 @@
  *
  * - From 1250px wide the panel stands beside the runbook's pane. It starts
  *   hidden and shows itself once the session has generated files, until
- *   the person hides it ("Hide files workspace"); "Show generated files"
- *   brings it back. Narrower, a toggle shows the runbook ("Markdown") or
+ *   the person hides it ("Hide files workspace"); "Show generated files",
+ *   a "<>" beside the runbook's card, brings it back. Narrower, a toggle shows the runbook ("Markdown") or
  *   the panel ("Code") (app.css). The palette's Show or Hide generated
  *   files does whichever the layout calls for (`GeneratedFilesShown`), and
  *   its moves to a place in the runbook show the runbook first
  *   (`revealRunbook`).
- * - The divider drags the runbook's width, an arrow key moves it 16px, a
- *   click leaves it, and a double-click gives the layout's width back. The
- *   width is the engine's `Settings.runbookWidth`: the window keeps none.
+ * - The divider drags the runbook's width once a press moves past
+ *   `DRAG_THRESHOLD`, an arrow key moves it 16px, a click leaves it, and a
+ *   double-click gives the layout's width back. The width is the engine's
+ *   `Settings.runbookWidth`, asked for in turn (`Following.keepWidth`): the
+ *   window shows the width it asked for until the engine answers, and
+ *   keeps none.
  * - The panel shows the session's generated folder as the engine reads it
  *   (`GetGeneratedFiles`): its path, which a button copies, a tree of its
  *   files, folders collapsed at first, and each file's text.
@@ -26,7 +29,7 @@
  *   files too, "Repository" and "Generated files N" switch between the
  *   two.
  */
-import { CheckIcon, PanelRightClose, PanelRightOpen } from "lucide-react"
+import { CheckIcon, Code, PanelRightClose } from "lucide-react"
 import { Effect } from "effect"
 import { flushSync } from "react-dom"
 import {
@@ -65,9 +68,10 @@ import { Counted, RepositoryView, type Tab } from "./repository.tsx"
 import { FolderPath } from "./copy.tsx"
 import { FileCard, lineId } from "./fileCard.tsx"
 import { useUserScrolls } from "./userScrolls.ts"
+import { FOLD_CARDS_OVER } from "./changedFiles.tsx"
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
-import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
+import { clampWidth, DRAG_THRESHOLD, type Held, keyedWidth, shownWidth } from "./width.ts"
 
 /** Where the panel stands beside the runbook, as app.css's breakpoint has it. */
 const WIDE = "(width >= 1250px)"
@@ -101,7 +105,7 @@ export function FilesSplit({
   /** The runbook's pane: the window's scroller, `.app-main`. */
   readonly children: ReactNode
 }) {
-  const { live, settings } = useContext(FollowingContext)
+  const { live, settings, keepWidth } = useContext(FollowingContext)
   const [store] = useState(() => makeGeneratedStore(engine, session, live))
   useEffect(() => store.start(), [store])
   const read = useSyncExternalStore(store.subscribe, store.get, store.get)
@@ -134,15 +138,14 @@ export function FilesSplit({
   })
 
   const save = (next: number | null) => {
-    const basis = saved
-    setHeld({ width: next, basis })
+    const asked: Held = { _tag: "Asked", width: next }
+    setHeld(asked)
+    // Once the engine answered, the settings say what it holds: this ask's
+    // width goes, and a width a later drag or ask holds stays.
     Effect.runFork(
-      engine.ChangeSettings({ changes: { runbookWidth: next } }).pipe(
-        Effect.flatMap((result) =>
-          // Refused, as a setting that can't be saved: the width goes back to the settings'.
-          result._tag === "Changed" ? Effect.void : Effect.sync(() => setHeld(undefined)),
-        ),
-        Effect.catchCause(() => Effect.sync(() => setHeld(undefined))),
+      Effect.ensuring(
+        keepWidth(next),
+        Effect.sync(() => setHeld((now) => (now === asked ? undefined : now))),
       ),
     )
   }
@@ -158,7 +161,7 @@ export function FilesSplit({
       {children}
       <Divider
         width={width}
-        onLive={(next) => setHeld({ width: next, basis: saved })}
+        onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
         onSave={save}
       />
       <FilesPanel
@@ -177,7 +180,7 @@ export function FilesSplit({
         aria-label="Show generated files"
         onClick={() => setChosen(true)}
       >
-        <PanelRightOpen aria-hidden />
+        <Code aria-hidden />
       </button>
       {/* App chrome, as the header is: find in page doesn't match its labels. */}
       <div
@@ -225,7 +228,7 @@ function Divider({
         readonly x: number
         readonly pane: number
         readonly split: number
-        /** The width dragged to: absent until the pointer moves. */
+        /** The width dragged to: absent while the press is a click. */
         readonly width?: number
       }
     | undefined
@@ -237,8 +240,10 @@ function Divider({
   }
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (drag === undefined) return
-    if (event.clientX === drag.x && drag.width === undefined) return
-    const dragged = clampWidth(drag.pane + event.clientX - drag.x, drag.split)
+    const dx = event.clientX - drag.x
+    // A click until it moves past the threshold, then a drag, back within it too.
+    if (drag.width === undefined && Math.abs(dx) <= DRAG_THRESHOLD) return
+    const dragged = clampWidth(drag.pane + dx, drag.split)
     setDrag({ ...drag, width: dragged })
     onLive(dragged)
   }
@@ -247,11 +252,14 @@ function Divider({
     setDrag(undefined)
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId)
-    // A click without a move leaves the width as it was.
+    // A click leaves the width as it was.
     if (drag.width !== undefined) onSave(clampWidth(drag.pane + event.clientX - drag.x, drag.split))
   }
   // The browser took the pointer back: the width last dragged to is kept,
-  // as today's (useResizableSplit's endDrag).
+  // as today's (useResizableSplit's endDrag). Losing the pointer capture
+  // (lostpointercapture) doesn't end a drag, on purpose: on the Linux CI
+  // runner the X server releases it mid-drag with a move at its own
+  // pointer, and the drag goes on to its release (run 47061290994).
   const cancel = () => {
     if (drag === undefined) return
     setDrag(undefined)
@@ -447,6 +455,10 @@ function Generated({
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [selected, setSelected] = useState<string | undefined>(undefined)
+  // What the person folded or opened, by path; the rest start open, or
+  // folded past FOLD_CARDS_OVER files, as today's.
+  const [cards, setCards] = useState<ReadonlyMap<string, boolean>>(new Map())
+  const folded = (path: string) => cards.get(path) ?? generated.files.length > FOLD_CARDS_OVER
   const tree = treeOf(generated.files.map(({ path }) => path))
   const byPath = new Map(generated.files.map((file) => [file.path, file]))
   const marks = marked(generated.files)
@@ -467,12 +479,13 @@ function Generated({
     )
   // Scrolling down past a changed file reviews it, as today's: past its last
   // change, or its card when the engine gives no lines. Many changes then
-  // take no Dismiss each.
+  // take no Dismiss each. A folded card shows no change, so it reviews none.
   useUserScrolls(scroller, (scroll) => {
     if (scroller === null || marks.size === 0) return
     const top = scroller.getBoundingClientRect().top - scroller.scrollTop
     const ends = new Map<string, number>()
     for (const [path, mark] of marks) {
+      if (folded(path)) continue
       const card = document.getElementById(cardId(path))
       if (card === null) continue
       const last = lastChange(mark)
@@ -494,6 +507,8 @@ function Generated({
     // in it while it was picked too.
     if (selected !== undefined && selected !== node.path) review([selected])
     setSelected(node.path)
+    // A folded card opens, drawn before the scroll, so it lands on its text.
+    if (folded(node.path)) flushSync(() => setCards(new Map(cards).set(node.path, false)))
     // A modified file shows from its first change.
     const first = firstChange(marks.get(node.path))
     const to =
@@ -530,7 +545,8 @@ function Generated({
             {`The folder holds more files: the panel lists the first ${generated.files.length}.`}
           </p>
         ) : null}
-        <FolderPath folder={generated.folder} />
+        {/* The engine makes it in the session's own folder (packages/core/src/engine/roots.ts). */}
+        <FolderPath folder={generated.folder} within="session" />
         <FileTree
           label="Generated files"
           nodes={tree}
@@ -547,6 +563,10 @@ function Generated({
               key={path}
               id={cardId(path)}
               file={file}
+              fold={{
+                folded: folded(path),
+                onFold: () => setCards(new Map(cards).set(path, !folded(path))),
+              }}
               {...(file.review === undefined
                 ? {}
                 : { review: file.review, onDismiss: () => review([path]) })}

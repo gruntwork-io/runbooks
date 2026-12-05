@@ -20,6 +20,7 @@ import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { FROM_PAGE, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
+import { DROPPED as DROP } from "./dropped.ts"
 import { appEngine } from "./engine.ts"
 import {
   DROPPED,
@@ -29,7 +30,9 @@ import {
   serveEngineToPage,
 } from "./ipcServer.ts"
 import {
+  followDropped,
   type Launch,
+  type LaunchNotice,
   type Launches,
   makeLaterLaunches,
   MAX_WAITING_LAUNCHES,
@@ -93,10 +96,13 @@ class FakeContents extends EventEmitter {
 let folder: string
 let contents: FakeContents
 let logged: string[]
+/** What main told the window of the launches it served (`Launches.tell`). */
+let told: LaunchNotice[]
 beforeEach(() => {
   folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-ipc-server-")))
   contents = new FakeContents()
   logged = []
+  told = []
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
@@ -645,9 +651,10 @@ const launchesOf = (
   first,
   later,
   watch,
-  clones: path.join(folder, "user data", "v0", "clones"),
+  clones: path.join(folder, "user data", "v1", "clones"),
   log: (line) => logged.push(line),
   show: () => shown.push("shown"),
+  tell: (notice) => told.push(notice),
 })
 
 describe("a runbook the launch names", () => {
@@ -660,6 +667,7 @@ describe("a runbook the launch names", () => {
     launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
     watch?: WatchMode,
     launchedFrom?: string,
+    remote?: true,
   ) =>
     Effect.runPromise(
       Effect.scoped(
@@ -681,6 +689,7 @@ describe("a runbook the launch names", () => {
                 argument,
                 startedIn: folder,
                 ...(launchedFrom === undefined ? {} : { launchedFrom }),
+                ...(remote === undefined ? {} : { remote }),
               },
               later,
               [],
@@ -712,6 +721,16 @@ describe("a runbook the launch names", () => {
     await listFirst(FIXTURE, recordingLaunches(asked), "notice", "/work/infra")
     expect(asked).toEqual([
       { path: path.join(FIXTURE, "runbook.mdx"), launchedFrom: "/work/infra", watch: "notice" },
+    ])
+  })
+
+  it("asks the engine to open a remote source's clone as remote, and a runbook on the disk as no such thing", async () => {
+    const asked: unknown[] = []
+    await listFirst(FIXTURE, recordingLaunches(asked), "notice", undefined, true)
+    await listFirst(FIXTURE, recordingLaunches(asked), "notice")
+    expect(asked).toEqual([
+      { path: path.join(FIXTURE, "runbook.mdx"), remote: true, watch: "notice" },
+      { path: path.join(FIXTURE, "runbook.mdx"), watch: "notice" },
     ])
   })
 
@@ -948,6 +967,198 @@ describe("a runbook a later launch names", () => {
     ])
   })
 
+  it("tells the window why one did not open: nothing there, a folder with no runbook, or the runbook's errors", async () => {
+    const missing = path.join(folder, "missing")
+    const empty = path.join(folder, "empty")
+    mkdirSync(empty)
+    const refused = path.join(folder, "refused.mdx")
+    writeFileSync(refused, "# Refused\n\n[click](javascript:alert(1))\n")
+    const large = path.join(folder, "large.mdx")
+    writeFileSync(large, `# Large\n\n${"x".repeat(256 * 1024)}\n`)
+    const { sessions, shown } = await serveLater(
+      FIXTURE,
+      [missing, empty, refused, large].map((argument) => ({
+        argument,
+        startedIn: folder,
+        inPlace: true,
+      })),
+      () => told.length === 4,
+    )
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+    expect(told.map(({ type, message }) => [type, message])).toEqual([
+      ["error", `Runbooks could not open ${missing}`],
+      ["error", `Runbooks could not open ${empty}`],
+      ["error", `Runbooks could not open ${refused}`],
+      ["error", `Runbooks could not open ${large}`],
+    ])
+    expect(told[0]?.detail).toBe("There is no file or folder there.")
+    expect(told[1]?.detail).toBe("The folder has no runbook.mdx.")
+    expect(told[2]?.detail).toStartWith(`${refused}:3:1: \`javascript:\` URLs`)
+    expect(told[3]?.detail).toContain("over the 262144 bytes (256 KiB) a runbook file may hold")
+  })
+
+  it("tells the window the first 10 of a runbook's errors, and how many more the log has", async () => {
+    const refused = path.join(folder, "refused.mdx")
+    const links = 12
+    writeFileSync(
+      refused,
+      `# Refused\n\n${Array.from({ length: links }, (_, i) => `[l${i}](javascript:alert(${i}))`).join("\n\n")}\n`,
+    )
+    await serveLater(
+      FIXTURE,
+      [{ argument: refused, startedIn: folder, inPlace: true }],
+      () => told.length === 1,
+    )
+    const lines = told[0]?.detail.split("\n") ?? []
+    expect(lines).toHaveLength(11)
+    expect(lines.slice(0, 10).every((line) => line.startsWith(`${refused}:`))).toBe(true)
+    expect(lines.at(-1)).toBe("…and 2 more.")
+    // The log has every one.
+    expect(logged.filter((line) => line.startsWith(`  ${refused}:`))).toHaveLength(links)
+  })
+
+  it("tells the window each line cut to its first 300 characters, and how many it cut, while the log has it whole", async () => {
+    const refused = path.join(folder, "refused.mdx")
+    const tag = "A".repeat(100_000)
+    writeFileSync(refused, `# Refused\n\n<${tag} />\n`)
+    await serveLater(
+      FIXTURE,
+      [{ argument: refused, startedIn: folder, inPlace: true }],
+      () => told.length === 1,
+    )
+    const [line, ...rest] = told[0]?.detail.split("\n") ?? []
+    expect(rest).toEqual([])
+    expect(line).toStartWith(`${refused}:3:1: `)
+    expect(line).toMatch(/^[^]{300}… \([\d,]+ characters cut\)$/)
+    const whole = logged.find((said) => said.startsWith(`  ${refused}:3:1: `)) ?? ""
+    expect(whole).toContain(tag)
+    const cut = Number(/\(([\d,]+) characters cut\)$/.exec(line ?? "")?.[1]?.replaceAll(",", ""))
+    expect(300 + cut).toBe(whole.length - "  ".length)
+  })
+
+  it("tells the window a path and its errors with each invisible character, tab and line break marked", async () => {
+    const refused = path.join(folder, "re\u202Efused\tbook.mdx")
+    writeFileSync(refused, "# Refused\n\n[click](javascript:alert(1))\n")
+    await serveLater(
+      FIXTURE,
+      [{ argument: refused, startedIn: folder, inPlace: true }],
+      () => told.length === 1,
+    )
+    const marked = path.join(folder, "re[U+202E]fused[U+0009]book.mdx")
+    expect(told[0]?.message).toBe(`Runbooks could not open ${marked}`)
+    expect(told[0]?.detail).toStartWith(`${marked}:3:1: `)
+    expect(`${told[0]?.message}${told[0]?.detail}`).not.toMatch(/[\u202E\t]/u)
+  })
+
+  it("tells the window each line redacted before it is marked and cut, and counts exactly what it cut", async () => {
+    const token = "ghp_" + "a".repeat(36)
+    // Only the Authorization header rule takes this one out.
+    const header = "opaque-header-value-0123"
+    /** The start of a missing path, `length` characters long: the folder, then x's, a / every 64 so no name is too long. */
+    const startOf = (length: number) =>
+      `${folder}/${Array.from({ length: length - folder.length - 1 }, (_, at) => (at % 64 === 63 ? "/" : "x")).join("")}`
+    const rows: ReadonlyArray<readonly [string, string, string]> = [
+      // Why, the path launched, and the line the box says it in.
+      ["a token", `${folder}/a-${token}-b`, `${folder}/a-[REDACTED]-b`],
+      // Cut first, it would show ghp_a, which no rule knows for a token.
+      [
+        "a token at 295, redacted before the cut",
+        `${startOf(295)}${token}`,
+        `${startOf(295)}[REDA\u2026 (5 characters cut)`,
+      ],
+      // The cut keeps 299, not half the emoji: 351 - 299 is 52, where 351 - 300 would be 51.
+      [
+        "an emoji the cut would split",
+        `${startOf(299)}\uD83D\uDE00${"b".repeat(50)}`,
+        `${startOf(299)}\u2026 (52 characters cut)`,
+      ],
+      // Marked first, the tab is [U+0009], which the rule takes for the credentials, and the header's value is left.
+      [
+        "a header's value after a tab, redacted before it is marked",
+        `${folder}/Authorization:\tBearer ${header}`,
+        `${folder}/Authorization:[U+0009]Bearer [REDACTED]`,
+      ],
+    ]
+    await serveLater(
+      FIXTURE,
+      rows.map(([, argument]) => ({ argument, startedIn: folder, inPlace: true })),
+      () => told.length === rows.length,
+    )
+    expect(rows.map(([why], index) => [why, told[index]?.message])).toEqual(
+      rows.map(([why, , line]) => [why, `Runbooks could not open ${line}`]),
+    )
+    expect(JSON.stringify([told, logged])).not.toMatch(new RegExp(`${token}|${header}`))
+  })
+
+  it("refuses a dropped file that isn't a runbook by its name, and tells the window", async () => {
+    const notes = path.join(folder, "notes.txt")
+    writeFileSync(notes, "# Notes\n")
+    const { sessions, shown } = await serveLater(
+      FIXTURE,
+      [{ argument: notes, startedIn: undefined, inPlace: true, dropped: { files: 1 } }],
+      () => told.length === 1,
+    )
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+    expect(told).toEqual([
+      {
+        type: "error",
+        message: `Runbooks could not open ${notes}`,
+        detail: "It isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.",
+      },
+    ])
+    expect(logged).toEqual([
+      `Runbooks could not open ${notes}: it isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.`,
+    ])
+  })
+
+  it("opens a dropped .md file, a .MDX one, and a folder's runbook.mdx, and tells the window nothing", async () => {
+    const md = path.join(folder, "notes.md")
+    const upper = path.join(folder, "UPPER.MDX")
+    writeFileSync(md, "# Notes\n")
+    writeFileSync(upper, "# Upper\n")
+    const { sessions } = await serveLater(
+      undefined,
+      [md, upper, FIXTURE].map((argument) => ({
+        argument,
+        startedIn: undefined,
+        dropped: { files: 1 },
+      })),
+      (seen) => seen.length === 3,
+    )
+    expect(sessions).toEqual([md, upper, path.join(FIXTURE, "runbook.mdx")])
+    expect(told).toEqual([])
+  })
+
+  it("opens the first of several files dropped together and tells the window, or says it tried only the first", async () => {
+    const one = path.join(folder, "one.mdx")
+    writeFileSync(one, "# One\n")
+    const missing = path.join(folder, "missing.mdx")
+    const { sessions } = await serveLater(
+      FIXTURE,
+      [
+        { argument: one, startedIn: undefined, inPlace: true, dropped: { files: 3 } },
+        { argument: missing, startedIn: undefined, inPlace: true, dropped: { files: 2 } },
+      ],
+      () => told.length === 2,
+    )
+    expect(sessions).toEqual([one])
+    expect(told).toEqual([
+      {
+        type: "info",
+        message: "3 files dropped; opened the first",
+        detail: `Runbooks opens one runbook at a time. It opened ${one}.`,
+      },
+      {
+        type: "error",
+        message: `Runbooks could not open ${missing}`,
+        detail:
+          "There is no file or folder there.\nRunbooks opens one runbook at a time, so it tried only the first of the 2 files dropped.",
+      },
+    ])
+  })
+
   it("is refused past the launches already waiting, and main says so without its credentials", async () => {
     // Built at runtime so secret scanners don't flag the fixture.
     const password = ["hunter", "2"].join("")
@@ -1047,6 +1258,32 @@ describe("a launch that names no runbook", () => {
     expect(sessions).toEqual([app, infra])
     expect(shown).toEqual(["shown"])
     expect(logged).toEqual([])
+  })
+})
+
+describe("followDropped", () => {
+  it("opens only a drop the app's page sends: not one from a frame in it, another page in the window, a page gone, or another sender", () => {
+    const shown = new FakeContents()
+    const dropped = (file: string) => ({ path: path.join(os.tmpdir(), file), files: 1 })
+    const said: Array<string> = []
+    const waiting = Effect.runSync(
+      Effect.gen(function* () {
+        const later = yield* makeLaterLaunches()
+        followDropped(shown, PAGE, later, (line) => said.push(line))
+        const send = (frame: FakeFrame | null, file: string, sender: unknown = shown) =>
+          shown.ipc.emit(DROP, { sender, senderFrame: frame }, dropped(file))
+        send(shown.mainFrame, "page.mdx")
+        send({ ...mainFrame(2), parent: shown.mainFrame }, "iframe.mdx")
+        send({ ...shown.mainFrame, detached: true }, "gone.mdx")
+        send(null, "no-frame.mdx")
+        send(shown.mainFrame, "other-sender.mdx", new FakeContents())
+        shown.mainFrame = mainFrame(1, "https://example.com/")
+        send(shown.mainFrame, "elsewhere.mdx")
+        return yield* Queue.clear(later)
+      }),
+    )
+    expect(waiting.map(({ argument }) => argument)).toEqual([path.join(os.tmpdir(), "page.mdx")])
+    expect(said).toEqual([])
   })
 })
 

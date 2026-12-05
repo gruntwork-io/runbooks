@@ -58,7 +58,6 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  // Audit 2026-11-19, finding "Generate runs the template's hooks".
   it("never runs the template's hooks", () => {
     const hook = (when: string) =>
       [
@@ -95,9 +94,9 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and copy
-  // binary files as they are." The testdata's check script compares what
-  // Generate wrote, in the session's generated folder, byte for byte.
+  // Generate keeps a file's executable bit and copies binary files byte for byte:
+  // the testdata's check script compares what Generate wrote, in the session's
+  // generated folder.
   it("generates the testdata's script with its executable bit, and its binary files byte for byte", () => {
     const { code, out } = runbooksTest(BITS)
     expect(out).toContain("✓ bits")
@@ -105,8 +104,7 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(0)
   })
 
-  // Audit 2026-11-19, finding "a dependency's `output-folder: ../x` escapes
-  // the output folder".
+  // A dependency's `output-folder: ../x` escapes the output folder.
   it("fails a template whose dependency would write outside the generated folder, writing nothing", () => {
     const { code, out } = runbooksTest(
       {
@@ -141,8 +139,8 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(code).toBe(1)
   })
 
-  // Audit 2026-11-19, finding "a block output's value holding `{{ }}` is
-  // evaluated by the boilerplate CLI". A value the test gives the form
+  // A block output's value holding `{{ }}` was evaluated by the
+  // boilerplate CLI. A value the test gives the form
   // reaches the CLI as a published output does (blocks may not name another
   // block here, so the output's own path is block.test.ts's and the
   // renderer's).

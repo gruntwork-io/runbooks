@@ -19,7 +19,7 @@ index ef0dbdd5..19e3c19b 100755
 -    exit 1
  fi
 diff --git a/testdata/kitchen-sink/runbook.mdx b/testdata/kitchen-sink/runbook.mdx
-index 6b7992f9..f29b27db 100644
+index 30b718d0..130217be 100644
 --- a/testdata/kitchen-sink/runbook.mdx
 +++ b/testdata/kitchen-sink/runbook.mdx
 @@ -443,7 +443,7 @@ port: {{ .inputs.int_field }}
@@ -82,7 +82,18 @@ index 6b7992f9..f29b27db 100644
  />
  
  ---
-@@ -632,6 +633,7 @@ These render the authentication UI. Skip if you don't have credentials -- the bl
+@@ -545,8 +546,9 @@ variables:
+ <Command
+   id="merged-inputs-cmd"
+   inputsId={["defaults-merge", "overrides-merge"]}
++  outputs={["color", "size"]}
+   env={{ COLOR: "{{ .inputs.color }}", SIZE: "{{ .inputs.size }}" }}
+-  command='echo "Color: $COLOR, Size: $SIZE"'
++  command='echo "Color: $COLOR, Size: $SIZE"; echo "color=$COLOR" >> "$RUNBOOK_OUTPUT"; echo "size=$SIZE" >> "$RUNBOOK_OUTPUT"'
+   title="Merged Inputs"
+   description="Uses `inputsId` as an array. Color comes from first, size should show the override value."
+ />
+@@ -632,6 +634,7 @@ These render the authentication UI. Skip if you don't have credentials -- the bl
  
  <GitHubPullRequest
    id="pr-test"

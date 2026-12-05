@@ -5,10 +5,11 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
-import { gitSpawnEnv, resolveSshCommand } from "@runbooks/core/domain/git/env"
+import { gitSpawnEnv } from "@runbooks/core/domain/git/env"
+import { resolveSshCommand } from "@runbooks/core/domain/git/gitCliClient"
 import { resolveRef } from "@runbooks/core/remote-source"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
-import { ProcessEnvironmentLive } from "../../../layers/ProcessEnvironment.ts"
+import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { makeControlledSpawner } from "@runbooks/core/test-utils/TestSpawner"
 
 const SSH_OPTIONS =
@@ -282,6 +283,22 @@ describe("gitSpawnEnv repository config (real git)", () => {
     )
   })
 
+  it("does not take a plain directory of repository files above the folder for a repository", () => {
+    // git looks up from its cwd and takes the first repository it meets, so
+    // a folder below such a directory, with no .git of its own, would open it.
+    const embedded = path.join(tmp, "embedded")
+    const below = path.join(embedded, "wt", "sub")
+    git(tmp, ["init", "-q", "--bare", embedded])
+    fs.mkdirSync(below, { recursive: true })
+    git(embedded, ["config", "core.bare", "false"])
+    git(embedded, ["config", "core.worktree", "wt"])
+
+    expect(git(below, ["rev-parse", "--show-toplevel"]).trim()).toContain("wt")
+    expect(() => git(below, ["rev-parse", "--show-toplevel"], gitSpawnEnv(process.env))).toThrow(
+      /safe\.bareRepository/,
+    )
+  })
+
   it("still opens a checkout and a linked worktree of it", () => {
     const repo = path.join(tmp, "repo")
     const linked = path.join(tmp, "linked")
@@ -440,7 +457,7 @@ describe("remote-source resolveRef ssh command (real git)", () => {
 
     await Effect.runPromise(
       resolveRef("git@example.invalid:o/r.git", "main/docs").pipe(
-        Effect.provide(Layer.merge(ChildProcessSpawnerLive, ProcessEnvironmentLive)),
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))),
         Effect.result,
       ),
     )

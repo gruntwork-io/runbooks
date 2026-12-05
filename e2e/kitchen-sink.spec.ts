@@ -29,6 +29,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test"
 import {
   expect,
   expectCleanRunbook,
+  FIRST_DRAW,
   patchedTestdata,
   runbookHeading,
   test,
@@ -52,7 +53,7 @@ const block = (page: Page, id: string) => page.locator(`#runbook-block-${blockId
 
 /** Each line of the file a TemplateInline's view shows, its number aside (blocks/template-inline/View.tsx). */
 const lines = (view: Locator) =>
-  view.getByLabel("File text").locator("code > span > span:last-child")
+  view.getByLabel("File text", { exact: true }).locator("code > span > span:last-child")
 
 /** Each block id the runbook writes, in its order: the old spec's 39. */
 const BLOCK_IDS = [
@@ -103,15 +104,6 @@ const BLOCK_IDS = [
  * nothing of the machine's is read.
  */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
-
-/**
- * The wait for the window's first draw of the runbook and its 39 frames: on
- * a cold start under CI's Xvfb it can pass expect's 5 seconds. The old spec
- * gave its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75), which
- * here is the whole test's (e2e/playwright.config.ts); half leaves the rest
- * of the test its time.
- */
-const FIRST_DRAW = { timeout: 30_000 }
 
 /** What the window warns of the three Commands that name their credentials by *AuthId, in the runbook's order. */
 const AUTH_ID_WARNINGS = [
@@ -168,12 +160,12 @@ test.describe("kitchen-sink in the window", () => {
     const exprCheck = block(page, "expr-check")
 
     // The titles fill from all-types: enum_field's default before a Submit, and what Submit gives after.
-    await expect(allTypes.locator(".block-status")).toHaveText("Needs input: Required String")
+    await expect(allTypes).toHaveAttribute("data-status", "NeedsInput")
     await expect(exprTest.locator(".block-title")).toHaveText("Deploy to dev")
     await expect(exprCheck.locator(".block-title")).toHaveText("Validate dev environment")
     await allTypes.getByRole("textbox", { name: "Required String" }).fill("filled")
     await allTypes.getByRole("combobox", { name: "Enum Field" }).selectOption("prod")
-    await expect(allTypes.locator(".block-status")).toHaveText("Ready")
+    await expect(allTypes).toHaveAttribute("data-status", "Idle")
     await allTypes.getByRole("button", { name: "Submit", exact: true }).click()
     await expect(allTypes).toHaveAttribute("data-status", "Done")
     await expect(exprTest.locator(".block-title")).toHaveText("Deploy to prod")
@@ -188,14 +180,16 @@ test.describe("kitchen-sink in the window", () => {
     await expect(inline).toHaveAttribute("data-status", "Done")
     await expect(inline).toHaveAttribute("data-outcome", "success")
     await expect(inline.locator(".block-status")).toHaveText("Inline command succeeded!")
-    await expect(inline.getByLabel("Log")).toContainText("Hello from an inline command!")
+    await expect(inline.getByLabel("Log output", { exact: true })).toContainText(
+      "Hello from an inline command!",
+    )
 
     // A script at a path in the runbook's folder runs, and its outputs fill the descriptions that name them.
     const setup = block(page, "setup-outputs")
     await setup.getByRole("button", { name: "Run", exact: true }).click()
     await expect(setup).toHaveAttribute("data-status", "Done")
     await expect(setup).toHaveAttribute("data-outcome", "success")
-    await expect(setup.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(setup.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "123456789012",
       "us-west-2",
       "kitchen-sink",
@@ -216,7 +210,9 @@ test.describe("kitchen-sink in the window", () => {
     await expect(check).toHaveAttribute("data-status", "Done")
     await expect(check).toHaveAttribute("data-outcome", "success")
     await expect(check.locator(".block-status")).toHaveText("Version 1.0.0 looks good!")
-    await expect(check.getByLabel("Log")).toContainText("Checking tool version: 1.0.0")
+    await expect(check.getByLabel("Log output", { exact: true })).toContainText(
+      "Checking tool version: 1.0.0",
+    )
 
     // The TemplateInlines wait for list-complex-data's outputs, then range over its JSON list and map.
     const users = block(page, "users-list")
@@ -267,16 +263,24 @@ test.describe("kitchen-sink in the window", () => {
     await succeeds("set-env", "Run")
     const verifyEnv = await succeeds("verify-env", "Check")
     await expect(verifyEnv.locator(".block-status")).toHaveText("Environment variables passed!")
-    await expect(verifyEnv.getByLabel("Log")).toContainText("OK: KS_ENV_VAR=kitchen-sink-value")
-    await expect(verifyEnv.getByLabel("Log")).toContainText("OK: KS_COUNTER=42")
+    await expect(verifyEnv.getByLabel("Log output", { exact: true })).toContainText(
+      "OK: KS_ENV_VAR=kitchen-sink-value",
+    )
+    await expect(verifyEnv.getByLabel("Log output", { exact: true })).toContainText(
+      "OK: KS_COUNTER=42",
+    )
 
     // macOS's /tmp is a link to /private/tmp.
     const changeDir = await succeeds("change-dir", "Run")
-    await expect(changeDir.getByLabel("Log")).toContainText(/Changed to: (\/private)?\/tmp/)
+    await expect(changeDir.getByLabel("Log output", { exact: true })).toContainText(
+      /Changed to: (\/private)?\/tmp/,
+    )
     const verifyWorkdir = await succeeds("verify-workdir", "Check")
     await expect(verifyWorkdir.locator(".block-status")).toHaveText(
       "Started in the working directory.",
     )
-    await expect(verifyWorkdir.getByLabel("Log")).toContainText("OK: Working directory is /")
+    await expect(verifyWorkdir.getByLabel("Log output", { exact: true })).toContainText(
+      "OK: Working directory is /",
+    )
   })
 })

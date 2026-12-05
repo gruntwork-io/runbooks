@@ -123,29 +123,55 @@ describe("app-renderer's imports", () => {
 })
 
 /**
- * Files knip takes as entries although no TypeScript in the repo imports
- * them yet: the interfaces written for programs that are not TypeScript.
- * The CLI contract is what scripts and CI call; the plugin transport is what
- * a plugin binary speaks.
+ * Interfaces written for programs that are not TypeScript, which knip takes
+ * as entries: scripts and CI read the CLI's reports, and a plugin binary
+ * speaks the transport.
  */
 const CONTRACTS = ["packages/cli/src/contract.ts", "packages/core/src/plugin/transport.ts"]
 
+/**
+ * The other files a package declares that knip takes as entries: the fakes,
+ * a map the app and the CLI pass on whole (`import * as`), which knip does
+ * not follow to each export, and the UI kit, shadcn's components kept whole.
+ */
+const OTHER_ENTRIES = ["blocks/fakes.ts", "packages/ui/src/**"]
+
+/** knip.json's entries, each a glob, with knip's `!` (a program's) dropped. */
+const knipEntries = async (): Promise<ReadonlyArray<Bun.Glob>> => {
+  const { entry } = (await Bun.file(path.join(ROOT, "knip.json")).json()) as {
+    readonly entry: ReadonlyArray<string>
+  }
+  return entry.map((glob) => new Bun.Glob(glob.replace(/!$/u, "")))
+}
+
 describe("knip", () => {
-  it("takes every declared export, and each contract, as an entry", async () => {
-    const { entry } = (await Bun.file(path.join(ROOT, "knip.json")).json()) as {
-      readonly entry: ReadonlyArray<string>
-    }
-    const entries = entry.map((glob) => new Bun.Glob(glob))
+  it("takes each contract as an entry", async () => {
+    const entries = await knipEntries()
+    expect(CONTRACTS.filter((file) => !entries.some((glob) => glob.match(file)))).toEqual([])
+  })
+
+  // knip reports no entry as unused, nor an unused export of one: a file a
+  // package declares is an entry only when a program starts it, so `knip
+  // --production` reports one that no program reaches.
+  it("takes no other file a package declares as an entry, but the fakes and the UI kit", async () => {
+    const entries = await knipEntries()
+    const allowed = [...CONTRACTS, ...OTHER_ENTRIES].map((glob) => new Bun.Glob(glob))
     const { compilerOptions } = await read(BASE)
     // A `*` in a path mapping matches across folders, as `**` does in a glob.
     const declared = Object.values(compilerOptions?.paths ?? {})
       .flat()
       .map((target) => path.normalize(target).replace("*", "**/*"))
-    const files: string[] = [...CONTRACTS]
+    const files: string[] = []
     for (const glob of declared)
-      for await (const file of new Bun.Glob(glob).scan({ cwd: ROOT })) files.push(file)
-    expect(files.length).toBeGreaterThan(CONTRACTS.length + declared.length)
-    expect(files.filter((file) => !entries.some((glob) => glob.match(file)))).toEqual([])
+      for await (const file of new Bun.Glob(glob).scan({ cwd: ROOT }))
+        if (!/\.test\.tsx?$/u.test(file)) files.push(file)
+    expect(files.length).toBeGreaterThan(declared.length)
+    expect(
+      files.filter(
+        (file) =>
+          entries.some((glob) => glob.match(file)) && !allowed.some((glob) => glob.match(file)),
+      ),
+    ).toEqual([])
   })
 })
 
@@ -155,6 +181,6 @@ describe("packageOf", () => {
     expect(packageOf("blocks/aws-auth/block.ts")).toBe("blocks")
     expect(packageOf("packages/core/src/engine/protocol.ts")).toBe("core")
     expect(packageOf("packages/corex/a.ts")).toBeUndefined()
-    expect(packageOf("src/logger.ts")).toBeUndefined()
+    expect(packageOf("scripts/packages.ts")).toBeUndefined()
   })
 })

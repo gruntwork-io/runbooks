@@ -1,10 +1,9 @@
 /**
  * What a task that renders its output (Template, TemplateInline with
  * `generateFile`) would write if the person clicked Update, drawn above
- * its buttons once it has run (`ShownView.nextFiles`), as the human ruled
- * on 2026-12-02: "On first activation the button shows "Generate",
- * subsequent activations the button shows "Update". Let's show a "live
- * diff" to be applied we can review."
+ * its buttons once it has run (`ShownView.nextFiles`): the button reads
+ * Generate the first time and Update after, so the person reviews a live
+ * diff of what it would write before it does.
  *
  * - While the engine renders it, it says so, and Update waits.
  * - Rendered, it lists each file Update would add, change or remove in

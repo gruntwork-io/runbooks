@@ -8,8 +8,10 @@
  * The old app's electron/e2e/theme.spec.ts has two tests, ported here
  * ("from the Header menu"): Dark picked from the Header menu draws dark,
  * across a reload, and Light after; and main's native theme is Dark at
- * the next launch. No ruling changes what they test, so they have no
- * behaviour-change patch. What differs:
+ * the next launch. No behaviour-change patch applies to them: the one
+ * change in their area, `themeInSettings` (baseline/behaviour-changes.ts),
+ * changes only where the choice is kept and read back, the first
+ * difference below. What differs:
  *
  * - The old spec read the choice back from the window's localStorage and
  *   main's theme.json. The rebuilt window keeps nothing: the theme is a
@@ -27,8 +29,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
-import { expect, type Launched, test } from "./fixtures.ts"
+import { readFromMain } from "./main-process.ts"
+import { expect, expectFirstDraw, type Launched, test } from "./fixtures.ts"
 
 const isDark = (page: Page) =>
   page.evaluate(() => document.documentElement.classList.contains("dark"))
@@ -64,7 +66,7 @@ test.describe("The theme from the Header menu", () => {
 
     // A reload draws dark again, from the setting.
     await page.reload()
-    await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+    await expectFirstDraw(page)
     await expect.poll(() => isDark(page)).toBe(true)
 
     await pickTheme(page, "Light")
@@ -105,7 +107,7 @@ test.describe("The theme", () => {
     )
     // A reload draws dark again, with nothing kept in the window.
     await page.reload()
-    await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+    await expectFirstDraw(page)
     await expect.poll(() => isDark(page)).toBe(true)
   })
 
@@ -156,7 +158,9 @@ test.describe("The theme", () => {
     const { page } = await launch({ settings: { theme: "dark" } })
     await expect.poll(() => isDark(page)).toBe(true)
     await page.emulateMedia({ colorScheme: "light" })
-    await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+    await expect(
+      page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
+    ).toBeVisible()
     expect(await isDark(page)).toBe(true)
   })
 })

@@ -20,10 +20,11 @@
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { Effect } from "effect"
-import { gitSpawnEnv, resolveSshCommand } from "@runbooks/core/domain/git/env"
+import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
-import { gitCredentialUsername, withGitHttpAuth } from "@runbooks/core/domain/git/url"
+import { gitCredentialUsername } from "@runbooks/core/domain/git/url"
 import { redactSecrets, registerSecret } from "@runbooks/core/domain/vcs/redact"
 import { resolveRunbookPath } from "@runbooks/core/domain/workspace/file"
 import type { FileWriteError, GitError, SpawnError } from "@runbooks/core/errors"
@@ -33,52 +34,14 @@ import {
   redactSourceCredentials,
   resolveRef,
 } from "@runbooks/core/remote-source"
-import { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
-import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
+import { LAYOUT_FOLDER } from "./system/userData.ts"
 
 // ---------------------------------------------------------------------------
 // Why a clone failed, and what the user can do about it
 // ---------------------------------------------------------------------------
-
-/**
- * An HTTP 401/403 as git reports it: "The requested URL returned error: 403",
- * "error: RPC failed; HTTP 401 curl 22 ...". A bare "401"/"403" also matches
- * the --progress counters ("Receiving objects: 89% (403/452)"), the clone's
- * path and repo names.
- */
-const HTTP_AUTH_STATUS = /(?:returned error:\s*|\bhttp\s+)40[13]\b/
-
-/**
- * Whether git's stderr reads as an authentication failure. As the Go CLI's
- * (beta-v0.9.0 cmd/remote_open.go isAuthError), an HTTP 404 or "repository
- * not found" counts: a private repo is a 404 to a client without access.
- *
- * Unlike the Go CLI, a bare "401"/"403" and any "permission denied" do not:
- * the stderr holds the `--progress` counters and the `Cloning into '<path>'`
- * line, so 401/403 must appear as an HTTP status, and "permission denied"
- * only in SSH's `Permission denied (<methods>)` form; a filesystem error
- * ends in `: Permission denied`.
- */
-export function isAuthError(stderr: string): boolean {
-  if (!stderr) return false
-  const lower = stderr.toLowerCase()
-  return (
-    lower.includes("authentication failed") ||
-    lower.includes("could not read username") ||
-    lower.includes("could not read password") ||
-    lower.includes("http 404") ||
-    lower.includes("repository not found") ||
-    lower.includes("fatal: could not read") ||
-    HTTP_AUTH_STATUS.test(lower) ||
-    lower.includes("invalid credentials") ||
-    lower.includes("bad credentials") ||
-    lower.includes("permission denied (") ||
-    lower.includes("terminal prompts disabled")
-  )
-}
 
 /**
  * The environment variables that give `host` a token and the CLI login that
@@ -93,6 +56,10 @@ export function isAuthError(stderr: string): boolean {
  * `provider` is what the user's configuration says the host is: a GHES host
  * has an arbitrary name, so only that can place it. Without it, only
  * github.com, `*.ghe.com` and GitLab-named hosts get a hint.
+ *
+ * The host is the source's, as typed, and a person pastes the command, so
+ * the owner quotes it (`shellWord`); a host it can't paste
+ * (`unsafeShellWord`) gets no hint.
  */
 export function authHintForHost(
   host: string,
@@ -102,21 +69,23 @@ export function authHintForHost(
   if (lower === "github.com") {
     return { envRemedy: "GITHUB_TOKEN", cliCmd: "gh auth login" }
   }
+  if (unsafeShellWord(lower) !== undefined) return undefined
+  const word = shellWord(lower)
   if (provider === "github" || (provider === undefined && isGitHubHost(lower))) {
     return {
       envRemedy:
         githubHostKind(lower) === "ghes"
-          ? `GH_ENTERPRISE_TOKEN and GH_HOST=${lower}`
-          : `GITHUB_TOKEN and GH_HOST=${lower}`,
-      cliCmd: `gh auth login --hostname ${lower}`,
+          ? `GH_ENTERPRISE_TOKEN and GH_HOST=${word}`
+          : `GITHUB_TOKEN and GH_HOST=${word}`,
+      cliCmd: `gh auth login --hostname ${word}`,
     }
   }
   if (provider === "gitlab" || isGitLabHost(lower)) {
     return lower === "gitlab.com"
       ? { envRemedy: "GITLAB_TOKEN", cliCmd: "glab auth login" }
       : {
-          envRemedy: `GITLAB_TOKEN and GITLAB_HOST=${lower}`,
-          cliCmd: `glab auth login --hostname ${lower}`,
+          envRemedy: `GITLAB_TOKEN and GITLAB_HOST=${word}`,
+          cliCmd: `glab auth login --hostname ${word}`,
         }
   }
   return undefined
@@ -132,12 +101,19 @@ export interface ClassifiedCloneError {
 type Transport = "https" | "http" | "ssh"
 
 /**
- * What a failed clone or ref lookup tells the user. The auth hints are the
- * Go CLI's (beta-v0.9.0 cmd/remote_open.go classifyCloneError):
+ * What a failed clone or ref lookup tells the user, from why git failed
+ * (`gitFailureOf`, the reading every git caller shares). The auth hints are the
+ * Go CLI's (beta-v0.9.0 cmd/remote_open.go classifyCloneError), but the
+ * command ends the hint, in no quotes of its own: its host may be quoted
+ * (`authHintForHost`), and a copy that took a quote around it with it
+ * would leave the host bare.
  *
- *   no token:   authentication required for <host>/<owner>/<repo>: set <VAR>, or run '<cmd>'
+ *   no token:   authentication required for <host>/<owner>/<repo>: set <VAR>, or run: <cmd>
  *   with token: authentication failed for <repo> (token may be invalid or
- *               expired): verify <VAR>, or re-run '<cmd>'
+ *               expired): verify <VAR>, or re-run: <cmd>
+ *
+ * A repository not found adds "check that the repository exists" before
+ * the command, since git can't tell a hidden repository from a missing one.
  */
 export function classifyCloneError(opts: {
   host: string
@@ -153,71 +129,85 @@ export function classifyCloneError(opts: {
   const ssh = transport === "ssh"
   // A plain git source can name a repo with no owner (`git.corp.net/infra.git`).
   const repoPath = [host, owner, repo].filter(Boolean).join("/")
-  const lower = stderr.toLowerCase()
-  if (ssh && lower.includes("host key verification failed")) {
-    return {
-      kind: "auth",
-      hint: `the SSH host key for ${host} is not trusted yet: connect to it once from a terminal to verify and save its key, or use an https:// URL`,
-    }
-  }
-  // Before the auth check: after any ssh failure, a DNS error or a refused
-  // connection included, git adds "fatal: Could not read from remote
-  // repository.", which isAuthError counts. A stall is gitSpawnEnv's bound.
-  const stalled = /transferred the last (\d+) seconds|timeout, server \S+ not responding/.exec(
-    lower,
-  )
-  if (stalled !== null) {
-    return {
-      kind: "network",
-      hint: `${host} ${stalled[1] === undefined ? "stopped answering" : `sent nothing for ${stalled[1]} seconds`}, so Runbooks gave up. Check your internet connection or proxy.`,
-    }
-  }
-  if (
-    lower.includes("could not resolve host") ||
-    lower.includes("connection refused") ||
-    lower.includes("connection timed out") ||
-    lower.includes("connect to host") ||
-    lower.includes("couldn't connect to server") ||
-    lower.includes("network is unreachable")
-  ) {
-    return {
-      kind: "network",
-      hint: `Could not reach ${host}. Check your internet connection.`,
-    }
-  }
-  if (isAuthError(stderr)) {
-    if (ssh) {
+  /**
+   * The auth hint: `head`, then `remedies` as one list, the last after an
+   * "or", and `command` (a remedy naming a command) last of all, so it
+   * ends the hint. A repository not found (`notFound`) may also not exist,
+   * which git can't tell from one the host hides: that remedy goes last
+   * but for the command.
+   */
+  const refused = (notFound: boolean): ClassifiedCloneError => {
+    const hint = (head: string, remedies: ReadonlyArray<string>, command?: string) => {
+      const all = [...remedies, ...(notFound ? ["check that the repository exists"] : [])]
+      const listed = command === undefined ? all : [...all, command]
+      const last = listed.at(-1)
       return {
-        kind: "auth",
-        hint: `SSH authentication failed for ${repoPath}: check that your SSH key is loaded (ssh-add) and has access to the repository, or use an https:// URL`,
+        kind: "auth" as const,
+        hint:
+          last === undefined
+            ? head
+            : `${head}: ${listed.length === 1 ? last : `${listed.slice(0, -1).join(", ")}, or ${last}`}`,
       }
     }
-    if (transport === "http") {
-      return {
-        kind: "auth",
-        hint: `authentication required for ${repoPath}: access tokens are sent only over https, so use an https:// URL`,
-      }
-    }
+    if (ssh)
+      return hint(`SSH authentication failed for ${repoPath}`, [
+        "check that your SSH key is loaded (ssh-add) and has access to the repository",
+        "use an https:// URL",
+      ])
+    if (transport === "http")
+      return hint(`authentication required for ${repoPath}`, [
+        "access tokens are sent only over https, so use an https:// URL",
+      ])
     const hints = authHintForHost(host, provider)
-    if (!hadToken) {
-      return {
-        kind: "auth",
-        hint: hints
-          ? `authentication required for ${repoPath}: set ${hints.envRemedy}, or run '${hints.cliCmd}'`
-          : `authentication required for ${repoPath}: provide an access token for ${host}`,
-      }
-    }
-    return {
-      kind: "auth",
-      hint: hints
-        ? `authentication failed for ${repoPath} (token may be invalid or expired): verify ${hints.envRemedy}, or re-run '${hints.cliCmd}'`
-        : `authentication failed for ${repoPath} (token may be invalid or expired)`,
-    }
+    if (!hadToken)
+      return hints
+        ? hint(
+            `authentication required for ${repoPath}`,
+            [`set ${hints.envRemedy}`],
+            `run: ${hints.cliCmd}`,
+          )
+        : hint(`authentication required for ${repoPath}`, [`provide an access token for ${host}`])
+    const head = `authentication failed for ${repoPath} (token may be invalid or expired)`
+    return hints
+      ? hint(head, [`verify ${hints.envRemedy}`], `re-run: ${hints.cliCmd}`)
+      : hint(head, [])
   }
-  return {
-    kind: "unknown",
-    // git's stderr can echo a URL with a token in it.
-    hint: `failed to download runbook: ${redactSecrets(stderr) || "unknown error"}`,
+  const failure = gitFailureOf({ stderr })
+  switch (failure.kind) {
+    case "hostKeyNotTrusted":
+      // Over https or http, only a url.insteadOf rewrite reaches ssh, and the
+      // source's transport says nothing of it: git's access-rights line after
+      // ssh's reads as credentials refused.
+      return ssh
+        ? {
+            kind: "auth",
+            hint: `the SSH host key for ${host} is not trusted yet: connect to it once from a terminal to verify and save its key, or use an https:// URL`,
+          }
+        : refused(false)
+    case "stalled":
+      return {
+        kind: "network",
+        hint: `${host} ${failure.seconds === undefined ? "stopped answering" : `sent nothing for ${failure.seconds} seconds`}, so Runbooks gave up. Check your internet connection or proxy.`,
+      }
+    case "unreachable":
+      return { kind: "network", hint: `Could not reach ${host}. Check your internet connection.` }
+    case "authenticationRefused":
+      return refused(false)
+    // A private repository is a 404 to a client without access, as in the Go
+    // CLI, and so is one that isn't there.
+    case "repositoryNotFound":
+      return refused(true)
+    case "stoppedByRunbooks":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return {
+        kind: "unknown",
+        // git's stderr can echo a URL with a token in it.
+        hint: `failed to download runbook: ${redactSecrets(stderr) || "unknown error"}`,
+      }
   }
 }
 
@@ -232,7 +222,8 @@ function stderrOf(failure: GitError | SpawnError): string {
 // ---------------------------------------------------------------------------
 
 /** The folder, in the app's user data folder `userData`, that holds every clone. */
-export const clonesFolder = (userData: string): string => path.join(userData, "v0", "clones")
+export const clonesFolder = (userData: string): string =>
+  path.join(userData, LAYOUT_FOLDER, "clones")
 
 /**
  * Removes `clones` and every clone in it; nothing when it is not there. Main
@@ -276,11 +267,7 @@ const CLONE_FOLDER_MODE = 0o700
 export const resolveRemoteRunbook = (
   source: string,
   clones: string,
-): Effect.Effect<
-  string,
-  RemoteSourceError,
-  VcsCredentials | GitClient | ProcessSpawner | Environment | FileSystem
-> =>
+): Effect.Effect<string, RemoteSourceError, VcsCredentials | GitClient | FileSystem> =>
   Effect.gen(function* () {
     // What leaves this function carries the source without its credentials.
     const shown = redactSourceCredentials(source)
@@ -331,13 +318,10 @@ export const resolveRemoteRunbook = (
     // https URL over ssh, so the lookup runs the user's ssh client, as the
     // clone does.
     if (parsed.refAndPath !== undefined) {
-      const environment = yield* (yield* Environment).getAll()
-      const env = gitSpawnEnv(environment, yield* resolveSshCommand(environment))
-      const resolved = yield* resolveRef(
-        cloneURL,
-        parsed.refAndPath,
-        withGitHttpAuth(env, cloneURL, token, username),
-      ).pipe(Effect.catch(failWithHint))
+      const resolved = yield* resolveRef(cloneURL, parsed.refAndPath, {
+        ...(token !== undefined ? { token } : {}),
+        username,
+      }).pipe(Effect.catch(failWithHint))
       const { refAndPath: _split, ...unsplit } = parsed
       parsed = { ...unsplit, ref: resolved.ref, path: resolved.path }
     }

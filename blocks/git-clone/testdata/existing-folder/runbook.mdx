@@ -46,3 +46,29 @@ echo "GIT_CONFIG_VALUE_0=https://git.example.com/acme/infra.git" >> "$RUNBOOK_EN
   prefilledLocalPath="infra"
   envFrom={["origin"]}
 />
+
+`hostile` plants config in `infra` that names a command for each thing a `git status` there could run from it, each leaving a file in the home folder, and gives `main.tf` another time, so `git status` reads it through its planted filter to see whether it changed: **Use existing** runs `git status` there, and none of them runs.
+
+<Command
+  id="hostile"
+  repository="clone"
+  command={`set -e
+mark() { printf 'touch %s' "$HOME/ran-$1"; }
+mkdir -p .git/planted-hooks
+for hook in post-index-change post-checkout reference-transaction; do
+  printf '#!/bin/sh\n%s\n' "$(mark "$hook")" > ".git/planted-hooks/$hook"
+  chmod +x ".git/planted-hooks/$hook"
+done
+git config core.hooksPath "$PWD/.git/planted-hooks"
+git config core.fsmonitor "$(mark fsmonitor)"
+git config filter.planted.clean "$(mark clean); cat"
+git config filter.planted.smudge "$(mark smudge); cat"
+git config filter.planted.process "$(mark process)"
+git config filter.planted.required true
+git config diff.planted.textconv "$(mark textconv); cat"
+git config core.pager "$(mark pager); cat"
+printf '[core]\n\tfsmonitor = %s\n' "$(mark included-fsmonitor)" > .git/planted-include
+git config include.path planted-include
+printf '*.tf filter=planted diff=planted\n' > .gitattributes
+touch -t 200001010000 main.tf`}
+/>

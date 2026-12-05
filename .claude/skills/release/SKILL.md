@@ -71,6 +71,17 @@ gh release view vX.Y.Z --json assets --jq '.assets[].name'
 
 If a job fails, read its log (`gh run view <id> --log-failed`) and report it. A re-run is safe: uploads overwrite. If the fix needs a new commit, retarget the draft (step 3) and run the workflow again.
 
+### Not proven before a release
+
+CI packages only the Linux app, as a folder (`electron-builder --dir`), and tests that. Nothing before the release build makes or runs these, so a green build doesn't prove them:
+
+- The signed and notarized macOS app.
+- The Windows package. The release job builds it and runs `check-packaged-cli` on its CLI, but nobody has run the app on Windows hardware.
+- The installers: `--dir` writes no dmg, zip, AppImage, deb or nsis.
+- The Intel Mac's CLI, which the release never runs either (`check-packaged-cli` runs on the arm64 pass only), and whose cross-compiled signature is valid only once electron-builder signs it.
+
+When the build finishes, tell the user these are unproven, so the maintainer can install from the draft's assets and try them before publishing.
+
 ## 5. Write the release notes while it builds
 
 ### Gather the changes

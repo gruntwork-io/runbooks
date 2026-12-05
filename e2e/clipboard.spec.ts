@@ -13,7 +13,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { readFromMain, resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import { expect, test, trust } from "./fixtures.ts"
 
 /** TemplateInline's test runbook: a file it shows, `api.env`, once trusted. */
@@ -80,7 +80,6 @@ test.describe("the window's clipboard", () => {
     expect(fs.readFileSync(path.join(copied, "hello.txt"), "utf8")).toBe("hello alpha\n")
   })
 
-  // The human's ruling of 2026-12-02 (5): "Bring back today's two buttons now."
   test("a click on TemplateInline's Copy raw file puts the file it shows on the clipboard, and Copy local path its name", async ({
     launch,
   }) => {

@@ -4,7 +4,11 @@ import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
+import {
+  type ConfigError,
+  type ConfigWarning,
+  MAX_WARNINGS,
+} from "@runbooks/core/document/configError"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
@@ -16,6 +20,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asForm, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { inputs } from "./block.ts"
 
 // Inputs through the engine, as a client drives it: the real parser, the
@@ -58,7 +63,6 @@ const reader = () => {
         ).join(" "),
       },
     ],
-    plugins: [],
   })
   return { echo, runs }
 }
@@ -85,7 +89,6 @@ const listRegions = defineTask({
       { _tag: "Output", key: "account", value: "1234" },
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 interface Session {
@@ -142,8 +145,8 @@ const withSession = <A>(
           warnings: document.warnings,
           runs,
           shown: (block) =>
-            Effect.map(view(block), ({ instruction }) => {
-              const [part] = instruction ?? []
+            Effect.map(view(block), (shown) => {
+              const [part] = asTask(shown).instruction ?? []
               return part?.kind === "text" ? part.markdown : undefined
             }),
           set: (block, values) => Effect.asVoid(client.SetValues({ ...target(block), values })),
@@ -153,12 +156,12 @@ const withSession = <A>(
               client.RunBlock(target(block)),
               Effect.map(
                 client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-                (ended) => ended.block.status,
+                (ended) => statusOf(ended.block),
               ),
             ),
-          status: (block) => Effect.map(view(block), ({ status }) => status),
+          status: (block) => Effect.map(view(block), statusOf),
           fields: (block) =>
-            Effect.map(view(block), ({ fields }) =>
+            Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
               (fields ?? []).map((field) => [field.name, field.value ?? null]),
             ),
         })
@@ -262,7 +265,6 @@ describe("Inputs", () => {
     ])
   })
 
-  // Review of rebuild/main at ea085423, finding 25.
   it("makes each problem in the file its `path` names an error of its own, at its line in that file", async () => {
     const placed = (files: Record<string, string>) =>
       withSession(
@@ -327,6 +329,106 @@ describe("Inputs", () => {
     ])
   })
 
+  it("warns of a setting that does nothing, in its YAML or the file its `path` names, at its line, and shows its form without it", async () => {
+    const warned = (runbook: string, files: Record<string, string> = {}) =>
+      withSession(
+        runbook,
+        (s) =>
+          Effect.map(s.fields("config"), (fields) => ({
+            warnings: s.warnings.map(({ code, location: { file, span, prop }, message }) => [
+              code,
+              file,
+              span.start.line,
+              span.start.column,
+              prop,
+              message,
+            ]),
+            blocks: s.blocks.map((block) => block._tag),
+            fields,
+          })),
+        files,
+      )
+    const inline = [
+      '<Inputs id="config">',
+      "",
+      "```yaml",
+      "variables:",
+      "  - name: Name",
+      "    x-schema: { first: string }",
+      "```",
+      "",
+      "</Inputs>",
+    ].join("\n")
+    expect(await warned(inline)).toEqual({
+      warnings: [
+        [
+          "ignoredSetting",
+          RUNBOOK,
+          6,
+          5,
+          "yaml",
+          'The YAML in <Inputs> has a setting that does nothing: `x-schema` is only for a list or map field, and "Name" has the type string: remove it.',
+        ],
+      ],
+      blocks: ["Configured"],
+      fields: [["Name", null]],
+    })
+    expect(
+      await warned('<Inputs id="config" path="vpc" />', {
+        "vpc/boilerplate.yml": "variables:\n  - name: a\n    x-schema-instance-label: Tag\n",
+      }),
+    ).toEqual({
+      warnings: [
+        [
+          "ignoredSetting",
+          "/rb/vpc/boilerplate.yml",
+          3,
+          5,
+          "path",
+          'The YAML in vpc/boilerplate.yml has a setting that does nothing: `x-schema-instance-label` is only for a map field, and "a" has the type string: remove it.',
+        ],
+      ],
+      blocks: ["Configured"],
+      fields: [["a", null]],
+    })
+  })
+
+  it("lists a file's first ignored settings, and then one warning that counts the rest", async () => {
+    const over = 50
+    const yaml = [
+      "variables:",
+      ...Array.from({ length: MAX_WARNINGS + over }, (_, index) => [
+        `  - name: v${index}`,
+        "    x-schema: { a: string }",
+      ]).flat(),
+    ].join("\n")
+    const warnings = await withSession(
+      '<Inputs id="config" path="vpc" />',
+      (s) =>
+        Effect.succeed(
+          s.warnings.map(({ code, location: { file, span }, message }) => [
+            code,
+            file,
+            span.start.line,
+            message,
+          ]),
+        ),
+      { "vpc/boilerplate.yml": yaml },
+    )
+    // Each variable's `x-schema` is on its second line: 3, 5, 7 and on.
+    expect(warnings.slice(0, MAX_WARNINGS).map(([, , line]) => line)).toEqual(
+      Array.from({ length: MAX_WARNINGS }, (_, index) => 3 + 2 * index),
+    )
+    expect(warnings.slice(MAX_WARNINGS)).toEqual([
+      [
+        "ignoredSetting",
+        "/rb/vpc/boilerplate.yml",
+        3 + 2 * MAX_WARNINGS,
+        `And ${over} more ignored settings from here on, not listed one by one.`,
+      ],
+    ])
+  })
+
   it("starts each field `prefilledVariables` names with its value, from the YAML or a file", async () => {
     const prefilled = 'prefilledVariables={{ Region: "eu-west-1", Count: 5 }}'
     expect(
@@ -350,7 +452,7 @@ describe("Inputs", () => {
     ])
   })
 
-  it("refuses a `prefilledVariables` name the form lacks (H2)", async () => {
+  it("refuses a `prefilledVariables` name the form lacks", async () => {
     const prefilled = 'prefilledVariables={{ Regoin: "eu-west-1" }}'
     const said =
       'the `prefilledVariables` prop of <Inputs>: "Regoin" is no field of the form (did you mean "Region"?)'
@@ -364,7 +466,31 @@ describe("Inputs", () => {
     ).toEqual([["config", [["badProp", 1, said]]]])
   })
 
-  it("refuses each malformed setting, at its own line, naming the field (H2)", async () => {
+  // A suggestion compares the two names letter by letter: two this long
+  // would take minutes.
+  it("opens at once with a long `prefilledVariables` name beside a long field's, suggesting none", async () => {
+    const started = performance.now()
+    const errors = await openErrors(
+      `<Inputs id="config" path="vars.yml" prefilledVariables={{ "${"a".repeat(250_000)}": "v" }} />`,
+      { "vars.yml": `variables: [{ name: ${"b".repeat(250_000)} }]` },
+    )
+    const took = performance.now() - started
+    expect(errors).toEqual([
+      [
+        "config",
+        [
+          [
+            "badProp",
+            1,
+            `the \`prefilledVariables\` prop of <Inputs>: "${"a".repeat(60)}…" is no field of the form`,
+          ],
+        ],
+      ],
+    ])
+    expect(took).toBeLessThan(1_000)
+  })
+
+  it("refuses each malformed setting, at its own line, naming the field", async () => {
     const yaml = [
       "variables:",
       "  - name: Region",
@@ -493,7 +619,7 @@ describe("Inputs", () => {
     ])
   })
 
-  it("gives its readers its starting values until its first Submit, then each change, live (H1)", async () => {
+  it("gives its readers its starting values until its first Submit, then each change, live", async () => {
     const runbook = [CONFIG, '<Echo id="deploy" inputsId="config" />'].join("\n\n")
     const runs = await withSession(runbook, (s) =>
       Effect.gen(function* () {
@@ -643,7 +769,7 @@ describe("Inputs", () => {
         const region = () =>
           Effect.map(
             s.client.GetBlock({ session: s.session, block: blockId("config") }),
-            ({ fields }) => fields?.[0],
+            (view) => asForm(view).fields?.[0],
           )
         expect(yield* s.status("config")).toEqual({
           _tag: "Blocked",
@@ -654,8 +780,10 @@ describe("Inputs", () => {
         ])
         yield* s.run("list_regions")
         const listed = yield* region()
-        expect(listed?.options).toEqual(["eastus", "westus2"])
-        expect(listed?.optionLabels).toEqual({ eastus: "East US", westus2: "westus2" })
+        expect(listed).toMatchObject({
+          options: ["eastus", "westus2"],
+          optionLabels: { eastus: "East US", westus2: "westus2" },
+        })
         expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
         yield* s.set("config", { Region: "mars" })
         expect((yield* region())?.error).toBe("Expected one of: eastus, westus2.")

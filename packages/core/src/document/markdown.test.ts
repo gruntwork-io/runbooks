@@ -119,7 +119,25 @@ describe("markdownTree", () => {
     const deepest = markdownTree(quoted(MAX_NESTING - 2))
     expect(deepest === undefined ? undefined : depthOf(deepest)).toBe(MAX_NESTING)
     expect(markdownTree(quoted(MAX_NESTING - 1))).toBeUndefined()
-    expect(markdownTree(quoted(10_000))).toBeUndefined()
+    // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
+    expect(markdownTree(quoted(60_000))).toBeUndefined()
+    // Parsing 60,000 quotes takes 1 to 2 s here, and can pass 5 s on a busy CI runner.
+  }, 30_000)
+
+  it("throws an error that isn't nesting, such as running out of stack, where too deep is undefined", async () => {
+    // markdown.ts loaded anew (no other import names this query), so the
+    // first call below is its processor's first parse. Called with the stack nearly spent, the parse runs out
+    // of it: that says nothing of how deep the text nests, so markdownTree
+    // throws, and the frame above tries again with a little more stack.
+    const fresh = (await import("./markdown.ts?first-parse")) as typeof import("./markdown.ts")
+    const nearlySpent = (): TreeNode | undefined => {
+      try {
+        return nearlySpent()
+      } catch {
+        return fresh.markdownTree("text")
+      }
+    }
+    expect(nearlySpent()).toEqual(markdownTree("text"))
   })
 })
 

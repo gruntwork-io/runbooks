@@ -24,6 +24,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
   type Approval,
@@ -68,7 +69,6 @@ const shell = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
-  plugins: [],
 })
 
 /** What each `Mint` last published, by its id: a test's look at what went in. */
@@ -111,7 +111,6 @@ const mint = defineTask({
       return Stream.fromIterable(outputs)
     }),
   instruction: () => [],
-  plugins: [],
 })
 
 /**
@@ -137,7 +136,6 @@ const fileForm = defineForm({
       ),
       toyFormSpec,
     ).pipe(Effect.orDie),
-  plugins: [],
 })
 
 /** Runs of each `Stall`, by its label. */
@@ -164,7 +162,6 @@ const stall = defineTask({
         : Stream.never
     }),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY = { ...TOY_REGISTRY, Shell: shell, Mint: mint, Stall: stall, FileForm: fileForm }
@@ -274,7 +271,7 @@ const commandsFor = (session: SessionId) =>
         return events
       }),
       reset: (block: string) => engine.resetBlock(target(block)),
-      status: (block: string) => Effect.map(engine.getBlock(target(block)), (view) => view.status),
+      status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
       document: engine.getDocument({ session }),
       close: engine.closeSession({ session }),
     }
@@ -933,6 +930,35 @@ describe("a task's next run", () => {
       expect(result.stale).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
       expect(result.never).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
       expect(result.idle).toEqual({ _tag: "Idle" })
+      expect(result.fresh._tag).toBe("Started")
+    })
+
+    it("refuses NextRunChanged the version shown before a reload, though the reload changes nothing the task's next run shows", async () => {
+      // `other` names a file that is missing, then there and unreadable: it hashes the same, and reads differently.
+      const other = '<Shell id="other" paths={["locked.sh"]} />'
+      const deploy =
+        '<Shell id="deploy" command="echo" inputsId={["cfg"]} env={{ REGION: "{{ .inputs.region }}" }} />'
+      const { result } = await withEngine(
+        [config, deploy, other].join("\n\n"),
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened
+          const was = yield* rb.nextRun
+          const hash = (yield* engine.getSession({ session: rb.session })).trust.hash
+          yield* (yield* FileSystem).writeFile("/rb/locked.sh", "echo locked", { mode: 0o200 })
+          const reloaded = yield* engine.reloadRunbook(rb.session, "read")
+          const now = yield* rb.nextRun
+          const rehashed = (yield* engine.getSession({ session: rb.session })).trust.hash
+          const stale = yield* rb.start("deploy", was.version)
+          const fresh = yield* rb.start("deploy", now.version)
+          return { reloaded, sameHash: hash === rehashed, was, now, stale, fresh }
+        }),
+      )
+      expect(result.reloaded).toEqual({ _tag: "Reloaded" })
+      expect(result.sameHash).toBe(true)
+      expect({ ...result.now, version: result.was.version }).toEqual(result.was)
+      expect(result.now.version).not.toBe(result.was.version)
+      expect(result.stale).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
       expect(result.fresh._tag).toBe("Started")
     })
 

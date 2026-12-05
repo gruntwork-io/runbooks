@@ -31,7 +31,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { readFromMain, resizeMainWindow } from "../electron/e2e/main-process.ts"
+import { readFromMain, resizeMainWindow } from "./main-process.ts"
 import {
   dragBy,
   expect,
@@ -339,7 +339,7 @@ test.describe("runbook scrollbar", () => {
     const pane = page.getByRole("main")
     for (const [width, height] of [
       [1100, 800],
-      [900, 700],
+      [1024, 700],
     ] as const) {
       await resize(app, page, width, height)
       const m = await page.evaluate(() => ({

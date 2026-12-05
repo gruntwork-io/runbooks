@@ -58,10 +58,11 @@ import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boil
 import { dependencyFolders } from "@runbooks/core/domain/boilerplate/dependencies"
 import {
   boilerplateFileIn,
+  ignoredInFile,
   joinedPath,
   readBoilerplateFile,
 } from "@runbooks/core/domain/boilerplate/formSpec"
-import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import {
   RENDER_TIME_LIMIT_MILLIS,
   renderTookTooLong,
@@ -91,7 +92,7 @@ const TemplateProps = Schema.Struct({
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
-        'ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can\'t run until that block is done.',
+        'ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can\'t run until that block is done, and if that block is done but made no repository, Generate fails and writes nothing.',
     }),
   ),
 }).check(
@@ -177,7 +178,7 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
             new PropError({ prop: "path", message, at: { file: found.file, line, column } }),
         ),
       )
-    : Effect.succeed(read.success)
+    : Effect.succeed(read.success.spec)
 }
 
 const failed = (message: string) => new TaskFailed({ message })
@@ -208,8 +209,7 @@ const renderTemplate = (
       const fs = yield* FileSystem
       const renderer = yield* BoilerplateRenderer
       // The runbook's files the block named, each at its path there: its template's and its
-      // dependencies', byte for byte with its executable bit (the human's ruling of 2026-12-02,
-      // 2e: "Keep the executable bit and copy binary files as they are").
+      // dependencies', byte for byte with its executable bit.
       const copy = yield* runFolder(fs, "runbooks-template-")
       for (const [file, read] of templateFiles(p, reads.files, reads.fileBytes)) {
         const at = joinedPath(copy, file)
@@ -258,13 +258,27 @@ const write = (
         shown: (path) => withoutValues(path, input.values, input.outputs),
       })
 
-/** Today's instruction: the boilerplate command that renders the same files. */
+/**
+ * Today's instruction: the boilerplate command that renders the same
+ * files. A path or a variable's name that can't be pasted
+ * (`unsafeShellWord`) gives way to a placeholder or is left out, and a
+ * step says why.
+ */
 function instruction(p: TemplateProps, values: TaskValues): Instruction {
   const into = p.target === "worktree" ? "<repository folder>" : "./generated"
+  const refused: Array<string> = []
+  const pathWhy = unsafeShellWord(p.path)
+  if (pathWhy !== undefined)
+    refused.push(`The command leaves out path, as it can't be pasted: ${pathWhy}.`)
   const command = [
-    `boilerplate --template-url ${shellQuote(p.path)} --output-folder ${shellQuote(into)} --non-interactive --no-hooks --no-shell`,
+    `boilerplate --template-url ${shellQuote(pathWhy === undefined ? p.path : "<template path>")} --output-folder ${shellQuote(into)} --non-interactive --no-hooks --no-shell`,
     // Each value is redacted here, so the command names each one for the person to fill in.
-    ...Array.from(values.keys(), (name) => `--var ${shellQuote(`${name}=<${name}>`)}`),
+    ...Array.from(values.keys()).flatMap((name) => {
+      const why = unsafeShellWord(name)
+      if (why !== undefined)
+        refused.push(`The command leaves out a variable, as its name can't be pasted: ${why}.`)
+      return why === undefined ? [`--var ${shellQuote(`${name}=<${name}>`)}`] : []
+    }),
   ].join(" \\\n  ")
   return [
     {
@@ -273,6 +287,7 @@ function instruction(p: TemplateProps, values: TaskValues): Instruction {
         "Fill in the variables, then run this command in your terminal, with each `<name>` replaced by that variable's value:",
     },
     { kind: "code", language: "bash", code: command },
+    ...(refused.length === 0 ? [] : [{ kind: "text" as const, markdown: refused.join(" ") }]),
   ]
 }
 
@@ -285,13 +300,15 @@ export const template = defineTask({
   references: { repository: "repository" },
   runbookFiles: (p) => [p.path],
   runbookFilesFrom: (p, texts) => dependencyFolders(p.path, texts),
+  // A file at `path` is an error at session open (`templateForm`), so its settings are none.
+  ignoredSettings: (p, texts) => (texts.has(p.path) ? [] : ignoredInFile(texts, p.path, "path")),
   // Today's app said "Template directory not found".
   runbookFileNoun: "template directory",
   provides: ["run", "values"],
   effects: ["files"],
   outputs: () => ({}),
   fields: templateForm,
-  // A variable a form `inputsId` names has too is that form's, read-only (the human's ruling of 2026-12-02, 2d).
+  // A variable a form `inputsId` names has too is that form's, read-only.
   inheritsFields: true,
   paths: (p) => ({
     output:
@@ -303,5 +320,4 @@ export const template = defineTask({
   run: write,
   instruction: (p, reads) => instruction(p, reads.values),
   labels: { run: "Generate", running: "Generating", again: "Update" },
-  plugins: [],
 })

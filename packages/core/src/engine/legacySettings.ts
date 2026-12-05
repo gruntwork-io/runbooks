@@ -1,7 +1,7 @@
 /**
  * The settings today's app keeps in files of its own, in its data folder,
- * read once: on the first start with no settings file. The settings store
- * keeps what this version takes of them.
+ * read on a start with no settings file, until the settings store has saved
+ * what this version takes of them.
  *
  * Only the main process's files are read. What the window kept in its own
  * storage (instruction mode, the runbook's width, the generated-files

@@ -26,6 +26,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing).
 - [Exit code 2 is a warning](#exit-code-2-is-a-warning): the blocks after a script that exits 2 can run.
 - [A sign-in block's `expect: skip` looks for a login](#a-sign-in-blocks-expect-skip-looks-for-a-login): a runbook test's step that skipped a sign-in block fails when the block finds a login.
+- [A bare `if` decides as a template does](#a-bare-if-decides-as-a-template-does): in a block's text, `{{ if .inputs.X }}` on an unchecked box, `0`, or an empty list or map takes its `{{ else }}` branch.
 
 To find `{{ }}` in your scripts, run this in the folder that holds your runbooks. It prints each line of a `command` prop that holds `{{`, and each line that holds `{{` in a file a block names with `path`:
 
@@ -67,10 +68,11 @@ A hit in an Inputs block's `boilerplate.yml` is expected: a form still fills in 
 | [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate) | Nothing |
 | [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing) | Nothing |
 | [Exit code 2 is a warning](#exit-code-2-is-a-warning) | Nothing |
+| [A bare `if` decides as a template does](#a-bare-if-decides-as-a-template-does) | Nothing |
 
 The sections below take the table's order: the changes that refuse a runbook or stop a block, then the one that warns, then the ones no check reports.
 
-Then come [saved sessions and settings](#saved-sessions-and-settings), [watch mode](#watch-mode), [AI agents](#ai-agents), the [changes by block](#changes-by-block) and [limits](#limits).
+Then come [saved sessions and settings](#saved-sessions-and-settings), [watch mode](#watch-mode), [what **Run** runs](#run-runs-what-the-block-shows), [AI agents](#ai-agents), the [changes by block](#changes-by-block) and [limits](#limits).
 
 ## `<style>`, `<link>`, `<meta>` and `<base>` are refused
 
@@ -267,7 +269,7 @@ To update, name the auth block in each block that needs its credentials:
 
 ## TemplateInline writes its file on Generate
 
-Earlier versions wrote a `<TemplateInline>` with `generateFile` to disk as the runbook opened, and again each time a value it read changed. Now the block has a **Generate** button, and writes its file only when the user clicks it. Opening the runbook, resuming its session or changing a value writes nothing.
+Earlier versions wrote a `<TemplateInline>` with `generateFile` to disk as the runbook opened, and again each time a value it read changed. Now the block has a **Generate** button, and writes its file only when the user clicks it. Opening the runbook, resuming its session or changing a value writes nothing. Once it has generated, the button reads **Update**: after a value changes, the block lists the file Update would add, change or remove, and writes it, or nothing over a file the user edited since, only on a click.
 
 To update, name the `<TemplateInline>` in the `dependsOn` of a block that needs its file, so that block waits for **Generate**. In a [runbook test](/authoring/testing/), run Generate as a step, and check the file in that step:
 
@@ -290,7 +292,7 @@ To update, write `generateFile` or `generateFile={true}` on a block that should 
 
 ## Exit code 2 is a warning
 
-Earlier versions showed a Command that exited 2 as failed, and the blocks that named it in `dependsOn` kept waiting. Now exit code 2 is a warning for every block that runs a script: Runbooks keeps its outputs, its `$RUNBOOK_ENV` and its generated files, and the blocks that name it in `dependsOn` or `envFrom` can run. Its status line says: "The script exited with code 2, a warning: its outputs are kept, and the blocks after it can run."
+Earlier versions showed a Command that exited 2 as failed, and the blocks that named it in `dependsOn` kept waiting. Now exit code 2 is a warning for every block that runs a script: Runbooks keeps its outputs, its `$RUNBOOK_ENV` and its generated files, and the blocks that name it in `dependsOn` or `envFrom` can run. Its status line says: "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run."
 
 To update, if a script exits 2 to stop the blocks after it, make it exit 1, or any code but 0 and 2:
 
@@ -331,11 +333,21 @@ To update a test whose sign-in step expects `skip`:
 
 See [Testing sign-in blocks](/authoring/testing/#testing-sign-in-blocks).
 
+## A bare `if` decides as a template does
+
+Earlier versions read a bare reference in an `{{ if }}` in a block's text, such as its `title`, as true whenever it had any text, so `false`, `0`, `[]` and `{}` took the `{{ if }}` branch. Now it decides as a `<Template>` does: an unchecked box, `0`, and an empty string, list or map take the `{{ else }}` branch. A string field that holds the text `false` or `0` still takes the `{{ if }}` branch. See [Choosing a prop's text](/authoring/inputs-and-outputs/#choosing-a-props-text).
+
+To update, nothing, unless a runbook relied on the earlier reading. Then compare the value's text instead: `{{ if ne .inputs.X "" }}`.
+
 ## Saved sessions and settings
 
-This version doesn't read the sessions an earlier version saved. The first time it opens a runbook, it starts a new session: you trust the runbook again and fill in its forms, its sign-in blocks start over, and its earlier runs aren't shown. The earlier version's sessions stay on disk as they were. See [Sessions](/commands/sessions/).
+This version doesn't read the sessions an earlier version saved. The first time it opens a runbook, it starts a new session: you trust the runbook again and fill in its forms, its sign-in blocks start over, and its earlier runs aren't shown. This version keeps its sessions in `v1/sessions`, in the same user data folder as an earlier version's `v0/sessions`, which it leaves as they are. See [Where sessions are stored](/commands/sessions/#where-sessions-are-stored).
 
-On its first start, this version takes the theme, the custom CA certificate and the agent access settings from an earlier version's settings. It keeps them, and every other setting, in `settings.json` in its [user data folder](/commands/mcp/), and writes none of the earlier version's settings files: a theme chosen in this version doesn't reach an earlier version, which kept it in the window and in `theme.json`. Instruction mode, the width of the runbook pane and the generated-files prompt start from their defaults. The GitHub and GitLab hosts used before aren't kept: a sign-in block doesn't remember hosts. An admonition hidden with **Don't show me this again** shows again.
+Until it has settings of its own, this version takes the theme, the custom CA certificate and the agent access settings from an earlier version's settings each time it starts. Once it has saved them, or a setting you changed, it doesn't take them again. It keeps them, and every other setting, in `settings.json` in its [user data folder](/commands/mcp/), and never writes the earlier version's settings files. Instruction mode, the width of the runbook pane and the generated-files prompt start from their defaults. The GitHub and GitLab hosts used before aren't kept: a sign-in block doesn't remember hosts. An admonition hidden with **Don't show me this again** shows again.
+
+The trust banner's **Don't show me this again** is now **Trust this runbook until it changes**. Earlier versions stopped asking for a runbook's path, whatever it held later. This version trusts the runbook as it is: a change to it or to any file its blocks name asks again, and says what changed. Choices made in an earlier version aren't kept. See [Trusting a runbook](/authoring/opening-runbooks/#trusting-a-runbook).
+
+Updating to this version is one-way. Going back to an earlier version isn't supported, and neither is running an earlier version and this one at once.
 
 ## Watch mode
 
@@ -343,6 +355,18 @@ On its first start, this version takes the theme, the custom CA certificate and 
 - Reopening a runbook that watch mode reloaded asks for trust again. The session keeps its trust while it stays open.
 
 See [Watch mode](/commands/watch/).
+
+## Run runs what the block shows
+
+A `<Command>`, `<Check>` or `<Finish>` with a script shows, above its button, its environment variables with their values and its script, as earlier versions did. Now the button runs only what it shows: if the block's run is drawn again between what you read and your click, as when someone types in a form it reads or a block it reads from finishes a run, the block doesn't run, says so, and shows the run as it is now, and you click again. Earlier versions ran with the values at the click.
+
+- A script file shows its language and number of lines in each of the three blocks. Earlier versions showed them for a script file of a Command only.
+- A [sensitive](/authoring/blocks/command/#setting-variables-with-env) value shows by its name only. Earlier versions showed its value.
+- An invisible character in a script, such as U+202E, shows by its code point.
+- The variables a block named in `envFrom` gives aren't shown, so **Run** runs those as that block last set them.
+- An AI agent's request to run a block shows the run it asks for, and **Approve** runs exactly that.
+
+See [Before a run](/authoring/blocks/command/#before-a-run).
 
 ## AI agents
 
@@ -359,6 +383,7 @@ Most block pages end with the block's full list of changes from earlier versions
 - A `{ block }` source in `detectCredentials` names a block that runs a script, such as a Command. One that names a sign-in block or an Inputs block is a configuration error.
 - A `defaultTab` that names no tab is a configuration error. Earlier versions opened the block's default tab.
 - In `<GoogleAuth>` and `<AzureAuth>`, a `prefix` that isn't upper-case letters, digits and `_`, ending in `_`, is a configuration error when the runbook opens. So is `<GoogleAuth>`'s `oauthClientId` without `oauthClientSecret`, and an empty `prefix` in `<AzureAuth>`.
+- Credentials that are about to expire reach no run. Five minutes before they expire, the block renews them where it can. Where it can't, it says "The login has expired or is about to", and the blocks that name it wait for it again. A run that starts before the block has moved, such as one started as the computer wakes from sleep, fails, saying so, with a link to the block. Earlier versions of `<AwsAuth>` and `<GoogleAuth>` turned the block red, but gave runs the credentials until the user signed in again, even once they had expired. See [Expiring credentials](/authoring/blocks/awsauth/#expiring-credentials).
 
 See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/googleauth/) and [AzureAuth](/authoring/blocks/azureauth/).
 
@@ -366,36 +391,43 @@ See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/google
 
 - They need `title`, and their token reaches only the blocks that name them in `envFrom`, or a `<GitClone>`'s or pull request block's `gitAuthId`. A `<GitClone>` of a private repository needs one of those too: earlier versions used the session's token.
 - Another sign-in block is no longer a detection source. A `{ block }` source that names a GitAuth is a configuration error. Drop the second block, and name the first where the second was named.
-- The host list holds the public host, the environment's and gh's or glab's hosts, and **Other instance…**, for GitHub too. It no longer remembers hosts used before. **Other instance…** refuses a GitLab instance typed with `http://`: pin one with `instanceUrl`.
+- The host list holds the public host, the environment's and gh's or glab's hosts, and **Other instance…**, for GitHub too. It no longer remembers hosts used before. **Other instance…** refuses a GitLab instance typed with `http://`: pin one with `instanceUrl` and set `allowPlainHttp`.
 - A `host` or `instanceUrl` the URL parser reads as another host, such as a number, or over DNS's length limits, is a configuration error.
+- A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`: the token goes to it unencrypted. Earlier versions sent it with nothing in the runbook saying so. `allowPlainHttp` where it would allow nothing is a configuration error too: on a block that pins no GitLab instance, such as `<GitHubAuth>`, or beside one written over `https://`.
+- A GitLab host variable over `http://` in the environment (`GITLAB_HOST`, `GITLAB_URI` or `GL_HOST`, or one under an `env` source's `prefix`) gives no token, whatever the block pins. Earlier versions checked the environment's token at `https://` on that host. A `GITLAB_HOST` over `http://` in a `{ block }` source's outputs gives none either, unless the block pins that instance with `instanceUrl` and `allowPlainHttp`.
 - Two `{ block }` sources, a `{ block }` source whose ID no block has, a lower-case `prefix`, `provider` or `hideProviderSelect` on `<GitHubAuth>` or `<GitLabAuth>`, `instanceUrl` with `provider="github"`, and a `defaultTab` other than `"oauth"` or `"pat"` are configuration errors.
 - In a runbook test, a step's `env_prefix` has the block look under the prefix first, then where `detectCredentials` says, the unprefixed variables by default. Earlier versions read only the prefixed names, so a step whose prefixed variables are unset finds the unprefixed token, where it was skipped.
 - The CA file glab's configuration names in a host's `ca_cert` is no longer trusted. Add the CA with **Custom CA Certificate…**. See [Custom CA certificates](/security/custom-ca-certificates/).
+- When the host says when a token expires, the block says "The login has expired or is about to" five minutes before then, and the blocks that name it wait for it again. A run that starts before the block has moved, such as one started as the computer wakes from sleep, fails, saying so, with a link to the block. Earlier versions gave runs the token even once it had expired, and they failed with what the host said. See [Expiring tokens](/authoring/blocks/gitauth/#expiring-tokens).
+- A token found through glab isn't followed when glab renews it: when the host says when the token expires, the block says "The login has expired or is about to" five minutes before then, and the user signs in again. Earlier versions took glab's renewed token without asking. See [Expiring tokens](/authoring/blocks/gitauth/#expiring-tokens).
 - A token whose host's certificate chain isn't trusted no longer signs in by having gh or glab validate it. Add the host's CA with **Custom CA Certificate…**. See [Custom CA certificates](/security/custom-ca-certificates/).
 
 See [GitAuth](/authoring/blocks/gitauth/).
 
 ### GitClone
 
-- It needs `title`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error.
-- A local checkout must be the top folder of a repository inside the session's working folder, named relative to it. A `prefilledRepoDir` outside it is a configuration error.
+- It needs `title`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions used `gitAuthId`.
+- A clone into a folder that is already there asks to **Delete & Clone**, **Use existing** or **Cancel**. Earlier versions offered **Delete & Clone** and **Cancel**. **Use existing** uses a checkout of the same repository as it is, as the clone's result.
+- In a runbook test, a step whose clone meets a folder already there, such as one an earlier step cloned, fails unless it says what to do with it: `answer: delete` or `answer: use`. Earlier versions ran git clone into it, which fails unless the folder is empty. See [Testing](/authoring/blocks/gitclone/#testing).
+- An AI agent can't delete a folder already there: its run asks you in the window, or it answers `use`. Earlier versions' `clone` action deleted it with `overwrite: true`. See [A block's question](/commands/mcp/#a-blocks-question).
+- A local checkout must be the top folder of a repository inside the session's working folder, named relative to it. A `prefilledRepoDir` outside it is a configuration error. A checkout anywhere else is adopted instead: the user sets **Adopt Checkout**, in a clone's **Additional Settings**, to its full path, and the block clones it into the working folder with no network. A runbook can't set it. See [Adopting a checkout](/authoring/blocks/gitclone/#adopting-a-checkout).
 - A repository with no commits fails the run.
+- A run stops, and fails, at 10 minutes, and a clone from **Git URL** at 2 GiB, 100,000 files and folders, or a path longer than the system opens. An adopted checkout's clone has only the time limit, as the person picked the checkout and can see its size. Earlier versions set no limit. See [Limits](/authoring/blocks/gitclone/#limits).
 
 See [GitClone](/authoring/blocks/gitclone/).
 
 ### GitPullRequest, GitHubPullRequest and GitLabMergeRequest
 
-- They need `title` and `repository`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error.
-- With an empty **Base Branch**, the request merges into the repository's default branch. Earlier versions used the branch the clone checked out.
+- They need `title` and `repository`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions used `gitAuthId`.
 - **Git Push** is gone: run the block again with the same **Branch Name** to add changes to the request.
 
 See [GitPullRequest](/authoring/blocks/gitpullrequest/).
 
 ### Template and TemplateInline
 
-- `<Template>` renders only when its block runs, on **Generate**. Its hooks don't run: do that work in a Command after it.
+- `<Template>` writes only when its block runs: **Generate** the first time, then **Update**, which lists the files it would add, change and remove before it writes them. Update removes only a file its last run wrote, where earlier versions removed one silently, and writes nothing over a file the user edited since it listed them. A render past 2 seconds is stopped, and fails the block. Its hooks don't run: do that work in a Command after it.
 - A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block.
-- Values are text: a value holding `{{ }}` isn't rendered as a template.
+- Outputs are text: an output holding `{{ }}` isn't rendered as a template.
 - `target="worktree"` needs `repository`.
 - `<TemplateInline>`: see [Generate](#templateinline-writes-its-file-on-generate) and [`generateFile="false"`](#generatefilefalse-writes-nothing) above. In instruction mode, it renders only in a session you trusted before.
 
@@ -404,13 +436,19 @@ See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 ### Inputs
 
 - A malformed setting in the form's YAML, such as an `order` that isn't a whole number or an `x-locked` that isn't `true` or `false`, is a configuration error at its line. Earlier versions ignored it.
-- A default that uses other values uses only a value, an output, and `if`, `else if`, `else` and `end` with `eq` and `ne`. Earlier versions took Go's templates, functions and all.
+- A setting that does nothing in an `<Inputs>` or `<Template>` block's `boilerplate.yml` shows a warning at its line, which says which key to remove: an `x-schema` on a variable that isn't a `list` or a `map`, beside a `list`'s `x-options`, or with no keys on a `list`, and an `x-schema-instance-label` on a variable that isn't a `map`. The form works without it, as before. Earlier versions ignored each without a warning: a `list` with both drew the options' picker, as this version does.
+- A default that can never render, such as one with an `if` without its `end`, or one that uses itself, is a configuration error. Earlier versions used it as written. A default whose function fails as the form reads it stays as written, as before.
+- A value typed with `{{ }}` that uses a field whose default uses it back is an error, and so is that default. Earlier versions left the value as typed.
+- Each field's templates render within 2 seconds between them, or the field shows an error, and within 1 GiB of memory; a value holds at most 256 parts, and what you enter in a form at most 1,048,576 characters. Earlier versions set no bound.
+- Clicking a yellow chip, which waits for a block's output, goes to that block. The pencil beside it types a value in its place, which earlier versions did on the click.
+- A value typed in place of a yellow chip goes in a password box, hidden until its block runs, since the output it waits for may be a secret. Once the block has run and the output isn't one, the value shows. Earlier versions showed it.
+- `variant` is ignored, with a warning: remove it. A form written inside a Command or Check draws inside it with no **Submit**, as `variant="embedded"` drew it. A form written anywhere else has **Submit**, whatever its `variant`.
 
 See [Inputs](/authoring/blocks/inputs/).
 
 ### ShowWhen
 
-- A misconfigured `<ShowWhen>` is that block's error, shown as any misconfigured block is: a red frame with its tag and ID, each error with its line, and its content inside. Earlier versions showed an "Invalid ShowWhen" box above its content, and failed every test of the runbook.
+- A misconfigured `<ShowWhen>` is that block's error, shown as any misconfigured block is: a red frame with its ID badge, each error with its line, and its content inside. Earlier versions showed an "Invalid ShowWhen" box above its content, and failed every test of the runbook.
 - An `output` that names an output its block doesn't declare is a configuration error, and so is one its block declares sensitive.
 - A block hidden by `showWhenBlock` or a `<ShowWhen>` can't be run by an agent either.
 - In a runbook test, only a block that runs, such as a Command, Check or Finish, is `hidden` inside a `<ShowWhen>` that hides it. A sign-in block or a `<DirPicker>` inside one runs as its step says.
@@ -429,8 +467,9 @@ See [DirPicker](/authoring/blocks/dirpicker/).
 ### Prerequisites
 
 - It needs `title`.
-- The check reads `PATH` again from your login shell before every check, not only when a tool is missing, and says below the tools when it couldn't. A block that installs a tool into a folder of its own writes that folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
+- The check reads `PATH` again from your login shell before every check, not only when a tool is missing, and says under the block's description when it couldn't. The window says so too, in a notice at the top, until a read ends well or you dismiss it. A block that installs a tool into a folder of its own writes that folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
 - An argument in `versionArgs` that reads a value is a configuration error.
+- An argument in `versionArgs` with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters is a configuration error. A line break is fine.
 
 See [Prerequisites](/authoring/blocks/prerequisites/).
 
@@ -463,5 +502,6 @@ See [Admonition](/authoring/blocks/admonition/).
 
 - A runbook file over 256 KiB is refused. Move long scripts and templates into files its blocks name, or split the runbook.
 - A file a block names can hold at most 1 MiB. A folder a block names can hold at most 8 MiB, 2,000 files and folders, and 16 levels.
+- A remote runbook's repository doesn't open when its clone takes over 10 minutes, or holds over 2 GiB, over 100,000 files and folders, or a path longer than the system opens. Earlier versions set no limit.
 - A prop a block doesn't take shows a warning. Earlier versions ignored it without one.
-- Earlier versions had some things this version doesn't yet: a `<Command>` block's environment chips and the outputs you could enter by hand, and seeing an inline `command` before you click **Run**.
+- Earlier versions let you enter by hand an output a block's environment variable waits for, in place of its chip, and reset it. This version doesn't yet.

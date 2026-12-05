@@ -1,10 +1,12 @@
+import { cutText } from "../cut-text.ts"
+
 /**
  * The characters a reader doesn't see, or that change how the text around
  * them reads, so the text a person reads is not the text that runs
- * (Trojan Source, CVE-2021-42574). One rule, ruled 2026-11-30, for the
- * repo's own scan (scripts/source/invisible-characters.test.ts), a next run's
- * scripts (`InvisibleCharacter` in the protocol) and a sign-in error's
- * words (gitAuth/live.ts):
+ * (Trojan Source, CVE-2021-42574). One rule for the repo's own scan
+ * (scripts/source/invisible-characters.test.ts), a next run's scripts
+ * (`InvisibleCharacter` in the protocol, which a window marks with this
+ * rule too) and a sign-in error's words (gitAuth/live.ts):
  *
  * - Each format character (`\p{Cf}`): zero-width characters, the
  *   zero-width non-joiner Persian and Indic text use, direction marks, bidi
@@ -15,13 +17,120 @@
  *   the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), and the variation
  *   selectors U+FE00 to U+FE0E and U+E0100 to U+E01EF, which pick a CJK
  *   ideograph's variant.
+ * - Each control character (`\p{Cc}`, C0, DEL and C1):
+ *   Chromium draws NUL, backspace and DEL as nothing, and the rest
+ *   as a blank, which no reader tells from a space.
  * - But U+FE0F, which asks for an emoji's colour form, as after ⚠ in a
- *   warning. It is listed nowhere.
+ *   warning; the tab and the line feed, which lay a text out; and the
+ *   carriage return, which ends each line of a file written on Windows and
+ *   reads as the line end it is. None is listed anywhere.
+ *
+ * A blank that draws as one passes: U+2028 and U+2029, which Chromium
+ * draws as a space, and U+2800, the blank Braille pattern.
  *
  * One character, without the `g` flag, so `test` keeps no state between
  * calls: a scan makes its own global copy from `source`.
  */
-export const INVISIBLE_CHARACTER = /(?!\uFE0F)[\p{Cf}\p{Default_Ignorable_Code_Point}]/u
+export const INVISIBLE_CHARACTER =
+  /(?!\uFE0F)(?![\t\n\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
+
+/** A code point as Unicode names it: U+202E, U+00AD. A window's mark and a text's say it alike. */
+export const codePointName = (codePoint: number): string =>
+  `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`
+
+const COUNT = new Intl.NumberFormat("en-US")
+
+/** A run of one invisible character, the character captured. */
+const INVISIBLE_RUN = new RegExp(`(${INVISIBLE_CHARACTER.source})\\1*`, "gu")
+
+/** A run of one invisible character, tab or line break, the character captured. */
+const ONE_LINE_RUN = new RegExp(`(${INVISIBLE_CHARACTER.source}|[\\t\\n\\r])\\1*`, "gu")
+
+/** The mark for a run of one character: `[U+202E]`, or `[U+200B ×3]` for a run of three. */
+const markOf = (run: string, character: string): string => {
+  const name = codePointName(character.codePointAt(0) ?? 0)
+  const count = run.length / character.length
+  return count === 1 ? `[${name}]` : `[${name} ×${COUNT.format(count)}]`
+}
+
+/**
+ * A mark `markedInvisible` or `markedOneLine` writes, `[U+202E]` or
+ * `[U+200B ×1,000]`, as a regular expression's source that compiles with no
+ * flags, as a form field's `regex` rule compiles one: so a value an agent
+ * copied, marks and all, from what it was given can be told by them.
+ */
+export const MARK_PATTERN = String.raw`\[U\+[0-9A-F]{4,6}(?: ×[0-9][0-9,]*)?\]`
+
+/**
+ * The marks one text gets, at most, written out or drawn (app-renderer's
+ * `ScriptText`): past them the rest of the text is cut, and the text says
+ * so, so a text marked stays near the size of what it keeps, whatever it
+ * holds, and nothing past them is said raw.
+ */
+export const MAX_MARKS = 1_000
+
+/** What takes the place of the rest of a text with more runs than `MAX_MARKS`. */
+const CUT = `[The rest isn't shown: it holds more invisible characters than are marked, ${COUNT.format(MAX_MARKS)}.]`
+
+/** `text` with each run `runs` finds written as its mark, up to `MAX_MARKS`, the rest cut. */
+function marked(text: string, runs: RegExp): string {
+  let kept = ""
+  let from = 0
+  let marks = 0
+  for (const found of text.matchAll(runs)) {
+    if (marks === MAX_MARKS) return `${kept}${text.slice(from, found.index)}${CUT}`
+    kept += text.slice(from, found.index) + markOf(found[0], found[1]!)
+    from = found.index + found[0].length
+    marks++
+  }
+  return kept + text.slice(from)
+}
+
+/**
+ * `text` with each run of one invisible character (`INVISIBLE_CHARACTER`)
+ * written as a mark that names its code point, as a window marks it in
+ * what it draws (app-renderer's `ScriptText`): `[U+202E]`, or
+ * `[U+200B ×3]` for a run of three. For text an agent or a terminal
+ * reads, where no mark can be drawn: ESC and BEL can't start a terminal
+ * sequence, and U+202E can't reorder the line. Past `MAX_MARKS` marks the
+ * rest is cut, and the text says so.
+ */
+export function markedInvisible(text: string): string {
+  return marked(text, INVISIBLE_RUN)
+}
+
+/**
+ * `text`, meant as one line, such as a path, marked as `markedInvisible`
+ * marks it, and each tab and line break too, as `ScriptText` draws one
+ * line (`oneLine`): for a tooltip or a label, where no mark can be drawn
+ * and a tab or a line break would pass for a space.
+ */
+export function markedOneLine(text: string): string {
+  return marked(text, ONE_LINE_RUN)
+}
+
+/**
+ * The longest start of `text` that `mark` (`markedInvisible` or
+ * `markedOneLine`) writes in at most `max` characters: so a text cut to
+ * fit once marked is never cut inside a mark, as a mark is longer than the
+ * character it names, nor in half a character (`cutText`). A longer start
+ * never marks shorter, so it is found by halving.
+ */
+export function startMarkedWithin(
+  text: string,
+  max: number,
+  mark: (text: string) => string,
+): string {
+  const fits = (start: string) => mark(start).length <= max
+  if (fits(text)) return text
+  let [low, high] = [0, text.length]
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (fits(cutText(text, mid))) low = mid
+    else high = mid - 1
+  }
+  return cutText(text, low)
+}
 
 /** Where an invisible character is in a text, as the repo's scan names one: `line:column U+XXXX`. */
 export interface InvisibleAt {
@@ -35,23 +144,21 @@ export interface InvisibleAt {
 /**
  * Each invisible character in `text` (`INVISIBLE_CHARACTER`), in order: the
  * repo's scan and a next run's scripts find them alike. It reads the text
- * once, so a caller that wants the first few stops early.
+ * once, line breaks too, so a long line of them takes no longer than many
+ * short ones, and a caller that wants the first few stops early.
  */
 export function* invisibleCharactersIn(text: string): Generator<InvisibleAt> {
   const scan = new RegExp(INVISIBLE_CHARACTER.source, "gu")
   let line = 1
   let lineStart = 0
-  let read = 0
+  // The first line break not yet passed, if there is one.
+  let nextBreak = text.indexOf("\n")
   for (const found of text.matchAll(scan)) {
-    for (
-      let at = text.indexOf("\n", read);
-      at >= 0 && at < found.index;
-      at = text.indexOf("\n", at + 1)
-    ) {
+    while (nextBreak >= 0 && nextBreak < found.index) {
       line++
-      lineStart = at + 1
+      lineStart = nextBreak + 1
+      nextBreak = text.indexOf("\n", lineStart)
     }
-    read = found.index
     yield { line, column: found.index - lineStart + 1, codePoint: found[0].codePointAt(0) ?? 0 }
   }
 }

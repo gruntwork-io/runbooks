@@ -157,8 +157,6 @@ describe("a task's next files", () => {
     expect(next.files[0]).toMatchObject({ additions: 0, deletions: 0 })
   })
 
-  // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and copy
-  // binary files as they are."
   it("lists a binary file, one with a NUL in it or bytes that are not UTF-8, with no lines, the same one not at all", async () => {
     const next = await read({
       rendered: {

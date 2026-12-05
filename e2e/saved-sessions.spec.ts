@@ -1,6 +1,6 @@
 /**
  * Saved sessions, end to end: the app keeps each session in the sessions
- * database in its user data folder (v0/sessions/db/sessions.db,
+ * database in its user data folder (v1/sessions/db/sessions.db,
  * packages/app-main/src/engine.ts), encrypted with Electron's safeStorage
  * (packages/app-main/src/sessionCipher.ts), and resumes it when it opens
  * the runbook again.
@@ -36,13 +36,13 @@ test.describe("Saved sessions", () => {
     const typed = first.page.locator("#runbook-block-config")
     await typed.getByRole("textbox", { name: "Name" }).fill("web")
     // Ready once the engine has the required Name, which it saves as it takes it.
-    await expect(typed.locator(".block-status")).toHaveText("Ready")
+    await expect(typed).toHaveAttribute("data-status", "Idle")
     await first.app.close()
 
     const { page } = await launch({ args: [RUNBOOK], env: INSECURE_KEY })
     const config = page.locator("#runbook-block-config")
     await expect(config.getByRole("textbox", { name: "Name" })).toHaveValue("web")
-    await expect(config.locator(".block-status")).toHaveText("Ready")
+    await expect(config).toHaveAttribute("data-status", "Idle")
     // Trusted, as it was left: no prompt.
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   })
@@ -51,7 +51,7 @@ test.describe("Saved sessions", () => {
     launch,
     userDataDir,
   }) => {
-    const file = path.join(userDataDir, "v0", "sessions", "db", "sessions.db")
+    const file = path.join(userDataDir, "v1", "sessions", "db", "sessions.db")
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const garbage = "not a database\n".repeat(512)
     fs.writeFileSync(file, garbage)

@@ -8,10 +8,12 @@
  * Each test launches it through the shared fixture (fixtures.ts).
  */
 import fs from "node:fs"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
+import { readFromMain } from "./main-process.ts"
 import { expect, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
 
 /**
@@ -51,11 +53,11 @@ async function rendererConfinement(
   return { confinement: { type, seccomp }, seen }
 }
 
-test.describe("the rebuilt app's window", () => {
+test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
   test("shows the renderer's page", async ({ launch }) => {
     const { page } = await launch()
     expect(page.url()).toBe(PAGE)
-    await expect(page).toHaveTitle("Runbooks")
+    await expect(page).toHaveTitle("Gruntwork Runbooks")
   })
 
   test.describe("logging the inline script it refuses", () => {
@@ -65,7 +67,7 @@ test.describe("the rebuilt app's window", () => {
     // EvalError, which the test catches, and this test's CI run on #1580
     // (46684052131) logged the inline script's refusal alone. Run from a
     // page's own script, a caught eval does log one ("Evaluating a string
-    // as JavaScript violates ..."), as runbooks-reviewer saw in headless
+    // as JavaScript violates ..."), as seen in headless
     // Chromium 143.
     test.use({ consoleErrors: { named: [/^Executing inline script violates /] } })
 
@@ -210,6 +212,34 @@ test.describe("the rebuilt app's window", () => {
     })
   })
 
+  test(
+    "loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
+    { tag: "@packaged-only" },
+    async ({ launch }) => {
+      const asked: string[] = []
+      const devServer = http.createServer((request, response) => {
+        asked.push(request.url ?? "")
+        response.end("<title>Not the app</title>")
+      })
+      await new Promise<void>((resolve) => {
+        devServer.listen(0, "127.0.0.1", resolve)
+      })
+      try {
+        const { port } = devServer.address() as AddressInfo
+        // An app that loads the dev server's page fails in launch(), whose
+        // wait for the app's first draw times out, before the assertions
+        // below: they name what a packaged app loads when launch() returns.
+        const { page } = await launch({
+          env: { ELECTRON_RENDERER_URL: `http://127.0.0.1:${port}/` },
+        })
+        await expect(page).toHaveTitle("Gruntwork Runbooks")
+        expect({ url: page.url(), asked }).toEqual({ url: PAGE, asked: [] })
+      } finally {
+        devServer.close()
+      }
+    },
+  )
+
   test("has no require or process", async ({ launch }) => {
     const { page } = await launch()
     expect(await page.evaluate(() => [typeof require, typeof process])).toEqual([
@@ -236,9 +266,9 @@ test.describe("the rebuilt app's window", () => {
     // Locators would wait for the refused navigation to finish, and it never does.
     const shown = await page.evaluate(() => [
       location.href,
-      document.querySelector("header .app-title")?.textContent,
+      document.querySelector("header [role=img]")?.getAttribute("aria-label"),
     ])
-    expect(shown).toEqual([PAGE, "Runbooks"])
+    expect(shown).toEqual([PAGE, "Gruntwork Runbooks"])
   })
 
   test.describe("logging the local file it may not open", () => {
@@ -304,7 +334,7 @@ test.describe("the rebuilt app's window", () => {
     expect(await second.page.evaluate(() => localStorage.getItem("probe"))).toBeNull()
   })
 
-  test("keeps its user data in runbooks-rebuild, in the app data folder, when no folder is named", async ({
+  test("keeps its user data in runbooks, today's app's folder, in the app data folder, when no folder is named", async ({
     launch,
     userDataDir,
   }) => {
@@ -323,7 +353,7 @@ test.describe("the rebuilt app's window", () => {
     )
     expect(folders).toEqual({
       appData: userDataDir,
-      userData: path.join(userDataDir, "runbooks-rebuild"),
+      userData: path.join(userDataDir, "runbooks"),
     })
   })
 

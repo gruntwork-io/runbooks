@@ -10,7 +10,8 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
-const { framedIn, linkTarget, Markdown, unknownParts } = await import("./markdown.tsx")
+const { CodeMarkdown, drawMarkdown, framedIn, linkTarget, Markdown, unknownParts } =
+  await import("./markdown.tsx")
 
 // The walk over trees shaped as the engine's parser makes them (mdast, with
 // `block` nodes and HTML elements as `{ name, props }`), rendered to the
@@ -298,7 +299,7 @@ describe("the walk", () => {
     expect(shown).toBe('<div style="background:red" title="kept">inside</div>')
   })
 
-  // Review of rebuild/main at ea085423, finding 8: a style inside the body
+  // A style inside the body
   // could cover a block's approval request, its Run button or the page bar,
   // or hide them.
   it("keeps only the style that changes an element's own look in its own box", () => {
@@ -387,9 +388,9 @@ describe("the walk", () => {
     expect(styled({ ...dropped, color: "red" })).toBe('<span style="color:red">x</span>')
   })
 
-  // Review of #1141 at 48d90d29: a holder kept its title, so a
+  // A holder kept its title, so a
   // <span title="Safe: read only"> put that tooltip over the block's Run.
-  // Review of #1154 at a56c1c6b: a list's start and a cell's colspan draw
+  // A list's start and a cell's colspan draw
   // nothing over it, so they stay. A rowspan set a block beside the next
   // row, where an Admonition's unwrapped text ran over it.
   it("keeps none of the author's style, no title and no rowspan on an element that holds a block, and its other props", () => {
@@ -437,7 +438,7 @@ describe("the walk", () => {
     expect(shown).toContain('<ol start="3"><li>no block</li></ol>')
   })
 
-  // Review of #1071 at 2d9104e8: a cell sized beside a block, or quotes
+  // A cell sized beside a block, or quotes
   // around it, put it past the body's right edge. The pane scrolls to it
   // there (runbook.tsx), unless a box that holds it clips: github-markdown.css
   // makes a table and a pre scroll in their own box, which 60 quotes squeeze
@@ -485,9 +486,9 @@ describe("the walk", () => {
     expect(shown).toContain('<table style="width:50%"><tr><td>no block</td></tr></table>')
   })
 
-  // Review of #1118 at 972e28d3: 60 <small>s around a block drew its words
+  // 60 <small>s around a block drew its words
   // at 0.03px, 60 <sub>s at 5e-7px, and an <h1> at twice the page's size.
-  // Review of #1140 at b0a0b2db: a <sub>'s line-height 0 drew a paragraph
+  // A <sub>'s line-height 0 drew a paragraph
   // in the block 0px tall, and a <pre> stopped it wrapping.
   it("draws a block's frame above what is around it, in the page's own text, whatever holds it", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
@@ -496,7 +497,7 @@ describe("the walk", () => {
         el("small", {}, el("sub", {}, el("h1", {}, at(0)))),
         el("pre", {}, el("code", {}, el("th", {}, at(1)))),
       ),
-      [block({ id: "task" }), block({ id: "note", index: 1, class: "display" })],
+      [block({ id: "task" }), block({ id: "note", index: 1, class: "display", step: false })],
     )
     expect(shown).toContain(`<section class="block" `)
     expect(shown.match(/<section class="block(-bare)?" [^>]*>/g)).toEqual([
@@ -506,7 +507,7 @@ describe("the walk", () => {
     expect(shown).toContain(`<section class="block-bare" `)
   })
 
-  // Review of #1140 at b0a0b2db: a click on Run in an <a> also followed its
+  // A click on Run in an <a> also followed its
   // link, and a <del>'s line ran through every word of a block in it.
   it("draws a link, a line-through or underline element, or a summary that holds a block as its children", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
@@ -549,7 +550,7 @@ describe("the walk", () => {
     expect(shown).toContain("<details><summary>Notes</summary><p>Just text.</p></details>")
   })
 
-  // Review of #1118 at 972e28d3: an <hr> or a <br> takes no children, and
+  // An <hr> or a <br> takes no children, and
   // Chromium draws none of a video's or an audio's but its <source>s, so a
   // block in one had no frame on the page: no Run button, no approval request.
   it("draws what a void element holds after it, and a block a video or audio holds after it", () => {
@@ -606,7 +607,7 @@ describe("the walk", () => {
     for (const id of names) expect(shown).toContain(`id="runbook-block-${id}"`)
   })
 
-  // Review of rebuild/main at ea085423, finding 8 (follow-up): a closed
+  // A closed
   // <details> hid a block inside it, its Run button and its approval request.
   it("draws a <details> that holds a block open, and one that holds none as written", () => {
     const at = (index: number): TreeNode => ({ type: "block", index, children: [] })
@@ -684,7 +685,7 @@ describe("the walk", () => {
       block({ id: "setup", title: "Literal title", description: "No substitutions here" }),
     ])
     expect(shown).toContain("&lt;Example&gt;")
-    expect(shown).toContain('<span class="block-id">setup</span>')
+    expect(shown).toContain('aria-description="setup">ID</button>')
     expect(shown).toContain('<span class="block-title">Literal title</span>')
     expect(shown).toContain("No substitutions here")
     expect(shown).toContain('<div class="block-body"><p>Runs the setup.</p></div>')
@@ -700,7 +701,14 @@ describe("the walk", () => {
         if (node.type === BlockFrame) found.push({ id: node.props.block?.id, key: node.key })
         visit(node.props.children)
       }
-      visit(Markdown({ document: { tree, blocks }, runbook: RUNBOOK, session: SESSION }))
+      visit(
+        drawMarkdown({
+          document: { tree, blocks },
+          runbook: RUNBOOK,
+          session: SESSION,
+          framed: new Set(),
+        }),
+      )
       return found
     }
     const keyOf = (shown: ReturnType<typeof frames>, id: string) =>
@@ -751,10 +759,23 @@ describe("the walk", () => {
         ],
       }),
     ])
-    expect(shown).toContain('<span class="block-id">setup</span>')
+    expect(shown).toContain('aria-description="setup">ID</button>')
     expect(shown).toContain("Line 7: set `command`, the script itself, or `path`")
     expect(shown).toContain("scripts/setup.yml, line 2: the YAML does not parse")
     expect(shown).not.toContain("Runs the setup.")
+  })
+})
+
+describe("a block's own words (CodeMarkdown)", () => {
+  it("draws them as a runbook's, its paragraphs unwrapped when inline, and an image in them as its alt text and URL", () => {
+    const words = root(
+      p(text("Keys are "), { type: "strong", children: [text("here")] }),
+      p({ type: "image", url: "./assets/diagram.png", alt: "The diagram" }),
+    )
+    expect(renderToStaticMarkup(<CodeMarkdown tree={words} />)).toBe(
+      '<p>Keys are <strong>here</strong></p><p><span class="media" data-media="image">Image: The diagram (./assets/diagram.png)</span></p>',
+    )
+    expect(renderToStaticMarkup(<CodeMarkdown tree={root(p(text("Keys")))} inline />)).toBe("Keys")
   })
 })
 

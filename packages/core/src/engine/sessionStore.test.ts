@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test"
-import { DateTime, Effect, Logger, Option, Schema } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Logger, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, RunbookPath, TaskFailed } from "@runbooks/blocks-core/contract"
-import type { RunbookDocument } from "../document/document.ts"
+import type { DocumentHash, RunbookDocument } from "../document/document.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { type FileFact, fileHash } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
@@ -13,15 +13,18 @@ import type { EventRow } from "../services/SessionDatabase.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { type TestCipherOptions, testCiphertext } from "../test-utils/TestSessionCipher.ts"
 import {
+  makeHold,
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { GeneratedHash, SessionId, SessionsUnreadable } from "./protocol.ts"
+import { GeneratedHash, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
+  MAX_REMEMBERED_HASHES_CHARS,
+  MAX_REMEMBERED_RUNBOOKS,
   MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
   MAX_SAVED_LOG_LINES,
@@ -97,6 +100,9 @@ const values = (named: Record<string, string | null>): Saved => ({
   payload: { values: named },
 })
 
+/** When the saved runs' lines were taken. */
+const LOGGED_AT = DateTime.makeUnsafe(86_400_000)
+
 const DONE: Saved = {
   kind: "run",
   payload: {
@@ -104,8 +110,8 @@ const DONE: Saved = {
     outcome: "warning",
     outputs: [{ key: "secretUrl", value: "https://out-SECRET", sensitive: true }],
     env: { DEPLOY_TOKEN: "env-SECRET" },
-    repository: { path: "/work/repo", remoteUrl: null },
-    log: { omitted: 3, lines: [{ stream: "stdout", text: "deployed" }] },
+    repository: { path: "/work/repo", remoteUrl: null, branch: "release/1.2" },
+    log: { omitted: 3, lines: [{ stream: "stdout", text: "deployed", at: LOGGED_AT }] },
   },
 }
 
@@ -168,15 +174,15 @@ describe("saving a session", () => {
         fileHashes,
       })),
     ).toEqual([
-      { block: "form", kind: "values", version: 1, runbookHash: hashOf("a"), fileHashes: {} },
+      { block: "form", kind: "values", version: 2, runbookHash: hashOf("a"), fileHashes: {} },
       {
         block: "deploy",
         kind: "run",
-        version: 1,
+        version: 2,
         runbookHash: hashOf("a"),
         fileHashes: { "deploy.sh": hashOf("c") },
       },
-      { block: "cloud", kind: "credential", version: 1, runbookHash: hashOf("a"), fileHashes: {} },
+      { block: "cloud", kind: "credential", version: 2, runbookHash: hashOf("a"), fileHashes: {} },
     ])
     for (const secret of ["SECRET", "vpc", "deployed", "sso"])
       expect(inClear(database, secret)).toBe(false)
@@ -193,7 +199,7 @@ describe("saving a session", () => {
         ).map(([block, saved]): SavedEvent => ({
           block,
           kind: saved.kind,
-          version: 1,
+          version: 2,
           runbookHash: hashOf("a"),
           fileHashes: block === "deploy" ? { "deploy.sh": hashOf("c") } : {},
           content: { _tag: "Read", saved },
@@ -276,6 +282,24 @@ describe("saving a session", () => {
     ])
   })
 
+  it("saves a form's values at the most a form may hold (`LIMITS.maxValuesChars`)", async () => {
+    const database = memorySessionDatabase()
+    const most = values({ a: "" })
+    const payload = {
+      values: { a: "x".repeat(LIMITS.maxValuesChars - JSON.stringify(most.payload).length) },
+    }
+    expect(JSON.stringify(payload).length).toBe(LIMITS.maxValuesChars)
+    const { warnings } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.put(blockId("form"), { kind: "values", payload }, {})
+      }),
+      { database },
+    )
+    expect(warnings).toEqual([])
+    expect(database.events()).toHaveLength(1)
+  })
+
   it(`does not save a state over ${MAX_SAVED_PAYLOAD_CHARS} characters, and drops the one it replaced`, async () => {
     const database = memorySessionDatabase()
     const { warnings } = await withStore(
@@ -290,24 +314,231 @@ describe("saving a session", () => {
     expect(warnings).toHaveLength(1)
   })
 
-  it("logs a database that refuses, and goes on as if nothing were saved", async () => {
+  it("fails each save a database refuses, for its caller to make again, and logs a read it refuses", async () => {
     const database = memorySessionDatabase()
     for (const call of ["putSession", "putEvent", "deleteEvent", "latest"] as const)
       database.failing.add(call)
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
+        // The session opens all the same, its row not saved, and says nothing of it yet.
         const saver = yield* keep()
-        yield* saver.put(blockId("form"), values({ a: "1" }), {})
-        yield* saver.drop(blockId("form"), "values")
-        yield* saver.trust(hashOf("d"))
-        yield* saver.finish(1)
-        yield* saver.close(1)
-        return yield* (yield* SessionStore).latest(RUNBOOK)
+        const failed = yield* Effect.all([
+          Effect.flip(saver.saveRow),
+          Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {})),
+          Effect.flip(saver.drop(blockId("form"), "values")),
+          Effect.flip(saver.review({ files: [] })),
+          Effect.flip(saver.trust(hashOf("d"))),
+          Effect.flip(saver.finish(1)),
+          Effect.flip(saver.rename("prod-deploy")),
+          Effect.flip(saver.close(1)),
+        ])
+        return { failed, latest: yield* (yield* SessionStore).latest(RUNBOOK) }
       }),
       { database },
     )
-    expect(result).toEqual({ _tag: "None" })
-    expect(warnings).toHaveLength(7)
+    expect(result.failed.map(({ _tag, action }) => `${_tag} ${action}`)).toEqual([
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError putEvent",
+      "SessionDatabaseError deleteEvent",
+      "SessionDatabaseError putEvent",
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError putSession",
+    ])
+    expect(result.latest).toEqual({ _tag: "None" })
+    expect(warnings).toEqual(["The session store could not latest: disk error"])
+  })
+
+  it("saves the session's row the database refused at first once asked again, and then a block's state", async () => {
+    const database = memorySessionDatabase()
+    database.failing.add("putSession")
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        database.failing.delete("putSession")
+        // A state needs its session's row.
+        const before = yield* Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {}))
+        yield* saver.saveRow
+        yield* saver.put(blockId("form"), values({ a: "1" }), {})
+        return before
+      }),
+      { database },
+    )
+    expect(result).toBeInstanceOf(SessionDatabaseError)
+    expect(database.sessions().map(({ id }) => id)).toEqual([ID])
+    expect(database.events().map(({ block, kind }) => ({ block, kind }))).toEqual([
+      { block: "form", kind: "values" },
+    ])
+  })
+
+  it("saves when the session finished again when the database refused it once", async () => {
+    const database = memorySessionDatabase()
+    await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        database.failing.add("putSession")
+        yield* Effect.exit(saver.finish(1_500))
+        database.failing.delete("putSession")
+        yield* Effect.exit(saver.finish(1_500))
+      }),
+      { database },
+    )
+    expect(database.sessions().map(({ finishedAt }) => finishedAt)).toEqual([Option.some(1_500)])
+  })
+})
+
+describe("a runbook's remembered trust", () => {
+  const runbookPath = Schema.decodeSync(RunbookPath)
+  const HASHES: DocumentHash = {
+    runbook: hashOf("a"),
+    files: { [runbookPath("deploy.sh")]: hashOf("b") },
+    combined: hashOf("c"),
+  }
+  const remembered = (runbook: string) =>
+    Effect.flatMap(SessionStore, (store) => store.rememberedTrust(runbook))
+
+  it("reads back the hashes remembered last, and forgets them with the trust each of the runbook's saved sessions holds", async () => {
+    const database = memorySessionDatabase()
+    const other = "/rb/other.mdx"
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        const saver = yield* keep()
+        yield* saver.trust(hashOf("c"))
+        const before = yield* remembered(RUNBOOK)
+        const first = yield* store.rememberTrust(RUNBOOK, { ...HASHES, combined: hashOf("9") })
+        const second = yield* store.rememberTrust(RUNBOOK, HASHES)
+        yield* store.rememberTrust(other, HASHES)
+        const after = yield* remembered(RUNBOOK)
+        yield* store.forgetTrust(RUNBOOK)
+        const trusted = Option.flatMap(
+          resumable(yield* store.latest(RUNBOOK)),
+          (found) => found.trusted,
+        )
+        return {
+          before,
+          remembered: [first, second],
+          after,
+          forgotten: yield* remembered(RUNBOOK),
+          other: yield* remembered(other),
+          trusted,
+        }
+      }),
+      { database },
+    )
+    expect(result).toEqual({
+      before: Option.none(),
+      remembered: [true, true],
+      after: Option.some(HASHES),
+      forgotten: Option.none(),
+      other: Option.some(HASHES),
+      trusted: Option.none(),
+    })
+    expect(warnings).toEqual([])
+  })
+
+  it(`remembers the ${MAX_REMEMBERED_RUNBOOKS} runbooks chosen last, and forgets the one chosen longest ago`, async () => {
+    const database = memorySessionDatabase()
+    await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        for (let n = 0; n <= MAX_REMEMBERED_RUNBOOKS; n += 1) {
+          yield* TestClock.setTime(n * 1_000)
+          yield* store.rememberTrust(`/rb/${n}.mdx`, HASHES)
+        }
+      }),
+      { database },
+    )
+    const kept = database.rememberedTrust().map(({ runbook }) => runbook)
+    expect(kept).toHaveLength(MAX_REMEMBERED_RUNBOOKS)
+    expect(kept).not.toContain("/rb/0.mdx")
+    expect(kept).toContain(`/rb/${MAX_REMEMBERED_RUNBOOKS}.mdx`)
+  })
+
+  it("trusts nothing for hashes it can't read, says so, and reads none while the database can't say", async () => {
+    const database = memorySessionDatabase()
+    const long = { [runbookPath("x".repeat(MAX_REMEMBERED_HASHES_CHARS))]: hashOf("b") }
+    const rows = {
+      "/rb/not-json.mdx": "{",
+      "/rb/no-hash.mdx": JSON.stringify({ ...HASHES, combined: "sha256:nope" }),
+      "/rb/long.mdx": JSON.stringify({ ...HASHES, files: long }),
+    }
+    for (const [runbook, hashes] of Object.entries(rows))
+      database.putRememberedTrust({ runbook, hashes, at: 0 })
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const read = yield* Effect.forEach(Object.keys(rows), remembered)
+        database.failing.add("rememberedTrust")
+        return [...read, yield* remembered(RUNBOOK)]
+      }),
+      { database },
+    )
+    expect(result).toEqual([Option.none(), Option.none(), Option.none(), Option.none()])
+    expect(warnings).toEqual([
+      ...Object.keys(rows).map(
+        (runbook) =>
+          `The trust remembered for ${runbook} could not be read, so it trusts nothing: opening the runbook asks again.`,
+      ),
+      "The session store could not rememberedTrust: disk error",
+    ])
+  })
+
+  it(`remembers nothing over ${MAX_REMEMBERED_HASHES_CHARS} characters, or that the database refuses, and says so`, async () => {
+    const database = memorySessionDatabase()
+    const files = { [runbookPath("x".repeat(MAX_REMEMBERED_HASHES_CHARS))]: hashOf("b") }
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        const long = yield* store.rememberTrust(RUNBOOK, { ...HASHES, files })
+        database.failing.add("putRememberedTrust")
+        const refused = yield* store.rememberTrust(RUNBOOK, HASHES)
+        database.failing.add("forgetTrust")
+        const forget = yield* Effect.flip(store.forgetTrust(RUNBOOK))
+        return { long, refused, forget: `${forget._tag} ${forget.action}` }
+      }),
+      { database },
+    )
+    expect(result).toEqual({
+      long: false,
+      refused: false,
+      forget: "SessionDatabaseError forgetTrust",
+    })
+    expect(database.rememberedTrust()).toEqual([])
+    expect(warnings).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^The trust in ${RUNBOOK} was not remembered: its hashes' \\d+ characters are over the ${MAX_REMEMBERED_HASHES_CHARS} remembered trust may hold\\.$`,
+        ),
+      ),
+      "The session store could not putRememberedTrust: disk error",
+    ])
+  })
+
+  it("saves a session untrusted, and each later save of its row too, though the database refused that save", async () => {
+    const database = memorySessionDatabase()
+    const trustOf = () => database.sessions().map(({ trusted }) => trusted)
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.trust(hashOf("d"))
+        const trusted = trustOf()
+        yield* saver.untrust
+        const untrusted = trustOf()
+        yield* saver.trust(hashOf("d"))
+        database.refuseSession(() => true)
+        const refused = yield* Effect.flip(saver.untrust)
+        yield* saver.close(12)
+        return { trusted, untrusted, refused: refused._tag, closed: trustOf() }
+      }),
+      { database },
+    )
+    expect(result).toEqual({
+      trusted: [Option.some(hashOf("d"))],
+      untrusted: [Option.none()],
+      refused: "SessionDatabaseError",
+      closed: [Option.none()],
+    })
   })
 })
 
@@ -327,7 +558,7 @@ describe("a session's name", () => {
     expect(Option.map(result, ({ name }) => name)).toEqual(Option.some("prod-deploy"))
   })
 
-  it("keeps the saved name when the database refuses a new one, so its later saves still go in", async () => {
+  it("fails a new name the database refuses, keeping the saved one, so its later saves still go in", async () => {
     const database = memorySessionDatabase()
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
@@ -342,16 +573,42 @@ describe("a session's name", () => {
           firstSequence: 0,
         })
         const saver = yield* keep()
-        yield* saver.rename("prod-deploy")
+        const refused = yield* Effect.flip(saver.rename("prod-deploy"))
         yield* saver.trust(hashOf("d"))
-        return resumable(yield* store.latest(RUNBOOK))
+        return { refused, latest: resumable(yield* store.latest(RUNBOOK)) }
       }),
       { database },
     )
-    expect(warnings).toHaveLength(1)
-    expect(Option.map(result, ({ name, trusted }) => ({ name, trusted }))).toEqual(
+    expect(result.refused).toBeInstanceOf(SessionDatabaseError)
+    expect(warnings).toEqual([])
+    expect(Option.map(result.latest, ({ name, trusted }) => ({ name, trusted }))).toEqual(
       Option.some({ name: "brave-badger", trusted: Option.some(hashOf("d")) }),
     )
+  })
+
+  it("keeps a rename made while the save of the trust waits, and the trust", async () => {
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        database.holding.set("putSession", saving)
+        const trusting = yield* Effect.forkChild(saver.trust(hashOf("d")))
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putSession")
+        // Started at once, the rename goes as far as it can before the trust's save ends.
+        const renaming = yield* Effect.forkChild(saver.rename("prod-deploy"), {
+          startImmediately: true,
+        })
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(trusting)
+        yield* Fiber.join(renaming)
+      }),
+      { database },
+    )
+    expect(database.sessions().map(({ name, trusted }) => ({ name, trusted }))).toEqual([
+      { name: "prod-deploy", trusted: Option.some(hashOf("d")) },
+    ])
   })
 
   it("says which names saved sessions have, and none when the database can't say", async () => {
@@ -653,7 +910,7 @@ describe("a finished session", () => {
 })
 
 describe("a run's saved log", () => {
-  const out = (text: string) => ({ stream: "stdout" as const, text })
+  const out = (text: string) => ({ stream: "stdout" as const, text, at: LOGGED_AT })
 
   it(`keeps the last ${MAX_SAVED_LOG_LINES} lines, and says how many came before`, () => {
     const lines = Array.from({ length: 600 }, (_, n) => out(`line ${n}`))
@@ -1021,7 +1278,6 @@ describe("resuming a saved session", () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const resume = resumeOf(
       document,
-      TOY_REGISTRY,
       savedSession(
         [
           readEvent(document, "form", values({ region: "eu" })),
@@ -1045,11 +1301,10 @@ describe("resuming a saved session", () => {
     })
   })
 
-  it("keeps an older version's values and credentials and drops its runs (open decision 6)", async () => {
+  it("keeps an older version's values and credentials and drops its runs", async () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const resume = resumeOf(
       document,
-      TOY_REGISTRY,
       savedSession([
         readEvent(document, "form", values({ region: "eu" }), 0),
         readEvent(document, "form", SUBMITTED, 0),
@@ -1075,14 +1330,14 @@ describe("resuming a saved session", () => {
     const trusted = Option.some(before.hash.combined)
 
     const scriptChanged = await documentOf(RESUMED_RUNBOOK, "echo changed")
-    const afterScript = resumeOf(scriptChanged, TOY_REGISTRY, savedSession(events, trusted))
+    const afterScript = resumeOf(scriptChanged, savedSession(events, trusted))
     expect(Array.from(afterScript.runs.keys())).toEqual([blockId("check")])
     expect(afterScript.resumed.problems).toEqual([
       { _tag: "RunbookChanged", blocks: [blockId("deploy")] },
     ])
 
     const textChanged = await documentOf(`${RESUMED_RUNBOOK}\n\nA new line.`)
-    const afterText = resumeOf(textChanged, TOY_REGISTRY, savedSession(events, trusted))
+    const afterText = resumeOf(textChanged, savedSession(events, trusted))
     expect(afterText.runs).toEqual(new Map())
     expect(afterText.values).toEqual(new Map([[blockId("form"), { values: { region: "eu" } }]]))
     expect(afterText.resumed.problems).toEqual([
@@ -1091,7 +1346,6 @@ describe("resuming a saved session", () => {
 
     const untouched = resumeOf(
       textChanged,
-      TOY_REGISTRY,
       savedSession([readEvent(textChanged, "form", values({}))], trusted),
     )
     expect(untouched.resumed.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
@@ -1122,7 +1376,7 @@ describe("resuming a saved session", () => {
       ]),
     )
     if (parsed._tag !== "Parsed") throw new Error("refused")
-    expect(Object.keys(fileHashesOf(parsed.document, registry).get(blockId("b")) ?? {})).toEqual([
+    expect(Object.keys(fileHashesOf(parsed.document).get(blockId("b")) ?? {})).toEqual([
       "main",
       "shared",
     ])
@@ -1133,10 +1387,9 @@ describe("resuming a saved session", () => {
     const document = await documentOf(
       `${RESUMED_RUNBOOK}\n\n<Run id="deploy" command="echo again" />`,
     )
-    expect(fileHashesOf(document, TOY_REGISTRY).get(blockId("deploy"))).toEqual(document.hash.files)
+    expect(fileHashesOf(document).get(blockId("deploy"))).toEqual(document.hash.files)
     const resume = resumeOf(
       document,
-      TOY_REGISTRY,
       savedSession([readEvent(document, "deploy", DONE)], Option.some(document.hash.combined)),
     )
     expect(resume.runs).toEqual(new Map([[blockId("deploy"), DONE.payload]]))
@@ -1146,7 +1399,6 @@ describe("resuming a saved session", () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const resume = resumeOf(
       document,
-      TOY_REGISTRY,
       savedSession([
         { ...readEvent(document, "form", values({})), version: 3, content: { _tag: "Newer" } },
         { ...readEvent(document, "deploy", DONE), version: 2, content: { _tag: "Newer" } },

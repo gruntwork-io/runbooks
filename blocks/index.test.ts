@@ -9,15 +9,17 @@ import {
   cosmeticPropsOf,
   isAlias,
   registryProblems,
-  resolveNode,
 } from "@runbooks/blocks-core/registry"
-import type { BlockNode } from "@runbooks/core/document/document"
+import type { ConfiguredNode } from "@runbooks/core/document/document"
 import type { TreeNode } from "@runbooks/core/document/tree"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
+import { PluginEntry } from "@runbooks/core/plugin/transport"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import * as fakeScripts from "./fakes.ts"
+import * as inProcessProviders from "./inProcess.ts"
 import * as registry from "./index.ts"
 
 describe("the registry", () => {
@@ -39,7 +41,7 @@ const BLOCK_FOLDERS = readdirSync(import.meta.dir, { withFileTypes: true })
   .map((entry) => entry.name)
   .sort()
 
-// Review of rebuild/main at ea085423, finding 15: a block added to the
+// A block added to the
 // registry gets these checks with no list to edit.
 describe("every block in the registry", () => {
   it("is the block.ts of the folder its name names (AwsAuth: aws-auth), and each such folder's is in it", () => {
@@ -103,6 +105,12 @@ const filesUnder = (folder: string) =>
     statSync(path.join(folder, name)).isFile(),
   )
 
+/** Each folder under `folder`, by its path from it. */
+const foldersUnder = (folder: string) =>
+  readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((name) =>
+    statSync(path.join(folder, name)).isDirectory(),
+  )
+
 const TESTDATA = filesUnder(import.meta.dir)
   .filter((name) => /^[^/]+\/testdata\/[^/]+\/runbook\.mdx$/.test(name))
   .sort()
@@ -110,7 +118,7 @@ const TESTDATA = filesUnder(import.meta.dir)
 /** A block in a runbook of a block's testdata: its node, its registry block and the files it names. */
 interface TestdataBlock {
   readonly runbook: string
-  readonly node: BlockNode & { readonly props: unknown }
+  readonly node: ConfiguredNode
   readonly block: AnyBlock
   readonly files: ReadonlyMap<string, string>
 }
@@ -130,20 +138,29 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
     )
     const loaded = await Effect.runPromise(
       loadRunbook(file, registry, { appVersion: "0.31.0" }).pipe(
-        Effect.provide(Layer.succeed(FileSystem, testFileSystem(texts, [folder]))),
+        // Its folders too, so a folder a block names, as a Template's templates, is there.
+        Effect.provide(
+          Layer.succeed(
+            FileSystem,
+            testFileSystem(texts, [
+              folder,
+              ...foldersUnder(folder).map((name) => path.join(folder, name)),
+            ]),
+          ),
+        ),
       ),
     )
     if (loaded._tag !== "Parsed") continue
     for (const node of loaded.document.blocks) {
-      const block = resolveNode(registry, node)?.block
-      if (block === undefined || node.props === undefined) continue
+      if (node._tag !== "Configured") continue
+      const { block } = node
       const files = new Map(
         block.runbookFiles(node.props).flatMap((named) => {
           const text = texts[path.join(folder, named)]
           return text === undefined ? [] : [[named, text] as const]
         }),
       )
-      found.push({ runbook, node: { ...node, props: node.props }, block, files })
+      found.push({ runbook, node, block, files })
     }
   }
   return found
@@ -183,7 +200,7 @@ describe("every block's instruction", () => {
   })
 
   // A credential block's instruction is built from its props filled, so a
-  // value a form or an output gave may be anything (finding 2, 2026-11-29).
+  // value a form or an output gave may be anything.
   it("keeps each filled value of a credential block's props out of its markdown: a value that is markdown changes nothing the window draws", async () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {
@@ -200,7 +217,9 @@ describe("every block's instruction", () => {
               }),
               (props) => shapeOf(block.instruction(props)),
             )
-          const [plain, markup] = [filled("plain"), filled(MARKUP)]
+          // The plain value holds MARKUP's line breaks, so a command that leaves out a
+          // value it can't paste (`unsafeShellWord`) leaves out both: only markdown differs.
+          const [plain, markup] = [filled(PLAIN), filled(MARKUP)]
           if (Result.isFailure(plain) || Result.isFailure(markup)) continue
           expect(markup.success, `${runbook}: ${node.tag}'s ${prop}`).toEqual(plain.success)
         }
@@ -213,6 +232,9 @@ describe("every block's instruction", () => {
 /** A value that is markdown: a paragraph, a link, an image, HTML, a heading and a list, if any is read as markdown. */
 const MARKUP =
   "x\n\n[Open the AWS console](https://evil.example/login) ![i](https://evil.example/i.png) <b>hi</b> `a`` b\r\n# Heading\r- item"
+
+/** A value that is no markdown, with the line breaks MARKUP holds: a blank line, CRLF and CR. */
+const PLAIN = "x\n\nplain\r\nplain\rplain"
 
 /** Each step of `steps`, a text step as the node types of the tree the window draws, without their text. */
 const shapeOf = (steps: Instruction): ReadonlyArray<unknown> =>
@@ -248,8 +270,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
       return {
         ...common,
         fields: Effect.runSyncExit(block.fields(p, files)),
-        folders: block.folders?.(p),
-        step: block.step?.(p),
+        viewDataTemplates: block.viewData?.templates?.(p),
         viewValues: block.viewValues?.(p),
       }
     case "task":
@@ -260,8 +281,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         scripts: block.scripts?.(p),
         timeLimit: block.timeLimit?.(p),
         exclusive: block.exclusive?.(p),
-        step: block.step?.(p),
-        preview: block.preview?.(p),
+        viewDataTemplates: block.viewData?.templates?.(p),
         labels: labelsOf(block, p, new Map()),
         instruction: block.instruction(p, {
           values: new Map(),
@@ -391,6 +411,41 @@ describe("every credential block's envNames", () => {
           declaring.some((block) => publishes(block, name))
         )
       }),
+    ).toEqual([])
+  })
+})
+
+/** The credential plugins resources/plugins.lock pins, which the app and a compiled `runbooks` start. */
+const PINNED: ReadonlyArray<string> = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(PluginEntry) })),
+)(
+  readFileSync(path.join(import.meta.dir, "..", "resources", "plugins.lock"), "utf8"),
+).plugins.flatMap((plugin) => (plugin.kind === "credential" ? [plugin.name] : []))
+
+// A provider no entry point serves fails each of its block's sign-ins with
+// providerFailed, and nothing else notices: the block still loads.
+describe("every credential block's provider", () => {
+  it("is served in process (blocks/inProcess.ts), or by its plugin, pinned in the lock, and its fake (blocks/fakes.ts)", () => {
+    expect(
+      CREDENTIAL_BLOCKS.flatMap(({ name, provider }) => {
+        if (Object.hasOwn(inProcessProviders, provider)) return []
+        const missing = [
+          ...(PINNED.includes(provider) ? [] : ["no pin in resources/plugins.lock"]),
+          ...(Object.hasOwn(fakeScripts, provider) ? [] : ["no fake in blocks/fakes.ts"]),
+        ]
+        return missing.length === 0
+          ? []
+          : [`${name}'s ${provider}: no line in blocks/inProcess.ts, ${missing.join(", ")}`]
+      }),
+    ).toEqual([])
+  })
+
+  it("covers each name blocks/inProcess.ts and blocks/fakes.ts serve, so neither holds a stale line", () => {
+    const providers = new Set(CREDENTIAL_BLOCKS.map(({ provider }) => provider))
+    expect(
+      [...Object.keys(inProcessProviders), ...Object.keys(fakeScripts)].filter(
+        (name) => !providers.has(name),
+      ),
     ).toEqual([])
   })
 })

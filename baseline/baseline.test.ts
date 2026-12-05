@@ -15,11 +15,11 @@ const missing = (files: ReadonlyArray<string>) =>
   files.filter((f) => !existsSync(path.join(ROOT, f)))
 
 describe("the frozen baseline, against today's tree", () => {
-  it("names 38 fixtures, every one there is, and each exists", () => {
-    const found = [
-      ...new Bun.Glob("testdata/{feature-demos,sample-runbooks}/*/runbook_test.yml").scanSync(ROOT),
-    ]
-    expect(FIXTURES).toHaveLength(38)
+  // 38 frozen, and kitchen-sink, which exercises every feature. Every
+  // runbook_test.yml under testdata/ is one.
+  it("names 39 fixtures, every one there is, and each exists", () => {
+    const found = [...new Bun.Glob("testdata/**/runbook_test.yml").scanSync(ROOT)]
+    expect(FIXTURES).toHaveLength(39)
     expect(missing(FIXTURES)).toEqual([])
     expect(sorted(found)).toEqual(sorted(FIXTURES))
   })
@@ -32,11 +32,12 @@ describe("the frozen baseline, against today's tree", () => {
     expect(new Set([...E2E_SPECS, ...STEP_0_E2E_SPECS]).size).toBe(27)
   })
 
-  it("freezes 22 tags, and the docs still list every frozen prop", () => {
+  it("freezes 22 tags, and the docs still list every frozen tag with every frozen prop; a tag they add drops nothing", () => {
     const frozen = JSON.parse(read(PROPS_FILE)) as Record<string, string[]>
     const today = documentedProps()
     expect(Object.keys(frozen)).toHaveLength(22)
-    expect(sorted(Object.keys(today))).toEqual(sorted(Object.keys(frozen)))
+    // Each frozen tag is documented. The rebuild may add one: an addition drops nothing.
+    expect(sorted(Object.keys(frozen)).filter((tag) => !(tag in today))).toEqual([])
     const dropped = Object.entries(frozen).flatMap(([tag, props]) =>
       props.filter((p) => !today[tag]?.includes(p)).map((p) => `${tag}.${p}`),
     )
@@ -53,7 +54,7 @@ describe("the frozen baseline, against today's tree", () => {
     expect(missing([RUNBOOK_TEST_YML.docs])).toEqual([])
   })
 
-  it("maps the in-app server's ten MCP tools (decision 12) to the rebuilt server's, each by its name", () => {
+  it("maps the in-app server's ten MCP tools to the rebuilt server's, each by its name", () => {
     expect(Object.keys(BASELINE_MCP_TOOLS)).toHaveLength(10)
     expect(
       Object.entries(BASELINE_MCP_TOOLS).filter(([name, command]) => TOOLS[command].name !== name),

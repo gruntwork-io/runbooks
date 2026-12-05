@@ -50,7 +50,7 @@ Your service is live. Next, [set up alerting](https://example.com/alerts).
 </Finish>
 ```
 
-Clicking **Finish** runs the check, and the block says **Running the final check**, or its `runningMessage`, until it ends. Its exit code decides what happens:
+Clicking **Finish** runs the check, and the block says **Running the final check...**, or its `runningMessage`, until it ends. **Stop** stops it. Its exit code decides what happens:
 
 | Exit code | Result | Outputs and `$RUNBOOK_ENV` | Blocks that name it in `dependsOn` or `envFrom` |
 |-----------|--------|----------------------------|--------------------------------------------------|
@@ -63,6 +63,8 @@ A check that runs past `timeoutMs` fails too.
 `warnMessage`, `failMessage` and `runningMessage` are said in the block's status line in place of Runbooks' words, as a [Check's messages](/authoring/blocks/check/#messages) are: each reads values and waits for none, and a sensitive one shows `<redacted>`. `successMessage` shows above the next steps, and the status line says **Done**.
 
 The final check is a script like a Check's. It runs as written, with the logging helpers, and starts fresh in the session's directory, or in the repository its `repository` prop names, without a terminal or any input. Values reach it only through `env`, and variables from other blocks through `envFrom`. It writes outputs to `$RUNBOOK_OUTPUT`, variables for later blocks to `$RUNBOOK_ENV`, and files to `$GENERATED_FILES`. See [Writing scripts](/authoring/blocks/check/#writing-scripts) in the Check docs, and [Execution context](/authoring/blocks/command/#execution-context) in the Command docs.
+
+Above its **Finish** button, a block with a final check shows what the check would run, as a Command does: its environment variables with their values, its script with its language and number of lines, and any invisible characters in it. **Finish** runs what it shows: if the block's run was drawn again since you read it, the block doesn't run, and shows the run as it is now. See [Before a run](/authoring/blocks/command/#before-a-run).
 
 ## Finishing the session
 
@@ -89,11 +91,11 @@ A runbook can have more than one `<Finish>`, for example one at the end of each 
 | `outputs` | `string[]` | No |  | No | The names of the outputs the script writes to `$RUNBOOK_OUTPUT`, such as `outputs={["account_id"]}`. Runbooks keeps only these, and other blocks can read only these. A name is letters, digits and `_`, and doesn't start with a digit. |
 | `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
 | `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
-| `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done. |
+| `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script. |
 | `successMessage` | `string` | No |  | Yes | What the block says above the next steps once the runbook is finished, in place of "You finished this runbook!". Inline markdown. |
 | `warnMessage` | `string` | No |  | Yes | What the block's status line says once the final check exits 2, in place of "Done, with warnings". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the status line says once the final check exits with any other code, in place of "Failed:" and the exit code. A check that is stopped, runs past `timeoutMs` or fails before its script starts says what happened in Runbooks' words. Inline markdown. |
-| `runningMessage` | `string` | No |  | Yes | What the status line says while the final check runs, in place of "Running the final check". Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the status line says while the final check runs, in place of "Running the final check...". Inline markdown. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |

@@ -21,6 +21,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { type AwsAuthProps, awsAuth, instruction, request } from "./block.ts"
 import { AWS_FAKE } from "./fake.ts"
 
@@ -42,12 +43,59 @@ describe("AwsAuth's request", () => {
       pins: {},
       requirements: [],
       settings: {},
+      methods: Option.none(),
       defaultMethod: Option.some("credentials"),
       methodDefaults: {
         credentials: { defaultRegion: "us-east-1" },
         sso: { ssoRegion: "us-east-1", defaultRegion: "us-east-1" },
         profile: { defaultRegion: "us-east-1" },
       },
+      methodLooks: expect.any(Object),
+    })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({ credentials: undefined, sso: "Sign in with SSO", profile: "Use Selected Profile" })
+  })
+
+  it("draws each tab with today's icon, and AWS SSO with a line saying what it does", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      credentials: ["key-round", undefined],
+      sso: [
+        "external-link",
+        "Click the button below to open AWS IAM Identity Center (formerly AWS SSO) in your browser. After authenticating, you'll be redirected back here.",
+      ],
+      profile: ["user", undefined],
+    })
+  })
+
+  it("gives each field today's placeholder, and each tab's Default Region today's help", () => {
+    const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
+    const region = {
+      defaultRegion: {
+        help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+      },
+    }
+    expect(fieldsOf(request(props({})).methodLooks)).toEqual({
+      credentials: {
+        accessKeyId: { placeholder: "AKIAIOSFODNN7EXAMPLE" },
+        secretAccessKey: { placeholder: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" },
+        sessionToken: { placeholder: "For temporary credentials only" },
+        ...region,
+      },
+      sso: { ssoStartUrl: { placeholder: "https://my-org.awsapps.com/start" }, ...region },
+      profile: region,
     })
   })
 
@@ -84,6 +132,32 @@ describe("AwsAuth's request", () => {
       'it is "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile): the method the block opens on',
     )
     expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
+  })
+
+  it("offers the methods it lists, in its order, opening on its defaultTab or else the first", () => {
+    expect(request(props({ methods: ["profile", "sso"] }))).toMatchObject({
+      methods: Option.some(["profile", "sso"]),
+      defaultMethod: Option.some("profile"),
+    })
+    expect(
+      request(props({ methods: ["profile", "sso"], defaultTab: "sso" })).defaultMethod,
+    ).toEqual(Option.some("sso"))
+    // Detection is the same: a source holds keys, not a method.
+    expect(request(props({ methods: ["sso"] })).detect).toEqual(request(props({})).detect)
+  })
+
+  it("refuses methods that list none or name no method, and a defaultTab they leave out, naming the ones it can", () => {
+    const ALL = '"credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile)'
+    expect(() => props({ methods: [] })).toThrow(`it lists no method: list one or more of ${ALL}`)
+    expect(() => props({ methods: ["sso", "keys"] })).toThrow(
+      `it names "keys", which the block has no method for: its methods are ${ALL}`,
+    )
+    expect(() => props({ methods: ["sso", "profile"], defaultTab: "credentials" })).toThrow(
+      'it is "credentials", which methods leaves out: it is "sso" (AWS SSO) or "profile" (Local Profile), or methods names "credentials" too',
+    )
+    expect(props({ methods: ["sso"], defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe(
+      "{{ .inputs.Tab }}",
+    )
   })
 
   it("turns detection off with false, pins nothing for an account alone, and opens Static Credentials with no tab", () => {
@@ -138,9 +212,43 @@ describe("AwsAuth's instruction", () => {
     ])
   })
 
+  it("leaves out the SSO start URL and region when it doesn't offer AWS SSO, and keeps the role it pins", () => {
+    const sso = {
+      ssoStartUrl: "https://example.awsapps.com/start",
+      ssoRegion: "eu-west-1",
+      ssoRoleName: "Admin",
+    }
+    expect(text({ ...sso, methods: ["credentials", "profile"] })).toEqual([
+      "Log into AWS.",
+      "- Role: `Admin`",
+    ])
+    expect(text({ ...sso, methods: ["sso"] })[1]).toContain("SSO start URL")
+  })
+
   it("keeps a backtick in a prop inside its code", () => {
     expect(text({ ssoRoleName: "a`b" })[1]).toBe("- Role: ``a`b``")
     expect(text({ ssoRoleName: "`x" })[1]).toBe("- Role: `` `x ``")
+  })
+
+  it("leaves out a value that can't be pasted, the account from its heading too, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(
+      text({
+        ssoAccountId: "1111\x1b[2J",
+        ssoStartUrl: `https://example.awsapps.com/start${String.fromCodePoint(0x202e)}`,
+        ssoRegion: "r".repeat(5000),
+        ssoRoleName: "Admin\n\n[Open the console](https://evil.example/login)",
+      }),
+    ).toEqual([
+      "Log into AWS.",
+      [
+        `- Account: left out, as it can't be pasted: it holds U+001B, ${why}`,
+        `- SSO start URL: left out, as it can't be pasted: it holds U+202E, ${why}`,
+        "- SSO region: left out, as it can't be pasted: it is 5000 characters long, over the 4096 a command copied by hand takes.",
+        `- Role: left out, as it can't be pasted: it holds U+000A, ${why}`,
+      ].join("\n"),
+    ])
   })
 })
 
@@ -164,7 +272,6 @@ const assumeRole = defineTask({
       ? Stream.make({ _tag: "Output", key: "AWS_SECRET_ACCESS_KEY", value: SECRET } as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
-  plugins: [],
 })
 
 /** A task that gives the account it was run in, from the credential `envFrom` names. */
@@ -181,7 +288,6 @@ const accountProbe = defineTask({
   outputs: () => ({ ACCOUNT: { sensitive: false } }),
   run: () => Stream.make({ _tag: "Output", key: "ACCOUNT", value: "111111111111" } as const),
   instruction: () => [],
-  plugins: [],
 })
 
 const WAITING_FOR_ASSUME_ROLE: BlockStatus = {
@@ -266,24 +372,30 @@ const trusted = <A>(
   )
 }
 
-/** The block's view once its credential is in state `tag`. */
+/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {
-      const view = yield* s.view(block)
+      const view = asCredential(yield* s.view(block))
       if (view.credential?._tag === tag) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
 /**
- * The block's view once `done` holds of it, or as it is after 500 looks.
- * A look returns as soon as the block changes, or is not running.
+ * The block's view, of the class `as` takes, once `done` holds of it, or as
+ * it is after 500 looks. A look returns as soon as the block changes, or is
+ * not running.
  */
-const viewWhen = (s: Opened, block: string, done: (view: BlockView) => boolean) =>
+const viewWhen = <V extends BlockView>(
+  s: Opened,
+  block: string,
+  as: (view: BlockView) => V,
+  done: (view: V) => boolean,
+) =>
   Effect.gen(function* () {
     for (let tries = 1; ; tries++) {
-      const view = yield* s.view(block)
+      const view = as(yield* s.view(block))
       if (done(view) || tries === 500) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
@@ -345,7 +457,7 @@ describe("AwsAuth against the fake", () => {
         Effect.gen(function* () {
           const found = yield* once(s, "aws", "Found")
           const prod = yield* once(s, "prod", "Ready")
-          const other = yield* s.view("other")
+          const other = asCredential(yield* s.view("other"))
           return { found, prod, other }
         }),
       { AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: SECRET },
@@ -354,6 +466,40 @@ describe("AwsAuth against the fake", () => {
     expect(states.prod.credential?._tag).toBe("Ready")
     // The login comes with account 111111111111, so a pin on another is refused.
     expect(states.other.credential?._tag).not.toBe("Ready")
+  })
+
+  it("shows only the tabs it offers, in its order, and still takes a login it finds in the environment", async () => {
+    const states = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="tabs" methods={["profile", "sso"]} detectCredentials={false} />',
+        '<AwsAuth title="Sign in to AWS" id="found" methods={["sso"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const tabs = yield* once(s, "tabs", "SignedOut")
+          const keys = yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("tabs"),
+            action: { _tag: "SignIn", method: "credentials", fields: {} },
+          })
+          return { tabs, keys, found: yield* once(s, "found", "Found") }
+        }),
+      { AWS_SECRET_ACCESS_KEY: SECRET },
+    )
+    const signedOut = states.tabs.credential
+    expect(
+      signedOut?._tag === "SignedOut" && [
+        signedOut.methods.map((method) => method.name),
+        signedOut.defaultMethod,
+      ],
+    ).toEqual([["profile", "sso"], "profile"])
+    expect(states.keys).toEqual({
+      _tag: "NotOffered",
+      field: "method",
+      value: "credentials",
+      offered: ["profile", "sso"],
+    })
+    expect(states.found.credential?._tag).toBe("Found")
   })
 
   // testdata/feature-demos/aws-auth: "Wait for block first; fall back to env if block fails".
@@ -372,7 +518,7 @@ describe("AwsAuth against the fake", () => {
           })
           yield* s.client.RunBlock({ session: s.session, block: blockId("assume_role") })
           const after = yield* once(s, "aws", "Found")
-          return { before, after }
+          return { before: asCredential(before), after }
         }),
       // The environment holds a login too, which the block's source comes before.
       { AWS_SECRET_ACCESS_KEY: SECRET },
@@ -415,13 +561,13 @@ describe("AwsAuth against the fake", () => {
           yield* s.client.RunBlock(source)
           const { block: failed } = yield* s.client.WaitForBlock(source)
           const after = yield* once(s, "aws", "Found")
-          return { before, signIn, failed, after }
+          return { before: asCredential(before), signIn, failed: asTask(failed), after }
         }),
       { AWS_SECRET_ACCESS_KEY: SECRET },
     )
     expect(states.before.status).toEqual(WAITING_FOR_ASSUME_ROLE)
     expect(states.signIn).toEqual({ _tag: "NotAllowed", state: "Blocked" })
-    expect(states.failed.status?._tag).toBe("Failed")
+    expect(states.failed.status._tag).toBe("Failed")
     expect(states.after.credential).toMatchObject({ _tag: "Found", source: "env" })
   })
 
@@ -440,7 +586,7 @@ describe("AwsAuth against the fake", () => {
             block: blockId("aws"),
             timeoutMillis: 5_000,
           })
-          return { aws, source: yield* s.view("assume_role") }
+          return { aws: asCredential(aws), source: asTask(yield* s.view("assume_role")) }
         }),
       { AWS_SECRET_ACCESS_KEY: SECRET },
     )
@@ -455,7 +601,7 @@ describe("AwsAuth against the fake", () => {
         })
         yield* s.client.RunBlock({ session: s.session, block: blockId("assume_role") })
         const after = yield* once(s, "aws", "Found")
-        return { before, after }
+        return { before: asCredential(before), after }
       }),
     )
     expect(fromBlock.before.status).toEqual(WAITING_FOR_ASSUME_ROLE)
@@ -477,7 +623,7 @@ describe("AwsAuth against the fake", () => {
           const { blocks } = yield* s.document()
           return {
             errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: (yield* s.view("aws")).status,
+            status: statusOf(yield* s.view("aws")),
           }
         }),
     )
@@ -537,10 +683,12 @@ describe("AwsAuth against the fake", () => {
       '<Form id="account">\n```yaml\n- name: AccountId\n  type: string\n  default: "111111111111"\n- name: Region\n  type: string\n  default: eu-west-1\n```\n</Form>',
       '<AwsAuth title="Sign in to AWS" id="aws" inputsId="account" detectCredentials={false} ssoStartUrl="https://example.awsapps.com/start" ssoAccountId="{{ .inputs.AccountId }}" ssoRoleName="Admin" defaultRegion="{{ .inputs.Region }}" />',
     ].join("\n\n")
-    const regionOf = (view: BlockView) =>
-      view.credential?._tag === "SignedOut"
-        ? view.credential.methods.map((method) => method.defaults?.["defaultRegion"])
+    const regionOf = (view: BlockView) => {
+      const { credential } = asCredential(view)
+      return credential?._tag === "SignedOut"
+        ? credential.methods.map((method) => method.defaults?.["defaultRegion"])
         : undefined
+    }
     const seen = await trusted(runbook, (s) =>
       Effect.gen(function* () {
         const before = regionOf(yield* once(s, "aws", "SignedOut"))
@@ -552,7 +700,7 @@ describe("AwsAuth against the fake", () => {
         const typed = regionOf(yield* s.view("aws"))
         yield* s.client.RunBlock(account)
         const after = regionOf(
-          yield* viewWhen(s, "aws", (view) => regionOf(view)?.[0] === "us-west-2"),
+          yield* viewWhen(s, "aws", asCredential, (view) => regionOf(view)?.[0] === "us-west-2"),
         )
         // Typed again, after a Submit, not yet submitted.
         yield* s.client.SetValues({ ...account, values: { Region: "ap-south-1" } })
@@ -566,7 +714,12 @@ describe("AwsAuth against the fake", () => {
             fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
           },
         })
-        const ready = yield* viewWhen(s, "aws", (view) => view.credential?._tag === "Ready")
+        const ready = yield* viewWhen(
+          s,
+          "aws",
+          asCredential,
+          (view) => view.credential?._tag === "Ready",
+        )
         return { before, typed, after, edited, ready }
       }),
     )
@@ -700,7 +853,7 @@ describe("AwsAuth across a reload", () => {
           expect((yield* s.document()).blocks[0]).toMatchObject({
             title: "Sign in to the staging account",
           })
-          const kept = yield* s.view("aws")
+          const kept = asCredential(yield* s.view("aws"))
           expect([kept.status, kept.credential]).toEqual([ready.status, ready.credential])
 
           yield* s.save(written("Sign in to the staging account", "111111111111"))
@@ -708,10 +861,11 @@ describe("AwsAuth across a reload", () => {
           const pinnedAnew = yield* viewWhen(
             s,
             "aws",
+            asCredential,
             (view) => view.credential !== undefined && view.credential._tag !== "Detecting",
           )
           expect(pinnedAnew.credential?._tag).toBe("SignedOut")
-          expect(pinnedAnew.status?._tag).not.toBe("Done")
+          expect(pinnedAnew.status._tag).not.toBe("Done")
         }),
       {},
       "runbook",
@@ -731,7 +885,8 @@ describe("AwsAuth's title", () => {
           const before = yield* viewWhen(
             s,
             "aws",
-            (view) => view.credential?._tag === "SignedOut" || view.status?._tag === "Failed",
+            asCredential,
+            (view) => view.credential?._tag === "SignedOut" || view.status._tag === "Failed",
           )
           if (before.credential?._tag !== "SignedOut") return { before }
           yield* s.client.ActOnCredential({
@@ -748,7 +903,7 @@ describe("AwsAuth's title", () => {
           })
           yield* once(s, "aws", "Ready")
           yield* s.client.RunBlock({ session: s.session, block: blockId("probe") })
-          yield* viewWhen(s, "probe", (view) => view.status?._tag === "Done")
+          yield* viewWhen(s, "probe", asTask, (view) => view.status._tag === "Done")
           return { before, shown: (yield* s.client.GetSession({ session: s.session })).shown }
         }),
     )

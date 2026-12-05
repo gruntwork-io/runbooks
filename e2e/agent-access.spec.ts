@@ -1,14 +1,13 @@
 /**
  * Agent access, end to end: the old app's electron/e2e/agent-access.spec.ts
- * as decision 12's ruling changes it (`agentTools` and `unsubmittedReader`
- * in baseline/behaviour-changes.ts, which baseline/gate/e2eSpecs.ts names
- * for it): the tools take the engine's arguments and give its
- * results, and the person answers an agent's request in the block, with
- * Approve or Deny. As there, the first test launches with no settings
- * file, finds access off, and turns it on from the Header's Menu (AI
- * Agent Access…); the others launch with the setting
- * (packages/app-main/src/agentAccess.ts). The app listens on a free port
- * (RUNBOOKS_TEST_AGENT_PORT=0).
+ * as the rebuild's MCP tools change it (`agentTools` and `unsubmittedReader`
+ * in baseline/behaviour-changes.ts, which baseline/gate/e2eSpecs.ts names for
+ * it): the tools take the engine's arguments and give its results, and the
+ * person answers an agent's request in the block, with Approve or Deny. As
+ * there, the first test launches with no settings file, finds access off, and
+ * turns it on from the Header's Menu (AI Agent Access…); the others launch
+ * with the setting (packages/app-main/src/agentAccess.ts). The app listens on
+ * a free port (RUNBOOKS_TEST_AGENT_PORT=0).
  *
  * - The person turns access off and on again with the dialog's switch,
  *   which the indicator opens: the dialog shows the URL agents reach, whole
@@ -228,6 +227,11 @@ test.describe("Agent access", () => {
       expect(await call("get_block", { session, block: "greet" })).toMatchObject({
         approval: { approval, block: "greet", action: "run" },
       })
+      // The request shows what the run runs: greet's script, and NAME as the agent set it.
+      await expect(request.getByLabel("Script", { exact: true })).toHaveText(
+        'echo "hello $NAME"; echo "greeting=hi-$NAME" >> "$RUNBOOK_OUTPUT"',
+      )
+      await expect(request.locator(".next-run-vars dd")).toHaveText(["e2e"])
       await request.getByRole("button", { name: "Approve" }).click()
 
       const done = await call("wait_for_block", { session, block: "greet", timeoutMillis: 30_000 })
@@ -242,7 +246,7 @@ test.describe("Agent access", () => {
       const greet = page.locator("#runbook-block-greet")
       await expect(greet).toHaveAttribute("data-status", "Done")
       await expect(greet).toHaveAttribute("data-outcome", "success")
-      await expect(greet.getByLabel("Log")).toContainText("hello e2e")
+      await expect(greet.getByLabel("Log output", { exact: true })).toContainText("hello e2e")
       await expect(request).toHaveCount(0)
       // The indicator says an agent is acting, with what it last did: the reads since don't change it.
       await expect(page.getByTestId("agent-indicator").locator("button").first()).toHaveText(
@@ -291,7 +295,9 @@ test.describe("Agent access", () => {
       const greet = await call("get_block", { session, block: "greet" })
       expect(greet.approval).toBeUndefined()
       expect(greet.status._tag).not.toBe("Done")
-      await expect(page.locator("#runbook-block-greet").getByLabel("Log")).toHaveCount(0)
+      await expect(
+        page.locator("#runbook-block-greet").getByLabel("Log output", { exact: true }),
+      ).toHaveCount(0)
     } finally {
       await mcp.close()
     }

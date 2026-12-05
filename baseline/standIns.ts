@@ -52,7 +52,6 @@ const form = (name: string) =>
     effects: [],
     outputs: outputsProp,
     fields: () => Effect.succeed(noForm),
-    plugins: [],
   })
 
 const task = (
@@ -69,7 +68,6 @@ const task = (
     ...(options.fields === true ? { fields: () => Effect.succeed(noForm) } : {}),
     run: () => Stream.empty,
     instruction: () => [],
-    plugins: [],
   })
 
 const credential = (name: string, scope: string) =>
@@ -87,13 +85,14 @@ const credential = (name: string, scope: string) =>
       pins: {},
       requirements: [],
       settings: {},
+      methods: Option.none(),
       defaultMethod: Option.none(),
       methodDefaults: {},
     }),
     instruction: () => [],
   })
 
-const alias = (name: string, of: string, locked: AnyProps): Alias<AnyProps> => ({
+const alias = (name: string, of: string, locked: AnyProps): Alias<typeof AnyProps> => ({
   name,
   since: "0.1.0",
   of,
@@ -124,7 +123,7 @@ export const STAND_IN: Registry = {
   TemplateInline: task("TemplateInline", ["files"]),
   GitClone: {
     ...task("GitClone", ["process", "network", "repository"]),
-    provides: ["run", "repository"],
+    provides: ["run"],
     paths: () => ({ clone: { root: "working", path: "." } }),
     repository: "clone",
   },

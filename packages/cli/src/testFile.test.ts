@@ -6,6 +6,7 @@ import YAML from "yaml"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import { errorsOf } from "@runbooks/core/test-utils/blockNode"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import {
@@ -28,18 +29,23 @@ if (clone === undefined || !("class" in clone) || clone.class !== "task")
   throw new Error("no toy Clone")
 
 /**
- * The toy registry, with two external tasks: one declares `push`, the other
- * uses a plugin to update. `Fresh` is a Clone that makes its folder anew.
+ * The toy registry, with an external task, which declares `push`. `Fresh`
+ * is a Clone that asks, as GitClone does, what to do with its folder.
  */
 const REGISTRY: Registry = {
   ...TOY_REGISTRY,
-  Fresh: { ...clone, name: "Fresh", makesRepository: () => true },
-  Publish: { ...run, name: "Publish", effects: ["process", "push"] },
-  Apply: {
-    ...run,
-    name: "Apply",
-    plugins: [{ plugin: "tofu", levels: ["read", "update"], credentialScope: "cloud" }],
+  Fresh: {
+    ...clone,
+    name: "Fresh",
+    question: {
+      choices: [
+        { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+        { key: "use", label: "Use existing", does: "It uses the folder already there, as it is." },
+      ],
+      ask: () => Effect.succeedNone,
+    },
   },
+  Publish: { ...run, name: "Publish", effects: ["process", "push"] },
 }
 
 const RUNBOOK = [
@@ -49,7 +55,6 @@ const RUNBOOK = [
   '<Run id="build-it" command="make" outputs={["artifact"]} />',
   '<GitLogin id="git" />',
   '<Publish id="publish" command="push" />',
-  '<Apply id="apply" command="apply" />',
   '<Ask id="shown" question="Shown?" />',
   '<Ask id="asked" question="Region?" answers={["region"]} />',
   '<Fresh id="fresh" url="https://git.example.com/acme/infra.git" />',
@@ -60,7 +65,7 @@ const document = (() => {
   if (parsed._tag !== "Parsed") throw new Error("the test runbook does not parse")
   return parsed.document
 })()
-const bound = boundTestFile(targetsOf(document, REGISTRY))
+const bound = boundTestFile(targetsOf(document))
 
 /** `text` decoded against the test runbook, or the error's message. */
 function decode(text: string, schema: Schema.Codec<TestFile, unknown> = bound) {
@@ -122,10 +127,8 @@ tests:
         env_prefix: TEST_
       - block: publish
         expect: skip
-      - block: apply
-        expect: skip
       - block: fresh
-        existing_folder: use
+        answer: use
     assertions:
       - { type: file_exists, path: out.txt }
       - { type: file_not_exists, path: gone.txt }
@@ -147,7 +150,7 @@ tests:
 `
 
 describe("a block's kind", () => {
-  it("is its class, or external when it declares push or uses a plugin beyond read", () => {
+  it("is its class, or external when it declares push", () => {
     const kinds = Object.fromEntries(
       Object.entries(REGISTRY).flatMap(([tag, entry]) =>
         "class" in entry ? [[tag, kindOf(entry)]] : [],
@@ -160,7 +163,6 @@ describe("a block's kind", () => {
       Clone: "task",
       GitLogin: "credential",
       Publish: "external",
-      Apply: "external",
     })
   })
 })
@@ -176,8 +178,8 @@ describe("the blocks a test names", () => {
       { file: "/rb/runbook.mdx", appVersion: "0.31.0" },
     )
     if (parsed._tag !== "Parsed") throw new Error("the runbook does not parse")
-    expect(parsed.document.blocks[1]?.errors.map((error) => error.code)).toEqual(["duplicateId"])
-    expect(targetsOf(parsed.document, REGISTRY).get("x")).toMatchObject({
+    expect(errorsOf(parsed.document.blocks[1]).map((error) => error.code)).toEqual(["duplicateId"])
+    expect(targetsOf(parsed.document).get("x")).toMatchObject({
       tag: "Form",
       kind: "form",
       takesInputs: true,
@@ -189,8 +191,8 @@ describe("runbook_test.yml", () => {
   it("decodes a file with every key the format has", () => {
     const { file, message } = decode(FULL)
     expect(message).toBeUndefined()
-    expect(file?.tests[0]?.steps).toHaveLength(9)
-    expect(file?.tests[0]?.steps?.[8]).toEqual({ block: "fresh", existing_folder: "use" })
+    expect(file?.tests[0]?.steps).toHaveLength(8)
+    expect(file?.tests[0]?.steps?.[7]).toEqual({ block: "fresh", answer: "use" })
     expect(file?.tests[0]?.inputs?.["config.name"]).toEqual({
       fuzz: { type: "string", minLength: 3, maxLength: 9 },
     })
@@ -223,9 +225,6 @@ describe("runbook_test.yml", () => {
     expect(decode(withSteps("- block: publish\n  expect: ready")).message).toBeUndefined()
     expect(decode(withSteps("- block: publish\n  expect: success")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].expect: <Publish> "publish" declares push, so a test never runs it: say expect: ready, expect: blocked, or expect: skip',
-    )
-    expect(decode(withSteps("- block: apply")).message).toBe(
-      'runbook_test.yml:5:9: tests[0].steps[0]: <Apply> "apply" uses the plugin tofu to update, so a test never runs it: say expect: ready, expect: blocked, or expect: skip',
     )
   })
 
@@ -291,19 +290,27 @@ describe("runbook_test.yml", () => {
     ).toContain('A step for <Ask> "shown" cannot have set_outputs')
   })
 
-  it("takes existing_folder, delete or use, only for a task that makes its folder anew", () => {
+  it("takes answer, one of the choices its block's question offers, only for a task that asks one", () => {
     for (const choice of ["delete", "use"])
-      expect(
-        decode(withSteps(`- block: fresh\n  existing_folder: ${choice}`)).message,
-      ).toBeUndefined()
-    expect(decode(withSteps("- block: fresh\n  existing_folder: keep")).message).toBe(
-      'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: Expected "delete" | "use", not "keep"',
+      expect(decode(withSteps(`- block: fresh\n  answer: ${choice}`)).message).toBeUndefined()
+    expect(decode(withSteps("- block: fresh\n  answer: keep")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].answer: <Fresh> "fresh" offers "delete" | "use", not "keep"',
     )
-    expect(decode(withSteps("- block: build-it\n  existing_folder: use")).message).toBe(
-      'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: <Run> "build-it" never makes a folder anew, so it never asks what to do with one already there',
+    // The value of the step it is written in, not the first step's.
+    expect(
+      decode(withSteps("- block: fresh\n  answer: use\n- block: fresh\n  answer: remove")).message,
+    ).toBe(
+      'runbook_test.yml:8:9: tests[0].steps[1].answer: <Fresh> "fresh" offers "delete" | "use", not "remove"',
     )
-    expect(decode(withSteps("- block: config\n  existing_folder: use")).message).toContain(
-      'A step for <Form> "config" cannot have existing_folder',
+    expect(decode(withSteps("- block: build-it\n  answer: use")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].answer: <Run> "build-it" asks no question, so it takes no answer',
+    )
+    expect(decode(withSteps("- block: config\n  answer: use")).message).toContain(
+      'A step for <Form> "config" cannot have answer',
+    )
+    // The key a clone's folder already there was answered with before: it names the one now.
+    expect(decode(withSteps("- block: fresh\n  existing_folder: use")).message).toBe(
+      "runbook_test.yml:6:9: tests[0].steps[0].existing_folder: there is no key existing_folder here: use answer:, as answer: delete or answer: use",
     )
   })
 

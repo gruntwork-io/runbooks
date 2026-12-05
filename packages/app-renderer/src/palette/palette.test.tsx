@@ -85,7 +85,7 @@ const changes = (main: FakeMain) =>
 async function windowOver(main: FakeMain, sources?: ReadonlyArray<CommandSource>) {
   const engine = engineOf(main)
   const commands = makeWindowCommands(engine, sources)
-  render(<App engine={engine} commands={commands} />)
+  render(<App engine={engine} commands={commands} version="0.31.0" />)
   await screen.findByRole("heading", { name: "Open a runbook to get started." })
   return commands
 }
@@ -251,11 +251,9 @@ describe("the palette's dialog", () => {
       setTimeout(resolve, 10)
     })
     expect(globalThis.document.querySelectorAll("style").length).toBe(styles)
-    const backdrop = globalThis.document.querySelector(".palette-backdrop")
-    if (backdrop === null) throw new Error("the palette has no backdrop")
-    await user.click(backdrop)
+    await user.click(screen.getByTestId("palette-backdrop"))
     await waitFor(() => expect(palette()).toBeNull())
-    expect(globalThis.document.querySelector(".palette-backdrop")).toBeNull()
+    expect(screen.queryByTestId("palette-backdrop")).toBeNull()
   })
 
   it("gives the focus back to what had it on Escape and on a click on its backdrop, as today's does", async () => {
@@ -274,9 +272,7 @@ describe("the palette's dialog", () => {
 
     await user.keyboard("{Control>}k{/Control}")
     await focused()
-    const backdrop = globalThis.document.querySelector(".palette-backdrop")
-    if (backdrop === null) throw new Error("the palette has no backdrop")
-    await user.click(backdrop)
+    await user.click(screen.getByTestId("palette-backdrop"))
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
   })
@@ -432,6 +428,7 @@ describe("the window's commands", () => {
       sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
       jump: () => {},
       pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
     }
     const ids = commands.commands({ ...commands.now(), navigation }).map((command) => command.id)
     expect(ids).toContain("commandPalette")
@@ -453,6 +450,7 @@ describe("the window's commands", () => {
         shown: 0,
         goTo: (page) => calls.push(`go to ${page}`),
       },
+      showHidden: () => false,
     }
     // The Files split's, as filesPanel.tsx publishes it.
     const files: GeneratedFilesShown = {
@@ -516,15 +514,16 @@ describe("the window commands main sends", () => {
     await windowOver(main)
     await send(main, "find")
     await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    // The welcome screen's heading, its line, the command it shows, and
-    // its Open Runbook, Open from URL and Install command line tool buttons.
+    // The welcome screen's heading, its Open Runbook, Open from URL and
+    // Install command line tool buttons, its Drag & drop card, and its
+    // version.
     await user.keyboard("runbook")
-    await waitFor(() => expect(findStatus()).toBe("1 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("1 of 8"))
     await send(main, "findNext")
-    await waitFor(() => expect(findStatus()).toBe("2 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("2 of 8"))
     await send(main, "findPrevious")
     await send(main, "findPrevious")
-    await waitFor(() => expect(findStatus()).toBe("11 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("8 of 8"))
   })
 })
 
@@ -674,7 +673,7 @@ const DOCUMENT = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
-const PartView: View<Schema.Json, Schema.Json> = ({ props, children }) => (
+const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) => (
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 
@@ -693,8 +692,10 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
+    forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   const session = Schema.decodeUnknownSync(SessionSummary)({
     session: "s-1",
@@ -875,7 +876,7 @@ async function chaptersWindow() {
   const engine = engineOf(main)
   render(
     <ViewsContext value={{ Part: PartView }}>
-      <App engine={engine} commands={makeWindowCommands(engine)} />
+      <App engine={engine} commands={makeWindowCommands(engine)} version="0.31.0" />
     </ViewsContext>,
   )
   await screen.findByRole("heading", { name: "Name the app" })
@@ -944,7 +945,7 @@ describe("the palette in the window, over a runbook in chapters", () => {
     })
   })
 
-  it("leaves its rows out of find in page", async () => {
+  it("leaves its rows, title and description out of find in page", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     await user.keyboard("{Control>}k{/Control}")
@@ -952,6 +953,10 @@ describe("the palette in the window, over a runbook in chapters", () => {
     expect(options()).toContain("Jump to section…2 sections")
     expect(findTextRanges(globalThis.document.body, "Jump to section")).toEqual([])
     expect(findTextRanges(globalThis.document.body, "Find in page")).toEqual([])
+    // Its name and description, which only assistive technology reads.
+    expect(palette()?.getAttribute("aria-describedby")).not.toBeNull()
+    expect(findTextRanges(globalThis.document.body, "Command Palette").length).toBe(0)
+    expect(findTextRanges(globalThis.document.body, "Search for a command").length).toBe(0)
   })
 })
 

@@ -25,6 +25,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { type AzureAuthProps, azureAuth, instruction, request } from "./block.ts"
 import {
   AZURE_FAKE,
@@ -64,8 +65,65 @@ describe("AzureAuth's request", () => {
       pins: {},
       requirements: [],
       settings: {},
+      methods: Option.none(),
       defaultMethod: Option.some("cli"),
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
+      methodLooks: expect.any(Object),
+    })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({
+      cli: "Sign in with browser",
+      device_code: "Get a device code",
+      service_principal: "Sign in",
+    })
+  })
+
+  it("draws each tab with today's icon, and the two that sign in in a browser with a line saying how", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      cli: [
+        "terminal",
+        "Signs in with az login, which opens your browser. The sign-in stays with this block and doesn't change your own az login.",
+      ],
+      device_code: [
+        "smartphone",
+        "For a remote or headless machine: open the sign-in page on any device and enter the code shown here.",
+      ],
+      service_principal: ["key-round", undefined],
+    })
+  })
+
+  it("gives each tab's Tenant ID, and the service principal's fields, today's placeholders and help", () => {
+    const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
+    const tenant = {
+      tenantId: {
+        placeholder: "00000000-0000-0000-0000-000000000000 or contoso.onmicrosoft.com",
+        help: "Guest in another organization's tenant? Enter that tenant to sign in to it directly.",
+      },
+    }
+    expect(fieldsOf(request(props({})).methodLooks)).toEqual({
+      cli: tenant,
+      device_code: tenant,
+      service_principal: {
+        clientId: { placeholder: "00000000-0000-0000-0000-000000000000" },
+        ...tenant,
+        clientCertificatePath: {
+          placeholder: "/path/to/service-principal.pem",
+          help: "A PEM file with the private key and certificate, as `az login --certificate` takes.",
+        },
+      },
     })
   })
 
@@ -121,11 +179,46 @@ describe("AzureAuth's request", () => {
       expect(request(props({ defaultTab: tab })).defaultMethod).toEqual(Option.some(tab))
   })
 
+  it("offers the methods it lists, in its order, opening on its defaultTab or else the first, and looks for the az login only while it offers Azure CLI", () => {
+    expect(request(props({ methods: ["cli", "device_code"] }))).toMatchObject({
+      methods: Option.some(["cli", "device_code"]),
+      defaultMethod: Option.some("cli"),
+      detect: [
+        { kind: "env", prefix: Option.none() },
+        { kind: "named", name: "cli" },
+      ],
+    })
+    const noCli = request(
+      props({ methods: ["service_principal", "device_code"], defaultTab: "device_code" }),
+    )
+    expect(noCli.methods).toEqual(Option.some(["service_principal", "device_code"]))
+    expect(noCli.defaultMethod).toEqual(Option.some("device_code"))
+    expect(noCli.detect).toEqual([{ kind: "env", prefix: Option.none() }])
+    expect(request(props({ methods: ["device_code"] })).defaultMethod).toEqual(
+      Option.some("device_code"),
+    )
+  })
+
   it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
     expect(() => props({ defaultTab: "browser" })).toThrow(
       'it is "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal): the method the block opens on',
     )
     expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
+  })
+
+  it("sends the cloud it names as the plugin's cloud setting, trimmed, and none for a blank cloud or none", () => {
+    expect(request(props({ cloud: "usgovernment" })).settings).toEqual({ cloud: "usgovernment" })
+    expect(request(props({ cloud: " public " })).settings).toEqual({ cloud: "public" })
+    expect(request(props({ cloud: "  " })).settings).toEqual({})
+    expect(request(props({})).settings).toEqual({})
+  })
+
+  it("refuses a cloud other than public or usgovernment, and takes one that reads a value", () => {
+    for (const cloud of ["gov", "AzureUSGovernment", "USGovernment", "china"])
+      expect(() => props({ cloud })).toThrow(
+        'it is "public" or "usgovernment": the Azure cloud the block signs in to',
+      )
+    expect(props({ cloud: "{{ .inputs.Cloud }}" }).cloud).toBe("{{ .inputs.Cloud }}")
   })
 
   it("turns detection off with false, pins nothing a blank prop holds, requires no role with no name or for an empty list, and opens Azure CLI with no tab", () => {
@@ -172,6 +265,7 @@ describe("AzureAuth's request", () => {
       "ARM_TENANT_ID",
       "ARM_SUBSCRIPTION_ID",
       "ARM_USE_CLI",
+      "ARM_ENVIRONMENT",
       "ARM_CLIENT_ID",
       "ARM_CLIENT_SECRET",
       "ARM_CLIENT_CERTIFICATE_PATH",
@@ -199,6 +293,7 @@ describe("AzureAuth's request", () => {
       "AZURE_SUBSCRIPTION_ID",
       "ARM_SUBSCRIPTION_ID",
       "AZURE_SUBSCRIPTION_NAME",
+      "ARM_ENVIRONMENT",
       "ARM_CLIENT_ID",
       "AZURE_CLIENT_ID",
       "AZURE_PRINCIPAL_NAME",
@@ -293,6 +388,55 @@ describe("AzureAuth's props, as the parser reports them", () => {
     ])
   })
 
+  it("refuses methods that list none or name no method, a defaultTab they leave out, and the az login when they leave out Azure CLI, each at its prop", () => {
+    const ALL =
+      '"cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal)'
+    expect(
+      errorsIn(
+        '<AzureAuth id="none" title="t" methods={[]} />',
+        '<AzureAuth id="unknown" title="t" methods={["device_code", "browser"]} />',
+        '<AzureAuth id="tab" title="t" methods={["service_principal"]} defaultTab="cli" detectCredentials={["env", "cli"]} />',
+        '<AzureAuth id="fine" title="t" methods={["cli"]} detectCredentials={["cli"]} />',
+      ).map(({ line, prop, message }) => [line, prop, message.replace(/^.*?: /, "")]),
+    ).toEqual([
+      [1, "methods", `it lists no method: list one or more of ${ALL}`],
+      [
+        3,
+        "methods",
+        `it names "browser", which the block has no method for: its methods are ${ALL}`,
+      ],
+      [
+        5,
+        "defaultTab",
+        'it is "cli", which methods leaves out: it is "service_principal" (Service Principal), or methods names "cli" too',
+      ],
+      [
+        5,
+        "detectCredentials",
+        '"cli" finds a login for Azure CLI, which methods leaves out: take it out, or add "cli" to methods',
+      ],
+    ])
+  })
+
+  it("refuses a cloud it can't sign in to, at its prop and line, naming the two it can", () => {
+    expect(
+      errorsIn(
+        '<AzureAuth id="gov" title="t" cloud="gov" />',
+        '<AzureAuth id="fine" title="t" cloud="usgovernment" />',
+        '<AzureAuth id="later" title="t" cloud="{{ .inputs.Cloud }}" />',
+      ),
+    ).toEqual([
+      {
+        code: "badProp",
+        line: 1,
+        prop: "cloud",
+        message: expect.stringContaining(
+          'it is "public" or "usgovernment": the Azure cloud the block signs in to',
+        ),
+      },
+    ])
+  })
+
   it("refuses a second block source at detectCredentials", () => {
     expect(
       errorsIn(
@@ -341,26 +485,45 @@ describe("AzureAuth's instruction", () => {
     ])
   })
 
+  it("gives the az cloud set command for a cloud other than public, before the tenant", () => {
+    expect(steps({ cloud: "usgovernment", tenantId: "contoso.onmicrosoft.us" })).toEqual([
+      { kind: "text", markdown: "Sign in to Azure in tenant `contoso.onmicrosoft.us`." },
+      {
+        kind: "text",
+        markdown: [
+          "- Cloud: `az cloud set --name AzureUSGovernment`",
+          "- Tenant: `contoso.onmicrosoft.us`",
+        ].join("\n"),
+      },
+    ])
+    expect(steps({ cloud: "public" })).toEqual([{ kind: "text", markdown: "Sign in to Azure." }])
+  })
+
   it("leaves out what a blank prop holds", () => {
     expect(steps({ tenantId: " ", subscriptionId: "", requiredRoles: [{ role: "" }] })).toEqual([
       { kind: "text", markdown: "Sign in to Azure." },
     ])
   })
 
-  it("keeps a filled value with line breaks or backticks inside its code, so the value can't end the code and become a link", () => {
+  it("keeps a backtick inside its code, and leaves out a value that can't be pasted, a line break, a control or invisible character or too long, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
     const [heading, hints] = steps({
       tenantId: "x\n\n[Open the portal](https://evil.example/login)",
       subscriptionId: "a`b",
-      requiredRoles: [{ role: "Owner\r\n- Tenant: fake", scope: "/" }],
+      requiredRoles: [
+        { role: "Owner\r\n- Tenant: fake", scope: "/" },
+        { role: `Reader${String.fromCodePoint(0x202e)}` },
+        { role: "Contributor", scope: "/".repeat(5000) },
+      ],
     })
-    expect(heading).toEqual({
-      kind: "text",
-      markdown: "Sign in to Azure in tenant `x  [Open the portal](https://evil.example/login)`.",
-    })
+    expect(heading).toEqual({ kind: "text", markdown: "Sign in to Azure." })
     expect(hints?.kind === "text" ? hints.markdown.split("\n") : []).toEqual([
-      "- Tenant: `x  [Open the portal](https://evil.example/login)`",
+      `- Tenant: left out, as it can't be pasted: it holds U+000A, ${why}`,
       "- Subscription: ``a`b``",
-      "- Required role: `Owner - Tenant: fake at /`",
+      `- Required role: left out, as it can't be pasted: it holds U+000D, ${why}`,
+      `- Required role: left out, as it can't be pasted: it holds U+202E, ${why}`,
+      "- Required role: left out, as it can't be pasted: it is 5015 characters long, over the 4096 a command copied by hand takes.",
     ])
   })
 })
@@ -382,7 +545,6 @@ const createSp = defineTask({
       ? Stream.make({ _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET } as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
-  plugins: [],
 })
 
 /** The Azure names a run of it gets, the tenant and subscription it gets, and whether its secret is the fake's. */
@@ -423,7 +585,6 @@ const probe = defineTask({
     ] as const)
   },
   instruction: () => [],
-  plugins: [],
 })
 
 /** Outputs as a view shows them: none here is sensitive. */
@@ -536,37 +697,44 @@ const trusted = <A>(
   )
 }
 
-/** The block's view once its credential is in state `tag`. */
+/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {
-      const view = yield* s.view(block)
+      const view = asCredential(yield* s.view(block))
       if (view.credential?._tag === tag) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
 /**
- * The block's view once `done` holds of it, or as it is after 500 looks.
- * A look returns as soon as the block changes, or is not running.
+ * The block's view, of the class `as` takes, once `done` holds of it, or as
+ * it is after 500 looks. A look returns as soon as the block changes, or is
+ * not running.
  */
-const viewWhen = (s: Opened, block: string, done: (view: BlockView) => boolean) =>
+const viewWhen = <V extends BlockView>(
+  s: Opened,
+  block: string,
+  as: (view: BlockView) => V,
+  done: (view: V) => boolean,
+) =>
   Effect.gen(function* () {
     for (let tries = 1; ; tries++) {
-      const view = yield* s.view(block)
+      const view = as(yield* s.view(block))
       if (done(view) || tries === 500) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
-/** The block's view once it is done or failed. */
+/** The task's view once it is done or failed. */
 const ran = (s: Opened, block: string) =>
   Effect.gen(function* () {
     yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
     return yield* viewWhen(
       s,
       block,
-      (view) => view.status?._tag === "Done" || view.status?._tag === "Failed",
+      asTask,
+      (view) => view.status._tag === "Done" || view.status._tag === "Failed",
     )
   })
 
@@ -593,6 +761,7 @@ const choose = (s: Opened, block: string, level: string, id: string | null) =>
     const choosing = yield* viewWhen(
       s,
       block,
+      asCredential,
       (view) => view.credential?._tag === "ChoosingTarget" && view.credential.level.name === level,
     )
     yield* act(s, block, { _tag: "ChooseTarget", level, id })
@@ -732,6 +901,7 @@ describe("AzureAuth against the fake", () => {
           const wrong = yield* viewWhen(
             s,
             "azure",
+            asCredential,
             (view) => view.credential?._tag === "SignedOut" && "lastError" in view.credential,
           )
           yield* act(s, "azure", {
@@ -742,6 +912,7 @@ describe("AzureAuth against the fake", () => {
           const twoGiven = yield* viewWhen(
             s,
             "azure",
+            asCredential,
             (view) =>
               view.credential?._tag === "SignedOut" &&
               view.credential.lastError?.kind === "invalidParams",
@@ -914,7 +1085,7 @@ describe("AzureAuth against the fake", () => {
           })
           yield* s.client.RunBlock({ session: s.session, block: blockId("create_sp") })
           const after = yield* once(s, "azure", "Found")
-          return { before, after }
+          return { before: asCredential(before), after }
         }),
     )
     expect(states.before.status).toEqual(WAITING_FOR_CREATE_SP)
@@ -941,7 +1112,7 @@ describe("AzureAuth against the fake", () => {
           })
           const failed = yield* ran(s, "create_sp")
           const after = yield* once(s, "azure", "Found")
-          return { before, failed, after }
+          return { before: asCredential(before), failed, after }
         }),
     )
     expect(states.before.status).toEqual(WAITING_FOR_CREATE_SP)
@@ -964,7 +1135,7 @@ describe("AzureAuth against the fake", () => {
           const { blocks } = yield* s.document()
           return {
             errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: (yield* s.view("azure")).status,
+            status: statusOf(yield* s.view("azure")),
           }
         }),
     )
@@ -999,10 +1170,12 @@ describe("AzureAuth against the fake", () => {
       `<Form id="where">\n\`\`\`yaml\n- name: Tenant\n  type: string\n  default: ${FABRIKAM}\n- name: Subscription\n  type: string\n  default: ${FABRIKAM_PROD}\n- name: Role\n  type: string\n  default: Reader\n\`\`\`\n</Form>`,
       '<AzureAuth id="azure" title="Sign in to {{ .inputs.Tenant }}" inputsId="where" detectCredentials={false} tenantId="{{ .inputs.Tenant }}" subscriptionId="{{ .inputs.Subscription }}" requiredRoles={[{ role: "{{ .inputs.Role }}" }]} />',
     ].join("\n\n")
-    const defaultsOf = (view: BlockView) =>
-      view.credential?._tag === "SignedOut"
-        ? view.credential.methods.map((method) => method.defaults["tenantId"])
+    const defaultsOf = (view: BlockView) => {
+      const { credential } = asCredential(view)
+      return credential?._tag === "SignedOut"
+        ? credential.methods.map((method) => method.defaults["tenantId"])
         : undefined
+    }
     const seen = await trusted(runbook, (s) =>
       Effect.gen(function* () {
         const before = defaultsOf(yield* once(s, "azure", "SignedOut"))
@@ -1014,7 +1187,7 @@ describe("AzureAuth against the fake", () => {
         const typed = defaultsOf(yield* s.view("azure"))
         yield* s.client.RunBlock(where)
         const after = defaultsOf(
-          yield* viewWhen(s, "azure", (view) => defaultsOf(view)?.[0] === CONTOSO),
+          yield* viewWhen(s, "azure", asCredential, (view) => defaultsOf(view)?.[0] === CONTOSO),
         )
         // Typed again, after a Submit, not yet submitted.
         yield* s.client.SetValues({ ...where, values: { Tenant: FABRIKAM } })
@@ -1049,6 +1222,55 @@ describe("AzureAuth against the fake", () => {
     })
     expect(seen.ready.instruction?.[0]).toMatchObject({
       markdown: `Sign in to Azure in tenant \`${CONTOSO}\`.`,
+    })
+  })
+
+  it("signs in to the cloud a form gives, as of its latest Submit, fails on one it can't sign in to, and gives a run and its outputs the cloud", async () => {
+    const runbook = [
+      '<Form id="where">\n```yaml\n- name: Cloud\n  type: string\n  default: gov\n```\n</Form>',
+      `<AzureAuth id="azure" title="Sign in to Azure" inputsId="where" cloud="{{ .inputs.Cloud }}" tenantId="${CONTOSO}" subscriptionId="${MANAGEMENT}" detectCredentials={["env"]} />`,
+      '<Probe id="given" envFrom={["azure"]} />',
+    ].join("\n\n")
+    const seen = await trusted(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const refused = yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (view) => view.status._tag === "Failed",
+          )
+          const configuredBefore = s.calls().filter((call) => call.method === "configure").length
+          const where = { session: s.session, block: blockId("where") }
+          yield* s.client.SetValues({ ...where, values: { Cloud: "usgovernment" } })
+          yield* s.client.RunBlock(where)
+          const ready = yield* once(s, "azure", "Ready")
+          const run = yield* ran(s, "given")
+          const configures = s
+            .calls()
+            .filter((call) => call.method === "configure")
+            .map((call) => call.params["settings"])
+          return { refused, configuredBefore, ready, run, configures }
+        }),
+      { ARM_CLIENT_SECRET: SECRET },
+    )
+    expect(seen.refused.status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "PropError",
+        prop: "cloud",
+        message:
+          'is refused once filled: it is "public" or "usgovernment": the Azure cloud the block signs in to',
+      },
+    })
+    // Refused before the provider was asked anything.
+    expect(seen.configuredBefore).toBe(0)
+    expect(seen.configures).toEqual([{ cloud: "usgovernment" }])
+    expect(seen.ready.outputs["ARM_ENVIRONMENT"]).toEqual({ _tag: "Shown", value: "usgovernment" })
+    expect(seen.run.outputs["NAMES"]).toEqual({
+      _tag: "Shown",
+      value: "ARM_CLIENT_SECRET ARM_ENVIRONMENT AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID",
     })
   })
 
@@ -1125,6 +1347,28 @@ describe("AzureAuth against the fake", () => {
   })
 })
 
+describe("AzureAuth's methods, against the fake", () => {
+  it("shows only the tabs it offers, in its order, and without Azure CLI doesn't look in the az login", async () => {
+    const states = await trusted(
+      [
+        '<AzureAuth id="all" title="Every method" />',
+        '<AzureAuth id="two" title="Two methods" methods={["service_principal", "device_code"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          return { all: yield* once(s, "all", "Found"), two: yield* once(s, "two", "SignedOut") }
+        }),
+    )
+    expect(states.all.credential).toMatchObject({ _tag: "Found", source: "cli" })
+    const two = states.two.credential
+    expect(two?._tag === "SignedOut" ? two.methods.map((method) => method.name) : []).toEqual([
+      "service_principal",
+      "device_code",
+    ])
+    expect(two).toMatchObject({ defaultMethod: "service_principal" })
+  })
+})
+
 describe("AzureAuth's title", () => {
   it("heads the block filled, as a shared title does, and what it reads neither holds up a sign-in nor starts one over", async () => {
     const seen = await trusted(
@@ -1140,7 +1384,12 @@ describe("AzureAuth's title", () => {
           yield* choose(s, "azure", "subscription", MANAGEMENT)
           yield* once(s, "azure", "Ready")
           yield* ran(s, "probe")
-          const after = yield* viewWhen(s, "azure", (view) => view.credential?._tag !== "Ready")
+          const after = yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (view) => view.credential?._tag !== "Ready",
+          )
           return {
             signedOut,
             before,

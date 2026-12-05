@@ -8,6 +8,18 @@ tests:
       - block: bad_tab
         expect: config_error
         error_contains: '"cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal)'
+      - block: no_methods
+        expect: config_error
+        error_contains: "it lists no method"
+      - block: unknown_method
+        expect: config_error
+        error_contains: 'it names "browser", which the block has no method for'
+      - block: tab_left_out
+        expect: config_error
+        error_contains: 'it is "cli", which methods leaves out'
+      - block: cli_left_out
+        expect: config_error
+        error_contains: '"cli" finds a login for Azure CLI, which methods leaves out'
       - block: untitled
         expect: config_error
         error_contains: "<AzureAuth> needs the `title` prop."
@@ -32,6 +44,9 @@ tests:
       - block: role_unnamed
         expect: config_error
         error_contains: "requiredRoles"
+      - block: bad_cloud
+        expect: config_error
+        error_contains: 'it is "public" or "usgovernment"'
       - block: misspelled
         expect: config_error
         error_contains: 'names "create_ss", and no block has that id'

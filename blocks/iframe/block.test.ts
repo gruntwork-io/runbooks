@@ -15,6 +15,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asDisplay, asForm, statusOf } from "@runbooks/core/test-utils/views"
 import { cssHeight, iframe, iframeForm, iframePage, type IframeProps } from "./block.ts"
 
 // Iframe through the engine, as a window sees it: the real parser and the
@@ -132,9 +133,9 @@ describe("Iframe", () => {
         height: 600,
       },
     })
-    expect(shown.status).toBeUndefined()
+    expect(asDisplay(shown)).not.toHaveProperty("status")
     expect(shown.actions).toEqual([])
-    expect(shown.outputs).toEqual({})
+    expect(shown).not.toHaveProperty("outputs")
   })
 
   it("is drawn without an id, and is never a progress step", async () => {
@@ -266,7 +267,10 @@ describe("Iframe", () => {
     const runbook =
       '<Iframe id="picker" src="./assets/picker/index.html" title="Picker" height={220} outputs={["region", "zone"]} />'
     const { block, fields } = await opened(runbook, ({ document, view }) =>
-      Effect.map(view("picker"), (got) => ({ block: document.blocks[0], fields: got.fields })),
+      Effect.map(view("picker"), (got) => ({
+        block: document.blocks[0],
+        fields: asForm(got).fields,
+      })),
     )
     expect(block).toMatchObject({
       _tag: "Configured",
@@ -296,7 +300,6 @@ describe("Iframe", () => {
       region: { field: "region" },
       zone: { field: "zone" },
     })
-    expect(iframeForm.step).toBeUndefined()
     // The chooser takes `[]` to the page, and the form's schema holds to it too.
     expect(() =>
       Schema.decodeUnknownSync(iframeForm.props)({ src: "./assets/p.html", outputs: [] }),
@@ -351,16 +354,16 @@ describe("Iframe", () => {
         const picker = { session: id, block: blockId("picker") }
         const outputs = Effect.map(client.GetOutputs({ session: id }), (all) => all["picker"])
         yield* client.SetValues({ ...picker, values: { region: "eu-west-1" } })
-        expect((yield* view("picker")).status).toEqual({ _tag: "NeedsInput", fields: ["zone"] })
+        expect(statusOf(yield* view("picker"))).toEqual({ _tag: "NeedsInput", fields: ["zone"] })
         expect(yield* client.RunBlock(picker)).toEqual({
           _tag: "Refused",
           reason: { _tag: "NeedsInput", fields: ["zone"] },
         })
         // The page's empty value is no value: today's app took it as one.
         yield* client.SetValues({ ...picker, values: { zone: "" } })
-        expect((yield* view("picker")).status).toMatchObject({ _tag: "NeedsInput" })
+        expect(statusOf(yield* view("picker"))).toMatchObject({ _tag: "NeedsInput" })
         yield* client.SetValues({ ...picker, values: { zone: "b" } })
-        expect((yield* view("picker")).status).toEqual({ _tag: "Idle" })
+        expect(statusOf(yield* view("picker"))).toEqual({ _tag: "Idle" })
         expect(yield* outputs).toBeUndefined()
         expect(yield* client.RunBlock(picker)).toMatchObject({ _tag: "Submitted" })
         expect(yield* outputs).toEqual({
@@ -373,7 +376,7 @@ describe("Iframe", () => {
         // The view's Reload resets it: its outputs go, and the values stay for the page to set again.
         yield* client.ResetBlock(picker)
         expect(yield* outputs).toBeUndefined()
-        const reset = yield* view("picker")
+        const reset = asForm(yield* view("picker"))
         expect(reset.status).toEqual({ _tag: "Idle" })
         expect(reset.fields?.map((f) => f.value)).toEqual([
           { _tag: "Shown", value: "eu-west-1" },
@@ -395,12 +398,12 @@ describe("Iframe", () => {
           const outputs = Effect.map(client.GetOutputs({ session: id }), (all) => all["picker"])
           yield* client.SetValues({ ...picker, values: { region: "eu-west-1" } })
           expect(yield* client.RunBlock(picker)).toMatchObject({ _tag: "Submitted" })
-          const submitted = yield* view("picker")
+          const submitted = asForm(yield* view("picker"))
           const region = { region: { _tag: "Shown", value: "eu-west-1" } } as const
           expect(yield* outputs).toEqual(region)
 
           yield* save(written("Pick the region to deploy to", "./assets/p.html"))
-          const kept = yield* view("picker")
+          const kept = asForm(yield* view("picker"))
           expect((yield* client.GetDocument({ session: id })).blocks[0]).toMatchObject({
             props: { title: "Pick the region to deploy to" },
           })
@@ -409,7 +412,7 @@ describe("Iframe", () => {
 
           // Another page may set other values: the values typed stay, unreviewed, and the Submit goes.
           yield* save(written("Pick the region to deploy to", "./assets/q.html"))
-          expect((yield* view("picker")).status).toEqual({ _tag: "Idle" })
+          expect(statusOf(yield* view("picker"))).toEqual({ _tag: "Idle" })
           expect(yield* outputs).toBeUndefined()
         }),
       "runbook",
@@ -491,8 +494,8 @@ describe("Iframe", () => {
     const parsed = parse('<Iframe src="https://example.com" />')
     expect(parsed._tag).toBe("Parsed")
     if (parsed._tag === "Parsed")
-      expect(parsed.document.blocks.map((b) => [b.tag, b.class, b.errors])).toEqual([
-        ["Iframe", "display", []],
+      expect(parsed.document.blocks.map((b) => [b.tag, b.class, b._tag])).toEqual([
+        ["Iframe", "display", "Configured"],
       ])
     for (const element of [
       '<iframe src="https://example.com" />',

@@ -153,6 +153,10 @@ describe("the app's MCP listener", () => {
             .map((tool) => tool.name)
             .sort(),
         )
+        // Beside the app's window: the person answers there.
+        const runBlock = tools.find((tool) => tool.name === "run_block")?.description
+        expect(runBlock).toMatch(/in the window/)
+        expect(runBlock).not.toMatch(/no window is open/i)
         const settings = await mcp.callTool({ name: "get_settings", arguments: {} })
         expect(settings.structuredContent).toEqual({ result: VIEW })
       } finally {
@@ -297,7 +301,7 @@ describe("the app's MCP listener", () => {
     }
   })
 
-  // Review of rebuild/main at ea085423, finding 35: `runbooks mcp --app`
+  // `runbooks mcp --app`
   // reads ENDPOINT_FILE on each call, so it may read while the app writes.
   it("shows a reader each of its files whole or not at all while it writes them", async () => {
     const partial: Array<{ readonly earlier: boolean; readonly text: string }> = []

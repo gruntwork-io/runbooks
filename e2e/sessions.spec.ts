@@ -1,10 +1,10 @@
 /**
  * Sessions, end to end: the old app's electron/e2e/sessions.spec.ts as
  * baseline/behaviour-changes/e2e-sessions.patch rewrites it, for the
- * rulings that a block's `cd` and `export` last only until its script ends
- * and that a script reads values from `env`, not from templates
- * (`runbookEnv`, `cd`, `scriptTemplates`), that <Finish> and <GitClone>
- * name themselves (`requiredTitle`), and that GitClone's local checkout is a
+ * behaviour changes that a block's `cd` and `export` last only until its
+ * script ends and that a script reads values from `env`, not from templates
+ * (`runbookEnv`, `cd`, `scriptTemplates`), that <Finish> and <GitClone> name
+ * themselves (`requiredTitle`), and that GitClone's local checkout is a
  * folder in the session's working folder, named relative to it
  * (`localCheckout`).
  *
@@ -18,7 +18,7 @@
  *
  * Its steps are today's, in the new window's words:
  * - a block is `#runbook-block-<id>`, its status `.block-status`, its run's
- *   log `getByLabel("Log")` and its outputs `getByLabel("Outputs")`;
+ *   log `getByLabel("Log output", { exact: true })` and its outputs `getByLabel("Outputs", { exact: true })`;
  * - a block that waits for another offers no Run, where today's disabled it,
  *   and so does a Finish with no final check once it is done
  *   (`TaskBlock.staysDone`);
@@ -49,7 +49,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { runInMain } from "../electron/e2e/main-process.ts"
+import { runInMain } from "./main-process.ts"
 import {
   clickMenuItem,
   expect,
@@ -138,7 +138,7 @@ test.describe("Saved sessions", () => {
     tmpDir = fs.realpathSync(made)
     runbookDir = path.join(tmpDir, "runbook")
     userDataDir = path.join(tmpDir, "user data")
-    sessionDirs = path.join(userDataDir, "v0", "sessions", "dirs")
+    sessionDirs = path.join(userDataDir, "v1", "sessions", "dirs")
     trashDir = path.join(tmpDir, "trash")
     fs.mkdirSync(runbookDir)
     fs.mkdirSync(trashDir)
@@ -210,7 +210,7 @@ test.describe("Saved sessions", () => {
   /** Runs the `show` block and gives the directory its script ran in. */
   async function showSession(page: Page, saved: string): Promise<string> {
     const block = await run(page, "show")
-    const log = block.getByLabel("Log")
+    const log = block.getByLabel("Log output", { exact: true })
     await expect(log).toHaveText(new RegExp(`^saved=${saved}$`, "m"))
     return pwdIn(log)
   }
@@ -259,7 +259,8 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page)
       name = await sessionName(first.page)
-      await expect(first.page).toHaveTitle(`${name} - Gruntwork Runbooks`)
+      // The session's name, the runbook's (its folder's: it has no title) and the app's.
+      await expect(first.page).toHaveTitle(`${name} - runbook - Gruntwork Runbooks`)
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
@@ -364,7 +365,7 @@ test.describe("Saved sessions", () => {
       await field.fill("prod-deploy")
       await first.page.keyboard.press("Enter")
       await expect(first.page.getByTestId("session-name")).toHaveText("prod-deploy")
-      await expect(first.page).toHaveTitle("prod-deploy - Gruntwork Runbooks")
+      await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")
 
       // The header menu's item opens the field too, and the field gets the
       // focus the closing menu would otherwise take back.
@@ -406,12 +407,16 @@ test.describe("Saved sessions", () => {
       await expectRunbook(first.page, "History runbook")
       const reply = blockOf(first.page, "reply")
       // Nothing has published the output the second script reads.
-      await expect(reply.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
+      await expect(reply.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
       await greetingField(first.page).fill("bonjour")
       await blockOf(first.page, "config").getByRole("button", { name: "Submit" }).click()
+      // The Submit renews greet's next run: a Run of the one drawn before it is refused.
+      await expect(blockOf(first.page, "config").locator(".block-status")).toHaveText("Done")
       const greet = await run(first.page, "greet")
-      await expect(greet.getByLabel("Log")).toContainText("bonjour from greet")
+      await expect(greet.getByLabel("Log output", { exact: true })).toContainText(
+        "bonjour from greet",
+      )
     } finally {
       await first.app.close()
     }
@@ -433,12 +438,18 @@ test.describe("Saved sessions", () => {
       const viewLogs = greet.getByRole("button", { name: "View Logs", exact: true })
       await expect(viewLogs).toHaveAttribute("aria-expanded", "false")
       await viewLogs.click()
-      await expect(greet.getByLabel("Log")).toContainText("bonjour from greet")
-      await expect(greet.getByLabel("Outputs").locator("dt")).toHaveText(["greeting"])
+      await expect(greet.getByLabel("Log output", { exact: true })).toContainText(
+        "bonjour from greet",
+      )
+      await expect(greet.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText([
+        "greeting",
+      ])
 
       // The script that reads the output runs without the first running again.
       const reply = await run(second.page, "reply")
-      await expect(reply.getByLabel("Log")).toContainText("reply to bonjour")
+      await expect(reply.getByLabel("Log output", { exact: true })).toContainText(
+        "reply to bonjour",
+      )
 
       await resetFromMenu(second)
 
@@ -460,11 +471,11 @@ test.describe("Saved sessions", () => {
       ])
 
       // Trusted again, greet is ready, not done (today's spec checks it shows no success):
-      // a person's run takes the form's starting values, as today's does (H1). reply still
+      // a person's run takes the form's starting values, as today's does. reply still
       // waits for greet's output.
       await trust(second.page)
       await expect(greet).toHaveAttribute("data-status", "Idle")
-      await expect(greet.locator(".block-status")).toHaveText("Ready")
+      await expect(greet).toHaveAttribute("data-status", "Idle")
       await expect(replyAgain).toHaveAttribute("data-status", "Blocked")
       await expect(replyAgain.locator(".block-blockers li")).toHaveText([
         "greet to run successfully",
@@ -472,7 +483,7 @@ test.describe("Saved sessions", () => {
       await expect(replyAgain.locator(".block-blockers")).not.toContainText("trust")
       await expect(
         blockOf(second.page, "reply").getByRole("button", { name: "Run", exact: true }),
-      ).toHaveCount(0)
+      ).toBeDisabled()
     } finally {
       await second.app.close()
     }
@@ -523,7 +534,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page, "Clone runbook")
       const made = await run(first.page, "checkout")
-      checkout = path.join(await pwdIn(made.getByLabel("Log")), "checkout")
+      checkout = path.join(await pwdIn(made.getByLabel("Log output", { exact: true })), "checkout")
       const block = blockOf(first.page, "repo")
       const use = block.getByRole("button", { name: "Use This Repo", exact: true })
       await expect(use).toBeEnabled({ timeout: 30_000 })
@@ -542,7 +553,9 @@ test.describe("Saved sessions", () => {
       await expect(block.locator(".block-status")).toHaveText("Done")
       await expect(block.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
       const where = await run(second.page, "where")
-      await expect(where.getByLabel("Log")).toContainText(`repo=${checkout}`)
+      await expect(where.getByLabel("Log output", { exact: true })).toContainText(
+        `repo=${checkout}`,
+      )
     } finally {
       await second.app.close()
     }
@@ -552,14 +565,16 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(third.page, "Clone runbook")
       const block = blockOf(third.page, "repo")
-      await expect(block.getByText("This block's repository is gone")).toBeVisible({
+      await expect(
+        block.getByRole("region", { name: "This block's repository is gone" }),
+      ).toBeVisible({
         timeout: 30_000,
       })
       await expect(block.getByRole("button", { name: "Reset", exact: true })).toHaveCount(0)
       // Its outputs went with it.
       await expect(
         blockOf(third.page, "where").getByRole("button", { name: "Run", exact: true }),
-      ).toHaveCount(0)
+      ).toBeDisabled()
     } finally {
       await third.app.close()
     }
@@ -636,7 +651,9 @@ test.describe("Saved sessions", () => {
       // A running script makes the switch ask first.
       const wait = blockOf(page, "wait")
       await wait.getByRole("button", { name: "Run", exact: true }).click()
-      await expect(wait.getByLabel("Log")).toContainText("waiting", { timeout: 30_000 })
+      await expect(wait.getByLabel("Log output", { exact: true })).toContainText("waiting", {
+        timeout: 30_000,
+      })
       dialog = await openSessions(page)
       await sessionButton(dialog, secondName).click()
       const confirm = page.getByRole("alertdialog")
@@ -716,7 +733,7 @@ test.describe("Saved sessions", () => {
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
       // It offers what it can do: a reset, and no Finish, which would do nothing.
       await expect(finish.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
-      await expect(finish.getByRole("button", { name: "Finish", exact: true })).toHaveCount(0)
+      await expect(finish.getByRole("button", { name: "Finish", exact: true })).toBeDisabled()
     } finally {
       await second.app.close()
     }

@@ -1,7 +1,7 @@
 /**
  * Whether an input value is a Go-template expression, which the main process
- * resolves against the other inputs before rendering (see
- * resolveInputTemplates in flattenInputs.ts).
+ * resolves against the other inputs before rendering (holdsOf in
+ * engine/form.ts).
  *
  * The form (web/) uses the same test to decide which values it shows as
  * linked tokens, so a value shown as linked is exactly one main resolves. The

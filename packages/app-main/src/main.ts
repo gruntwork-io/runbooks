@@ -47,7 +47,9 @@
  * URL names is cloned into the clones folder in the user data folder
  * (`remoteRunbook.ts`), which main empties when the app starts and when it
  * quits. File > Open from URL… clones the one the window sends there too,
- * and opens it as File > Open Runbook… does (`remoteRunbooksLayer`).
+ * and opens it as File > Open Runbook… does (`remoteRunbooksLayer`). So
+ * does a runbook file or folder dropped onto the window, whose path the
+ * preload sends (`followDropped`).
  *
  * A second launch on the same user data folder quits at once. The first
  * focuses its window, and opens the runbook the second names, if any, from
@@ -110,7 +112,9 @@ import { makeIpcServerProtocol } from "./ipcServer.ts"
 import {
   launchOf,
   laterLaunch,
+  followDropped,
   makeLaterLaunches,
+  oneBoxAtATime,
   remoteRunbooksLayer,
   serveLaunch,
   waitToOpen,
@@ -134,9 +138,8 @@ import { serveApplicationMenu } from "./system/applicationMenu.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
 import { chooseCustomCa } from "./system/customCaChoice.ts"
 import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
-import { todaysUserDataFolder } from "./system/userData.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
-import { serveTheme, windowBackground } from "./system/theme.ts"
+import { followWindowColors, serveTheme, windowFrame } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
@@ -171,19 +174,13 @@ const BOILERPLATE = appBoilerplate(
   path.join(import.meta.dirname, "wasmWorker.js"),
 )
 
-/** Today's app's user data folder, whose settings files the first start imports. */
-const todaysUserData = todaysUserDataFolder({
-  userDataDirGiven: app.commandLine.hasSwitch("user-data-dir"),
-  // Read before the line below moves the app's own.
-  userData: app.getPath("userData"),
-  appData: app.getPath("appData"),
-})
-
-// The app's user data folder, in the OS's app data folder: APP_USER_DATA.
-// The old app's is `runbooks`. An app Electron starts from a file, as
-// electron-vite and Playwright start this one, is named "Electron", and
-// every such app would share that name's folder. `--user-data-dir` still
-// chooses another.
+// The app's user data folder, in the OS's app data folder: APP_USER_DATA,
+// today's app's folder too. A user who updates keeps today's settings,
+// which the app imports from it until it has settings of its own, and
+// the app keeps its own sessions there, apart from today's (`LAYOUT_FOLDER`). An app Electron
+// starts from a file, as electron-vite and Playwright start this one, is
+// named "Electron", and every such app would share that name's folder.
+// `--user-data-dir` still chooses another, as `just app-dev` does.
 if (!app.commandLine.hasSwitch("user-data-dir")) {
   app.setPath("userData", path.join(app.getPath("appData"), APP_USER_DATA))
 }
@@ -205,6 +202,7 @@ const RemoteLive = Layer.mergeAll(
         NodeFileSystemLive,
         ChildProcessSpawnerLive,
         ProcessEnvironmentLive,
+        GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
         GitHubHttpClientLive,
         GitLabHttpClientLive,
       ),
@@ -387,6 +385,7 @@ if (firstInstance)
       openEmbedSessions()
       const appWindow = openWindow(devServer)
       appWindow.on("focus", livePath.refresh)
+      followDropped(appWindow.webContents, page, laterLaunches, (line) => console.error(line))
       startUpdater({
         packaged: app.isPackaged,
         updater: () => electronUpdater.autoUpdater,
@@ -489,6 +488,19 @@ if (firstInstance)
               show: () => {
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
+              // A box on the window, as File > Custom CA Certificate… says it refused a file, one at a time.
+              tell: oneBoxAtATime((notice) =>
+                appWindow.isDestroyed()
+                  ? Promise.resolve()
+                  : dialog
+                      .showMessageBox(appWindow, notice)
+                      .catch((error: unknown) =>
+                        console.error(
+                          "The window could not show why a runbook did not open:",
+                          error,
+                        ),
+                      ),
+              ),
             }),
           ).pipe(
             Effect.scoped,
@@ -496,7 +508,7 @@ if (firstInstance)
               Layer.mergeAll(
                 appEngine({
                   userData: app.getPath("userData"),
-                  legacySettings: todaysUserData,
+                  legacySettings: app.getPath("userData"),
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
                   liveEnvironment: {
@@ -506,6 +518,8 @@ if (firstInstance)
                       ([caBundle, loginPath]) => ({ ...caBundle, ...loginPath }),
                     ),
                     freshPath: livePath.freshPath,
+                    // What the window's notice says of them.
+                    reads: livePath.reads,
                   },
                   // What the Custom CA Certificate dialog shows: what main trusts.
                   customCa: trust.changes,
@@ -590,10 +604,16 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   const appWindow = new BrowserWindow({
     width: 1280,
     height: 900,
+    // Nothing narrower is supported: the layouts for a page narrower than
+    // 1024px, such as the title bar's below 768px (app-renderer/src/app.css),
+    // show only when the page is zoomed in.
+    minWidth: 1024,
+    minHeight: 600,
     // Hidden until its page's first paint, in the theme's colors
     // (app-renderer/src/main.tsx), as today's window is.
     show: false,
-    backgroundColor: windowBackground(nativeTheme),
+    // No frame: the page's header is the title bar (system/theme.ts).
+    ...windowFrame(process.platform, nativeTheme),
     webPreferences: {
       session: windowSession,
       preload: PRELOAD,
@@ -618,6 +638,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     openInBrowser(url)
   })
   appWindow.once("ready-to-show", () => appWindow.show())
+  followWindowColors(appWindow, nativeTheme, process.platform)
   return appWindow
 }
 

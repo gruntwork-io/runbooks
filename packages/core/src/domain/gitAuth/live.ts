@@ -1,13 +1,15 @@
 /**
- * The two `git` providers the entry points serve (the lead's R1):
+ * The `git` provider's two forms (`InProcessForms`), which the entry points
+ * serve in process (`@runbooks/blocks/inProcess`):
  *
- * - `gitCredentialProvider`, for the app and `runbooks mcp`: it checks a
- *   token against its host's API (GitHubClient, GitLabClient), signs in
- *   with GitHub's device flow, and reads gh's and glab's logins.
- * - `faceValueGitCredentialProvider`, for `runbooks test`: it takes a token
- *   from the environment or a block's values at face value and sends it
- *   nowhere, as today's test runner does and as the test CLI fakes every
- *   other provider. It reads no CLI and opens no browser.
+ * - `gitCredentialProvider`, live, for the app and `runbooks mcp`: it
+ *   checks a token against its host's API (GitHubClient, GitLabClient),
+ *   signs in with GitHub's device flow, and reads gh's and glab's logins.
+ * - `faceValueGitCredentialProvider`, for `runbooks test`, and for the app
+ *   and `runbooks mcp` from source with the fake providers on: it takes a
+ *   token from the environment or a block's values at face value and sends
+ *   it nowhere, as today's test runner does and as the fakes stand in for
+ *   every other provider. It reads no CLI and opens no browser.
  */
 import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
@@ -25,29 +27,35 @@ import {
   detectConfigHosts,
   mayAutoSendGlabToken,
 } from "../gitlab/auth.ts"
-import { certificateFailureText, quoted, withTrustReread } from "../vcs/forge-failure.ts"
+import {
+  certificateFailureText,
+  quoted,
+  rateLimitText,
+  withTrustReread,
+} from "../vcs/forge-failure.ts"
 import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
 import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
+
+/** The block's steps that try again, after a failure it can't fix itself. */
+const RETRY = "Check again or sign in again"
 
 /**
  * What a host's refusal means for the block: a kind it branches on, and
  * words for the person, quoting the error only as `quoted` lets it.
  * `secret` is what the call sent the host: the token checked, or the
- * device code polled with.
+ * device code polled with. A rate limit is `network`, as a host that
+ * didn't answer is, with words that say to wait (`rateLimitText`): the
+ * host refused the request for now, not the token.
  */
 const refusalOf =
   (provider: GitProvider, host: string, trust: Option.Option<SystemTrustShape>, secret?: string) =>
   (error: ForgeApiError): CredentialError => {
     const at = `${PROVIDER_LABELS[provider]} at ${cutHost(host)}`
-    const certificate = certificateFailureText(
-      error,
-      at,
-      "Check again or sign in again",
-      trust,
-      secret,
-    )
+    const certificate = certificateFailureText(error, at, RETRY, trust, secret)
     if (certificate !== undefined)
       return new CredentialError({ kind: "tlsError", message: certificate })
+    const limited = rateLimitText(error, at, RETRY, { secret })
+    if (limited !== undefined) return new CredentialError({ kind: "network", message: limited })
     const said = quoted(error.message, secret)
     if (error.kind === "network" || error.status === 0 || error.status >= 500)
       return new CredentialError({ kind: "network", message: `${at} did not answer: ${said}` })
@@ -147,7 +155,7 @@ export const gitCredentialProvider: Effect.Effect<
   return makeGitProvider(services)
 })
 
-/** `runbooks test`'s `git` provider: tokens at face value, sent nowhere. */
+/** The face-value `git` provider: tokens at face value, sent nowhere. */
 export const faceValueGitCredentialProvider: Effect.Effect<InProcessProvider> = Effect.succeed(
   makeGitProvider({
     check: () =>

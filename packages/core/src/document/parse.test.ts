@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
-import { Schema } from "effect"
+import { Result, Schema } from "effect"
 import {
+  type Alias,
   BlockId,
   defineCredential,
   defineDisplay,
@@ -10,12 +11,14 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
+import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import type { ConfigError, ConfigWarning } from "./configError.ts"
+import { type ConfigError, type ConfigWarning, MAX_WARNINGS } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
+import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
-import { MAX_NESTING, parseMdx, splitFrontMatter } from "./mdx.ts"
+import { MAX_NESTING } from "./mdx.ts"
 import { parseRunbook, writtenProps } from "./parse.ts"
 
 const id = Schema.decodeSync(BlockId)
@@ -57,6 +60,63 @@ const brief = (problems: ReadonlyArray<ConfigError | ConfigWarning>) =>
   problems.map((p) => [p.code, p.location.span.start.line, p.message] as const)
 
 describe("parseRunbook", () => {
+  // GitAuth's allowPlainHttp beside a literal https://
+  // instance allows nothing, but beside a value it allows one that fills
+  // to http://. Only the props as written tell the two apart.
+  describe("a block's checks of its props as written (`writtenChecks`)", () => {
+    const Props = Schema.Struct({ url: Schema.String, loose: Schema.optionalKey(Schema.Boolean) })
+    const pin = defineDisplay({
+      name: "Pin",
+      since: "0.1.0",
+      class: "display",
+      props: Props,
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: [],
+      effects: [],
+      writtenChecks: [
+        Schema.makeFilter((p: typeof Props.Type) =>
+          p.loose === true && p.url.startsWith("https://")
+            ? { path: ["loose"], issue: "it does nothing for an https:// url" }
+            : undefined,
+        ),
+      ],
+    })
+    const registry = { ...TOY_REGISTRY, Pin: pin }
+    const pinErrors = (source: string) =>
+      configErrors(
+        parseRunbook(source, registry, { file: "demo/runbook.mdx", appVersion: "0.31.0" }),
+      ).map((e) => [e.code, e.location.prop, e.message])
+
+    it("refuses at load what they refuse, at the prop, with the props' own errors", () => {
+      expect(pinErrors('<Pin url="https://a.example" loose />')).toEqual([
+        ["badProp", "loose", "the `loose` prop of <Pin>: it does nothing for an https:// url"],
+      ])
+      expect(pinErrors('<Pin url="https://a.example" />')).toEqual([])
+      expect(pinErrors('<Pin url="http://a.example" loose />')).toEqual([])
+    })
+
+    it("are no part of the props' schema, which the fill decodes a value filled in with", () => {
+      expect(
+        Schema.decodeUnknownResult(pin.props)({ url: "https://a.example", loose: true }),
+      ).toEqual(Result.succeed({ url: "https://a.example", loose: true }))
+      expect(
+        fillProps(
+          pin.props,
+          { url: "{{ .inputs.url }}", loose: true },
+          { input: () => "https://a.example", output: () => undefined },
+        ),
+      ).toEqual(
+        Result.succeed({
+          value: { url: "https://a.example", loose: true },
+          missing: [],
+          templated: [],
+        }),
+      )
+    })
+  })
+
   describe("a block whose children are a code fence", () => {
     it("takes the last fence's text as written, in any language, and ignores its other children", () => {
       const doc = parsed(
@@ -76,13 +136,13 @@ describe("parseRunbook", () => {
         ].join("\n"),
       )
       expect(doc.warnings).toEqual([])
-      expect(doc.blocks[0]?.props).toEqual({
+      expect(propsOf(doc.blocks[0])).toEqual({
         file: "a.txt",
         text: 'third {{ .inputs.x | default "y" }}',
       })
       // A fence inside its markdown counts, as today's took one at any depth.
       const quoted = parsed("<Snippet>\n> ```\n> quoted\n> ```\n</Snippet>")
-      expect(quoted.blocks[0]?.props).toEqual({ text: "quoted" })
+      expect(propsOf(quoted.blocks[0])).toEqual({ text: "quoted" })
     })
 
     it("needs one, and says so at the block", () => {
@@ -91,7 +151,7 @@ describe("parseRunbook", () => {
       ])
     })
 
-    it("takes no fence from a block written inside it, which is an error of its own", () => {
+    it("refuses a block written inside it, and is misconfigured", () => {
       const source = [
         "<Snippet>",
         "```",
@@ -111,14 +171,14 @@ describe("parseRunbook", () => {
           "<Snippet> reads only the code fence inside it, so <Note> in it never appears or runs. Move it out of <Snippet>.",
         ],
       ])
-      expect(parse(source)).toMatchObject({
-        document: { blocks: [{ props: { text: "outer" } }] },
-      })
+      expect(parsed(source).blocks.map((node) => [node.tag, node._tag])).toEqual([
+        ["Snippet", "Misconfigured"],
+      ])
     })
 
     it("ignores the prop written as an attribute: its text is only the fence's", () => {
       const doc = parsed('<Snippet text="attr">\n```\nfenced\n```\n</Snippet>')
-      expect(doc.blocks[0]?.props).toEqual({ text: "fenced" })
+      expect(propsOf(doc.blocks[0])).toEqual({ text: "fenced" })
       expect(brief(doc.warnings)).toEqual([
         [
           "unknownProp",
@@ -168,7 +228,7 @@ describe("parseRunbook", () => {
           '<Ask id="where" question="Region?" answers={["region", "zone"]} />',
         ].join("\n"),
       )
-      expect(doc.blocks.map((b) => [b.tag, b.class, b.id, b.props])).toEqual([
+      expect(doc.blocks.map((b) => [b.tag, b.class, b.id, propsOf(b)])).toEqual([
         ["Ask", "display", undefined, { question: "Shown?" }],
         ["Ask", "form", "where", { question: "Region?", answers: ["region", "zone"] }],
       ])
@@ -219,11 +279,78 @@ describe("parseRunbook", () => {
       [0, "Form", "form", "config", "config", 3],
       [1, "Run", "task", "create_account", "create-account", 10],
     ])
-    expect(doc.blocks[0]?.props).toEqual({ variables: [{ name: "region", type: "string" }] })
-    expect(doc.blocks[1]?.props).toEqual({ command: "make account" })
+    expect(propsOf(doc.blocks[0])).toEqual({ variables: [{ name: "region", type: "string" }] })
+    expect(propsOf(doc.blocks[1])).toEqual({ command: "make account" })
     expect(doc.blocks[1]?.shared).toEqual({ inputsId: [id("config")] })
     expect(doc.tree.children?.map((node) => node.type)).toEqual(["heading", "block", "block"])
     expect(doc.tree.children?.[2]).toEqual({ type: "block", index: 1, children: [] })
+  })
+
+  describe("each block's node", () => {
+    it("is configured, with its registry block and its decoded props, for a block of each class", () => {
+      const doc = parsed(
+        [
+          '<Note type="info">Read this.</Note>',
+          "",
+          '<Form id="config">',
+          "```yaml",
+          "- name: region",
+          "  type: string",
+          "```",
+          "</Form>",
+          "",
+          '<Run id="deploy" command="make" />',
+          "",
+          '<CloudLogin id="aws" region="us-east-1" />',
+          "",
+          '<GitHubLogin id="git" />',
+        ].join("\n"),
+      )
+      expect(doc.blocks.map((node) => [node._tag, node.class, node.tag])).toEqual([
+        ["Configured", "display", "Note"],
+        ["Configured", "form", "Form"],
+        ["Configured", "task", "Run"],
+        ["Configured", "credential", "CloudLogin"],
+        ["Configured", "credential", "GitHubLogin"],
+      ])
+      const [note, form, run, login, alias] = doc.blocks
+      expect(note?.block).toBe(SCOPED.Note)
+      expect(form?.block).toBe(SCOPED.Form)
+      expect(run?.block).toBe(SCOPED.Run)
+      expect(login?.block).toBe(SCOPED.CloudLogin)
+      // An alias's node holds the block it names, and its props hold what it locks.
+      expect(alias?.block).toBe(SCOPED.GitLogin)
+      expect(doc.blocks.map(propsOf)).toEqual([
+        { type: "info" },
+        { variables: [{ name: "region", type: "string" }] },
+        { command: "make" },
+        { region: "us-east-1" },
+        { provider: "github" },
+      ])
+    })
+
+    it("is misconfigured, with its errors and no props, when its props don't decode or another check fails", () => {
+      const doc = parsed(
+        [
+          '<Run id="bad" command={42} />',
+          "",
+          '<Run id="lost" command="make" dependsOn="nowhere" />',
+        ].join("\n"),
+      )
+      const [bad, lost] = doc.blocks
+      expect(doc.blocks.map((node) => [node._tag, node.block])).toEqual([
+        ["Misconfigured", SCOPED.Run],
+        ["Misconfigured", SCOPED.Run],
+      ])
+      expect(bad?._tag === "Misconfigured" ? bad.errors.map((e) => e.code) : []).toEqual([
+        "badProp",
+      ])
+      // Its props decoded, but a block with any error has none to read.
+      expect(lost?._tag === "Misconfigured" ? lost.errors.map((e) => e.code) : []).toEqual([
+        "missingReference",
+      ])
+      expect(doc.blocks.map((node) => "props" in node)).toEqual([false, false])
+    })
   })
 
   it("gives nested blocks indices in document order, inside their parent's children", () => {
@@ -604,10 +731,78 @@ describe("parseRunbook", () => {
         ["lockedProp", 1, "<Bash> sets `shell` itself. Remove the prop, or use <Run>."],
       ])
       const doc = parsed('<Bash id="b" command="ls" />')
-      expect(doc.blocks[0]).toMatchObject({
-        tag: "Bash",
-        block: "Run",
-        props: { shell: "bash" },
+      expect(doc.blocks[0]?.tag).toBe("Bash")
+      expect(doc.blocks[0]?.block).toBe(SCOPED.Run)
+      expect(propsOf(doc.blocks[0])).toMatchObject({ shell: "bash" })
+    })
+
+    describe("a value an alias locks that its block refuses", () => {
+      const Counted = Schema.Struct({
+        count: Schema.optionalKey(Schema.NumberFromString),
+        label: Schema.optionalKey(Schema.NonEmptyString),
+      })
+      const count = defineDisplay({
+        name: "Count",
+        since: "0.1.0",
+        class: "display",
+        props: Counted,
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: [],
+        effects: [],
+      })
+      const lockedErrors = (locked: Readonly<Record<string, unknown>>) =>
+        configErrors(
+          parseRunbook(
+            "Some words.\n\n<CountThree />\n",
+            {
+              Count: count,
+              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked },
+            },
+            { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          ),
+        )
+
+      it("is the alias's fault, not the author's: the error names the alias, at its element", () => {
+        // `3` is `count` decoded, and the parser decodes a lock as written.
+        const found = lockedErrors({ count: 3 })
+        expect(found[0]?.message).toStartWith(
+          "<CountThree> sets `count` itself, to a value <Count> refuses: ",
+        )
+        expect(found[0]?.message).toEndWith("use <Count> and set `count` yourself.")
+        expect(
+          found.map((e) => [e.code, e.location.prop, e.location.span.start, e.received]),
+        ).toEqual([["badProp", "count", { line: 3, column: 1 }, "a number"]])
+      })
+
+      it("names the alias too for a lock its type takes, which only decoding refuses", () => {
+        const locked: Alias<typeof Counted>["locked"] = { label: "" }
+        const found = lockedErrors(locked)
+        expect(found[0]?.message).toStartWith(
+          "<CountThree> sets `label` itself, to a value <Count> refuses: ",
+        )
+        expect(found.map((e) => [e.code, e.location.prop, e.received])).toEqual([
+          ["badProp", "label", "text"],
+        ])
+      })
+
+      it("names the alias, not the author, when the author sets the prop too", () => {
+        const found = configErrors(
+          parseRunbook(
+            '<CountThree count="3" />\n',
+            {
+              Count: count,
+              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked: { count: 3 } },
+            },
+            { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          ),
+        )
+        expect(found.map((e) => [e.code, e.location.prop, e.location.span.start.column])).toEqual([
+          ["badProp", "count", 1],
+          ["lockedProp", "count", 13],
+        ])
+        expect(found[0]?.message).toStartWith("<CountThree> sets `count` itself, to a value")
       })
     })
 
@@ -625,13 +820,15 @@ describe("parseRunbook", () => {
           "</Form>",
         ].join("\n"),
       )
+      // A field's members are by its type, so a type none has is its item's
+      // problem, and a setting's of a type it has is that setting's.
       expect(found.map((e) => [e.code, e.location.span.start, e.location.prop])).toEqual([
-        ["badChildren", { line: 4, column: 3 }, "variables"],
+        ["badChildren", { line: 3, column: 3 }, "variables"],
         ["badChildren", { line: 7, column: 3 }, "variables"],
       ])
       for (const error of found)
         expect(error.message).toStartWith("The YAML in <Form> isn't valid: ")
-      expect(found[0]?.message).toEndWith("(at 0.type).")
+      expect(found[0]?.message).toEndWith("(at 0).")
       expect(found[1]?.message).toEndWith("(at 1.required).")
     })
 
@@ -648,7 +845,7 @@ describe("parseRunbook", () => {
         const doc = parsed(
           '# Intro\n\n<Part title="One">\n\nFirst.\n\n</Part>\n\n<>\n<Part title="Two">\n\nSecond.\n\n</Part>\n</>',
         )
-        expect(doc.blocks.map((b) => [b.tag, b.errors])).toEqual([
+        expect(doc.blocks.map((b) => [b.tag, errorsOf(b)])).toEqual([
           ["Part", []],
           ["Part", []],
         ])
@@ -684,7 +881,7 @@ describe("parseRunbook", () => {
         )
         const message =
           "A <Part> must be at the top level of the runbook, not inside another block or part."
-        expect(doc.blocks.map((b) => [b.tag, brief(b.errors)])).toEqual([
+        expect(doc.blocks.map((b) => [b.tag, brief(errorsOf(b))])).toEqual([
           ["Part", []],
           ["Part", [["nestedPage", 3, message]]],
           ["Run", []],
@@ -693,7 +890,7 @@ describe("parseRunbook", () => {
           ["Part", [["nestedPage", 21, message]]],
           ["Part", [["nestedPage", 23, message]]],
         ])
-        expect(doc.blocks[1]?.errors[0]?.location.block).toEqual({ tag: "Part" })
+        expect(errorsOf(doc.blocks[1])[0]?.location.block).toEqual({ tag: "Part" })
         const outer = doc.tree.children?.[0]
         expect(outer?.children?.[0]).toMatchObject({
           type: "block",
@@ -709,7 +906,7 @@ describe("parseRunbook", () => {
           '<Clone id="c" url="https://x/y.git">\n\n<Run id="inner" command="ls" />\n\n</Clone>',
         )
         expect(doc.blocks.map((b) => b.tag)).toEqual(["Clone"])
-        const [error, ...rest] = doc.blocks[0]?.errors ?? []
+        const [error, ...rest] = errorsOf(doc.blocks[0])
         expect(rest).toEqual([])
         expect(error?.code).toBe("badChildren")
         expect(error?.location.span.start).toEqual({ line: 3, column: 1 })
@@ -870,13 +1067,23 @@ describe("parseRunbook", () => {
       expect(errors(listed(MAX_NESTING / 2)).map((error) => error.code)).toEqual(["tooDeep"])
     })
 
-    it("refuses a runbook nested deeper than the parser's own walks could go, without running out of stack", () => {
-      // runbooks-reviewer on #650: Electron main ran out of stack on 500
-      // nested blockquotes. Under Bun the MDX parser reads 10000 nested
-      // elements, and the walks after it ran out of stack on them.
-      const source = inElements(10_000)
-      expect("tree" in parseMdx(splitFrontMatter(source).body)).toBe(true)
-      expect(brief(errors(source))).toEqual([["tooDeep", 3, TOO_DEEP]])
+    it("reads a link GFM makes from a character reference at the limit, one level past it, and refuses it a level deeper where it is", () => {
+      // micromark reads `&#104;ttps://x.y` as text, and GFM's transform
+      // makes it a link after the nesting check, a level below the text.
+      // So a runbook at the limit with one is read, MAX_NESTING + 1 deep.
+      const linked = (quotes: number) => `# Deep\n\n${"> ".repeat(quotes)}&#104;ttps://x.y/z\n`
+      expect(parse(linked(MAX_NESTING - 2))._tag).toBe("Parsed")
+      const found = errors(linked(MAX_NESTING - 1))
+      expect(brief(found)).toEqual([["tooDeep", 3, TOO_DEEP]])
+      expect(found[0]?.location.span.start.column).toBe(2 * (MAX_NESTING - 1) + 1)
+    })
+
+    it("refuses a runbook nested deeper than any walk of its tree could go, without running out of stack", () => {
+      // A walk that takes a stack frame a level runs out of stack about
+      // 5,600 levels down under Node and Electron, and 11,000 to 22,000
+      // under Bun, by how far its JIT has compiled the walk. This is past
+      // all of them.
+      expect(brief(errors(inElements(30_000)))).toEqual([["tooDeep", 3, TOO_DEEP]])
     })
   })
 
@@ -980,7 +1187,7 @@ describe("parseRunbook", () => {
       )
       if (result._tag === "Invalid") throw new Error("refused")
       expect(
-        result.document.blocks.map((b) => [b.idAsWritten, b.errors.map((e) => e.code)]),
+        result.document.blocks.map((b) => [b.idAsWritten, errorsOf(b).map((e) => e.code)]),
       ).toEqual([
         ["a", []],
         ["b", ["badProp"]],
@@ -1000,11 +1207,78 @@ describe("parseRunbook", () => {
 
     it("ignores a prop the block does not take, with a warning and the likely fix", () => {
       const doc = parsed('<Run id="a" command="ls" comand="pwd" />')
-      expect(doc.blocks[0]?.props).toEqual({ command: "ls" })
+      expect(propsOf(doc.blocks[0])).toEqual({ command: "ls" })
       expect(brief(doc.warnings)).toEqual([
         ["unknownProp", 1, "<Run> has no `comand` prop, so it is ignored."],
       ])
       expect(doc.warnings[0]?.suggestion).toBe("command")
+    })
+
+    it("ignores a front matter title that isn't text, with a warning at its line", () => {
+      for (const [value, kind] of [
+        ["2024", "a number"],
+        ["true", "true"],
+        ["", "null"],
+        ["[Deploy]", "a list"],
+      ]) {
+        const doc = parsed(`---\nrunbooks: ">= 0.28"\ntitle: ${value}\n---\n\n# Deploy\n`)
+        expect(doc.frontMatter, value).toEqual({ runbooks: ">= 0.28" })
+        expect(brief(doc.warnings), value).toEqual([
+          [
+            "ignoredSetting",
+            3,
+            `The front matter's \`title\` is ${kind}, not text, so it is ignored. Quote it, as in title: "2024".`,
+          ],
+        ])
+      }
+      expect(parsed('---\ntitle: "2024"\n---\n').frontMatter).toEqual({ title: "2024" })
+      expect(parsed('---\ntitle: "2024"\n---\n').warnings).toEqual([])
+    })
+
+    // So many can come from one runbook, and the files its blocks name, that
+    // what lists them would be too big to show, send or read.
+    it("lists the first warnings in file order, and then one that counts the rest, naming their kind when they share one", () => {
+      const unknown = (count: number) =>
+        Array.from(
+          { length: count },
+          (_, index) => `<Run id="r${index}" command="ls" comand="pwd" />`,
+        )
+      const many = warnings(unknown(MAX_WARNINGS + 50).join("\n\n"))
+      expect(many.slice(0, MAX_WARNINGS).map(([code, line]) => [code, line])).toEqual(
+        Array.from({ length: MAX_WARNINGS }, (_, index) => ["unknownProp", 1 + 2 * index]),
+      )
+      expect(many.slice(MAX_WARNINGS)).toEqual([
+        [
+          "unknownProp",
+          1 + 2 * MAX_WARNINGS,
+          "And 50 more props a block doesn't take from here on, not listed one by one.",
+        ],
+      ])
+      expect(warnings(unknown(MAX_WARNINGS).join("\n\n"))).toHaveLength(MAX_WARNINGS)
+      const mixed = [
+        ...unknown(MAX_WARNINGS),
+        '<Run id="z" command="ls" awsAuthId="aws" />',
+        '<CloudLogin id="aws" />',
+        '<Run id="y" command="ls" comand="pwd" />',
+      ].join("\n\n")
+      expect(warnings(mixed).slice(MAX_WARNINGS)).toEqual([
+        [
+          "deprecatedProp",
+          1 + 2 * MAX_WARNINGS,
+          "And 2 more warnings from here on, not listed one by one.",
+        ],
+      ])
+      // A runbook it refuses lists them the same way, beside its errors.
+      const refused = parse([...unknown(MAX_WARNINGS + 50), '<Runn id="x" />'].join("\n\n"))
+      const refusedWarnings = refused._tag === "Invalid" ? refused.warnings : []
+      expect(refused._tag).toBe("Invalid")
+      expect(refusedWarnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(brief(refusedWarnings).slice(MAX_WARNINGS)).toEqual(many.slice(MAX_WARNINGS))
+    })
+
+    // The tests above count from it, so its value is pinned here.
+    it("lists at most 100 warnings and the one that counts the rest", () => {
+      expect(MAX_WARNINGS).toBe(100)
     })
 
     it("ignores a shared prop the block's class does not take", () => {
@@ -1047,7 +1321,7 @@ describe("parseRunbook", () => {
       // One with its own takes it, as its own and as a shared prop.
       const note = parsed('<Note description="Shown by the note" />')
       expect(note.warnings).toEqual([])
-      expect(note.blocks[0]?.props).toEqual({ description: "Shown by the note" })
+      expect(propsOf(note.blocks[0])).toEqual({ description: "Shown by the note" })
       expect(note.blocks[0]?.shared).toEqual({ description: "Shown by the note" })
     })
 
@@ -1055,7 +1329,7 @@ describe("parseRunbook", () => {
       const doc = parsed(
         '<Form id="f" variables={[{ name: "attr", type: "string" }]}>\n```yaml\n- name: fenced\n  type: string\n```\n</Form>',
       )
-      expect(doc.blocks[0]?.props).toEqual({ variables: [{ name: "fenced", type: "string" }] })
+      expect(propsOf(doc.blocks[0])).toEqual({ variables: [{ name: "fenced", type: "string" }] })
       expect(brief(doc.warnings)).toEqual([
         [
           "unknownProp",
@@ -1091,7 +1365,7 @@ describe("parseRunbook", () => {
         inputsId: [id("config")],
       })
       // The engine fills its text as it shows it; nothing waits for `name`.
-      expect(doc.blocks[0]?.props).toEqual({
+      expect(propsOf(doc.blocks[0])).toEqual({
         title: "Hello {{ .inputs.name }}",
         confirmationText: "Yes, {{ .inputs.name }}",
       })
@@ -1111,11 +1385,11 @@ describe("parseRunbook", () => {
         description: "For {{ .inputs.team }}",
         inputsId: [id("config")],
       })
-      expect(doc.blocks[0]?.props).toEqual({ account: "{{ .inputs.account }}" })
+      expect(propsOf(doc.blocks[0])).toEqual({ account: "{{ .inputs.account }}" })
       expect(doc.blocks[0]?.inputs).toEqual(["account"])
     })
 
-    it("gives a form, task or credential block no inputs from the props it only shows, only from those it is given", () => {
+    it("gives a form or task block no inputs from the props it only shows, only from those it is given, and a credential block, which shows none, from each", () => {
       const doc = parsed(
         [
           '<Run id="ship" command="echo {{ .inputs.region }}" doneMessage="Shipped to {{ .inputs.zone }}" />',
@@ -1124,14 +1398,14 @@ describe("parseRunbook", () => {
         ].join("\n\n"),
       )
       expect(doc.warnings).toEqual([])
-      expect(doc.blocks.map((block) => block.inputs)).toEqual([["region"], [], ["account"]])
+      expect(doc.blocks.map((block) => block.inputs)).toEqual([["region"], [], ["account", "who"]])
       // They are still the block's props.
-      expect(doc.blocks[0]?.props).toMatchObject({ doneMessage: "Shipped to {{ .inputs.zone }}" })
+      expect(propsOf(doc.blocks[0])).toMatchObject({ doneMessage: "Shipped to {{ .inputs.zone }}" })
     })
 
     it("gives a shared prop to the block as well when the block has its own", () => {
       const doc = parsed('<Note title="Careful" />')
-      expect(doc.blocks[0]?.props).toEqual({ title: "Careful" })
+      expect(propsOf(doc.blocks[0])).toEqual({ title: "Careful" })
       expect(doc.blocks[0]?.shared).toEqual({ title: "Careful" })
     })
 
@@ -1392,12 +1666,12 @@ describe("parseRunbook", () => {
       }
     })
 
-    // The human's ruling of 2026-11-30: `githubAuthId` is the old name of `gitAuthId`, so it names any git sign-in.
+    // `githubAuthId` is the old name of `gitAuthId`, so it names any git sign-in.
     it("reads githubAuthId as gitAuthId, its old name, on a block that takes envFrom", () => {
       const doc = parsed(
         '<Run id="a" command="ls" githubAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
       )
-      expect(doc.blocks.flatMap((b) => b.errors)).toEqual([])
+      expect(doc.blocks.flatMap(errorsOf)).toEqual([])
       expect(doc.blocks[0]?.shared.envFrom).toEqual([id("git_auth")])
       expect(doc.warnings.map((w) => [w.code, w.location.prop, w.suggestion])).toEqual([
         ["deprecatedProp", "githubAuthId", 'envFrom={["git-auth"]}'],
@@ -1440,7 +1714,9 @@ describe("parseRunbook", () => {
         '<Clone id="a" url="https://example.com/r.git" githubAuthId="gh" gitAuthId="git" />\n\n<GitHubLogin id="gh" />\n\n<GitLogin id="git" />',
       )
       const cloned = clone._tag === "Parsed" ? clone.document : undefined
-      expect(cloned?.blocks[0]?.props).toMatchObject({ gitAuthId: "git" })
+      expect(cloned?.edges.map((e) => [e.to, e.source])).toEqual([
+        [2, { _tag: "Prop", prop: "gitAuthId", capability: "git-credential" }],
+      ])
       expect(cloned?.edges.map((e) => [e.to, e.source])).toEqual([
         [2, { _tag: "Prop", prop: "gitAuthId", capability: "git-credential" }],
       ])
@@ -1451,7 +1727,7 @@ describe("parseRunbook", () => {
       const doc = parsed(
         '<Run id="a" command="ls" envFrom={["one", "two"]} gitAuthId="one" />\n\n<GitLogin id="one" />\n\n<GitHubLogin id="two" />',
       )
-      expect(doc.blocks.flatMap((b) => b.errors)).toEqual([])
+      expect(doc.blocks.flatMap(errorsOf)).toEqual([])
       expect(doc.blocks[0]?.shared.envFrom).toEqual([id("one"), id("two")])
       expect(brief(doc.warnings.filter((w) => w.code === "envConflict"))).toEqual([
         [
@@ -1533,7 +1809,7 @@ describe("parseRunbook", () => {
       const doc = parsed(
         '<Clone id="g" url="https://example.com/r.git" githubAuthId="gh" />\n\n<GitHubLogin id="gh" />',
       )
-      expect(doc.blocks[0]?.props).toEqual({ url: "https://example.com/r.git", gitAuthId: "gh" })
+      expect(propsOf(doc.blocks[0])).toEqual({ url: "https://example.com/r.git", gitAuthId: "gh" })
       expect(doc.blocks[0]?.shared).toEqual({})
       expect(brief(doc.warnings)).toEqual([
         [
@@ -1549,7 +1825,7 @@ describe("parseRunbook", () => {
       const doc = parsed(
         '<Clone id="g" url="https://example.com/r.git" gitAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',
       )
-      expect(doc.blocks[0]?.props).toEqual({
+      expect(propsOf(doc.blocks[0])).toEqual({
         url: "https://example.com/r.git",
         gitAuthId: "git_auth",
       })

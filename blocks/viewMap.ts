@@ -11,10 +11,12 @@
  *
  * The engine sends a block's props as JSON (`DocumentBlock.props`), so the map
  * the frame draws from gives each view its props decoded with its block's
- * own schema (`viewsFromJson`). A view gets a display block's every prop, and
- * of another block's only those it shows (`ShownProps`), filled, but a
- * display block's `asWritten` props as written: its type is its block's
- * (`ViewPropsOf`), and its decode keeps only those.
+ * own schema (`viewsFromJson`), and what its block's latest run found and
+ * what it read for its view, each decoded with its block's schema for it.
+ * A view gets a display block's every prop, and of another block's only
+ * those it shows (`ShownProps`), filled, but a display block's `asWritten`
+ * props as written: its type is its block's (`ViewPropsOf`), and its
+ * decode keeps only those.
  */
 import { type ComponentType, createElement, type ReactNode } from "react"
 import { Option, Schema } from "effect"
@@ -29,6 +31,8 @@ import {
   isChooser,
   findingsSchemaOf,
   type TagsOfClass,
+  type ViewDataOf,
+  viewDataOf,
   type ViewPropsOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
@@ -36,13 +40,14 @@ import type { BlockClass, NestedMarkdownKey, StringPropOf } from "@runbooks/bloc
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   ActOnCredential,
+  Answer,
   CancelBlock,
   FieldView,
-  FolderView,
   ResetBlock,
   RunBlock,
   SetValues,
   ShownView,
+  ViewDataDecoded,
 } from "@runbooks/core/protocol"
 import * as registry from "./index.ts"
 import * as ownViews from "./views.ts"
@@ -54,11 +59,26 @@ type ViewRpc =
   | typeof SetValues
   | typeof ActOnCredential
 
-/** What a view may ask the engine for. The frame adds the session and the block. */
-export type ViewRequest = ViewRpc extends infer R
+/** Each command a view sends, as a view sends it. */
+type Requested = ViewRpc extends infer R
   ? R extends ViewRpc
     ? { readonly _tag: Rpc.Tag<R> } & Omit<Rpc.Payload<R>, "session" | "block">
     : never
+  : never
+
+/** An answer to the question the window shows, naming what it is about. */
+type Reply = Extract<Answer, { readonly subject: string }>
+
+/**
+ * What a view may ask the engine for. The frame adds the session and the
+ * block. A run's answer to its block's question is a reply to the
+ * question the window shows, naming its subject (`Reply`), never an
+ * answer sent ahead, for a question no one saw.
+ */
+export type ViewRequest = Requested extends infer Q
+  ? Q extends { readonly _tag: "RunBlock" }
+    ? Omit<Q, "answer"> & { readonly answer?: Reply }
+    : Q
   : never
 
 /**
@@ -74,9 +94,10 @@ export interface Hidden {
 
 /**
  * What a block's view gets. `F` is what its block's runs find
- * (`TaskBlock.findings`): never for a block that finds nothing.
+ * (`TaskBlock.findings`), and `V` what it reads for its view
+ * (`ViewData`): each never for a block that has none.
  */
-export interface ViewProps<P, F = never> {
+export interface ViewProps<P, F = never, V = never> {
   readonly props: P
   /**
    * Each of its markdown props (`DisplayBlock.markdown`, or those of the
@@ -105,8 +126,6 @@ export interface ViewProps<P, F = never> {
    * read.
    */
   readonly fields?: ReadonlyArray<FieldView>
-  /** A form's folders (`FormBlock.folders`), once the engine listed them. */
-  readonly folders?: FolderView
   /**
    * The values of the forms the block's `inputsId` names, for a block
    * whose `viewValues(props)` is true, as the engine last sent them
@@ -115,20 +134,30 @@ export interface ViewProps<P, F = never> {
    */
   readonly values?: ShownView["values"]
   /**
-   * The file the block previews (`preview` in the block contract), as the
-   * engine last rendered it (`ShownView.preview`): what a display block's
-   * view, which is its whole body, or a task's draws. Absent before trust,
-   * and for a block that declares none.
+   * What the block reads for its view (`viewData` in the block contract),
+   * as the engine has it now (`ShownView.viewData`), a `Read`'s data
+   * decoded with its block's schema: the folders DirPicker picks from, or
+   * the file TemplateInline renders. Absent before trust, so a view that
+   * declares it says what trust gives it, and for a block that declares
+   * none.
    */
-  readonly preview?: ShownView["preview"]
+  readonly viewData?: ViewDataDecoded<V>
   /**
    * The blocks `by` names, drawn as the frame draws a blocked block's
    * "Waiting for:" list: each a link to its frame that shows its page and
    * scrolls to it, and what the block waits for it to do. For a view that
-   * says what something of its own waits for, as a preview's `Waiting`
+   * says what something of its own waits for, as view data's `Waiting`
    * does. The frame binds it to the blocks on the page.
    */
   readonly blockers?: (by: ReadonlyArray<Blocker>) => ReactNode
+  /**
+   * `text` meant as one line, such as a path the runbook names, drawn as
+   * the window draws one (app-renderer's `ScriptText`, `oneLine`): each
+   * invisible character, tab and line break a mark that names it, so none
+   * reorders or hides what the view shows. A tooltip has no marks to draw:
+   * it says `markedOneLine(text)`.
+   */
+  readonly oneLine: (text: string) => ReactNode
   /**
    * Whether the window is in instruction mode (`Settings.instructionMode`),
    * where it runs nothing and asks for no trust. A view that would ask the
@@ -154,55 +183,92 @@ export interface ViewProps<P, F = never> {
   readonly children?: ReactNode
 }
 
-export type View<P, F = never> = ComponentType<ViewProps<P, F>>
+export type View<P, F = never, V = never> = ComponentType<ViewProps<P, F, V>>
 
 /**
  * The views a registry needs: one for each display block, and any others,
- * each with the props its block's view gets (`ViewPropsOf`) and what its
- * runs find (`FindingsOf`).
+ * each with the props its block's view gets (`ViewPropsOf`), what its
+ * runs find (`FindingsOf`) and what it reads for its view (`ViewDataOf`).
  */
 export type ViewsFor<R extends Registry> = {
-  readonly [T in TagsOfClass<R, "display">]: View<PropsOf<R[T]>>
+  readonly [T in TagsOfClass<R, "display">]: View<PropsOf<R[T]>, never, ViewDataOf<R[T]>>
 } & {
   readonly [T in Exclude<BlockTags<R>, TagsOfClass<R, "display">>]?: View<
     ViewPropsOf<R[T]>,
-    FindingsOf<R[T]>
+    FindingsOf<R[T]>,
+    ViewDataOf<R[T]>
   >
 }
 
-/** A view the frame draws with the JSON the engine sends: its props, and what its block's latest run found. */
-type JsonView = View<Schema.Json, Schema.Json>
+/**
+ * A view the frame draws with the JSON the engine sends: its props, what
+ * its block's latest run found, and what it read for its view.
+ */
+type JsonView = View<Schema.Json, Schema.Json, Schema.Json>
 
 /** A line in a block's place that says what of the engine's JSON the window can't read. */
 const unread = (what: string) => createElement("p", { className: "block-no-view" }, what)
 
+/** What a block's schemas for its view decode: its props, its runs' findings, its view data. */
+interface Codecs<P, F, V> {
+  readonly props: Schema.Codec<P, unknown>
+  readonly findings: Schema.Codec<F, unknown> | undefined
+  readonly viewData: Schema.Codec<V, unknown> | undefined
+}
+
 /**
- * `Own` drawing from JSON props, decoded with `schema`, and from what its
- * block's latest run found, decoded with `findings`, its block's schema
- * for it. The engine encoded each with the same schema, so they decode;
- * JSON that does not would be a bug in the block, so it draws a line that
- * says so in the block's place.
+ * `json` decoded by `decode`, under `key`: nothing for absent JSON, or for
+ * a schema the block has none of; None for JSON it can't read.
  */
-function fromJson<P, F>(
-  tag: string,
-  schema: Schema.Codec<P, unknown>,
-  findings: Schema.Codec<F, unknown> | undefined,
-  Own: View<P, F>,
-): JsonView {
-  const decode = Schema.decodeUnknownOption(schema)
-  const decodeFindings = findings === undefined ? undefined : Schema.decodeUnknownOption(findings)
+const decodedOf = <K extends string, A>(
+  key: K,
+  json: unknown,
+  decode: ((json: unknown) => Option.Option<A>) | undefined,
+): Option.Option<{ readonly [_ in K]?: A }> =>
+  json === undefined || decode === undefined
+    ? Option.some({})
+    : Option.map(decode(json), (value) => ({ [key]: value }) as { readonly [_ in K]?: A })
+
+/**
+ * `Own` drawing from JSON props, from what its block's latest run found,
+ * and from a `Read` of its view data, each decoded with its block's
+ * schema for it (`codecs`). The engine encoded each with the same schema,
+ * so they decode; JSON that does not would be a bug in the block, so it
+ * draws a line that says so in the block's place.
+ */
+function fromJson<P, F, V>(tag: string, codecs: Codecs<P, F, V>, Own: View<P, F, V>): JsonView {
+  const decode = Schema.decodeUnknownOption(codecs.props)
+  const decodeFindings =
+    codecs.findings === undefined ? undefined : Schema.decodeUnknownOption(codecs.findings)
+  const decodeData =
+    codecs.viewData === undefined ? undefined : Schema.decodeUnknownOption(codecs.viewData)
   return function Decoded({
     props,
     findings: found,
+    viewData,
     ...rest
-  }: ViewProps<Schema.Json, Schema.Json>) {
+  }: ViewProps<Schema.Json, Schema.Json, Schema.Json>) {
     const decoded = decode(props)
     if (Option.isNone(decoded)) return unread(`The window can't read the props of <${tag}>.`)
-    if (found === undefined || decodeFindings === undefined)
-      return createElement(Own, { ...rest, props: decoded.value })
-    return Option.match(decodeFindings(found), {
-      onNone: () => unread(`The window can't read what <${tag}>'s latest run found.`),
-      onSome: (read) => createElement(Own, { ...rest, props: decoded.value, findings: read }),
+    const findings = decodedOf("findings", found, decodeFindings)
+    if (Option.isNone(findings))
+      return unread(`The window can't read what <${tag}>'s latest run found.`)
+    // Only a `Read` holds the block's data; each other state is the engine's own.
+    const read = viewData?._tag === "Read" ? viewData.data : undefined
+    const data = decodedOf("data", read, decodeData)
+    if (Option.isNone(data)) return unread(`The window can't read what <${tag}> read for its view.`)
+    const { data: decodedData } = data.value
+    const shown: ViewDataDecoded<V> | undefined =
+      viewData?._tag !== "Read"
+        ? viewData
+        : decodedData === undefined
+          ? undefined
+          : { _tag: "Read", data: decodedData }
+    return createElement(Own, {
+      ...rest,
+      props: decoded.value,
+      ...findings.value,
+      ...(shown === undefined ? {} : { viewData: shown }),
     })
   }
 }
@@ -233,14 +299,27 @@ export const variantViewKey = (block: {
  */
 export function viewsFromJson<R extends Registry>(blocks: R, own: ViewsFor<R>): JsonViews {
   return Object.fromEntries(
-    Object.entries<View<any, any>>(own).flatMap(([tag, Own]) => {
+    Object.entries<View<any, any, any>>(own).flatMap(([tag, Own]) => {
       const entry = Object.hasOwn(blocks, tag) ? blocks[tag] : undefined
       if (entry === undefined || isAlias(entry)) return []
       const drawn = (key: string, block: AnyBlock): ReadonlyArray<readonly [string, JsonView]> => {
         const schema = viewPropsSchema(block)
         return schema === undefined
           ? []
-          : [[key, fromJson(tag, schema, findingsSchemaOf(block), Own)]]
+          : [
+              [
+                key,
+                fromJson(
+                  tag,
+                  {
+                    props: schema,
+                    findings: findingsSchemaOf(block),
+                    viewData: viewDataOf(block)?.schema,
+                  },
+                  Own,
+                ),
+              ],
+            ]
       }
       return isChooser(entry)
         ? entry.variants.flatMap((variant) =>

@@ -6,6 +6,7 @@ import { Effect } from "effect"
 import { PathOutsideRoot } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type UseRootsSession, withRootsSession } from "@runbooks/core/test-utils/rootSessions"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 
 // The engine's roots against the real filesystem, for what only a real
@@ -96,9 +97,9 @@ describe("the engine's roots, on the real filesystem", () => {
           nodeFs.symlinkSync(outside, nodePath.join(rb.working, "link"))
           for (const choice of [undefined, "delete"] as const) {
             expect((yield* rb.ask("clone", choice))._tag).toBe("Started")
-            const ended = yield* rb.wait("clone")
-            expect(ended.block.status).toEqual(outsideWorking(rb.working, "link"))
-            expect(ended.block.existingFolder).toBeUndefined()
+            const ended = asTask((yield* rb.wait("clone")).block)
+            expect(ended.status).toEqual(outsideWorking(rb.working, "link"))
+            expect(ended.question).toBeUndefined()
           }
           expect(rb.seen.size).toBe(0)
           expect(nodeFs.readFileSync(nodePath.join(outside, "secret.txt"), "utf8")).toBe("secret")
@@ -120,27 +121,21 @@ describe("the engine's roots, on the real filesystem", () => {
             nodeFs.mkdirSync(folder, { recursive: true })
             nodeFs.writeFileSync(marker(folder), "kept")
           }
-          expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: repo })
+          expect(yield* rb.ask("clone")).toEqual({ _tag: "Asked", subject: repo })
           // The folder changed after the question: its answer asks about the new one.
           yield* rb.set("clone", { localPath: "repo-b" })
-          expect(yield* rb.ask("clone", "delete", repo)).toEqual({
-            _tag: "ExistingFolder",
-            path: repoB,
-          })
+          expect(yield* rb.ask("clone", "delete", repo)).toEqual({ _tag: "Asked", subject: repoB })
           expect([marker(repo), marker(repoB)].map((at) => nodeFs.existsSync(at))).toEqual([
             true,
             true,
           ])
           // One client uses repo-b; another's delete, answering the same question after, asks again.
           expect((yield* rb.ask("clone", "use", repoB))._tag).toBe("Started")
-          expect((yield* rb.wait("clone")).block.status).toEqual({
+          expect(statusOf((yield* rb.wait("clone")).block)).toEqual({
             _tag: "Done",
             outcome: "success",
           })
-          expect(yield* rb.ask("clone", "delete", repoB)).toEqual({
-            _tag: "ExistingFolder",
-            path: repoB,
-          })
+          expect(yield* rb.ask("clone", "delete", repoB)).toEqual({ _tag: "Asked", subject: repoB })
           expect(nodeFs.existsSync(marker(repoB))).toBe(true)
           // Answered, the delete deletes repo-b, and only repo-b.
           expect((yield* rb.ask("clone", "delete", repoB))._tag).toBe("Started")
@@ -151,7 +146,7 @@ describe("the engine's roots, on the real filesystem", () => {
     )
   })
 
-  // Row 4u (runbooks-reviewer on #831): a link a cloned repository holds
+  // Row 4u: a link a cloned repository holds
   // can lead a path a block names into the repository's `.git`, where a file
   // written becomes config, or a hook git runs at the next commit.
   it("rejects a path in a repository that a link it holds leads into its .git, the file there or not yet", async () => {

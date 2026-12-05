@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { spawn, spawnSync } from "node:child_process"
-import { cpSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { createServer } from "node:net"
 import path from "node:path"
 import { Client } from "@modelcontextprotocol/client"
@@ -47,6 +56,21 @@ const refusingProxy = async () => {
   const port = typeof address === "object" && address !== null ? address.port : 0
   return { url: `http://127.0.0.1:${port}`, requests, close: () => server.close() }
 }
+
+/** Inputs' testdata whose default runs the boilerplate WASM out of memory as it renders. */
+const OUT_OF_MEMORY_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/inputs/testdata/out-of-memory",
+)
+
+/** DirPicker's testdata: `target` picks a folder in the runbook's folder, which holds `production` and `staging`. */
+const PICKER_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/dir-picker/testdata/root-dir",
+)
+
+/** DirPicker's testdata whose blocks pick in the links its runbook says this file's test makes. */
+const LINKS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/dir-picker/testdata/links")
 
 /** GitAuth's testdata whose `github` looks only in the APP_ variables, so no CLI runs. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
@@ -107,7 +131,7 @@ describe("runbooks mcp, headless", () => {
     expect(ran.stderr).toContain(`Working folders, kept: ${path.join(home, made ?? "", "working")}`)
   })
 
-  // #770's review: it ended with 0 here, as on a closed stdin.
+  // Before the fix, the command ended with 0 here, as on a closed stdin.
   it("closes the connection on a message over 4 MiB, saying so on stderr, and exits with messageTooLarge", () => {
     for (const argv of [["headless"], ["--app"]]) {
       const ran = mcpWith(argv, `${"x".repeat(4 * 1024 * 1024 + 1)}\n`)
@@ -125,7 +149,7 @@ describe("runbooks mcp, headless", () => {
     expect(ran.status).toBe(EXIT.success)
   })
 
-  // #1378's review: every test above that ends with 0 sent nothing first.
+  // Every test above that ends with 0 sent nothing first.
   it("answers initialize, then ends with 0 when the agent closes stdin, headless and with --app", () => {
     const initialize = {
       jsonrpc: "2.0",
@@ -146,6 +170,30 @@ describe("runbooks mcp, headless", () => {
       expect({ argv, status: ran.status }).toEqual({ argv, status: EXIT.success })
     }
   })
+
+  // Headless, no person is there to confirm, so it asks none, and says so.
+  it("tells the agent no window is open: nothing awaits approval, and it answers a folder's question itself", async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "headless"],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    try {
+      const { tools } = await mcp.listTools()
+      const runBlock = tools.find((tool) => tool.name === "run_block")?.description
+      expect(runBlock).toMatch(/no window is open/i)
+      expect(runBlock).toContain("`answer: { choice, subject }`")
+      expect(runBlock).not.toContain("wait_for_block")
+      expect(mcp.getInstructions()).toMatch(/no window is open/i)
+      expect(mcp.getInstructions()).toMatch(/nothing awaits the person's approval/i)
+    } finally {
+      await mcp.close()
+    }
+  }, 30_000)
 
   it("holds no secret in any tool's result: a sensitive field's default and value, and a key typed into AwsAuth", async () => {
     const transport = new StdioClientTransport({
@@ -219,6 +267,66 @@ describe("runbooks mcp, headless", () => {
       expect(all).not.toContain(secret)
   }, 60_000)
 
+  it("writes only JSON-RPC to stdout while a default's render runs the WASM out of memory", async () => {
+    cpSync(OUT_OF_MEMORY_FIXTURE, path.join(folder.path, "huge"), { recursive: true })
+    const child = spawn(process.execPath, [MAIN, "mcp", "huge"], { env: ENV(), cwd: folder.path })
+    const exited = new Promise<number | null>((resolve) => {
+      child.on("exit", (code) => resolve(code))
+    })
+    let stderr = ""
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
+    const parsed = (line: string): { readonly id?: number; readonly jsonrpc?: string } => {
+      try {
+        return JSON.parse(line)
+      } catch {
+        return {}
+      }
+    }
+    let stdout = ""
+    const answers = new Map<number, (answer: any) => void>()
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString()
+      for (const line of stdout.split("\n")) {
+        const { id } = parsed(line)
+        if (id !== undefined) answers.get(id)?.(parsed(line))
+      }
+    })
+    const say = (message: object) =>
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+    const ask = (id: number, method: string, params: object) =>
+      new Promise<any>((resolve) => {
+        answers.set(id, resolve)
+        say({ id, method, params })
+      })
+    const call = async (id: number, name: string, args: object) =>
+      (await ask(id, "tools/call", { name, arguments: args })).result.structuredContent.result
+
+    await ask(1, "initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "test", version: "0" },
+    })
+    say({ method: "notifications/initialized" })
+    const [{ session }] = await call(2, "list_sessions", {})
+    // A run waits for the renders its form's values wait on: by its answer, Go has stopped.
+    expect((await call(3, "run_block", { session, block: "config" }))._tag).toBe("Refused")
+    const { fields } = await call(4, "get_block", { session, block: "config" })
+    child.stdin.end()
+    expect(await exited).toBe(EXIT.success)
+
+    expect(fields[0].value).toEqual({
+      _tag: "Shown",
+      value: "{{ range until 500000000 }}{{ end }}done",
+    })
+    const lines = stdout.split("\n").filter((line) => line !== "")
+    expect(lines.filter((line) => parsed(line).jsonrpc !== "2.0")).toEqual([])
+    expect(lines.length).toBe(4)
+    // Nor does stderr get Go's last words, or wasm_exec.js's "exit code: 2".
+    expect(stderr).toContain("Serving the Runbooks MCP tools on stdio.")
+    expect(stderr).not.toContain("exit code")
+    expect(stderr).not.toContain("runtime:")
+  }, 60_000)
+
   it("stops serving at the first SIGTERM, with 0", async () => {
     const child = spawn(process.execPath, [MAIN, "mcp", "headless"], {
       env: ENV(),
@@ -243,15 +351,19 @@ describe("runbooks mcp, headless", () => {
 })
 
 describe("runbooks mcp, GitAuth", () => {
-  it("checks a token with its host, as the app does, where runbooks test takes it at face value", async () => {
-    // Every request goes to a proxy here that notes it and refuses it.
+  /**
+   * The fixture's `github` block once it has detected its token, over
+   * `runbooks mcp` with `env`, and the requests it sent: each goes to a
+   * proxy here that notes it and refuses it.
+   */
+  const detected = async (env: Record<string, string>) => {
     const proxy = await refusingProxy()
     cpSync(GIT_FIXTURE, path.join(folder.path, "git"), { recursive: true })
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [MAIN, "mcp", "git"],
       env: {
-        ...ENV(),
+        ...env,
         APP_GITHUB_TOKEN: "fake-github-token-0001",
         HTTPS_PROXY: proxy.url,
         HTTP_PROXY: proxy.url,
@@ -271,13 +383,243 @@ describe("runbooks mcp, GitAuth", () => {
         credential = (await call("get_block", { session: listed.session, block: "github" }))
           .credential
       } while (credential?._tag === "Detecting")
-      expect(proxy.requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
-      expect(credential).toMatchObject({ _tag: "SignedOut", lastError: { kind: "network" } })
+      return { credential, requests: proxy.requests }
     } finally {
       await mcp.close()
       proxy.close()
     }
+  }
+
+  it("takes a token at face value with the fake providers on, as runbooks test and the app's dev mode do", async () => {
+    const { credential, requests } = await detected(ENV())
+    expect(credential).toMatchObject({
+      _tag: "Ready",
+      source: "env",
+      identity: { principal: "the token in APP_GITHUB_TOKEN" },
+    })
+    expect(requests).toEqual([])
   }, 60_000)
+
+  it("checks a token with its host otherwise, as the app does", async () => {
+    const { RUNBOOKS_FAKE_CREDENTIALS: _, ...plugins } = ENV()
+    const { credential, requests } = await detected(plugins)
+    expect(requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
+    expect(credential).toMatchObject({ _tag: "SignedOut", lastError: { kind: "network" } })
+  }, 60_000)
+})
+
+describe("runbooks mcp, a block's view data", () => {
+  type Call = (
+    name: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ readonly result: any; readonly text: string }>
+
+  /**
+   * `check` with `call`, which answers a tool's call with its text, over
+   * `runbooks mcp` on a copy of `fixture` at `picker`, once `make` made what
+   * it adds to the copy, and once each of `blocks` read its view data. The
+   * command opens it as `open`, relative to its working folder.
+   */
+  const withFixture = async (
+    fixture: string,
+    make: (at: string) => void,
+    open: string,
+    blocks: ReadonlyArray<string>,
+    check: (call: Call, session: string) => Promise<void>,
+  ) => {
+    const at = path.join(folder.path, "picker")
+    cpSync(fixture, at, { recursive: true })
+    make(at)
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", open],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const answer = await mcp.callTool({ name, arguments: args })
+      expect(answer.isError ?? false).toBe(false)
+      const [content] = answer.content as ReadonlyArray<{ readonly text: string }>
+      return {
+        result: (answer.structuredContent as { result: any }).result,
+        text: content?.text ?? "",
+      }
+    }
+    try {
+      const [listed] = (await call("list_sessions", {})).result
+      const session: string = listed.session
+      for (const block of blocks)
+        for (let tries = 0; tries < 500; tries++) {
+          const { viewData } = (await call("get_block", { session, block })).result
+          if (viewData?._tag !== "Reading" && viewData !== undefined) break
+          await Bun.sleep(20)
+        }
+      await check(call, session)
+    } finally {
+      await mcp.close()
+    }
+  }
+
+  /**
+   * `check` over DirPicker's root-dir testdata, its folder holding a
+   * folder of each of `names` too, once `target`'s view data is read.
+   */
+  const withPicker = (
+    names: ReadonlyArray<string>,
+    check: (call: Call, session: string) => Promise<void>,
+  ) =>
+    withFixture(
+      PICKER_FIXTURE,
+      (at) => {
+        for (const name of names) mkdirSync(path.join(at, name))
+      },
+      "picker",
+      ["target"],
+      check,
+    )
+
+  it("gives get_block each folder name with each character a reader doesn't see marked, and get_session and read_events the read's state only", async () => {
+    await withPicker(["a\u202eb", "c\u200bd", "e\u{E0041}f"], async (call, session) => {
+      const { viewData } = (await call("get_block", { session, block: "target" })).result
+      expect(viewData).toEqual({
+        _tag: "Read",
+        data: {
+          _tag: "Folders",
+          path: "",
+          levels: [
+            {
+              _tag: "Listed",
+              folders: ["a[U+202E]b", "c[U+200B]d", "e[U+E0041]f", "production", "staging"],
+            },
+          ],
+        },
+      })
+      const shown = (await call("get_session", { session })).result.shown
+      expect(shown.map((each: { viewData?: unknown }) => each.viewData)).toEqual([
+        { _tag: "Read" },
+        undefined,
+      ])
+      const { events } = (await call("read_events", { session, limit: 1000 })).result
+      const read = events.flatMap(({ event }: { event: any }) =>
+        event._tag === "ShownChanged" && event.shown.viewData?._tag === "Read"
+          ? [event.shown.viewData]
+          : [],
+      )
+      expect(read.length).toBeGreaterThan(0)
+      for (const each of read) expect(each).toEqual({ _tag: "Read" })
+    })
+  }, 30_000)
+
+  it("refuses in set_inputs a folder name get_block gave with a mark, saying to pick that folder in the window, so no run takes it", async () => {
+    await withPicker(["prod\u202efdp.txt"], async (call, session) => {
+      const { viewData } = (await call("get_block", { session, block: "target" })).result
+      const folders: ReadonlyArray<string> = viewData.data.levels[0].folders
+      expect(folders).toContain("prod[U+202E]fdp.txt")
+      const set = await call("set_inputs", {
+        session,
+        block: "target",
+        values: { path: "prod[U+202E]fdp.txt" },
+      })
+      expect(set.result.errors).toEqual({
+        path: "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it.",
+      })
+      expect(set.result.rejected).toEqual({})
+      expect((await call("run_block", { session, block: "target" })).result).toEqual({
+        _tag: "Refused",
+        reason: { _tag: "NeedsInput", fields: ["path"] },
+      })
+      expect((await call("get_block", { session, block: "target" })).result.outputs).toEqual({})
+    })
+  }, 30_000)
+
+  it("keeps get_session and read_events small beside a DirPicker of 900 folders with 200-character names, which get_block gives", async () => {
+    const names = Array.from(
+      { length: 900 },
+      (_, i) => `${String(i).padStart(3, "0")}${"n".repeat(197)}`,
+    )
+    await withPicker(names, async (call, session) => {
+      const block = await call("get_block", { session, block: "target" })
+      expect(block.result.viewData.data.levels[0].folders).toEqual([
+        ...names,
+        "production",
+        "staging",
+      ])
+      expect(block.text.length).toBeGreaterThan(900 * 200)
+      // Each carried the whole listing: 180,126 characters for get_session.
+      expect((await call("get_session", { session })).text.length).toBeLessThan(2_000)
+      expect((await call("read_events", { session, limit: 1000 })).text.length).toBeLessThan(20_000)
+    })
+  }, 30_000)
+
+  it("lists folders on the real file system through links: none listed, none walked, a root that leads out or loops refused, and why each other root can't be listed", async () => {
+    const real = realpathSync(folder.path)
+    const outside = path.join(real, "outside")
+    mkdirSync(path.join(outside, "Documents"), { recursive: true })
+    // The runbook's folder is opened through a link too.
+    symlinkSync(real, path.join(real, "alias"))
+    const locked = path.join(real, "picker", "envs", "locked")
+    const asRoot = process.getuid?.() === 0
+    const blocks = ["envs", "linked_root", "away", "loop", "file", "dangling", "locked"]
+    try {
+      await withFixture(
+        LINKS_FIXTURE,
+        (at) => {
+          const envs = path.join(at, "envs")
+          symlinkSync(envs, path.join(at, "envs-link"))
+          symlinkSync(outside, path.join(envs, "away"))
+          symlinkSync(path.join(envs, "loop"), path.join(envs, "loop"))
+          symlinkSync(path.join(envs, "prod", "terragrunt.hcl"), path.join(envs, "file-link"))
+          symlinkSync(path.join(envs, "nothing"), path.join(envs, "dangling"))
+          mkdirSync(locked)
+          chmodSync(locked, 0o000)
+        },
+        "alias/picker",
+        blocks,
+        async (call, session) => {
+          const levelsOf = async (block: string) => {
+            const { viewData } = (await call("get_block", { session, block })).result
+            return viewData?._tag === "Read" ? viewData.data.levels : viewData
+          }
+          const base = path.join(real, "alias", "picker")
+          const listed = { _tag: "Listed", folders: ["locked", "prod", "staging"] }
+          expect(await levelsOf("envs")).toEqual([listed])
+          expect(await levelsOf("linked_root")).toEqual([listed])
+          expect(await levelsOf("away")).toEqual([
+            { _tag: "Outside", message: `envs/away leads outside ${base}.` },
+          ])
+          expect(await levelsOf("loop")).toEqual([
+            { _tag: "Outside", message: `envs/loop leads outside ${base}.` },
+          ])
+          expect(await levelsOf("file")).toEqual([
+            { _tag: "Unreadable", message: "envs/file-link could not be read." },
+          ])
+          expect(await levelsOf("dangling")).toEqual([
+            { _tag: "Unreadable", message: "envs/dangling could not be read." },
+          ])
+          // Root reads a folder of mode 000.
+          if (!asRoot)
+            expect(await levelsOf("locked")).toEqual([
+              { _tag: "Unreadable", message: "envs/locked could not be read." },
+            ])
+          // A typed path through a link is no path through a listed folder: the walk stops there.
+          await call("set_inputs", { session, block: "envs", values: { path: "away/Documents" } })
+          let walked: unknown
+          for (let tries = 0; tries < 500 && walked === undefined; tries++) {
+            const { viewData } = (await call("get_block", { session, block: "envs" })).result
+            if (viewData?._tag === "Read" && viewData.data.path === "away/Documents")
+              walked = viewData.data.levels
+            else await Bun.sleep(20)
+          }
+          expect(walked).toEqual([listed])
+        },
+      )
+    } finally {
+      chmodSync(locked, 0o755)
+    }
+  }, 30_000)
 })
 
 describe("runbooks mcp --app", () => {
@@ -304,6 +646,11 @@ describe("runbooks mcp --app", () => {
     try {
       const { tools } = await agent.mcp.listTools()
       expect(tools.map((tool) => tool.name)).toContain("run_block")
+      // The app's tools: the person answers in its window.
+      const runBlock = tools.find((tool) => tool.name === "run_block")?.description
+      expect(runBlock).toMatch(/in the window/)
+      expect(runBlock).not.toMatch(/no window is open/i)
+      expect(agent.mcp.getInstructions()).toContain("wait_for_block")
       const settings = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
       expect(settings.isError).toBe(true)
       expect(settings.structuredContent).toMatchObject({ error: { _tag: "AppUnavailable" } })

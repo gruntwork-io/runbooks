@@ -4,7 +4,7 @@
  * it (`runbooks/block-name-outside-its-folder`), and the core's tests test
  * the core, not a block.
  */
-import { Effect, Option, Schema, Stream } from "effect"
+import { Array as Arr, Effect, Option, Schema, Stream } from "effect"
 import {
   type Alias,
   BlockId,
@@ -13,16 +13,29 @@ import {
   defineDisplay,
   defineForm,
   defineTask,
+  type MethodLook,
   RunbookPath,
+  type ViewInput,
 } from "@runbooks/blocks-core/contract"
 import {
-  FieldType,
+  ElementTypes,
+  type Field,
   FieldValue,
   type FormSpec,
-  OptionsSource,
-  Validation,
+  LengthRule,
+  ListItems,
+  Options,
+  PatternText,
+  PlainRule,
+  regexRule,
+  type Validation,
 } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
+import { viewTemplateVariables } from "@runbooks/blocks-core/template"
+import { fill, viewFillSources } from "../document/fill.ts"
+import { LIMITS } from "../engine/protocol.ts"
+import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 
 /**
  * Display, markdown children, its own `title` and `description`, which are
@@ -96,9 +109,49 @@ const when = defineDisplay({
 })
 
 /**
- * Display whose `text` is the last code fence in it (`fence` children), as
- * TemplateInline's preview is, under the name `file`, and whose view gets
- * `text` as written (`asWritten`), as TemplateInline's gets its template.
+ * A file rendered for a block's view, as TemplateInline's view data is:
+ * its name, filled, and the renderer's text, or its failure.
+ */
+const RenderedFile = Schema.Union([
+  Schema.TaggedStruct("Rendered", { file: Schema.String, text: Schema.String }),
+  Schema.TaggedStruct("Failed", { file: Schema.String, message: Schema.String }),
+])
+
+/**
+ * Just enough of TemplateInline's read for the engine's tests: `template`
+ * rendered with what the read gets, within the renderer's preview bounds,
+ * under `file` filled.
+ */
+const renderedFile = (file: string, template: string, input: ViewInput) =>
+  Effect.gen(function* () {
+    const renderer = yield* BoilerplateRenderer
+    const name = fill(file, viewFillSources(input)).value
+    return yield* renderer
+      .renderPreview(template, viewTemplateVariables(input), {
+        timeLimitMillis: LIMITS.previewTimeLimitMillis,
+        maxChars: LIMITS.maxViewDataChars,
+      })
+      .pipe(
+        Effect.map(({ text }): typeof RenderedFile.Type => ({
+          _tag: "Rendered",
+          file: name,
+          text,
+        })),
+        Effect.catch((error) =>
+          Effect.succeed<typeof RenderedFile.Type>({
+            _tag: "Failed",
+            file: name,
+            message: error.message,
+          }),
+        ),
+      )
+  })
+
+/**
+ * Display whose `text` is the last code fence in it (`fence` children),
+ * which its view data renders, as TemplateInline's is, under the name
+ * `file`, and whose view gets `text` as written (`asWritten`), as
+ * TemplateInline's gets its template.
  */
 const snippet = defineDisplay({
   name: "Snippet",
@@ -111,13 +164,19 @@ const snippet = defineDisplay({
   runbookFiles: () => [],
   provides: [],
   effects: [],
-  preview: (p) => ({ file: p.file ?? "snippet.txt", template: p.text }),
+  viewData: {
+    schema: RenderedFile,
+    does: "render the file its template shows",
+    templates: (p) => [p.file ?? "snippet.txt", p.text],
+    read: (p, input) => renderedFile(p.file ?? "snippet.txt", p.text, input),
+  },
 })
 
 /**
  * Task whose `template` is the last code fence in it, as TemplateInline's
  * Generate is: what the fence reads, it waits for. Its instruction says
- * whether the file it previews is drawn above it (`InstructionView`).
+ * whether its view, with the file its view data renders, is drawn above
+ * it (`InstructionView`).
  */
 const render = defineTask({
   name: "Render",
@@ -132,11 +191,55 @@ const render = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: (p, _reads, view) => [
-    { kind: "text", markdown: view?.previewed === true ? "Save the file above." : "Save this:" },
+    { kind: "text", markdown: view?.viewDrawn === true ? "Save the file above." : "Save this:" },
     { kind: "code", language: "text", code: p.template },
   ],
-  plugins: [],
-  preview: (p) => ({ file: p.file, template: p.template }),
+  viewData: {
+    schema: RenderedFile,
+    does: "render the file its template shows",
+    templates: (p) => [p.file, p.template],
+    read: (p, input) => renderedFile(p.file, p.template, input),
+  },
+})
+
+/**
+ * Display whose view data is `value` as a number, a test's handle on what
+ * the engine keeps of a read: `"never"` reads forever, `"die"` dies,
+ * `"throw"` throws as it is asked, before it makes an effect, and any
+ * other text that is no number gives NaN, which its schema can't encode as
+ * JSON. `size` gives a text too, of `fill`, `x` unless given, that many
+ * times over.
+ */
+const gauge = defineDisplay({
+  name: "Gauge",
+  since: "0.1.0",
+  class: "display",
+  props: Schema.Struct({
+    value: Schema.String,
+    size: Schema.optionalKey(Schema.Int),
+    fill: Schema.optionalKey(Schema.String),
+  }),
+  children: { kind: "none" },
+  asWritten: [],
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+  viewData: {
+    schema: Schema.Struct({ value: Schema.Number, text: Schema.String }),
+    does: "read its gauge",
+    read: (p) => {
+      if (p.value === "throw") throw new Error("The gauge broke as it was asked.")
+      return p.value === "never"
+        ? Effect.never
+        : p.value === "die"
+          ? Effect.die(new Error("The gauge broke."))
+          : Effect.succeed({
+              value: Number(p.value),
+              text: (p.fill ?? "x").repeat(p.size ?? 0),
+            })
+    },
+  },
 })
 
 const RunProps = Schema.Struct({
@@ -168,42 +271,84 @@ const run = defineTask({
   outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: p.shell ?? "bash", code: p.command ?? "" }],
-  plugins: [],
   shown: { props: ["doneMessage"], markdown: ["doneMessage"] },
   cosmetic: ["doneMessage"],
 })
 
-/** A field as a toy form's YAML writes it: a `Field` whose flags default to off. */
-export const ToyField = Schema.Struct({
+/**
+ * A rule as a toy form's YAML writes it: a regex's pattern is its text,
+ * compiled with no flags, and the decode refuses one that doesn't compile.
+ * Each plain kind is a member of its own, so a decode picks the member by
+ * `kind` and reports only that member's problems.
+ */
+const ToyRule = Schema.Union([
+  ...PlainRule.fields.kind.literals.map((kind) =>
+    Schema.Struct({ kind: Schema.Literal(kind), message: PlainRule.fields.message }),
+  ),
+  LengthRule,
+  Schema.Struct({
+    kind: Schema.Literal("regex"),
+    pattern: PatternText,
+    message: Schema.optionalKey(Schema.String),
+  }),
+])
+
+/** What every toy field has, whatever its type: a `Field`'s, its flags defaulting to off. */
+const toyFields = {
   name: Schema.String,
-  type: FieldType,
   description: Schema.optionalKey(Schema.String),
   default: Schema.optionalKey(FieldValue),
   required: Schema.optionalKey(Schema.Boolean),
-  options: Schema.optionalKey(Schema.Array(Schema.String)),
-  optionLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  optionsFrom: Schema.optionalKey(OptionsSource),
-  schema: Schema.optionalKey(Schema.Record(Schema.String, FieldType)),
-  schemaInstanceLabel: Schema.optionalKey(Schema.String),
-  multiline: Schema.optionalKey(Schema.Literal(true)),
-  section: Schema.optionalKey(Schema.String),
-  validations: Schema.optionalKey(Schema.Array(Validation)),
+  validations: Schema.optionalKey(Schema.Array(ToyRule)),
   sensitive: Schema.optionalKey(Schema.Boolean),
+  section: Schema.optionalKey(Schema.String),
   locked: Schema.optionalKey(Schema.Boolean),
   hidden: Schema.optionalKey(Schema.Boolean),
   setBy: Schema.optionalKey(Schema.Literals(["view", "person"])),
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-})
+}
 
-export const toyFormSpec = (fields: ReadonlyArray<typeof ToyField.Type>): FormSpec => ({
-  fields: fields.map((field) => ({
+/**
+ * A field as a toy form's YAML writes it: a `Field`, by its type, whose
+ * flags default to off. Each type is a member of its own, so a decode
+ * picks the member by `type` and reports only that member's problems.
+ */
+export const ToyField = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("string"),
+    ...toyFields,
+    multiline: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({ type: Schema.Literal("int"), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("float"), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("bool"), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("enum"), ...toyFields, options: Options }),
+  Schema.Struct({
+    type: Schema.Literal("list"),
+    ...toyFields,
+    items: Schema.optionalKey(ListItems),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("map"),
+    ...toyFields,
+    schema: Schema.optionalKey(ElementTypes),
+    schemaInstanceLabel: Schema.optionalKey(Schema.String),
+  }),
+])
+export type ToyField = typeof ToyField.Type
+
+const ruleOf = (rule: typeof ToyRule.Type): Validation =>
+  rule.kind === "regex" ? Option.getOrThrow(regexRule(rule.pattern, rule.message)) : rule
+
+export const toyFormSpec = (fields: ReadonlyArray<ToyField>): FormSpec => ({
+  fields: fields.map((field): Field => ({
     description: "",
     required: false,
-    validations: [],
     sensitive: false,
     locked: false,
     hidden: false,
     ...field,
+    validations: (field.validations ?? []).map(ruleOf),
   })),
   sections: [],
 })
@@ -221,7 +366,6 @@ const form = defineForm({
   effects: [],
   outputs: (p) => Object.fromEntries(p.variables.map((v) => [v.name, { field: v.name }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
-  plugins: [],
 })
 
 /**
@@ -249,7 +393,6 @@ const publisher = defineForm({
   outputs: (p) =>
     Object.fromEntries(Object.entries(p.outputs).map(([output, field]) => [output, { field }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
-  plugins: [],
   shown: { props: ["label", "levels"], markdown: ["label"] },
   cosmetic: ["label"],
 })
@@ -273,14 +416,25 @@ const embed = defineForm({
     Effect.succeed(
       toyFormSpec(p.outputs.map((name) => ({ name, type: "string", required: true }))),
     ),
-  plugins: [],
 })
 
 /**
+ * What a Picker's view picks from: the folders in the one its field's path
+ * names, in its root, by name as the file system gives them; or that the
+ * folder could not be read; or that its root is a repository not made yet.
+ * Each says the path it read, as the read got it.
+ */
+const PickerData = Schema.Union([
+  Schema.TaggedStruct("Listed", { path: Schema.String, folders: Schema.Array(Schema.String) }),
+  Schema.TaggedStruct("Unreadable", { path: Schema.String }),
+  Schema.TaggedStruct("NoRepository", {}),
+])
+
+/**
  * Form like DirPicker: one `path` field, published as `PATH`, which its
- * view picks from the folders it lists (`FormBlock.folders`): in `root`, a
- * folder in the runbook's folder, or in the repository `from` names, at
- * most `levels` deep. `secret` makes the field sensitive.
+ * view picks from the folders its view data lists: in the folder the path
+ * names in `root`, a folder in the runbook's folder, or in the repository
+ * `from` names. `secret` makes the field sensitive.
  */
 const picker = defineForm({
   name: "Picker",
@@ -289,7 +443,6 @@ const picker = defineForm({
   props: Schema.Struct({
     root: Schema.optionalKey(Schema.String),
     from: Schema.optionalKey(BlockId),
-    levels: Schema.optionalKey(Schema.Int),
     secret: Schema.optionalKey(Schema.Boolean),
   }),
   children: { kind: "none" },
@@ -300,15 +453,35 @@ const picker = defineForm({
   outputs: () => ({ PATH: { field: "path" } }),
   fields: (p) =>
     Effect.succeed(toyFormSpec([{ name: "path", type: "string", sensitive: p.secret ?? false }])),
-  plugins: [],
-  folders: (p) => ({
-    root:
-      p.from === undefined
-        ? { root: "runbook", path: p.root ?? "." }
-        : { root: "repository", path: "." },
-    field: "path",
-    depth: p.levels,
-  }),
+  viewData: {
+    schema: PickerData,
+    does: "list the folders under its root folder",
+    read: (p, input) =>
+      Effect.gen(function* () {
+        const base =
+          p.from === undefined
+            ? Option.some([input.roots.runbook, ...(p.root ?? ".").split("/")])
+            : Option.map(input.repository, (ref) => [ref.path])
+        if (Option.isNone(base)) return { _tag: "NoRepository" } as const
+        const value = input.values.get("path")
+        const path = typeof value === "string" ? value : ""
+        const at = [...base.value, ...path.split("/")]
+          .filter((name) => name !== "" && name !== ".")
+          .join("/")
+        const fs = yield* FileSystem
+        const listed = yield* Effect.result(fs.readdirWithTypes(at))
+        return listed._tag === "Failure"
+          ? ({ _tag: "Unreadable", path } as const)
+          : ({
+              _tag: "Listed",
+              path,
+              folders: listed.success
+                .filter((entry) => entry.isDirectory)
+                .map((entry) => entry.name)
+                .sort(),
+            } as const)
+      }),
+  },
 })
 
 /** Task that names a credential by a reference prop of its own, and makes a repository. */
@@ -323,7 +496,7 @@ const clone = defineTask({
   children: { kind: "none" },
   references: { gitAuthId: "git-credential" },
   runbookFiles: () => [],
-  provides: ["run", "repository"],
+  provides: ["run"],
   effects: ["network"],
   outputs: () => ({ path: { sensitive: false } }),
   paths: (p) => ({
@@ -339,7 +512,6 @@ const clone = defineTask({
   repository: "target",
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: "bash", code: `git clone ${p.url}` }],
-  plugins: [],
 })
 
 const GitLoginProps = Schema.Struct({
@@ -359,7 +531,7 @@ const gitLogin = defineCredential({
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
-  provides: ["env", "git-credential"],
+  provides: ["env"],
   effects: ["network"],
   scope: "git",
   provider: "git",
@@ -370,6 +542,7 @@ const gitLogin = defineCredential({
     pins: {},
     requirements: [],
     settings: {},
+    methods: Option.none(),
     defaultMethod: Option.none(),
     methodDefaults: {},
   }),
@@ -395,10 +568,27 @@ const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: 
  * per-method field defaults. Its provider is named "cloud". `keysFrom` names
  * a block directly, a source after the environment. `sources` lists the
  * sources in place of the environment, naming its blocks inside its
- * entries, as AwsAuth's `detectCredentials` does. Shows `note`, which a
- * reload may change and keep its login (`cosmetic`). Its scope is
- * AwsAuth's, "aws", so `awsAuthId` may name it.
+ * entries, as AwsAuth's `detectCredentials` does. `named` lists sources
+ * the provider names itself, after those. `methods` lists the sign-in
+ * methods it offers, as written: an empty list offers every one. Shows
+ * `note`, which a reload may change and keep its login (`cosmetic`). Its
+ * scope is AwsAuth's, "aws", so `awsAuthId` may name it.
  */
+/** CloudLogin's look of its `keys` method, which names a field the method lacks, and none of `sso`. */
+const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
+  keys: {
+    icon: "key-round",
+    description: "Signs in with **access keys**.",
+    submit: "Use keys",
+    help: [{ question: "Where are my keys?", answer: "In the [console](https://example.com)." }],
+    fields: {
+      accessKey: { placeholder: "AKIAEXAMPLE", help: "It starts with `AKIA`." },
+      secretKey: { placeholder: "wJalrEXAMPLEKEY" },
+      region: { placeholder: "us-east-1" },
+    },
+  },
+}
+
 const cloudLogin = defineCredential({
   name: "CloudLogin",
   since: "0.1.0",
@@ -410,14 +600,18 @@ const cloudLogin = defineCredential({
     prefix: Schema.optionalKey(Schema.String),
     keysFrom: Schema.optionalKey(BlockId),
     sources: Schema.optionalKey(Schema.Array(CloudSource)),
+    named: Schema.optionalKey(Schema.Array(Schema.String)),
     scopes: Schema.optionalKey(Schema.Array(Schema.String)),
     /** Never empty, as AwsAuth's region. */
     region: Schema.optionalKey(Schema.NonEmptyString),
     method: Schema.optionalKey(Schema.String),
+    methods: Schema.optionalKey(Schema.Array(Schema.String)),
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
     note: Schema.optionalKey(Schema.String),
+    /** Draws its methods with `CLOUD_LOOKS`. */
+    looks: Schema.optionalKey(Schema.Boolean),
   }),
   children: { kind: "none" },
   references: {
@@ -445,6 +639,7 @@ const cloudLogin = defineCredential({
                 : { kind: "outputs" as const, from: source.block },
             ) ?? [{ kind: "env" as const, prefix: Option.fromUndefinedOr(p.prefix) }]),
             ...(p.keysFrom === undefined ? [] : [{ kind: "outputs" as const, from: p.keysFrom }]),
+            ...(p.named ?? []).map((name) => ({ kind: "named" as const, name })),
           ],
     pins: {
       ...(p.account === undefined ? {} : { account: p.account }),
@@ -452,23 +647,27 @@ const cloudLogin = defineCredential({
     },
     requirements: p.scopes === undefined ? [] : [{ kind: "scopes", scopes: p.scopes }],
     settings: p.region === undefined ? {} : { defaultRegion: p.region },
+    methods:
+      p.methods !== undefined && Arr.isReadonlyArrayNonEmpty(p.methods)
+        ? Option.some(p.methods)
+        : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
+    ...(p.looks === true ? { methodLooks: CLOUD_LOOKS } : {}),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
-  shown: { props: ["note"] },
   cosmetic: ["note"],
 })
 
-const gitHubLogin: Alias<typeof GitLoginProps.Type> = {
+const gitHubLogin: Alias<typeof GitLoginProps> = {
   name: "GitHubLogin",
   since: "0.1.0",
   of: "GitLogin",
   locked: { provider: "github" },
 }
 
-const bash: Alias<typeof RunProps.Type> = {
+const bash: Alias<typeof RunProps> = {
   name: "Bash",
   since: "0.2.0",
   of: "Run",
@@ -527,7 +726,6 @@ const askAsked = defineForm({
         })),
       ),
     ),
-  plugins: [],
   shown: { props: ["question"] },
   viewValues: (p) => p.shares === true,
 })
@@ -561,4 +759,5 @@ export const TOY_REGISTRY = {
   Ask: ask,
   Snippet: snippet,
   Render: render,
+  Gauge: gauge,
 } satisfies Registry

@@ -24,15 +24,19 @@ import {
   Layer,
   Option,
   Random,
+  Redacted,
   Result,
   Schema,
-  type Scope,
+  Scope,
+  Semaphore,
   Stream,
+  SubscriptionRef,
 } from "effect"
 import type { Rpc } from "effect/rpc"
 import { BlockId, type ShowCondition } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
-import { type Registry, resolveNode, type ServicesOf } from "@runbooks/blocks-core/registry"
+import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
+import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { blockName } from "@runbooks/core/document/graph"
@@ -49,15 +53,22 @@ import {
   type BlockView,
   type EngineClient,
   type EngineCommand,
+  type EngineEvent,
+  type EventEnvelope,
   Forbidden,
   LIMITS,
+  type LogLine,
+  type LogPage,
   type OutputView,
+  type RunId,
   type SessionId,
 } from "@runbooks/core/protocol"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
-import { redactSecrets, secretValues } from "@runbooks/core/domain/vcs/redact"
+import { secretValues } from "@runbooks/core/domain/vcs/redact"
+import { providerWords } from "@runbooks/core/credential/lifecycle"
+import { markedInvisible } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
@@ -107,8 +118,9 @@ type CaseCommand =
   | "GetBlock"
   | "GetOutputs"
   | "ActOnCredential"
+  | "ReadEvents"
 
-type CommandOf<Tag extends CaseCommand> = Rpc.ExtractTag<EngineCommand, Tag>
+type CommandOf<Tag extends EngineCommand["_tag"]> = Rpc.ExtractTag<EngineCommand, Tag>
 
 /** Why a command got no answer from the engine: its transport's failure, or a middleware's refusal. */
 interface Undelivered {
@@ -125,14 +137,26 @@ export type CaseClient = {
   ) => Effect.Effect<Rpc.Success<CommandOf<Tag>>, Rpc.Error<CommandOf<Tag>> | Undelivered>
 }
 
+/** The commands `--verbose`'s log sends besides `Events`, which it follows. */
+type LogCommand = "GetSession" | "GetBlock" | "CloseSession"
+
+/** How `--verbose`'s log follows a test case's session and closes it, and gets the engine's answers. */
+export type LogClient = {
+  readonly [Tag in LogCommand]: (
+    payload: Rpc.PayloadConstructor<CommandOf<Tag>>,
+  ) => Effect.Effect<Rpc.Success<CommandOf<Tag>>, Rpc.Error<CommandOf<Tag>> | Undelivered>
+} & {
+  readonly Events: (
+    payload: Rpc.PayloadConstructor<CommandOf<"Events">>,
+  ) => Stream.Stream<EventEnvelope, Rpc.Error<CommandOf<"Events">> | Undelivered>
+}
+
 /** A test case's session, open and trusted. */
 export interface CaseSession {
   readonly client: CaseClient
   readonly session: SessionId
   /** The session's `generated/` folder, where a file assertion's relative path resolves. */
   readonly generated: string
-  /** The environment the session's blocks read: the one its engine started with, the test case's `env` on top. */
-  readonly environment: Readonly<Record<string, string>>
 }
 
 /**
@@ -166,8 +190,6 @@ const DEFAULT_TIMEOUT_MILLIS = 5 * 60 * 1000
 const CANCEL_WAIT_MILLIS = 10_000
 /** How long a credential block has to settle after the session is trusted. */
 const CREDENTIAL_WAIT_MILLIS = 30_000
-/** How often a credential step looks again at a block starting over, which has no state yet. */
-const STARTING_OVER_POLL_MILLIS = 100
 /** The log lines a step's report keeps: its last. */
 const REPORTED_LOG_LINES = 200
 /** The largest file a file assertion reads. */
@@ -255,8 +277,6 @@ interface Ended {
   readonly view?: BlockView
 }
 
-type Blocker = Extract<NonNullable<BlockView["status"]>, { readonly _tag: "Blocked" }>["by"][number]
-
 /** What a blocked block waits for, after "Waiting for". */
 function waitingFor(blocker: Blocker): string {
   switch (blocker._tag) {
@@ -277,18 +297,19 @@ function waitingFor(blocker: Blocker): string {
 
 /**
  * What a block's status says it did, as a step's `actual`. `errors` are its
- * configuration's (`Session.configErrors`); `secrets` are the session's.
+ * configuration's (`Session.configErrors`). A display block has no status:
+ * it ended well unless its configuration has errors.
  */
-function endedAs(
-  view: BlockView,
-  errors: ReadonlyArray<string>,
-  secrets: Session["secrets"],
-): Ended {
-  const { status } = view
-  if (status === undefined)
+function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
+  if (view.class === "display")
     return errors.length > 0
       ? { actual: "config_error", message: errors[0], view }
       : { actual: "success", view }
+  return endedWith(view.status, view, errors)
+}
+
+/** What `status`, the status of the block `view` shows, says it did, as a step's `actual`. */
+function endedWith(status: BlockStatus, view: BlockView, errors: ReadonlyArray<string>): Ended {
   switch (status._tag) {
     case "Done":
       return { actual: status.outcome === "warning" ? "warn" : "success", view }
@@ -321,10 +342,12 @@ function endedAs(
             view,
           }
         case "CredentialError":
-          return { actual: "fail", message: credentialFailure(error, secrets), view }
+          return { actual: "fail", message: credentialFailure(error), view }
         case "TaskBlocked":
           return { actual: "blocked", message: `Waiting for ${error.by.join(", ")}`, view }
+        // Its message follows the prop's name, as the window says it.
         case "PropError":
+          return { actual: "fail", message: `\`${error.prop}\` ${error.message}`, view }
         case "PathOutsideRoot":
           return { actual: "fail", message: error.message, view }
       }
@@ -340,12 +363,8 @@ function endedAs(
  * outputs it reads), each value it reads is filled, its own form is, and
  * it shows. Otherwise what its status says keeps it from starting.
  */
-function readiness(
-  view: BlockView,
-  errors: ReadonlyArray<string>,
-  secrets: Session["secrets"],
-): Ended {
-  return view.actions.includes("run") ? { actual: "ready", view } : endedAs(view, errors, secrets)
+function readiness(view: BlockView, errors: ReadonlyArray<string>): Ended {
+  return view.actions.includes("run") ? { actual: "ready", view } : endedAs(view, errors)
 }
 
 /**
@@ -361,7 +380,9 @@ type InvalidInputs = ReadonlyMap<BlockId, ReadonlyArray<string>>
  * why.
  */
 function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs): Ended {
-  const status = ended.view?.status
+  const { view } = ended
+  // A display block has no status, so no form keeps it waiting.
+  const status = view === undefined || view.class === "display" ? undefined : view.status
   const forms =
     status?._tag === "NeedsInput"
       ? [block]
@@ -376,7 +397,6 @@ function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs)
 interface Session {
   readonly client: CaseClient
   readonly session: SessionId
-  readonly registry: Registry
   readonly document: RunbookDocument
   /**
    * Each misconfigured block's errors, by its index, as the engine has
@@ -391,8 +411,6 @@ interface Session {
   readonly invalidInputs: InvalidInputs
   /** Each block the test case's `inputs` name, given a value or left empty. */
   readonly named: ReadonlySet<BlockId>
-  /** The values of CaseSession's environment that no credential error a step quotes shows (`secretValues`). */
-  readonly secrets: ReadonlyArray<string>
 }
 
 /**
@@ -442,36 +460,88 @@ const settle = (s: Session, block: BlockId, millis: number) =>
 /** A credential block once its step's wait is over, and why the wait ended early, if it did. */
 interface Settled {
   readonly view: BlockView
-  readonly why: "timedOut" | "stopped" | undefined
+  readonly why: "timedOut" | "stopped" | "closed" | undefined
 }
+
+/** A credential block's state, as its view has it: a block of another class has none. */
+const credentialOf = (view: BlockView) =>
+  view.class === "credential" ? view.credential : undefined
+
+/** A task's latest run's log, as its view has it: a block of another class runs nothing. */
+const logOfView = (view: BlockView): LogPage | undefined =>
+  view.class === "task" ? view.log : undefined
+
+/** A credential block that started over: no state, and Idle until the engine starts it again. */
+const startingOver = (view: BlockView): boolean =>
+  view.class === "credential" && view.credential === undefined && view.status._tag === "Idle"
+
+/** Whether `event` can end a credential block's starting over: it moves the block's state or status. */
+const movesCredential = (event: EngineEvent, block: BlockId): boolean =>
+  (event._tag === "CredentialChanged" || event._tag === "BlockStatusChanged") &&
+  event.block === block
+
+/**
+ * Waits for the engine to log an event that moves the credential block
+ * after `after`, a view's `sequence`, so none logged since that view is
+ * missed: "moved", or why the wait ended first: the session closed,
+ * `millis` passed, or Ctrl-C or SIGTERM. It reads the events a page at a
+ * time (`ReadEvents`), not as the window's stream (`Events`), since an
+ * agent's tools have no stream and `runCase` also drives a test over MCP.
+ */
+const nextMove = (s: Session, block: BlockId, after: number | undefined, millis: number) =>
+  Effect.gen(function* () {
+    const started = yield* Clock.monotonicTimeNanos
+    const read = Effect.gen(function* () {
+      let from = after
+      for (;;) {
+        const left = millis - (yield* millisSince(started))
+        if (left <= 0) return "timedOut" as const
+        const waits = Math.min(left, LIMITS.maxWaitMillis)
+        const asked = yield* Clock.monotonicTimeNanos
+        const page = yield* s.client.ReadEvents({
+          session: s.session,
+          ...(from === undefined ? {} : { after: from }),
+          timeoutMillis: waits,
+        })
+        const events = page.events.map(({ event }) => event)
+        if (events.some((event) => event._tag === "SessionClosed")) return "closed" as const
+        if (events.some((event) => movesCredential(event, block))) return "moved" as const
+        // No event comes after SessionClosed, so a read past it answers at once with none.
+        if (events.length === 0 && (yield* millisSince(asked)) < waits) return "closed" as const
+        from = page.next ?? from
+      }
+    })
+    return yield* Effect.raceFirst(read, Deferred.await(s.stop).pipe(Effect.as("stopped" as const)))
+  })
 
 /**
  * Waits for a credential block to settle, up to `millis`: to stop running
  * (Detecting, Confirming, SigningIn) and to have a state. A block that
  * starts over, as what its props read changed, has no state, and is Idle,
  * not Running, until the engine starts it again, so WaitForBlock returns at
- * once: it is looked at again. It has no run to cancel: at the bound, or on
- * Ctrl-C or SIGTERM, it is read as it is then, and the test case's end
- * closes the session, which stops its provider's call.
+ * once: it is looked at again once the engine logs that it moved, its
+ * `CredentialChanged` to Detecting as `CredentialStartedOver` promises. It
+ * has no run to cancel: at the bound, or on Ctrl-C or SIGTERM, it is read
+ * as it is then, and the test case's end closes the session, which stops
+ * its provider's call.
  */
 const settleCredential = (s: Session, block: BlockId, millis: number) =>
   Effect.gen(function* () {
     const started = yield* Clock.monotonicTimeNanos
+    const left = Effect.map(millisSince(started), (since) => Math.max(1, millis - since))
+    const now = s.client.GetBlock({ session: s.session, block })
     for (;;) {
-      const outcome = yield* waitFor(s, block, Math.max(1, millis - (yield* millisSince(started))))
-      const view =
-        typeof outcome === "string"
-          ? yield* s.client.GetBlock({ session: s.session, block })
-          : outcome
-      const startingOver = view.credential === undefined && view.status?._tag === "Idle"
+      const outcome = yield* waitFor(s, block, yield* left)
       // A wait that ended early has passed `millis`, or `stop` is done.
-      if (
-        !startingOver ||
-        (yield* millisSince(started)) >= millis ||
-        (yield* Deferred.isDone(s.stop))
-      )
-        return { view, why: typeof outcome === "string" ? outcome : undefined } satisfies Settled
-      yield* Effect.sleep(STARTING_OVER_POLL_MILLIS)
+      if (typeof outcome === "string") return { view: yield* now, why: outcome } satisfies Settled
+      if (!startingOver(outcome)) return { view: outcome, why: undefined } satisfies Settled
+      const move = yield* nextMove(s, block, outcome.sequence, yield* left)
+      // A closed session's block stays as it was last shown.
+      if (move === "closed") return { view: outcome, why: move } satisfies Settled
+      if (move !== "moved") return { view: yield* now, why: move } satisfies Settled
+      // `left` is never below 1 ms, so a move that keeps coming would look again past the bound.
+      if ((yield* millisSince(started)) >= millis)
+        return { view: yield* now, why: "timedOut" } satisfies Settled
     }
   })
 
@@ -480,12 +550,13 @@ const settleCredential = (s: Session, block: BlockId, millis: number) =>
  * bound, a block still looking for a login or checking one it found says
  * which, and the bound.
  */
-function credentialEnded(
-  { view, why }: Settled,
-  errors: ReadonlyArray<string>,
-  secrets: Session["secrets"],
-): Ended {
-  const state = view.credential?._tag
+function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>): Ended {
+  if (why === "closed")
+    return {
+      ...endedAs(view, errors),
+      message: "The session closed before the block started again.",
+    }
+  const state = credentialOf(view)?._tag
   const doing =
     why !== "timedOut"
       ? undefined
@@ -494,7 +565,7 @@ function credentialEnded(
         : state === "Confirming"
           ? "confirming the login it found"
           : undefined
-  if (doing === undefined) return endedAs(view, errors, secrets)
+  if (doing === undefined) return endedAs(view, errors)
   return {
     actual: "running",
     message: `The block was still ${doing} at the end of the step's ${CREDENTIAL_WAIT_MILLIS / 1000}-second wait.`,
@@ -507,40 +578,44 @@ function credentialEnded(
  * block declares it. A name it does not declare stays as written, so
  * SetValues refuses it.
  */
-function fieldOfOutput(
-  registry: Registry,
-  node: BlockNode | undefined,
-): (output: string) => string {
-  const block = node === undefined ? undefined : resolveNode(registry, node)?.block
+function fieldOfOutput(node: BlockNode | undefined): (output: string) => string {
   const declared =
-    block?.class === "form" && node?.props !== undefined ? block.outputs(node.props) : {}
+    node?._tag === "Configured" && node.class === "form" ? node.block.outputs(node.props) : {}
   const fields = new Map(Object.entries(declared).map(([output, { field }]) => [output, field]))
   return (output) => fields.get(output) ?? output
 }
 
 type CredentialFailure = Extract<
-  Extract<NonNullable<BlockView["status"]>, { readonly _tag: "Failed" }>["error"],
+  Extract<BlockStatus, { readonly _tag: "Failed" }>["error"],
   { readonly _tag: "CredentialError" }
 >
 
 /**
- * A credential block's error, as a step's message. The credential client
- * scrubs only the secrets it was handed, and a provider may quote a value
- * it read from the environment, so the environment's secrets are redacted
- * here too. A run's CI log is often public.
+ * A credential block's error, as a step's message: the engine has
+ * redacted every secret of the case's environment from it before it cut
+ * it (`EngineOptions.secrets`, `engineFor`). A report is read in a terminal,
+ * so each invisible character is marked (`markedInvisible`): a
+ * signed-out block's last error comes from its state, which the engine
+ * does not mark.
  */
-function credentialFailure(error: CredentialFailure, secrets: Session["secrets"]): string {
-  return redactSecrets(`${error.kind}: ${error.message}`, secrets)
+function credentialFailure(error: CredentialFailure): string {
+  return markedInvisible(`${error.kind}: ${error.message}`)
 }
+
+/** A provider's words in a report: cut (`providerWords`), then each invisible character marked. */
+const shown = (words: string): string => markedInvisible(providerWords(words))
 
 /**
  * What a signed-in credential block found, as a step's message: never a
- * secret. A step that expects skip also says what to change.
+ * secret. A step that expects skip also says what to change. The login's
+ * principal and source are the provider's words, which the engine keeps
+ * whole: each is cut as every client cuts them (`providerWords`) and its
+ * invisible characters marked, since a report is read in a terminal.
  */
 function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
-  const credential = ended.view?.credential
+  const credential = ended.view === undefined ? undefined : credentialOf(ended.view)
   if (ended.actual !== "success" || credential?._tag !== "Ready") return ended
-  const found = `It found a login: ${credential.identity.principal}, from ${credential.source}.`
+  const found = `It found a login: ${shown(credential.identity.principal)}, from ${shown(credential.source)}.`
   return {
     ...ended,
     message:
@@ -555,11 +630,11 @@ function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
  * `skip`. A login it found and passed over, as one its provider refused,
  * counts as none; the step's message says why it was passed over.
  */
-function noLogin(view: BlockView, secrets: Session["secrets"]): Ended {
-  const state = view.credential
+function noLogin(view: BlockView): Ended {
+  const state = credentialOf(view)
   const why =
     state?._tag === "SignedOut" && state.lastError !== undefined
-      ? ` ${credentialFailure(state.lastError, secrets)}`
+      ? ` ${credentialFailure(state.lastError)}`
       : ""
   return { actual: "skip", message: `No login was found to sign in with.${why}`, view }
 }
@@ -581,39 +656,36 @@ const runBlock = (
     const errors = (node === undefined ? undefined : s.configErrors.get(node.index)) ?? []
     if (node?.class === "credential") {
       const looked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
-      const state = looked.view.credential?._tag
+      const state = credentialOf(looked.view)?._tag
       // As today's runner: a login it finds is used, so the test confirms it, as the person would.
       if (state === "Found") {
         yield* s.client.ActOnCredential({ session: s.session, block, action: { _tag: "Confirm" } })
         // Confirming, which is running, until the provider has checked the login.
         const checked = yield* settleCredential(s, block, CREDENTIAL_WAIT_MILLIS)
-        const after = checked.view.credential
+        const after = credentialOf(checked.view)
         // The provider refused the login it found: the block is signed out, saying why.
         if (after?._tag === "SignedOut" && after.lastError !== undefined)
           return {
             actual: "fail",
-            message: credentialFailure(after.lastError, s.secrets),
+            message: credentialFailure(after.lastError),
             view: checked.view,
           } satisfies Ended
-        return signedIn(credentialEnded(checked, errors, s.secrets), expect)
+        return signedIn(credentialEnded(checked, errors), expect)
       }
       // As today's runner: with no login to find, the step is skipped.
-      if (state === "SignedOut") return noLogin(looked.view, s.secrets)
-      return signedIn(credentialEnded(looked, errors, s.secrets), expect)
+      if (state === "SignedOut") return noLogin(looked.view)
+      return signedIn(credentialEnded(looked, errors), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
     if (target?.kind === "display" || node?.class === "display")
-      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
+      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
     // An external block never runs: its step, which expects blocked or ready, reads it.
     if (target?.kind === "external") {
       const shows = node?.class === "task" ? yield* showing(s, node, block, expect) : undefined
-      return (
-        shows ??
-        readiness(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
-      )
+      return shows ?? readiness(yield* s.client.GetBlock({ session: s.session, block }), errors)
     }
     if (step.set_outputs !== undefined) {
-      const fieldOf = fieldOfOutput(s.registry, node)
+      const fieldOf = fieldOfOutput(node)
       const given = Object.entries(step.set_outputs)
       const { rejected } = yield* s.client.SetValues({
         session: s.session,
@@ -635,37 +707,44 @@ const runBlock = (
       const shows = yield* showing(s, node, block, expect)
       if (shows !== undefined) return shows
     }
-    const result = yield* s.client
-      .RunBlock({
-        session: s.session,
-        block,
-        // Sent ahead, with no folder's path: a test answers whatever folder the run meets.
-        ...(step.existing_folder === undefined
-          ? {}
-          : { existingFolder: { choice: step.existing_folder } }),
-      })
-      // An agent driving the test case over MCP may be refused a run a person may make.
-      .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))
+    const result = yield* (
+      s.client
+        .RunBlock({
+          session: s.session,
+          block,
+          // Sent ahead, naming no subject: the test file's own answer for whatever the run meets.
+          ...(step.answer === undefined ? {} : { answer: { choice: step.answer, ahead: true } }),
+        })
+        // An agent driving the test case over MCP may be refused a run a person may make.
+        .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))
+    )
     switch (result._tag) {
       case "Forbidden":
         return {
           actual: "fail",
           message:
-            result.reason === "deletesFolder"
-              ? "Only a person deletes a folder: an agent's existing_folder: delete is refused."
+            result.reason === "personOnlyChoice"
+              ? `Only a person gives ${step.answer === undefined ? "that answer" : `answer: ${step.answer}`}: an agent's is refused.`
               : `The ${result.origin} may not run it: ${result.reason}.`,
         }
       case "Submitted":
-        return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
+        return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
       case "AwaitingApproval":
         return { actual: "fail", message: "The run waits for an approval no one can give." }
-      // The block asks what to do with its folder, and the step says nothing: nothing is deleted unasked.
-      case "ExistingFolder":
+      // The block asks its question, and the step doesn't answer it: nothing is done unasked.
+      case "Asked": {
+        const view = yield* s.client.GetBlock({ session: s.session, block })
+        // Only a task's run asks a question.
+        const question = view.class === "task" ? view.question : undefined
         return {
           actual: "fail",
-          message: `${result.path} is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is.`,
-          view: yield* s.client.GetBlock({ session: s.session, block }),
+          message:
+            question === undefined
+              ? `The block asked about ${result.subject}, and the step doesn't answer it: give it answer.`
+              : `${question.heading}: ${result.subject}. The step doesn't answer it: give it answer: ${question.choices.map(({ key }) => key).join(" or ")}.`,
+          view,
         }
+      }
       case "Refused": {
         const view = yield* s.client.GetBlock({ session: s.session, block })
         const { reason } = result
@@ -673,11 +752,7 @@ const runBlock = (
           case "Misconfigured":
             return { actual: "config_error", message: errors[0], view }
           case "Blocked":
-            return endedAs(
-              { ...view, status: { _tag: "Blocked", by: reason.by } },
-              errors,
-              s.secrets,
-            )
+            return endedWith({ _tag: "Blocked", by: reason.by }, view, errors)
           case "NeedsInput":
             return { actual: "fail", message: `Needs input: ${reason.fields.join(", ")}`, view }
           case "NeedsReview":
@@ -690,7 +765,7 @@ const runBlock = (
             return { actual: "fail", message: "The block is already running.", view }
           // It passed, as a Finish with no final check does, and has nothing more to run.
           case "AlreadyDone":
-            return endedAs(view, errors, s.secrets)
+            return endedAs(view, errors)
           // It hid after `showing` looked: as the app's, its button went before a click reached it.
           case "Hidden":
             return { actual: "hidden", message: "The block is hidden.", view }
@@ -700,17 +775,35 @@ const runBlock = (
           // Nor a next files' version, so the engine never refuses its run as one whose files changed.
           case "NextFilesChanged":
             return { actual: "fail", message: "The block's next files changed.", view }
-          // A test's answer names no folder, so the engine never refuses it as gone.
-          case "ExistingFolderGone":
-            return { actual: "fail", message: "The folder the run asked about is gone.", view }
           // Only an agent's Update is refused so, and the test CLI runs as a person.
           case "OutputChanged":
             return { actual: "fail", message: "A file the block writes changed.", view }
+          // A test's answer names no subject, so the engine never refuses it as gone.
+          case "QuestionGone":
+            return { actual: "fail", message: "The question the run asked is gone.", view }
+          // Nor checks it, as only a reply is checked.
+          case "QuestionUnchecked":
+            return {
+              actual: "fail",
+              message: "Runbooks couldn't tell in time whether the block's question still holds.",
+              view,
+            }
+          // Its test file is checked against the block's choices as it loads, so only a block
+          // that changed since gets here.
+          case "NotOffered":
+            return {
+              actual: "fail",
+              message:
+                reason.offered.length === 0
+                  ? `The block asks no question, so it takes no answer: ${step.answer}.`
+                  : `The block doesn't offer answer: ${step.answer}. It offers ${reason.offered.join(" or ")}.`,
+              view,
+            }
         }
       }
       case "Started": {
         const { view, why } = yield* settle(s, block, s.timeout)
-        const ended = endedAs(view, errors, s.secrets)
+        const ended = endedAs(view, errors)
         if (why === "timedOut")
           return {
             ...ended,
@@ -735,22 +828,22 @@ const showing = (s: Session, node: BlockNode, block: BlockId, expect: ExpectedSt
     // The conditions that apply, outermost first: a misconfigured block's applies to nothing.
     const around = (enclosingConditions(s.document).get(node.index) ?? []).flatMap((index) => {
       const outer = s.document.blocks[index]
-      return outer?.showWhen === undefined || outer.errors.length > 0
+      return outer?.showWhen === undefined || outer._tag === "Misconfigured"
         ? []
         : [{ outer, condition: outer.showWhen }]
     })
-    const own = node.errors.length > 0 ? undefined : node.showWhen
+    const own = node._tag === "Misconfigured" ? undefined : node.showWhen
     const outputs = yield* s.client.GetOutputs({ session: s.session })
-    const statuses = new Map<BlockId, BlockView["status"]>()
+    // A display block has no status: a condition on its result reads it as not run.
+    const statuses = new Map<BlockId, BlockStatus | undefined>()
     for (const { _tag, block: named } of [
       ...around.map(({ condition }) => condition),
       ...(own === undefined ? [] : [own]),
     ])
-      if (_tag === "Result" && !statuses.has(named))
-        statuses.set(
-          named,
-          (yield* s.client.GetBlock({ session: s.session, block: named, logLimit: 0 })).status,
-        )
+      if (_tag === "Result" && !statuses.has(named)) {
+        const read = yield* s.client.GetBlock({ session: s.session, block: named, logLimit: 0 })
+        statuses.set(named, read.class === "display" ? undefined : read.status)
+      }
     const now = (condition: ShowCondition) => conditionNow(condition, statuses, outputs)
     const reads: ConditionReads = {
       status: (condition) => statuses.get(condition.block),
@@ -790,7 +883,7 @@ const showing = (s: Session, node: BlockNode, block: BlockId, expect: ExpectedSt
 /** What a condition reads now, as words: "check ended in fail", "it is \"github\"". */
 function conditionNow(
   condition: ShowCondition,
-  statuses: ReadonlyMap<BlockId, BlockView["status"]>,
+  statuses: ReadonlyMap<BlockId, BlockStatus | undefined>,
   outputs: Readonly<Record<string, Readonly<Record<string, OutputView>>>>,
 ): string {
   switch (condition._tag) {
@@ -814,7 +907,7 @@ function conditionNow(
 /** The last lines of the block's latest run's log, as text. */
 const logOf = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
-    const { log } = yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 })
+    const log = logOfView(yield* s.client.GetBlock({ session: s.session, block, logLimit: 0 }))
     const total = log?.total ?? 0
     if (total === 0) return undefined
     const page = yield* s.client.GetBlock({
@@ -823,7 +916,7 @@ const logOf = (s: Session, block: BlockId) =>
       logOffset: Math.max(0, total - REPORTED_LOG_LINES),
       logLimit: REPORTED_LOG_LINES,
     })
-    return (page.log?.lines ?? []).map((line) => line.text).join("\n")
+    return (logOfView(page)?.lines ?? []).map((line) => line.text).join("\n")
   })
 
 /**
@@ -880,7 +973,9 @@ const runStep = (
         ...(ended.exitCode === undefined ? {} : { exitCode: ended.exitCode }),
         durationMillis,
         ...(message === undefined ? {} : { message }),
-        outputs: ended.view?.outputs ?? {},
+        // A display block publishes no outputs.
+        outputs:
+          ended.view === undefined || ended.view.class === "display" ? {} : ended.view.outputs,
         ...(log === undefined ? {} : { log }),
         assertions: [],
       }))
@@ -899,7 +994,7 @@ const runStep = (
         block: toBlockId(step.block),
         logLimit: 0,
       })
-      if (view.status?._tag === "NeedsInput")
+      if (view.class === "form" && view.status._tag === "NeedsInput")
         return yield* report(
           { actual: "skip", view },
           true,
@@ -1043,7 +1138,8 @@ const check = (s: Session, a: Assertion) =>
         const files = yield* s.client
           .GetBlock({ session: s.session, block: toBlockId(a.block), logLimit: 0 })
           .pipe(
-            Effect.map((view) => Option.some(view.files ?? [])),
+            // Only a task's run writes files.
+            Effect.map((view) => Option.some(view.class === "task" ? (view.files ?? []) : [])),
             Effect.catchTag("UnknownBlock", () => Effect.succeedNone),
           )
         if (Option.isNone(files))
@@ -1143,6 +1239,9 @@ const engineFor = <R extends Registry>(
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
     processEnvironment: environment,
+    // A run's CI log is often public: the engine takes every secret of the case's environment out
+    // of a provider's words, before it cuts them, other sign-in blocks' variables among them.
+    secrets: secretValues(environment).map((value) => Redacted.make(value)),
     // As today's runner: the test file's `timeout` setting, which `settle` keeps, limits every step.
     blockTimeLimits: "ignore",
     // As today's runner: a test's inputs reach each block that reads them, with no Submit.
@@ -1156,29 +1255,299 @@ const engineFor = <R extends Registry>(
   )
 
 /**
- * Streams each log line of the session to `options.log` while the test case
- * runs. The stream ends when the session closes.
+ * How long, in all, the log waits as the session closes: for the events
+ * logged so far, the reads of what dropped events held, and the events the
+ * close logs.
  */
-const streamLogs = <R extends Registry>(
-  options: RunOptions<R>,
-  loaded: Loaded,
-  client: EngineClient,
-  session: SessionId,
-) =>
-  client.Events({ session }).pipe(
-    Stream.runForEach((envelope) => {
-      const { event } = envelope
-      if (event._tag !== "LogLines") return Effect.void
-      return Effect.forEach(event.lines, (line) =>
-        options.log(`${loaded.label} ${event.block} | ${line.text}`),
-      )
-    }),
-    Effect.ignore,
-    Effect.forkScoped,
-  )
-
-/** How long the log stream has to print the last lines once the session closes. */
 const LOG_DRAIN_MILLIS = 5_000
+
+/** A test case's log, as `--verbose` prints it while the case runs. */
+export interface CaseLog {
+  /**
+   * Prints what the session logged so far and what its blocks hold that a
+   * dropped event held, closes the session, and prints what the close
+   * logs, waiting at most `LOG_DRAIN_MILLIS` in all. If it stops waiting,
+   * it closes the session, and prints a note for each block whose lines it
+   * may not have printed.
+   */
+  readonly close: Effect.Effect<void>
+}
+
+/** What the log has printed of a block's run. */
+interface Printed {
+  readonly run: RunId
+  /** The place in the run's log before which the log has printed each line, or counted it in a note. */
+  next: number
+  /**
+   * The sequence of the event the log last printed the run's lines for, or
+   * read them at: -1 before either.
+   */
+  at: number
+}
+
+/** A block's latest run's log, as the session held it when the log started to close. */
+interface Held {
+  readonly run: RunId
+  /** How many lines the run had logged. */
+  readonly total: number
+  /** Whether the run was still going, so may have logged more since. */
+  readonly running: boolean
+}
+
+const linesOf = (count: number) => (count === 1 ? "1 line" : `${count} lines`)
+
+/** What the log prints in place of `count` lines the block's log no longer holds. */
+const droppedNote = (count: number) =>
+  `[Runbooks dropped ${linesOf(count)} here: the block's log kept only its newest]`
+
+/**
+ * What the log prints in place of the rest of a block's earlier run, when
+ * events were dropped after its last line printed: the block's log has only
+ * its latest run, so nothing says whether the earlier one had more.
+ */
+const EARLIER_RUN_NOTE =
+  "[Runbooks may have dropped lines here: the block's log kept only its newest run]"
+
+/** What the log prints in place of `count` lines it could not read from the block's log. */
+const unreadNote = (count: number) =>
+  `[runbooks test could not read ${linesOf(count)} here from the block's log]`
+
+/**
+ * What the log prints in place of the lines of a block it had not printed
+ * when it stopped waiting: `count` of them, or, when it can't count them,
+ * some.
+ */
+const stoppedNote = (count: number | undefined) =>
+  `[Runbooks stopped waiting: ${count === undefined ? "lines" : linesOf(count)} of the log may be missing]`
+
+/**
+ * Prints each log line of the session with `print`, by its block, while the
+ * test case runs, until `close`.
+ *
+ * A run's lines can miss the log's events two ways. The session keeps its
+ * last `LIMITS.keptEvents` events, so the log, behind a script that writes
+ * faster than it prints, can find events dropped before it took them: the
+ * jump in `sequence` shows it. And a block's log keeps its latest run's
+ * newest lines (`MAX_RUN_LOG_LINES` in the engine), so a script that writes
+ * more than that between two of the engine's sends of its lines loses the
+ * oldest before an event holds them. The log reads from the block what it
+ * missed:
+ *
+ * - When a run's next `LogLines` starts past the last line printed, and
+ *   events were dropped since the log last took the run's lines, it reads
+ *   the lines between from the block, then prints the event's. With none
+ *   dropped, the engine dropped those lines before it sent them, as it
+ *   sends a run's lines from the oldest the block holds: the block holds
+ *   none of them, and the log says how many without reading.
+ * - Before the session closes, once the log has taken every event logged so
+ *   far, if any was dropped, it reads from each block what it has not
+ *   printed, as no event will bring it.
+ *
+ * Where the block no longer holds a line, the log prints one line in place
+ * of those it lacks, saying how many. Where a block's run gave way to the
+ * next after events were dropped, the log can't count what the earlier run
+ * lost, and says it may have. While no event is dropped it reads nothing.
+ * A read starts at the oldest line asked for that the block still holds,
+ * takes at most `LIMITS.maxLogLimit` lines, and prints at least one or ends
+ * the reading. A block holds at most `MAX_RUN_LOG_LINES`, so the lines one
+ * gap lacks take at most that over `LIMITS.maxLogLimit` reads: two today.
+ *
+ * The close waits at most `LOG_DRAIN_MILLIS` in all: a consumer of `print`
+ * slower than the script could keep it waiting. When it stops waiting,
+ * each block's note counts what the log has not printed of what the block
+ * held as the close started; a block that was still running, or has run
+ * again since its lines last printed, may have more, and its note gives no
+ * count.
+ */
+export const streamLogs = (
+  client: LogClient,
+  session: SessionId,
+  print: (block: BlockId, text: string) => Effect.Effect<void>,
+): Effect.Effect<CaseLog, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const printing = new Map<BlockId, Printed>()
+    /** The sequence the next event has, unless events before it were dropped. */
+    let next = 0
+    /** The sequence of the latest event that came after dropped ones. */
+    let jumped: number | undefined
+    /** The sequence of the latest event the log has taken, past every sequence once it ends. */
+    const taken = yield* SubscriptionRef.make(-1)
+    // An event's lines and the reads before the close print one at a time, in order.
+    const one = yield* Semaphore.make(1)
+
+    /**
+     * Prints those of `lines`, from place `offset` of `printed`'s run, the
+     * log has not printed. `offset` is at most `printed.next`.
+     */
+    const printFrom = (
+      block: BlockId,
+      printed: Printed,
+      offset: number,
+      lines: ReadonlyArray<LogLine>,
+    ) =>
+      Effect.forEach(
+        lines.slice(printed.next - offset),
+        (line) =>
+          Effect.andThen(
+            print(block, line.text),
+            Effect.sync(() => {
+              printed.next += 1
+            }),
+          ),
+        { discard: true },
+      )
+
+    /** Prints `note` with how many lines of `printed`'s run before place `to` the log has not printed, in their place. */
+    const countTo = (
+      block: BlockId,
+      printed: Printed,
+      to: number,
+      note: (count: number) => string,
+    ) =>
+      printed.next >= to
+        ? Effect.void
+        : Effect.andThen(
+            print(block, note(to - printed.next)),
+            Effect.sync(() => {
+              printed.next = to
+            }),
+          )
+
+    /**
+     * What the log has printed of `block`'s run `run`: nothing yet, if it
+     * printed another run, and in place of the rest of that one, if events
+     * were dropped since, that it may have lost lines.
+     */
+    const printedOf = (block: BlockId, run: RunId) =>
+      Effect.gen(function* () {
+        const printed = printing.get(block)
+        if (printed?.run === run) return printed
+        if (printed !== undefined && jumped !== undefined && jumped > printed.at)
+          yield* print(block, EARLIER_RUN_NOTE)
+        const started: Printed = { run, next: 0, at: -1 }
+        printing.set(block, started)
+        return started
+      })
+
+    /**
+     * Prints the lines of `printed`'s run up to place `to`, read from the
+     * block's log, and a note in place of those it lacks.
+     */
+    const readUpTo = (block: BlockId, printed: Printed, to: number) =>
+      Effect.gen(function* () {
+        while (printed.next < to) {
+          const read = yield* Effect.result(
+            client.GetBlock({
+              session,
+              block,
+              logOffset: printed.next,
+              logLimit: Math.min(to - printed.next, LIMITS.maxLogLimit),
+            }),
+          )
+          if (Result.isFailure(read)) return yield* countTo(block, printed, to, unreadNote)
+          const page = logOfView(read.success)
+          // The block ran again since: it holds only its latest run's lines.
+          if (page?.run !== printed.run) return yield* countTo(block, printed, to, droppedNote)
+          const kept = Math.min(page.offset, to)
+          yield* countTo(block, printed, kept, droppedNote)
+          const lines = page.lines.slice(0, to - kept)
+          if (lines.length === 0) return yield* countTo(block, printed, to, droppedNote)
+          yield* printFrom(block, printed, kept, lines)
+        }
+      })
+
+    const take = (envelope: EventEnvelope) =>
+      Effect.gen(function* () {
+        if (envelope.sequence !== next) jumped = envelope.sequence
+        next = envelope.sequence + 1
+        const { event } = envelope
+        if (event._tag === "LogLines") {
+          const printed = yield* printedOf(event.block, event.run)
+          yield* jumped !== undefined && jumped > printed.at
+            ? readUpTo(event.block, printed, event.offset)
+            : countTo(event.block, printed, event.offset, droppedNote)
+          // Lines a read printed already, as the close's does before their event comes.
+          yield* printFrom(event.block, printed, event.offset, event.lines)
+          printed.at = envelope.sequence
+        }
+        yield* SubscriptionRef.set(taken, envelope.sequence)
+      })
+
+    const fiber = yield* client.Events({ session }).pipe(
+      Stream.runForEach((envelope) => one.withPermit(take(envelope))),
+      Effect.ignore,
+      Effect.ensuring(SubscriptionRef.set(taken, Number.POSITIVE_INFINITY)),
+      Effect.forkScoped,
+    )
+
+    /** What each block held, by its id, as the close started. */
+    const held = new Map<BlockId, Held>()
+
+    /**
+     * Learns what each block holds; then, once the log has taken every
+     * event the session logged before now, and if any was dropped, prints
+     * what each block holds that the log has not printed: its events were
+     * dropped, or are yet to come, and the log takes each line once.
+     */
+    const catchUp = Effect.gen(function* () {
+      const view = yield* client.GetSession({ session })
+      for (const summary of view.blocks) {
+        // A display block has no lifecycle, and no run.
+        if (summary.class === "display") continue
+        const { block, status } = summary
+        const read = yield* Effect.result(client.GetBlock({ session, block, logLimit: 0 }))
+        const log = Result.isSuccess(read) ? logOfView(read.success) : undefined
+        if (log === undefined) continue
+        held.set(block, { run: log.run, total: log.total, running: status._tag === "Running" })
+      }
+      const { sequence } = view
+      if (sequence === undefined) return
+      yield* SubscriptionRef.changes(taken).pipe(
+        Stream.takeUntil((at) => at >= sequence),
+        Stream.runDrain,
+      )
+      yield* one.withPermit(
+        Effect.gen(function* () {
+          if (jumped === undefined) return
+          for (const [block, { run, total }] of held) {
+            const printed = yield* printedOf(block, run)
+            yield* readUpTo(block, printed, total)
+            printed.at = sequence
+          }
+        }),
+      )
+    })
+
+    /** How many lines of `block` the log has not printed of what it held as the close started, if it can count them. */
+    const unprinted = (block: BlockId): number | undefined => {
+      const was = held.get(block)
+      const printed = printing.get(block)
+      if (was === undefined || was.running || (printed !== undefined && printed.run !== was.run))
+        return undefined
+      return was.total - (printed?.next ?? 0)
+    }
+
+    return {
+      close: Effect.gen(function* () {
+        const draining = yield* Effect.forkChild(
+          catchUp.pipe(
+            Effect.ignore,
+            Effect.ensuring(Effect.ignore(client.CloseSession({ session }))),
+            Effect.andThen(Fiber.join(fiber)),
+          ),
+        )
+        const drained = yield* Effect.timeoutOption(Fiber.join(draining), LOG_DRAIN_MILLIS)
+        if (Option.isSome(drained)) return
+        // Interrupted, the drain still closes the session.
+        yield* Fiber.interrupt(draining)
+        yield* Fiber.interrupt(fiber)
+        for (const block of new Set([...held.keys(), ...printing.keys()])) {
+          const count = unprinted(block)
+          if (count === undefined || count > 0) yield* print(block, stoppedNote(count))
+        }
+      }),
+    }
+  })
 
 const failedCase = (name: string, started: bigint, message: string) =>
   Effect.map(millisSince(started), (durationMillis): TestCaseReport => ({
@@ -1200,6 +1569,7 @@ const caseClientOf = (client: EngineClient): CaseClient => ({
   GetBlock: (payload) => client.GetBlock(payload),
   GetOutputs: (payload) => client.GetOutputs(payload),
   ActOnCredential: (payload) => client.ActOnCredential(payload),
+  ReadEvents: (payload) => client.ReadEvents(payload),
 })
 
 /**
@@ -1217,25 +1587,30 @@ const openInProcess =
       )
       const environment = { ...options.env, ...env }
       const engine = yield* Layer.build(engineFor(options, folder, environment, envPrefixes))
-      const client = yield* makeInProcessClient("person").pipe(Effect.provide(engine))
+      // The client has a scope of its own, which closes after the session's
+      // close below. effect hands each chunk of a stream on in a fiber of the
+      // client's scope, and a closing scope starts none: in the case's scope,
+      // closing as the session closes, the log stream would never take
+      // SessionClosed, and would wait out LOG_DRAIN_MILLIS.
+      const clientScope = yield* Scope.fork(yield* Effect.scope, "sequential")
+      const client = yield* makeInProcessClient("person").pipe(
+        Effect.provide(engine),
+        Scope.provide(clientScope),
+      )
       const opened = yield* client.OpenSession({ path: loaded.file })
       if (opened._tag === "Invalid")
         return Result.fail(opened.errors.map((e) => e.message).join("\n"))
       const { session, trust } = opened.session
       // Closing the session cancels what still runs, and ends the log stream
-      // once its last lines are printed.
-      const logs = options.verbose ? yield* streamLogs(options, loaded, client, session) : undefined
+      // once its last lines are printed. With --verbose the log closes it, as
+      // it reads what it missed from the blocks, which a closed session has not.
+      const logs = options.verbose
+        ? yield* streamLogs(client, session, (block, text) =>
+            options.log(`${loaded.label} ${block} | ${text}`),
+          )
+        : undefined
       yield* Effect.addFinalizer(() =>
-        client
-          .CloseSession({ session })
-          .pipe(
-            Effect.andThen(
-              logs === undefined
-                ? Effect.void
-                : Fiber.join(logs).pipe(Effect.timeout(LOG_DRAIN_MILLIS)),
-            ),
-            Effect.ignore,
-          ),
+        logs === undefined ? Effect.ignore(client.CloseSession({ session })) : logs.close,
       )
       const trusted = yield* client.TrustSession({ session, hash: trust.hash })
       if (trusted._tag !== "Trusted") return Result.fail("The runbook changed while it was opened.")
@@ -1243,7 +1618,6 @@ const openInProcess =
         client: caseClientOf(client),
         session,
         generated: path.join(folder, "working", session, "generated"),
-        environment,
       })
     })
 
@@ -1271,7 +1645,7 @@ export const runCase = <R extends Registry, E, Q>(
     if (Result.isFailure(env)) return yield* failedCase(test.name, started, env.failure)
     const opened = yield* open(env.success, envPrefixesOf(test))
     if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
-    const { client, session, generated, environment } = opened.success
+    const { client, session, generated } = opened.success
     const configErrors = new Map(
       (yield* client.GetDocument({ session })).blocks.flatMap((block) =>
         block._tag === "Misconfigured"
@@ -1302,7 +1676,6 @@ export const runCase = <R extends Registry, E, Q>(
     const s: Session = {
       client,
       session,
-      registry: options.registry,
       document: loaded.document,
       configErrors,
       generated,
@@ -1312,7 +1685,6 @@ export const runCase = <R extends Registry, E, Q>(
       named: new Set(
         Object.keys(test.inputs ?? {}).map((key) => toBlockId(key.slice(0, key.indexOf(".")))),
       ),
-      secrets: secretValues(environment),
     }
 
     const implicit = test.steps === undefined || test.steps === null || test.steps.length === 0

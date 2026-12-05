@@ -15,13 +15,23 @@
  * holds only what the person typed in it.
  *
  * Fields are drawn in runs of one section each, as the engine orders them
- * (`BlockView.sections`): a section that starts folded (`collapsed`) has a
- * heading that opens and closes it, today's small muted toggle with its
- * chevron (CollapsibleToggle.tsx, as GitClone's Additional Settings); one
- * that doesn't is a heading over a rule. A field the person can change back to
- * its default has a Reset that sends the default. One that holds its linked
- * default draws what that comes to (`linkedValue.tsx`), and its Clear puts
- * the focus in the control that takes its place.
+ * (`BlockView.sections`): a section that starts folded (`collapsed`), or
+ * folds though it starts open (`foldable`), has a heading that opens and
+ * closes it, today's small muted toggle with its chevron
+ * (CollapsibleToggle.tsx, as GitClone's Additional Settings); any other is
+ * a heading over a rule. A field the person can change back to
+ * its default has a Reset that sends the default. One that holds a template
+ * (`FieldView.parts`), its linked default or, once the person leaves its
+ * box, a value typed with `{{ }}` that renders, draws it as today's chips
+ * (`templateValue.tsx`): a chip types over its part alone, as `SetValues`
+ * takes it (`parts`), and shows what was typed until the engine has caught
+ * up, as a field does; the field's Reset, which a value typed over a part
+ * also shows, links the whole of it again; its Clear puts the focus in the
+ * control that takes its place. A value typed over a part that reads a
+ * secret shows as one (`Hidden`), as the engine's view of it does.
+ *
+ * A field's error, a rule's as well as "is required", shows once the person
+ * leaves the field, or presses the block's run (`ShownErrors`), as today's.
  *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
@@ -29,20 +39,32 @@
  * Field types are a closed set: the switch over them names every one.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
+import {
+  Tooltip,
+  TooltipArrow,
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@radix-ui/react-tooltip"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
-import { Effect, Equal, Exit } from "effect"
-import { ChevronDown, ChevronRight, ChevronsUpDown, RotateCcw, X } from "lucide-react"
-import { type ReactNode, useId, useState } from "react"
+import { Effect, Equal, Exit, Function } from "effect"
+import { ChevronDown, ChevronRight, ChevronsUpDown, Info, RotateCcw, X } from "lucide-react"
+import { type FocusEvent, type ReactNode, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import {
   type BlockView,
   type FieldView,
   fieldLabel,
+  markedInvisible,
+  markedOneLine,
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
-import { holdsLinkedDefault, LinkedValue } from "./linkedValue.tsx"
+import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
+import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
+import { ScriptText } from "./scriptText.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
 export type FieldValue = NonNullable<FieldView["default"]>
@@ -139,7 +161,57 @@ function settled(
   return next.size === drafts.size ? drafts : next
 }
 
-type Section = NonNullable<BlockView["sections"]>[number]
+/** A form's section, as a form block's view or a task's own form gives it. */
+type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
+
+/**
+ * Whose errors the form shows, as today's form shows them
+ * (useFormValidation.ts): every field's once the person pressed the
+ * block's run (Submit, Clone or Run), and until then those of the fields
+ * they have left. The frame keeps it, as a reset of the block holds them
+ * back again.
+ */
+export type ShownErrors =
+  | { readonly _tag: "All" }
+  | { readonly _tag: "Left"; readonly fields: ReadonlySet<string> }
+
+/** Whether the form shows `name`'s error. */
+function showsError(shown: ShownErrors, name: string): boolean {
+  switch (shown._tag) {
+    case "All":
+      return true
+    case "Left":
+      return shown.fields.has(name)
+    default: {
+      const unhandled: never = shown
+      throw new Error(`The form has no rule for showing errors ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/**
+ * Today's line under the form's button after a press its fields' errors
+ * held (BoilerplateInputsForm.tsx): how many there are, and to fix them.
+ * Nothing once there are none.
+ */
+export function ErrorCount({ fields }: { readonly fields: ReadonlyArray<FieldView> }) {
+  const count = fields.filter((field) => field.error !== undefined).length
+  if (count === 0) return null
+  return (
+    <p className="mt-3 text-sm text-destructive" role="alert">
+      {count === 1 ? (
+        <>
+          There is <strong>1 validation error</strong> above. Please fix it before generating.
+        </>
+      ) : (
+        <>
+          There are <strong>{count} validation errors</strong> above. Please fix them before
+          generating.
+        </>
+      )}
+    </p>
+  )
+}
 
 /** `fields` in runs of one section each, in the order given: a field in no section is in none. */
 function runsOf(
@@ -154,7 +226,10 @@ function runsOf(
   return runs
 }
 
-/** Whether `field` holds other than its default, so a Reset can put the default back. */
+/**
+ * Whether `field` holds other than its default, or its default with a value
+ * typed over a part, so a Reset can put the default back.
+ */
 const resettable = (
   field: FieldView,
   value: FieldValue | undefined,
@@ -162,35 +237,133 @@ const resettable = (
   field.default !== undefined &&
   !isReadOnly(field) &&
   !field.sensitive &&
-  !Equal.equals(value ?? blankOf(field.type), field.default)
+  (!Equal.equals(value ?? blankOf(field.type), field.default) || holdsEnteredPart(field))
+
+/** Values typed over parts of fields' templates, by field name, as `SetValues.parts` takes them. */
+type PartValues = Readonly<
+  Record<string, ReadonlyArray<{ readonly key: string; readonly value: string | null }>>
+>
+
+/** A value the person typed over a part, shown in its place until the engine has caught up, as a `Draft`. */
+interface PartDraft {
+  /** The field's name, and the part's key (`ValuePart.key`). */
+  readonly name: string
+  readonly key: string
+  readonly value: string
+  readonly waiting: number
+  readonly answered: Sequence | undefined
+}
+
+/** A part draft's key: its field's name and its part's (`ValuePart.key`). */
+const partDraftKey = (name: string, key: string): string => JSON.stringify([name, key])
+
+/** The value the view shows typed over the part `key` of `field`, if any. */
+function enteredIn(field: FieldView, key: string): string | undefined {
+  for (const line of field.parts ?? [])
+    for (const piece of [...(line.key ?? []), ...line.value])
+      if (
+        piece._tag === "Part" &&
+        piece.key === key &&
+        piece.state._tag === "Entered" &&
+        piece.state.value._tag === "Shown"
+      )
+        return piece.state.value.value
+  return undefined
+}
+
+/**
+ * `drafts` without those the engine has caught up with, as `settled` has
+ * it for a field's: once its values are all answered, a part's draft goes
+ * when the form no longer shows its field, or the view was read at or after
+ * the last answer, or shows the draft.
+ */
+function settledParts(
+  drafts: ReadonlyMap<string, PartDraft>,
+  fields: ReadonlyArray<FieldView>,
+  sequence: Sequence | undefined,
+): ReadonlyMap<string, PartDraft> {
+  const next = new Map(drafts)
+  for (const [id, draft] of drafts) {
+    if (draft.waiting > 0) continue
+    const field = fields.find((shown) => shown.name === draft.name)
+    if (
+      field === undefined ||
+      draft.answered === undefined ||
+      (sequence !== undefined && sequence >= draft.answered) ||
+      enteredIn(field, draft.key) === draft.value
+    )
+      next.delete(id)
+  }
+  return next.size === drafts.size ? drafts : next
+}
+
+/** `field` with each part a draft is kept for showing the draft, typed in its place: hidden, for a part that reads a secret. */
+function withPartDrafts(field: FieldView, drafts: ReadonlyMap<string, PartDraft>): FieldView {
+  if (field.parts === undefined || drafts.size === 0) return field
+  const typed = (piece: NonNullable<FieldView["parts"]>[number]["value"][number]) => {
+    if (piece._tag !== "Part") return piece
+    const draft = drafts.get(partDraftKey(field.name, piece.key))
+    return draft === undefined
+      ? piece
+      : {
+          ...piece,
+          state: {
+            _tag: "Entered" as const,
+            value: piece.sensitive
+              ? { _tag: "Hidden" as const }
+              : { _tag: "Shown" as const, value: draft.value },
+          },
+        }
+  }
+  return {
+    ...field,
+    parts: field.parts.map((line) => ({
+      ...(line.key === undefined ? {} : { key: line.key.map(typed) }),
+      value: line.value.map(typed),
+    })),
+  }
+}
 
 export function FormView({
+  shownErrors,
+  onLeave,
   fields,
   sections,
   sequence,
   enter,
   runbook,
   session,
+  onPage,
 }: {
+  /** Whose errors it shows (`ShownErrors`); any other field's it holds back. */
+  readonly shownErrors: ShownErrors
+  /** The person left the field `name`: the focus moved out of it. */
+  readonly onLeave: (name: string) => void
   readonly fields: ReadonlyArray<FieldView>
   readonly sections: ReadonlyArray<Section>
   /** The last event the view of the fields reflects (`BlockView.sequence`). */
   readonly sequence: Sequence | undefined
   /**
-   * Sends values the person entered, as `SetValues` takes them. It ends once
-   * the engine answered, with the answer's `sequence`: absent when it did
-   * not answer.
+   * Sends values the person entered, and those typed over parts, as
+   * `SetValues` takes them. It ends once the engine answered, with the
+   * answer's `sequence`: absent when it did not answer.
    */
   readonly enter: (
     values: Readonly<Record<string, FieldValue>>,
+    parts?: PartValues,
   ) => Effect.Effect<SetValuesResult["sequence"]>
   /** The runbook file and the session that has it open, which a description is walked with. */
   readonly runbook: string
   readonly session: string
+  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
+  readonly onPage: ReadonlySet<string>
 }) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map())
   const current = settled(drafts, fields, sequence)
   if (current !== drafts) setDrafts(current)
+  const [partDrafts, setPartDrafts] = useState<ReadonlyMap<string, PartDraft>>(new Map())
+  const currentParts = settledParts(partDrafts, fields, sequence)
+  if (currentParts !== partDrafts) setPartDrafts(currentParts)
   const change = (name: string, value: FieldValue) => {
     setDrafts((before) => {
       const was = before.get(name)
@@ -219,7 +392,45 @@ export function FormView({
       ),
     )
   }
-  const drawn = (field: FieldView) => {
+  // A value typed over a part, or `null` to link the part again; the part shows it until the engine has.
+  const changePart = (name: string, key: string, value: string | null) => {
+    const id = partDraftKey(name, key)
+    setPartDrafts((before) => {
+      const was = before.get(id)
+      if (value === null) {
+        if (was === undefined) return before
+        const next = new Map(before)
+        next.delete(id)
+        return next
+      }
+      return new Map(before).set(id, {
+        name,
+        key,
+        value,
+        waiting: (was?.waiting ?? 0) + 1,
+        answered: was?.answered,
+      })
+    })
+    const answered = (at: Sequence | undefined) =>
+      Effect.sync(() =>
+        setPartDrafts((before) => {
+          const was = before.get(id)
+          if (was === undefined) return before
+          return new Map(before).set(id, {
+            ...was,
+            waiting: was.waiting - 1,
+            answered: later(was.answered, at),
+          })
+        }),
+      )
+    Effect.runFork(
+      Effect.onExit(enter({}, { [name]: [{ key, value }] }), (exit) =>
+        value === null ? Effect.void : answered(Exit.isSuccess(exit) ? exit.value : undefined),
+      ),
+    )
+  }
+  const drawn = (sent: FieldView) => {
+    const field = withPartDrafts(sent, currentParts)
     const draft = current.get(field.name)
     const value = draft === undefined ? shownBy(field) : draft.value
     return (
@@ -228,22 +439,28 @@ export function FormView({
         field={field}
         value={value}
         onChange={(next) => change(field.name, next)}
+        onPart={(key, next) => changePart(field.name, key, next)}
+        onPage={onPage}
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
+        onLeave={() => onLeave(field.name)}
         runbook={runbook}
         session={session}
       />
     )
   }
+  const shown = fields.map((field) =>
+    showsError(shownErrors, field.name) ? field : withoutError(field),
+  )
   return (
     <div className="form">
-      {runsOf(fields).map(({ section, fields: inRun }, index) =>
+      {runsOf(shown).map(({ section, fields: inRun }, index) =>
         section === undefined ? (
           inRun.map(drawn)
         ) : (
           <FormSection
             key={`${index}-${section}`}
             name={section}
-            folds={sections.find(({ name }) => name === section)?.collapsed === true}
+            shape={sections.find(({ name }) => name === section)}
             erred={inRun.some((field) => field.error !== undefined)}
           >
             {inRun.map(drawn)}
@@ -261,26 +478,28 @@ export function FormView({
  */
 function FormSection({
   name,
-  folds,
+  shape,
   erred,
   children,
 }: {
   readonly name: string
-  readonly folds: boolean
+  /** The section as the view lists it: whether it starts folded, and whether it folds though open. */
+  readonly shape: { readonly collapsed: boolean; readonly foldable?: true } | undefined
   readonly erred: boolean
   readonly children: ReactNode
 }) {
-  const [open, setOpen] = useState(!folds)
+  const folds = shape?.collapsed === true || shape?.foldable === true
+  const [open, setOpen] = useState(shape?.collapsed !== true)
   return (
     <div className="form-section">
       <h3 className={folds ? "form-section-name form-section-folds" : "form-section-name"}>
         {folds ? (
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
-            {name}
+            <ScriptText text={name} oneLine />
           </button>
         ) : (
-          name
+          <ScriptText text={name} oneLine />
         )}
         {folds && !open && erred ? (
           <span className="form-section-error"> A field in it has an error.</span>
@@ -291,13 +510,34 @@ function FormSection({
   )
 }
 
-interface ControlProps {
+/** A field's view of one type. */
+type ViewOf<T extends FieldView["type"]> = Extract<FieldView, { readonly type: T }>
+
+/** A list's or map's `x-schema`: each element's or entry field's type, by name. */
+type ElementTypes = NonNullable<ViewOf<"map">["schema"]>
+type ElementType = ElementTypes[string]
+
+/** Whether an element of `type` is a number box: an int, a float, or a `number`, which takes any number. */
+const isNumberElement = (type: ElementType): boolean =>
+  type === "int" || type === "float" || type === "number"
+
+/** Options as a field's view shows them: an enum's, or the ones a list's items are chosen from. */
+interface Shown {
+  readonly options?: ReadonlyArray<string>
+  readonly optionLabels?: Readonly<Record<string, string>>
+}
+
+interface ControlProps<Field extends FieldView = FieldView> {
   readonly id: string
   /** The id of the field's label, for a control that is a group. */
   readonly labelId: string
-  readonly field: FieldView
+  readonly field: Field
   readonly value: FieldValue | undefined
   readonly onChange: (value: FieldValue) => void
+  /** Types `value` over the parts with `key` of the template the field holds, or links them again (`null`). */
+  readonly onPart: (key: string, value: string | null) => void
+  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
+  readonly onPage: ReadonlySet<string>
 }
 
 /**
@@ -329,20 +569,32 @@ function FormField({
   field,
   value,
   onChange,
+  onPart,
+  onPage,
   onReset,
+  onLeave,
   runbook,
   session,
 }: Omit<ControlProps, "id" | "labelId"> & {
   /** Puts the field's default back, when it holds another value the person can change. */
   readonly onReset: (() => void) | undefined
+  /** The focus left the field, from a control or a button in it. */
+  readonly onLeave: () => void
   readonly runbook: string
   readonly session: string
 }) {
   const id = useId()
   const labelId = `${id}-label`
+  // As a name or a tooltip says the label: no mark can be drawn there.
+  const named = markedOneLine(fieldLabel(field.name))
+  // Focus moving within the field, as from its box to its Reset, doesn't leave it.
+  const leave = (event: FocusEvent<HTMLDivElement>) => {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
+      onLeave()
+  }
   const label = (
     <label htmlFor={id} id={labelId} className="form-label">
-      {fieldLabel(field.name)}
+      <ScriptText text={fieldLabel(field.name)} oneLine />
       {field.required && !isReadOnly(field) ? <span className="form-required">*</span> : null}
       {field.readOnly === undefined ? null : (
         <>
@@ -353,50 +605,105 @@ function FormField({
     </label>
   )
   const control = (
-    <Control id={id} labelId={labelId} field={field} value={value} onChange={onChange} />
+    <Control
+      id={id}
+      labelId={labelId}
+      field={field}
+      value={value}
+      onChange={onChange}
+      onPart={onPart}
+      onPage={onPage}
+    />
   )
   const reset =
     onReset === undefined ? null : (
       <button
         type="button"
         className="form-reset"
-        aria-label={`Reset ${fieldLabel(field.name)} to its default`}
+        aria-label={`Reset ${named} to its default`}
         onClick={onReset}
       >
         <RotateCcw aria-hidden="true" />
         Reset
       </button>
     )
+  const description =
+    (field.description.children ?? []).length === 0 ? null : (
+      <Markdown
+        document={{ tree: field.description, blocks: [] }}
+        runbook={runbook}
+        session={session}
+      />
+    )
+  const tip =
+    description === null || field.descriptionAsTip !== true ? null : (
+      <FieldTip label={named}>{description}</FieldTip>
+    )
+  // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
+  if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
+    return (
+      <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
+        <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
+        {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
+      </div>
+    )
   const box = field.type === "bool" && !field.sensitive
   return (
-    <div className="form-field" data-testid={`field-${field.name}`}>
+    <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
       {box ? (
         <div className="form-check">
           {control}
           {label}
+          {tip}
           {reset}
         </div>
       ) : (
         <>
           <div className="form-label-row">
             {label}
+            {tip}
             {reset}
           </div>
           {control}
         </>
       )}
-      {(field.description.children ?? []).length === 0 ? null : (
-        <div className="form-description">
-          <Markdown
-            document={{ tree: field.description, blocks: [] }}
-            runbook={runbook}
-            session={session}
-          />
-        </div>
+      {description === null || tip !== null ? null : (
+        <div className="form-description">{description}</div>
       )}
       {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
     </div>
   )
+}
+
+/**
+ * A field's description behind today's (i) (InfoTooltip.tsx): a small
+ * muted button beside the label, outside it so the control's name stays
+ * the label, whose tooltip holds the description, on hover or focus.
+ */
+function FieldTip({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <TooltipProvider delayDuration={0}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button type="button" className="form-tip" aria-label={`More information about ${label}`}>
+            <Info aria-hidden="true" />
+          </button>
+        </TooltipTrigger>
+        <TooltipPortal>
+          <TooltipContent side="top" className="form-tip-content">
+            {children}
+            <TooltipArrow className="form-tip-arrow" />
+          </TooltipContent>
+        </TooltipPortal>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+/** `field` without its error, for one the form holds back. */
+function withoutError<F extends FieldView>(field: F): F {
+  const { error: _held, ...rest } = field
+  return rest as F
 }
 
 /** What a person types in or presses in a control. */
@@ -411,15 +718,38 @@ function focusControl(id: string): void {
   target?.focus()
 }
 
+/**
+ * Whether `field`'s control draws the template it holds as chips: its
+ * linked default, or, while the person is not typing in it, a string the
+ * engine renders (`FieldView.parts`). A list's or a map's typed value keeps
+ * its editor, which takes items one at a time.
+ */
+const drawsChips = (field: FieldView, value: FieldValue | undefined, typing: boolean): boolean =>
+  !typing &&
+  (holdsLinkedDefault(field, value) ||
+    (field.type === "string" &&
+      field.parts !== undefined &&
+      value !== undefined &&
+      Equal.equals(value, shownBy(field))))
+
 function Control(props: ControlProps) {
-  const { id, field, value, onChange } = props
+  const { id, field, value, onChange, onPart, onPage } = props
+  // A box stays one while the person types in it, `{{ }}` and all; leaving it draws the chips, as today's does.
+  const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
-  if (holdsLinkedDefault(field, value))
+  // Today's red border on a field in error (FormControls.tsx's getInputClassName), and its state for a screen reader.
+  const invalid = field.error !== undefined
+  if (drawsChips(field, value, typing))
     return (
-      <LinkedValue
+      <TemplateValue
         labelId={props.labelId}
         field={field}
+        // The view's parts are of the value it holds: none to draw until it holds the one shown.
+        lines={
+          value !== undefined && Equal.equals(value, shownBy(field)) ? (field.parts ?? []) : []
+        }
+        onPage={onPage}
         onClear={
           disabled
             ? undefined
@@ -429,8 +759,13 @@ function Control(props: ControlProps) {
                 focusControl(id)
               }
         }
+        onPart={onPart}
       />
     )
+  const typed = (text: string) => {
+    setTyping(true)
+    onChange(text)
+  }
   switch (field.type) {
     case "string":
       // A box of several lines keeps the line breaks typed in it; one line's drops them.
@@ -438,17 +773,28 @@ function Control(props: ControlProps) {
         <textarea
           id={id}
           value={textOf(value)}
+          // A box of several lines keeps its placeholder's line breaks, as it keeps its value's.
+          placeholder={
+            field.placeholder === undefined ? undefined : markedInvisible(field.placeholder)
+          }
           rows={6}
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          aria-invalid={invalid}
+          onChange={(event) => typed(event.target.value)}
+          onBlur={() => setTyping(false)}
         />
       ) : (
         <input
           type="text"
           id={id}
           value={textOf(value)}
+          placeholder={
+            field.placeholder === undefined ? undefined : markedOneLine(field.placeholder)
+          }
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          aria-invalid={invalid}
+          onChange={(event) => typed(event.target.value)}
+          onBlur={() => setTyping(false)}
         />
       )
     case "int":
@@ -460,6 +806,7 @@ function Control(props: ControlProps) {
           parse={parseFloat}
           step={field.type === "float" ? "any" : undefined}
           disabled={disabled}
+          invalid={invalid}
           onChange={onChange}
         />
       )
@@ -470,28 +817,31 @@ function Control(props: ControlProps) {
           id={id}
           checked={value === true}
           disabled={disabled}
+          aria-invalid={invalid}
           onChange={(event) => onChange(event.target.checked)}
         />
       )
     case "enum":
-      return <EnumControl {...props} />
-    case "list":
-      if ((field.options ?? []).length > 0) return <ChoicesControl {...props} />
-      return Object.keys(field.schema ?? {}).length > 0 ? (
-        <TupleControl {...props} />
+      return <EnumControl {...props} field={field} />
+    case "list": {
+      // Options still to come, or none, leave a list for typing its items.
+      const { items } = field
+      if (items?._tag === "Choices" && (items.options ?? []).length > 0)
+        return <ChoicesControl {...props} field={field} shown={items} />
+      return items?._tag === "Tuple" && Object.keys(items.schema).length > 0 ? (
+        <TupleControl {...props} field={field} schema={items.schema} />
       ) : (
         <ListControl {...props} />
       )
+    }
     case "map":
       return Object.keys(field.schema ?? {}).length > 0 ? (
-        <EntriesControl {...props} />
+        <EntriesControl {...props} field={field} />
       ) : (
         <MapControl {...props} />
       )
-    default: {
-      const unhandled: never = field.type
-      throw new Error(`The form has no control for the type ${String(unhandled)}.`)
-    }
+    default:
+      return Function.absurd<ReactNode>(field)
   }
 }
 
@@ -524,6 +874,7 @@ function NumberBox({
   parse,
   step,
   disabled,
+  invalid,
   onChange,
 }: {
   readonly id: string
@@ -531,6 +882,8 @@ function NumberBox({
   readonly parse: (text: string) => number
   readonly step?: "any" | undefined
   readonly disabled: boolean
+  /** The field has an error (`aria-invalid`). */
+  readonly invalid: boolean
   readonly onChange: (value: number | "") => void
 }) {
   const [typed, setTyped] = useState<string>()
@@ -542,6 +895,7 @@ function NumberBox({
       value={shown}
       step={step}
       disabled={disabled}
+      aria-invalid={invalid}
       onChange={(event) => {
         setTyped(event.target.value)
         onChange(numberIn(event.target.value, parse))
@@ -572,6 +926,7 @@ function SecretControl({ id, field, onChange }: ControlProps) {
           placeholder={held ? "Hidden: it is sensitive." : undefined}
           autoComplete="off"
           disabled={isReadOnly(field)}
+          aria-invalid={field.error !== undefined}
           onChange={(event) => {
             const text = event.target.value
             setTyped(text)
@@ -590,10 +945,8 @@ function SecretControl({ id, field, onChange }: ControlProps) {
           {field.type} yet.
         </p>
       )
-    default: {
-      const unhandled: never = field.type
-      throw new Error(`The form has no sensitive control for the type ${String(unhandled)}.`)
-    }
+    default:
+      return Function.absurd<ReactNode>(field)
   }
 }
 
@@ -602,7 +955,7 @@ function SecretControl({ id, field, onChange }: ControlProps) {
  * not among them, it says so in a disabled first option, so the box never
  * shows a choice the field doesn't hold.
  */
-function EnumControl({ id, field, value, onChange }: ControlProps) {
+function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">>) {
   const options = field.options ?? []
   const current = textOf(value)
   return (
@@ -610,6 +963,7 @@ function EnumControl({ id, field, value, onChange }: ControlProps) {
       id={id}
       value={current}
       disabled={isReadOnly(field)}
+      aria-invalid={field.error !== undefined}
       onChange={(event) => onChange(event.target.value)}
     >
       {current === "" && (value === undefined || !options.includes("")) ? (
@@ -619,15 +973,58 @@ function EnumControl({ id, field, value, onChange }: ControlProps) {
       ) : null}
       {current !== "" && !options.includes(current) ? (
         <option value={current} disabled>
-          {current}
+          {markedOneLine(current)}
         </option>
       ) : null}
       {options.map((option) => (
         <option key={option} value={option}>
-          {field.optionLabels?.[option] ?? option}
+          {markedOneLine(field.optionLabels?.[option] ?? option)}
         </option>
       ))}
     </select>
+  )
+}
+
+/**
+ * An enum drawn as today's tabs (GitClone's SourceSelect.tsx): a row over a
+ * rule, a tab per option with its icon and label, the chosen one
+ * underlined. A click sends its option; a read-only field's tabs are off.
+ */
+function TabsControl({
+  id,
+  field,
+  tabs,
+  value,
+  onChange,
+}: Pick<ControlProps<ViewOf<"enum">>, "id" | "field" | "value" | "onChange"> & {
+  readonly tabs: NonNullable<ViewOf<"enum">["tabs"]>
+}) {
+  const current = textOf(value)
+  return (
+    <div
+      id={id}
+      role="tablist"
+      aria-label={markedOneLine(tabs.label ?? fieldLabel(field.name))}
+      className="form-tabs"
+    >
+      {(field.options ?? []).map((option) => {
+        const icon = Object.hasOwn(tabs.icons, option) ? tabs.icons[option] : undefined
+        const Icon = icon === undefined ? undefined : ICONS[icon]
+        return (
+          <button
+            key={option}
+            type="button"
+            role="tab"
+            aria-selected={option === current}
+            disabled={isReadOnly(field)}
+            onClick={() => onChange(option)}
+          >
+            {Icon === undefined ? null : <Icon aria-hidden="true" />}
+            <ScriptText text={field.optionLabels?.[option] ?? option} oneLine />
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -644,9 +1041,16 @@ function EnumControl({ id, field, value, onChange }: ControlProps) {
  * `<style>` element, which the CSP refuses. It is drawn at the end of the
  * page's body, outside the runbook's box, as the window's own.
  */
-function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
-  const options = field.options ?? []
-  const labelOf = (option: string) => field.optionLabels?.[option] ?? option
+function ChoicesControl({
+  id,
+  labelId,
+  field,
+  shown,
+  value,
+  onChange,
+}: ControlProps<ViewOf<"list">> & { readonly shown: Shown }) {
+  const options = shown.options ?? []
+  const labelOf = (option: string) => shown.optionLabels?.[option] ?? option
   const listed = (each: FieldValue): each is string =>
     typeof each === "string" && options.includes(each)
   const chosen = isList(value) ? value : []
@@ -658,7 +1062,7 @@ function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
       ...options.filter((each) => (each === option) !== chosen.includes(each)),
       ...unlisted,
     ])
-  const name = fieldLabel(field.name)
+  const name = markedOneLine(fieldLabel(field.name))
   return (
     <div className="form-choices" role="group" aria-labelledby={labelId}>
       {isReadOnly(field) ? null : (
@@ -701,7 +1105,7 @@ function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
                       <span className="form-choices-mark" aria-hidden="true">
                         {chosen.includes(option) ? "✓" : ""}
                       </span>
-                      {labelOf(option)}
+                      <ScriptText text={labelOf(option)} oneLine />
                     </CommandItem>
                   ))}
                 </CommandList>
@@ -760,9 +1164,15 @@ function EntryList({
       <ul className={chips ? "form-entry-list form-chips" : "form-entry-list"}>
         {entries.map(({ name, shown }, index) => (
           <li key={index}>
-            <span>{shown}</span>
+            <span>
+              <ScriptText text={shown} oneLine />
+            </span>
             {readOnly ? null : chips ? (
-              <button type="button" aria-label={`Remove ${name}`} onClick={() => onRemove(index)}>
+              <button
+                type="button"
+                aria-label={`Remove ${markedOneLine(name)}`}
+                onClick={() => onRemove(index)}
+              >
                 <X aria-hidden="true" />
               </button>
             ) : (
@@ -771,7 +1181,7 @@ function EntryList({
                 variant="ghost"
                 size="icon"
                 className={REMOVE}
-                aria-label={`Remove ${name}`}
+                aria-label={`Remove ${markedOneLine(name)}`}
                 onClick={() => onRemove(index)}
               >
                 <X aria-hidden="true" />
@@ -869,8 +1279,9 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
 }
 
 /** The element types of a list's or map's `x-schema`, in the key order given. */
-const schemaOf = (field: FieldView): ReadonlyArray<readonly [string, FieldView["type"]]> =>
-  Object.entries(field.schema ?? {})
+const schemaOf = (
+  schema: ElementTypes | undefined,
+): ReadonlyArray<readonly [string, ElementType]> => Object.entries(schema ?? {})
 
 /**
  * A map with an `x-schema`: Add opens a new entry, its name (labelled as the
@@ -878,9 +1289,9 @@ const schemaOf = (field: FieldView): ReadonlyArray<readonly [string, FieldView["
  * fields, which Save Entry adds. Each field's value is text, a true/false
  * one "false" until chosen, as today's form keeps them.
  */
-function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
+function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<ViewOf<"map">>) {
   const map = isEntries(value) ? value : {}
-  const schema = schemaOf(field)
+  const schema = schemaOf(field.schema)
   const [adding, setAdding] = useState<{
     readonly key: string
     readonly values: Readonly<Record<string, string>>
@@ -910,7 +1321,8 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
         <fieldset className="form-entry-new">
           <legend>New Entry</legend>
           <label htmlFor={`${id}-key`}>
-            {field.schemaInstanceLabel ?? "Entry name"} <span className="form-required">*</span>
+            <ScriptText text={field.schemaInstanceLabel ?? "Entry name"} oneLine />{" "}
+            <span className="form-required">*</span>
           </label>
           <input
             type="text"
@@ -924,7 +1336,10 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })
             return (
               <div key={name} className="form-entry-field">
-                <label htmlFor={`${id}-${name}`}>{`${name} (${type})`}</label>
+                <label htmlFor={`${id}-${name}`}>
+                  <ScriptText text={name} oneLine />
+                  {` (${type})`}
+                </label>
                 {type === "bool" ? (
                   <select
                     id={`${id}-${name}`}
@@ -936,7 +1351,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
                   </select>
                 ) : (
                   <input
-                    type={type === "int" || type === "float" ? "number" : "text"}
+                    type={isNumberElement(type) ? "number" : "text"}
                     id={`${id}-${name}`}
                     value={shown}
                     onChange={(event) => set(event.target.value)}
@@ -980,8 +1395,15 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
  * A list with an `x-schema`: a tuple, one box per element in position order,
  * the order an object's whole-number keys ("0", "1") always come in.
  */
-function TupleControl({ id, labelId, field, value, onChange }: ControlProps) {
-  const elements = schemaOf(field)
+function TupleControl({
+  id,
+  labelId,
+  field,
+  schema,
+  value,
+  onChange,
+}: ControlProps<ViewOf<"list">> & { readonly schema: ElementTypes }) {
+  const elements = schemaOf(schema)
   const items = elements.map(
     ([, type], index) =>
       (isList(value) ? value[index] : undefined) ?? (type === "bool" ? false : ""),
@@ -996,13 +1418,14 @@ function TupleControl({ id, labelId, field, value, onChange }: ControlProps) {
         return (
           <div key={position} className="form-entry-field">
             <label htmlFor={elementId}>{elementLabel(type)}</label>
-            {type === "int" || type === "float" ? (
+            {isNumberElement(type) ? (
               <NumberBox
                 id={elementId}
                 value={typeof item === "number" ? item : ""}
                 parse={type === "int" ? (text) => parseInt(text, 10) : parseFloat}
-                step={type === "float" ? "any" : undefined}
+                step={type === "int" ? undefined : "any"}
                 disabled={isReadOnly(field)}
+                invalid={field.error !== undefined}
                 onChange={(number) => set(index, number)}
               />
             ) : type === "bool" ? (
@@ -1010,6 +1433,7 @@ function TupleControl({ id, labelId, field, value, onChange }: ControlProps) {
                 id={elementId}
                 value={String(item === true)}
                 disabled={isReadOnly(field)}
+                aria-invalid={field.error !== undefined}
                 onChange={(event) => set(index, event.target.value === "true")}
               >
                 <option value="true">true</option>
@@ -1021,6 +1445,7 @@ function TupleControl({ id, labelId, field, value, onChange }: ControlProps) {
                 id={elementId}
                 value={textOf(item)}
                 disabled={isReadOnly(field)}
+                aria-invalid={field.error !== undefined}
                 onChange={(event) => set(index, event.target.value)}
               />
             )}
@@ -1032,12 +1457,14 @@ function TupleControl({ id, labelId, field, value, onChange }: ControlProps) {
 }
 
 /** What a tuple element's box asks for, as today's form says it. */
-function elementLabel(type: FieldView["type"]): string {
+function elementLabel(type: ElementType): string {
   switch (type) {
     case "int":
       return "Enter an integer"
     case "float":
       return "Enter a float"
+    case "number":
+      return "Enter a number"
     case "bool":
       return "Enter a boolean"
     case "string":

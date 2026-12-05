@@ -1,7 +1,9 @@
 /**
- * What the page says of the runbook on disk, above the runbook's box: that
- * the session stopped watching it (`SessionView.unwatched`), and why the
- * session holds back a reload of it (`SessionView.reloadHeld`):
+ * What the page says above the runbook's box of the session's saving and
+ * of the runbook on disk: that the session is not saved, and why
+ * (`SessionView.notSaved`), that the session stopped watching the runbook
+ * (`SessionView.unwatched`), and why the session holds back a reload of it
+ * (`SessionView.reloadHeld`):
  *
  * - the blocks the reload waits for, each linked to its frame as a
  *   block's waits are (`BlockLink`);
@@ -9,15 +11,15 @@
  *   misconfigured block's are (`place`);
  * - why the saved runbook could not be read.
  *
- * Each shows as the session's events say, and the held reload goes when
- * one clears it. Neither shows once the window stopped following the
- * session, since nothing reloads then. The words are plain: the old app
+ * Each shows as the session's events say, and the held reload and the
+ * unsaved session go when one clears them. None shows once the window
+ * stopped following the session, since nothing reloads or saves then. The words are plain: the old app
  * held no reload back, and its watch-mode spec says nothing of either.
  */
 import type { DocumentView, ReloadHeld } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
-import { useEnded, useReloadHeld, useUnwatched } from "./following.ts"
-import { framedIn } from "./markdown.tsx"
+import { useEnded, useNotSaved, useReloadHeld, useUnwatched } from "./following.ts"
+import { useShownFrames } from "./markdown.tsx"
 import { place } from "./place.ts"
 
 export function WatchNotes({
@@ -31,10 +33,16 @@ export function WatchNotes({
 }) {
   const held = useReloadHeld()
   const unwatched = useUnwatched()
+  const notSaved = useNotSaved()
   const ended = useEnded()
   if (ended !== undefined) return null
   return (
     <>
+      {notSaved === undefined ? null : (
+        <p role="status" className="not-saved">
+          {notSaved.message}
+        </p>
+      )}
       {unwatched === undefined ? null : <p className="unwatched">{unwatched.message}</p>}
       {held === undefined ? null : (
         <section className="reload-held" aria-label="Reload held back">
@@ -54,9 +62,9 @@ function Held({
   readonly document: DocumentView
   readonly runbook: string
 }) {
+  const onPage = useShownFrames(document)
   switch (held._tag) {
     case "Running": {
-      const onPage = framedIn(document.tree, document.blocks)
       return (
         <>
           <p>This runbook changed on disk. It reloads once these blocks stop running:</p>

@@ -12,6 +12,41 @@ Each of these is a configuration error, which shows in the block's place.
 
 <GitLabAuth id="bad_instance" title="An instance URL that isn't one" instanceUrl="ftp://gitlab.corp.example" />
 
+<GitLabAuth id="plain_http" title="A GitLab instance over plain http" instanceUrl="http://gitlab.corp.example" />
+
+`no_methods` lists no sign-in method, `unknown_method` names one GitAuth doesn't have, and `tab_left_out` opens on a tab its `methods` leaves out. GitLab signs in with a Personal Access Token only, so `gitlab_left_out` leaves the person who chooses GitLab no method, and `oauth_on_gitlab` offers a GitLab block Sign in with GitHub.
+
+<GitAuth id="no_methods" title="No method" methods={[]} />
+
+<GitHubAuth id="unknown_method" title="An unknown method" methods={["oauth", "device"]} />
+
+<GitHubAuth id="tab_left_out" title="A tab left out" methods={["oauth"]} defaultTab="pat" />
+
+<GitAuth id="gitlab_left_out" title="GitLab left no method" methods={["oauth"]} />
+
+<GitLabAuth id="oauth_on_gitlab" title="Sign in with GitHub on GitLab" methods={["oauth", "pat"]} />
+
+`plain_http_allowed` sets `allowPlainHttp`, so its instance over plain http is no error: the token would go to it unencrypted.
+
+<GitLabAuth id="plain_http_allowed" title="Sign in to the lab's GitLab" instanceUrl="http://gitlab.corp.example" allowPlainHttp={true} detectCredentials={false} />
+
+<GitHubAuth id="plain_http_github" title="allowPlainHttp on GitHub, which it can't apply to" allowPlainHttp={true} />
+
+<GitLabAuth id="plain_http_https" title="allowPlainHttp beside an https instance" instanceUrl="https://gitlab.corp.example" allowPlainHttp={true} />
+
+`url_from_form` reads its instance from a form, so `allowPlainHttp` may allow one: the form's `https://` instance fills in without an error, and the block waits for a sign-in.
+
+<Inputs id="urls">
+```yaml
+variables:
+  - name: Url
+    type: string
+    default: https://gitlab.corp.example
+```
+</Inputs>
+
+<GitLabAuth id="url_from_form" inputsId="urls" title="An instance from a form" instanceUrl="{{ .inputs.Url }}" allowPlainHttp={true} detectCredentials={false} />
+
 <GitHubAuth id="locked" title="A locked provider set" provider="gitlab" />
 
 <GitAuth id="two_blocks" title="Two block sources" detectCredentials={[{ block: "tokens" }, { block: "other_tokens" }]} />

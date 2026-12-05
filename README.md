@@ -1,9 +1,9 @@
 <p align="center">
   <a href="https://runbooks.gruntwork.io">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="./web/public/runbooks-logo-light-color.svg" height="80">
-      <source media="(prefers-color-scheme: light)" srcset="./web/public/runbooks-logo-dark-color.svg" height="80">
-      <img alt="Gruntwork Runbooks" src="./web/public/runbooks-logo-dark-color.svg" height="80">
+      <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/runbooks-logo-light-color.svg" height="80">
+      <source media="(prefers-color-scheme: light)" srcset="./.github/assets/runbooks-logo-dark-color.svg" height="80">
+      <img alt="Gruntwork Runbooks" src="./.github/assets/runbooks-logo-dark-color.svg" height="80">
     </picture>
   </a>
 </p>
@@ -54,18 +54,20 @@ Prerequisites:
 - [just](https://just.systems/) — command runner
 
 ```bash
-# Install pinned tool versions (Node.js, bun)
+# Install pinned tool versions (Node.js, bun, just)
 mise install
 
 # Install dependencies
 bun install
 
-# Build the Electron app
-just build
+# Build the app into app-out/
+just app-build
 
-# Package for distribution (current platform)
-just package
+# Package it for this machine into out/, unsigned and as a folder
+just app-package
 ```
+
+The release workflow (`.github/workflows/release.yml`) builds the installers: macOS's, signed and notarized when its `MACOS_CERTIFICATE` secret is set, and Linux's and Windows', which aren't signed.
 
 ## Development
 
@@ -79,7 +81,7 @@ just package
    ```bash
    git clone https://github.com/gruntwork-io/runbooks.git
    cd runbooks
-   mise install    # Installs Node.js + bun
+   mise install    # Installs Node.js, bun and just
    bun install     # Installs npm dependencies
    ```
 
@@ -92,33 +94,33 @@ just package
 4. Start the app in dev mode:
 
    ```bash
-   # Single command — HMR for React, watch-rebuild for main process
-   just dev
+   # HMR reloads the renderer. The main process and the preload scripts are
+   # built once: after changing code they run, stop it and run it again.
+   just app-dev
 
-   # Or point at a specific runbook
-   just dev-runbook testdata/my-first-runbook
+   # Or open a specific runbook
+   just app-dev testdata/sample-runbooks/my-first-runbook
+
+   # Or open it in watch mode, which reloads it each time you save runbook.mdx
+   just app-dev --watch testdata/sample-runbooks/my-first-runbook
    ```
+
+   The [development workflow](docs/src/content/docs/development/workflow.md) page says what each change needs, and covers testing, building and dependencies.
 
 ### Key commands
 
 ```bash
 just                 # List all available recipes
-just dev             # Dev mode with HMR
-just build           # Build the app
+just app-dev         # Dev mode with HMR
+just app-build       # Build the app
 just test            # Run all tests
-just test-unit       # Vitest unit tests
-just test-e2e        # Playwright E2E tests
+just test-unit       # bun unit tests
+just app-test-e2e    # Playwright E2E tests
 just lint            # oxlint
 just typecheck       # bun check
-just check           # lint + typecheck
+just check           # lint, fmt-check, knip and typecheck
 ```
 
-### Adding shadcn/ui components
+### Adding UI kit components
 
-This project uses [shadcn/ui](https://ui.shadcn.com/) for unstyled components to make use of battle-tested, accessible components. To add a new component, run this from the repo root:
-
-```bash
-bunx shadcn@latest add <component_name>
-```
-
-The CLI adds any packages the component needs to `dependencies` in the root `package.json`. Move them to `devDependencies`, because only the renderer uses them.
+The renderer's UI kit, `packages/ui/`, takes its components from [shadcn/ui](https://ui.shadcn.com/). The repo has no shadcn config, so add a component by hand, as [Adding UI kit components](docs/src/content/docs/development/workflow.md#adding-ui-kit-components) says: write it at `packages/ui/src/<name>.tsx`, add `@runbooks/ui/<name>` to the paths in `tsconfig.packages.json` and `packages/app-renderer/tsconfig.json`, and add the file to the UI kit's entries in `knip.json`. Add any package it needs with `bun add -d`, because only the renderer uses them.

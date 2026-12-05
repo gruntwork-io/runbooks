@@ -32,6 +32,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { asCredential } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { appEngine } from "../engine.ts"
 import {
@@ -46,7 +47,7 @@ import {
   type TrustTls,
 } from "./trust.ts"
 
-const FIXTURES = path.resolve(import.meta.dir, "../../../../test/fixtures/tls")
+const FIXTURES = path.resolve(import.meta.dir, "../../../../testdata/test-fixtures/tls")
 const CA_FILE = path.join(FIXTURES, "ca.pem")
 // The fixture CA as Node encodes it, which is how main trusts it.
 const CA = new X509Certificate(readFileSync(CA_FILE)).toString()
@@ -610,7 +611,7 @@ describe("the OS trust store, read again", () => {
     const block = { session, block: Schema.decodeSync(BlockId)("github") }
     yield* person.TrustSession({ session, hash: runbookTrust.hash })
     const first = yield* person.WaitForBlock({ ...block, timeoutMillis: 5000 })
-    return { person, block, first: first.block.credential }
+    return { person, block, first: asCredential(first.block).credential }
   })
 
   it("is read again by a sign-in block's Check again, so main trusts a certificate installed since start", async () => {
@@ -627,7 +628,7 @@ describe("the OS trust store, read again", () => {
         return {
           first: first?._tag,
           acted,
-          again: again.block.credential?._tag,
+          again: asCredential(again.block).credential?._tag,
           readsBefore,
         }
       }).pipe(Effect.scoped, Effect.provide(appEngineWith(trust))),

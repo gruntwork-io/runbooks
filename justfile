@@ -1,21 +1,15 @@
-# Pinned version of gruntwork-io/boilerplate to bundle.
-# Bump and re-run `just fetch-boilerplate` to pick up a new release.
-boilerplate_version := "v0.17.1"
-
 # Default recipe: show available commands
 default:
     @just --list
 
 # --- Development ---
 
-# Fail fast if web/ or cli/ holds packages from an old per-directory install.
-# Neither directory has a package.json any more; all dependencies come from the
-# root node_modules. A leftover web/node_modules or cli/node_modules would still
-# shadow the root tree for imports from that directory, silently giving stale
-# versions or two copies of react/effect. Dot-directories (.vite, .tmp) are tool
-# caches, not packages, and are allowed. The check lives in
-# scripts/no-nested-node-modules.ts, which electron.vite.config.ts,
-# web/vitest.config.ts and web/playwright.config.ts also call.
+# Fail fast if a folder at the repo root with no package.json of its own holds
+# packages from an old per-folder install. All dependencies come from the root
+# node_modules, and a leftover <folder>/node_modules would shadow it for imports
+# from that folder, silently giving stale versions or two copies of
+# react/effect. Dot-directories (.vite, .tmp) are tool caches, not packages, and
+# are allowed. The check lives in scripts/no-nested-node-modules.ts.
 _no-nested-node-modules:
     @mise x bun -- bun scripts/no-nested-node-modules.ts
 
@@ -36,115 +30,47 @@ _electron-binary:
     done
     mise x node -- node node_modules/electron/install.js
 
-# Start Electron app in dev mode with HMR. Depends on fetch-boilerplate so
-# the app always renders with the vendored boilerplate under resources/ —
-# the main process never falls back to a boilerplate on PATH.
-dev: _no-nested-node-modules _electron-binary fetch-boilerplate
-    mise x node -- npx electron-vite dev
-
-# Start Electron app pointing at a specific runbook
-dev-runbook path="testdata/sample-runbooks/my-first-runbook": _no-nested-node-modules _electron-binary fetch-boilerplate
-    mise x node -- npx electron-vite dev -- --runbook {{path}}
-
 # --- Build ---
 
-# Build the Electron app (main + preload + renderer)
-build: _no-nested-node-modules
-    mise x node -- npx electron-vite build
-
-# Compile the test CLI as a standalone binary (no Node.js required)
-compile-test-cli: _no-nested-node-modules
-    #!/usr/bin/env bash
-    set -euo pipefail
-    mise x bun -- bun build --compile --outfile resources/bin/runbooks-test cli/index.ts
-    # Bun's --compile embeds a malformed LC_CODE_SIGNATURE placeholder on macOS,
-    # which breaks electron-builder's hardened-runtime signing
-    # ("invalid or unsupported format for signature"). Strip it so downstream
-    # codesign --force can overwrite cleanly. See oven-sh/bun#7208.
-    if [[ "$(uname)" == "Darwin" ]]; then
-        codesign --remove-signature resources/bin/runbooks-test 2>/dev/null || true
-    fi
-
-# Fetch the boilerplate CLI + WASM artifacts from gruntwork-io/boilerplate
-# release assets, pinned to {{boilerplate_version}}. Lands them under
-# resources/bin and resources/wasm so electron-builder.extraResources picks
-# them up and the main process points BOILERPLATE_BIN / BOILERPLATE_WASM_DIR
-# at the vendored copies. This is the only boilerplate the app ever runs —
-# it is not installed via mise and a copy on PATH is never used.
+# Fetch the boilerplate CLI and WASM build resources/boilerplate.lock pins,
+# from the gruntwork-io/boilerplate release it names, into resources/bin and
+# resources/wasm, so electron-builder.extraResources picks them up, and the
+# app and the CLI run the vendored copies
+# (packages/app-main/src/vendoredBoilerplate.ts,
+# packages/cli/src/vendoredBoilerplate.ts). This is the only boilerplate the
+# app ever runs: it is not installed via mise and a copy on PATH is never used.
 #
 # Defaults to the host os/arch (dev / local-packaging case). CI cross-packages
-# by passing explicit target os+arch — e.g. on an arm64 macOS runner building
+# by passing explicit target os+arch, e.g. on an arm64 macOS runner building
 # the x64 .app, `just fetch-boilerplate darwin amd64`. Valid os values:
-# darwin, linux, windows. Valid arch values: arm64, amd64. The WASM blob and
-# wasm_exec.js are architecture-independent. Idempotent: the marker file
-# encodes version+os+arch, so re-running with a different target re-fetches.
-fetch-boilerplate target_os="" target_arch="":
-    #!/usr/bin/env bash
-    set -euo pipefail
+# darwin, linux, windows. Valid arch values: arm64, amd64. The WASM build and
+# wasm_exec.js are architecture-independent. Each file is downloaded to a
+# temporary folder and checked against its SHA-256; only when every one
+# matches are they moved in. On a mismatch it prints the file, the expected
+# hash and the actual one, and exits 1. A file already there with its pinned
+# hash is not downloaded again.
+#
+# Fetch the boilerplate CLI and WASM resources/boilerplate.lock pins, verified
+fetch-boilerplate $target_os="" $target_arch="":
+    mise x bun -- bun scripts/boilerplate/lock.ts fetch ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
-    VERSION="{{boilerplate_version}}"
-    MARKER="resources/.boilerplate-version"
+# Check that every hash resources/boilerplate.lock pins is the digest GitHub's
+# API gives for that file of the release (the release publishes no checksums
+# file). Exits 1, naming each file and both hashes, when it is not. CI runs it.
+#
+# Check resources/boilerplate.lock's pins against the release's digests
+check-boilerplate-pins:
+    mise x bun -- bun scripts/boilerplate/lock.ts pins
 
-    os="{{target_os}}"
-    arch="{{target_arch}}"
-
-    if [ -z "$os" ]; then
-        case "$(uname -s)" in
-            Darwin)               os="darwin"  ;;
-            Linux)                os="linux"   ;;
-            MINGW*|MSYS*|CYGWIN*) os="windows" ;;
-            *) echo "[fetch-boilerplate] Unsupported OS: $(uname -s)" >&2; exit 1 ;;
-        esac
-    fi
-    if [ -z "$arch" ]; then
-        case "$(uname -m)" in
-            arm64|aarch64) arch="arm64" ;;
-            x86_64|amd64)  arch="amd64" ;;
-            *) echo "[fetch-boilerplate] Unsupported arch: $(uname -m)" >&2; exit 1 ;;
-        esac
-    fi
-
-    # Windows boilerplate ships as .exe and the main process looks for
-    # boilerplate.exe on win32 (electron/main/index.ts).
-    if [ "$os" = "windows" ]; then
-        bin_name="boilerplate.exe"
-        asset_suffix=".exe"
-    else
-        bin_name="boilerplate"
-        asset_suffix=""
-    fi
-
-    target_id="$VERSION $os $arch"
-
-    if [ -f "$MARKER" ] && [ "$(cat "$MARKER")" = "$target_id" ] \
-        && [ -f "resources/bin/$bin_name" ] \
-        && [ -f "resources/wasm/boilerplate-full.wasm.br" ] \
-        && [ -f "resources/wasm/wasm_exec.js" ]; then
-        echo "[fetch-boilerplate] $target_id already present, skipping"
-        exit 0
-    fi
-
-    base="https://github.com/gruntwork-io/boilerplate/releases/download/${VERSION}"
-
-    mkdir -p resources/bin resources/wasm
-    # Drop any stale alternate-target binary so the bundle never ends up with
-    # both boilerplate (arm64) and boilerplate (amd64) side by side.
-    rm -f resources/bin/boilerplate resources/bin/boilerplate.exe
-
-    echo "[fetch-boilerplate] $VERSION CLI for ${os}_${arch}"
-    curl -fL --retry 3 --retry-all-errors -o "resources/bin/$bin_name" "${base}/boilerplate_${os}_${arch}${asset_suffix}"
-    if [ "$os" != "windows" ]; then
-        chmod +x "resources/bin/$bin_name"
-    fi
-
-    echo "[fetch-boilerplate] $VERSION WASM blob (boilerplate-full.wasm.br)"
-    curl -fL --retry 3 --retry-all-errors -o resources/wasm/boilerplate-full.wasm.br "${base}/boilerplate-full.wasm.br"
-
-    echo "[fetch-boilerplate] $VERSION wasm_exec.js"
-    curl -fL --retry 3 --retry-all-errors -o resources/wasm/wasm_exec.js "${base}/wasm_exec.js"
-
-    echo "$target_id" > "$MARKER"
-    echo "[fetch-boilerplate] Done"
+# Pin another release of gruntwork-io/boilerplate, e.g.
+# `just bump-boilerplate 0.18.0`: rewrites resources/boilerplate.lock with
+# the digests GitHub's API gives for its files, and prints each pin it
+# changes. If the API gives none for one, or a digest of the release the lock
+# already names has changed, the lock is left as it was.
+#
+# Rewrite resources/boilerplate.lock for another boilerplate release
+bump-boilerplate $version:
+    mise x bun -- bun scripts/boilerplate/lock.ts bump "$version"
 
 # Fetch the plugin binaries resources/plugins.lock pins, at the version it
 # pins, into resources/bin for one platform: the host's by default, or one
@@ -195,105 +121,6 @@ check-plugin-schemas:
 check-plugin-pins:
     mise x bun -- bun scripts/plugins/lock.ts pins
 
-# Package the Electron app for distribution
-package: build compile-test-cli fetch-boilerplate fetch-plugins
-    mise x node -- npx electron-builder
-
-# Package for local testing. electron-builder on this host has no Developer ID
-# cert, and both `identity=null` and `CSC_IDENTITY_AUTO_DISCOVERY=false` make it
-# skip signing entirely — leaving Electron Inc's Team ID on the framework and
-# crashing at launch on macOS 14+/Sequoia. Workaround: build the unpacked .app
-# only, manually ad-hoc sign it leaf-first, then repackage the DMG ourselves
-# so the installer actually contains the signed bundle.
-package-local: build compile-test-cli fetch-boilerplate fetch-plugins
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    # 1. Build unpacked .app bundles (no DMG/zip yet).
-    CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --mac --dir
-
-    if [[ "$(uname)" != "Darwin" ]]; then
-        exit 0
-    fi
-
-    ENTITLEMENTS="build/entitlements.mac.plist"
-    INHERIT_ENTITLEMENTS="build/entitlements.mac.inherit.plist"
-
-    # Sign every Mach-O file directly inside a directory (non-recursive).
-    sign_mach_o_files_in() {
-        local dir="$1"
-        [ -d "$dir" ] || return 0
-        find "$dir" -type f -print0 | while IFS= read -r -d '' f; do
-            if file -b "$f" | grep -q "Mach-O"; then
-                codesign --force --sign - --timestamp=none --options runtime "$f"
-            fi
-        done
-    }
-
-    for app in out/mac*/Runbooks.app; do
-        [ -d "$app" ] || continue
-        echo "Ad-hoc signing $app"
-        frameworks_dir="$app/Contents/Frameworks"
-
-        # 2a. Loose dylibs / .node addons directly under Frameworks/
-        for f in "$frameworks_dir"/*.dylib "$frameworks_dir"/*.node; do
-            [ -f "$f" ] && codesign --force --sign - --timestamp=none --options runtime "$f"
-        done
-
-        # 2b. Framework bundles: leaves (Helpers/, Libraries/) → main binary → bundle.
-        for fw in "$frameworks_dir"/*.framework; do
-            [ -d "$fw" ] || continue
-            versions="$fw/Versions/A"
-            fw_name="$(basename "$fw" .framework)"
-
-            sign_mach_o_files_in "$versions/Helpers"
-            sign_mach_o_files_in "$versions/Libraries"
-
-            if [ -f "$versions/$fw_name" ]; then
-                codesign --force --sign - --timestamp=none --options runtime "$versions/$fw_name"
-            fi
-            codesign --force --sign - --timestamp=none --options runtime "$fw"
-        done
-
-        # 2c. Helper .app bundles.
-        for helper in "$frameworks_dir"/*.app; do
-            [ -d "$helper" ] || continue
-            helper_name="$(basename "$helper" .app)"
-            if [ -f "$helper/Contents/MacOS/$helper_name" ]; then
-                codesign --force --sign - --timestamp=none --options runtime \
-                    --entitlements "$INHERIT_ENTITLEMENTS" \
-                    "$helper/Contents/MacOS/$helper_name"
-            fi
-            codesign --force --sign - --timestamp=none --options runtime \
-                --entitlements "$INHERIT_ENTITLEMENTS" "$helper"
-        done
-
-        # 2d. Outer app bundle.
-        codesign --force --sign - --timestamp=none --options runtime \
-            --entitlements "$ENTITLEMENTS" "$app"
-
-        echo "Verifying $app"
-        codesign --verify --deep --strict --verbose=2 "$app"
-
-        # 3. Build a DMG ourselves from the now-signed .app.
-        arch_suffix="$(basename "$(dirname "$app")")"   # mac-arm64 | mac
-        case "$arch_suffix" in
-            mac-arm64) arch="arm64" ;;
-            mac)       arch="x64"   ;;
-            *)         arch="${arch_suffix#mac-}" ;;
-        esac
-        dmg_out="out/Runbooks-0.1.0-local-${arch}.dmg"
-        rm -f "$dmg_out"
-
-        staging="$(mktemp -d)"
-        cp -R "$app" "$staging/"
-        ln -s /Applications "$staging/Applications"
-        hdiutil create -volname "Runbooks" -srcfolder "$staging" \
-            -ov -format UDZO "$dmg_out" >/dev/null
-        rm -rf "$staging"
-        echo "Built $dmg_out"
-    done
-
 # Remove build artifacts
 # Retries because macOS Finder can recreate .DS_Store between readdir and rmdir,
 # causing "Directory not empty" on the first pass.
@@ -301,7 +128,7 @@ clean:
     #!/usr/bin/env bash
     set -u
     for i in 1 2 3; do
-        rm -rf dist out app-out resources/bin/runbooks-test resources/bin/runbooks-test.exe resources/bin/boilerplate resources/bin/boilerplate.exe resources/bin/runbooks-credential-* resources/bin/runbooks-driver-* resources/.plugins-download-* resources/wasm resources/.boilerplate-version && exit 0
+        rm -rf dist out app-out resources/bin/runbooks-test resources/bin/runbooks-test.exe resources/bin/boilerplate resources/bin/boilerplate.exe resources/bin/runbooks-credential-* resources/bin/runbooks-driver-* resources/.plugins-download-* resources/wasm resources/.boilerplate-version resources/.boilerplate-download-* && exit 0
         sleep 0.3
     done
     exit 1
@@ -309,43 +136,17 @@ clean:
 # --- Test ---
 
 # Run all tests
-test: test-unit test-e2e test-runbooks test-docs
+test: test-unit app-test-e2e gate-fixtures test-docs
 
-# Run backend unit tests (Bun test runner)
-# test/** is excluded: test/integration/ is the Node-environment Vitest suite
-# (Bun 1.3.x has no tls.setDefaultCACertificates) — see `just test-integration`.
-# An e2e folder's *.spec.ts are Playwright's; its *.test.ts are unit tests.
-test-backend: _no-nested-node-modules
-    mise x bun -- bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'
-
-# web/ has no package.json of its own: the renderer's dependencies live in the
-# root package.json/bun.lock, so the tests resolve the same node_modules tree
-# that electron-vite bundles.
-
-# Run web unit tests (Vitest — jsdom)
-test-web: _no-nested-node-modules
-    cd web && mise x bun -- bun run vitest run
-
-# Run TLS integration tests (Vitest — Node environment; needs APIs Bun lacks)
-test-integration: _no-nested-node-modules
-    mise x node -- npx vitest run --config vitest.integration.config.ts
-
-# Run all unit tests
-test-unit: test-backend test-web test-integration
-
-# Run Playwright E2E tests (requires build)
-test-e2e: build fetch-boilerplate
-    mise x bun -- bunx playwright test --config web/playwright.config.ts
-    mise x bun -- bunx playwright test --config electron/e2e/playwright.config.ts --workers=1
-
-# Run Playwright E2E tests without rebuilding (CI calls `just build` separately)
-test-e2e-run: _no-nested-node-modules fetch-boilerplate
-    mise x bun -- bunx playwright test --config web/playwright.config.ts
-    mise x bun -- bunx playwright test --config electron/e2e/playwright.config.ts --workers=1
-
-# Run automated runbook tests via compiled CLI
-test-runbooks: build compile-test-cli
-    resources/bin/runbooks-test test testdata/...
+# Run the unit tests: every bun test file in the repository but docs/'s
+# (`just test-docs` runs those) and an e2e folder's *.spec.ts, which are
+# Playwright's (its *.test.ts are unit tests). A new folder's tests run
+# with no change here. It fetches the vendored boilerplate first: the
+# cold-render and template tests run it, and fail without it. A fetch that
+# finds every file at its pinned hash downloads nothing.
+[doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs")]
+test-unit: _no-nested-node-modules fetch-boilerplate
+    mise x bun -- bun test --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'
 
 # Map each of the old app's e2e specs the baseline names to the specs in
 # e2e/ that cover it (baseline/gate/e2eSpecs.ts). Exits 1, naming each, while
@@ -356,30 +157,46 @@ gate-e2e-specs:
 # Run the baseline's fixtures through the rebuilt `runbooks test`, with the
 # behaviour-change patches applied to a copy (baseline/gate/fixtures.ts).
 # Its credential blocks sign in through the plugins `just fetch-plugins`
-# fetches, but those of the fixtures SIGNS_IN_WITH_FAKES names, which run in
-# a pass of their own with RUNBOOKS_FAKE_CREDENTIALS=1 and sign in against
-# the fakes. Exits 1, naming each fixture and test case, when one does not
-# pass, when a test with no steps skipped a block no step says to skip, or
-# when it can't read a fixture's test file to tell. With fixture folders, it
-# runs only those.
+# fetches, never the fakes: it takes RUNBOOKS_FAKE_CREDENTIALS out of the
+# run's environment. Exits 1, naming each fixture and test case, when one
+# does not pass, when a test with no steps skipped a block no step says to
+# skip, or when it can't read a fixture's test file to tell. With fixture
+# folders, it runs only those.
 gate-fixtures *folders: fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
-# Count the lines the baseline gate's toy block adds outside its folder
-# (baseline/gate/toyBlock.ts). Exits 1 if they are more than the registry's two.
+# Count the lines each of the baseline gate's toy blocks adds outside its
+# folder (baseline/gate/toyBlock.ts). Exits 1 if one's are more than two:
+# its line in blocks/index.ts, and one in blocks/views.ts or
+# blocks/inProcess.ts.
 gate-toy-block-count:
     mise x bun -- bun baseline/gate/toyBlock.ts count
 
-# Add the baseline gate's toy block to the tree, check it runs in the
+# Add the baseline gate's toy blocks to the tree, check they run in the
 # typecheck, lint, `runbooks test`, `runbooks mcp` and the window, then take
-# it out again (baseline/gate/toyBlock.ts). It launches the app: run it
+# them out again (baseline/gate/toyBlock.ts). It launches the app: run it
 # under xvfb, or with --no-window where e2e would take the screen.
 gate-toy-block *flags: fetch-boilerplate
     mise x bun -- bun baseline/gate/toyBlock.ts run {{flags}}
 
+# Put one of the baseline gate's toy blocks, blocks/<name>/, in the tree from
+# its patch, to change it (baseline/gate/toyBlock.ts).
+gate-toy-block-put name:
+    mise x bun -- bun baseline/gate/toyBlock.ts put {{name}}
+
+# Write a toy block's patch, baseline/gate/toys/<name>.patch, from its folder
+# and its lines in the registry's files as the tree has them, then take it
+# out (baseline/gate/toyBlock.ts). One toy at a time: it refuses a registry
+# line that is not the toy's.
+gate-toy-block-patch name:
+    mise x bun -- bun baseline/gate/toyBlock.ts patch {{name}}
+
 # Check that each entry that runs blocks picks the real credential providers
-# and loads the fake ones only behind a guard (baseline/gate/fakes.ts).
-# Exits 1, naming each entry and the imports to the file, while one does not.
+# and loads the fake ones only behind a guard, and that the app's main
+# process passes `app.isPackaged` to its test-only switches (the session key,
+# the agent port, the trash folder), so a packaged app ignores them
+# (baseline/gate/fakes.ts). Exits 1, naming each entry and the imports to the
+# file, or the switch, while one does not.
 gate-fakes:
     mise x bun -- bun baseline/gate/fakes.ts
 
@@ -430,29 +247,77 @@ typecheck: _no-nested-node-modules
 check: lint fmt-check knip typecheck
 
 # --- The rebuilt app (packages/app-main, packages/app-renderer) ---
-# Built by electron.vite.app.config.ts into app-out/, beside the old app.
+# Built by electron.vite.app.config.ts into app-out/.
 
 # Build the rebuilt app into app-out/
 app-build:
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
-# Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP
-app-dev: _electron-binary
-    mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js
+# Compile the `runbooks` CLI (packages/cli) into one executable that runs
+# without Bun, resources/bin/runbooks-test (runbooks-test.exe for Windows),
+# with scripts/cli/compile.ts. electron-builder's extraResources ships it in
+# the packaged app's bin folder, beside the boilerplate CLI and the plugins
+# it runs. Defaults to the host os/arch; the release cross-compiles, as
+# fetch-boilerplate takes them: `just cli-build darwin amd64`.
+#
+# Compile the `runbooks` CLI into resources/bin/runbooks-test
+cli-build $target_os="" $target_arch="":
+    mise x bun -- bun scripts/cli/compile.ts ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
-# Build the rebuilt app and run its Playwright specs (e2e/)
-app-test-e2e: app-build
+# The compiled CLI's file name in a bin folder (cli-build).
+runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
+
+# Run a packaged app's `runbooks`, runbooks-test in its bin folder (bin_dir,
+# such as out/linux-unpacked/resources/bin), on fixtures that need what the
+# package holds beside it: Template's and TemplateInline's render with the
+# boilerplate CLI and the WASM worker, and AwsAuth's "nothing to find" runs
+# the AWS plugin, here with no AWS_ variable to find. Exits 1 when a test
+# fails. A compiled `runbooks` never signs in against the fakes.
+#
+# Run a packaged app's runbooks-test on fixtures that use its bin and wasm folders
+check-packaged-cli $bin_dir:
+    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview
+    env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
+
+# Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
+# It fetches the vendored boilerplate first, which Template and TemplateInline render with, and
+# the credential plugins resources/plugins.lock pins, which AwsAuth, GoogleAuth and AzureAuth sign
+# in through. Each fetch skips a file already there with its pinned hash.
+# Its arguments are the app's command line, each passed as one argument ("$@"):
+# `just app-dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
+# repo's root or a URL, as the app opens the one it is launched with (launchArgument), and
+# `just app-dev --watch <path>` opens it in watch mode, which reloads it on each save
+# (watchModeOf). A path that starts with `-` reads as a switch: write it as ./-x. An empty
+# argument is dropped, so `just app-dev ""` opens no runbook, as `just app-dev` does.
+# It keeps its data in runbooks-app-dev in the temp folder ($TMPDIR, else /tmp), not in the
+# installed app's `runbooks`: there it would write into that app's data, and while that app
+# runs it would hand it its arguments and quit. `--user-data-dir=<folder>` picks another.
+[positional-arguments]
+[doc("Start the rebuilt app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
+app-dev *args: _electron-binary fetch-boilerplate fetch-plugins
+    data="${TMPDIR:-/tmp}"; data="${data%/}/runbooks-app-dev"; for arg; do shift; case "$arg" in "") ;; --user-data-dir=*) data=; set -- "$@" "$arg" ;; *) set -- "$@" "$arg" ;; esac; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- ${data:+"--user-data-dir=$data"} "$@"
+
+# Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
+# vendored boilerplate first, which Template and TemplateInline render with.
+[doc("Build the rebuilt app and run its Playwright specs (e2e/)")]
+app-test-e2e: app-build fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
 
-# --- The look harness (e2e/look/look.ts), until phase 6 deletes the old tree ---
+# Package the rebuilt app for this host into out/, unsigned and as a folder
+# (electron-builder --dir): app-out/, and in resources/bin the compiled CLI,
+# the boilerplate CLI and the plugins resources/plugins.lock pins, beside
+# resources/wasm. No installer, signing or notarizing: release.yml makes those.
+# Its executable is out/linux-unpacked/runbooks on Linux and
+# out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks on Apple silicon.
+[doc("Package the rebuilt app for this host into out/, unsigned, as a folder")]
+app-package: app-build fetch-boilerplate fetch-plugins cli-build
+    CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --dir --publish never
 
-# `just look blocks/command/testdata/end-to-end /tmp/look/command [light|dark] [presses]`
-# writes each pair of PNGs, and an index.html that shows them side by side, into
-# the out dir. Presses, such as `1:Run,3:Check`, press a block's button by its
-# place on the page and the button's name, in both apps, before the screenshots.
-# `2:Check|Check the tools` names a button the two apps name differently.
-# It builds both apps first: today's needs the boilerplate binary, and both the
-# Electron binary.
-# Screenshot a runbook in today's app and in the rebuilt app, for a reviewer to compare
-look runbook out theme="light" presses="": _no-nested-node-modules _electron-binary fetch-boilerplate build app-build
-    LOOK_RUNBOOK={{quote(join(invocation_directory(), runbook))}} LOOK_OUT={{quote(join(invocation_directory(), out))}} LOOK_THEME={{quote(theme)}} LOOK_PRESS={{quote(presses)}} mise x bun -- bunx playwright test --config e2e/look/playwright.config.ts
+# Run the Playwright specs tagged @packaged against the app `just app-package`
+# packaged (e2e/playwright.packaged.config.ts). It doesn't package the app
+# itself: on Linux, Chromium's sandbox needs the package's chrome-sandbox
+# owned by root with mode 4755 first, as CI's Packaged E2E Tests sets it
+# between the two. `just check-packaged-cli` runs the package's CLI.
+[doc("Run the specs tagged @packaged against the app app-package packaged")]
+app-test-e2e-packaged:
+    mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts

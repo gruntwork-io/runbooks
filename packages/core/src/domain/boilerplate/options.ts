@@ -8,12 +8,11 @@
  * `{{ fromJson .outputs.list_regions.regions }}` whose output is a JSON array
  * of options.
  *
- * The form (web/) and the `runbooks test` CLI both use this module, so an
- * option list means the same to both. The renderer bundles it directly, so it
- * must stay free of Node and Electron imports.
+ * The boilerplate reader reads options written in the YAML with this module,
+ * and the engine's form reads them from an output with it.
  */
-
-import { isTemplateString } from "./templateString.ts"
+import { Array as Arr } from "effect"
+import type { ListedOptions } from "@runbooks/blocks-core/form"
 
 /** An option with the text it is shown as. */
 export interface OptionItem {
@@ -28,18 +27,6 @@ export interface OptionsReference {
   /** The block id as written. */
   blockId: string
   outputName: string
-}
-
-/**
- * The variable fields that hold its options: their values in `options` and,
- * when any option's label differs from its value, the labels by value in
- * `optionLabels`. `optionsFrom` names the output they come from instead;
- * `options` then holds them only once that output has been read.
- */
-export interface OptionFields {
-  options?: string[]
-  optionLabels?: Record<string, string>
-  optionsFrom?: OptionsReference
 }
 
 /**
@@ -95,42 +82,32 @@ export function optionItemsOf(
   return { items, invalid }
 }
 
-/**
- * The options in a list written in the YAML, for the old-shape reader
- * (config.ts): an entry that isn't one is left out, with a warning.
- */
-export function staticOptionItems(
-  raw: readonly unknown[],
-  where: string,
-  scalars: boolean,
-): OptionItem[] {
-  const { items, invalid } = optionItemsOf(raw, scalars)
-  for (const index of invalid)
-    console.warn(
-      `[boilerplate config] ${where}[${index}] must be a string or { value, label }; ignoring it.`,
-    )
-  return [...items]
+/** Options as a field's view shows them: their values, and their labels by value when any differs. */
+export interface ShownOptions {
+  readonly options: ReadonlyArray<string>
+  readonly optionLabels?: Readonly<Record<string, string>>
 }
 
-/** The option fields for a list of options: their values, and their labels when any differs. */
-export function optionFields(
-  items: readonly OptionItem[],
-): Pick<OptionFields, "options" | "optionLabels"> {
-  const fields: Pick<OptionFields, "options" | "optionLabels"> = {
-    options: items.map((item) => item.value),
-  }
-  if (items.some((item) => item.label !== item.value)) {
-    fields.optionLabels = Object.fromEntries(items.map((item) => [item.value, item.label]))
-  }
-  return fields
+/** The labels of `items` by value, when any differs from its value: else none, each shown as its value. */
+const labelsOf = (items: ReadonlyArray<OptionItem>): Record<string, string> | undefined =>
+  items.some((item) => item.label !== item.value)
+    ? Object.fromEntries(items.map((item) => [item.value, item.label]))
+    : undefined
+
+/** How a field's view shows `items`. */
+export function shownOptions(items: ReadonlyArray<OptionItem>): ShownOptions {
+  const labels = labelsOf(items)
+  return { options: items.map((item) => item.value), ...(labels && { optionLabels: labels }) }
 }
 
-/** A variable's options with the text each is shown as. */
-export function optionItems(variable: OptionFields): OptionItem[] {
-  return (variable.options ?? []).map((option) => {
-    const value = String(option)
-    return { value, label: variable.optionLabels?.[value] ?? value }
-  })
+/** The options a field lists, `items` written in the YAML. */
+export function listedOptions(items: Arr.NonEmptyReadonlyArray<OptionItem>): ListedOptions {
+  const labels = labelsOf(items)
+  return {
+    _tag: "Listed",
+    values: Arr.map(items, (item) => item.value),
+    ...(labels && { labels }),
+  }
 }
 
 /** What an output reference reads: the options, or why the output can't be used as them. */
@@ -191,33 +168,4 @@ function describeJson(value: unknown): string {
   if (Array.isArray(value)) return "an array"
   if (typeof value === "object") return "an object without a string value"
   return `a ${typeof value}`
-}
-
-/**
- * The error on a value that isn't one of a variable's options, or undefined.
- * Only for options that come from an output, once they've been read: a static
- * list is enforced by its control, as it always was. A template value (a
- * linked default) becomes an option only when the render resolves it, so it
- * isn't checked here.
- */
-export function optionMembershipError(
-  variable: OptionFields & { type?: string },
-  value: unknown,
-): string | undefined {
-  if (!variable.optionsFrom || !variable.options) return undefined
-  const allowed = new Set(variable.options.map(String))
-  if (variable.type === "enum") {
-    if (value === undefined || value === null || value === "" || isTemplateString(value))
-      return undefined
-    const text = typeof value === "string" ? value : JSON.stringify(value)
-    return allowed.has(text) ? undefined : `"${text}" isn't one of the options.`
-  }
-  if (variable.type === "list" && Array.isArray(value)) {
-    const outside = value.filter((item) => !isTemplateString(item) && !allowed.has(String(item)))
-    if (outside.length === 0) return undefined
-    return outside.length === 1
-      ? `"${String(outside[0])}" isn't one of the options.`
-      : `${outside.map((item) => `"${String(item)}"`).join(", ")} aren't among the options.`
-  }
-  return undefined
 }

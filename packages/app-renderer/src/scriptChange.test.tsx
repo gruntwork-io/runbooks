@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
-import { BlockView, DocumentBlock, DocumentView, Settings } from "@runbooks/core/protocol"
+import { BlockId, BlockView, DocumentBlock, DocumentView, Settings } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
@@ -29,7 +29,7 @@ const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const HASH = `sha256:${"4".repeat(64)}`
 const DRAWN = `sha256:${"7".repeat(64)}`
-const blockId = Schema.decodeSync(BlockView.fields.block)
+const blockId = Schema.decodeSync(BlockId)
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
 
 const SETTINGS = {
@@ -141,8 +141,10 @@ const pageOf = (
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
+    forgetTrust: () => Effect.void,
     reload: onReload,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   return (
     <FollowingContext value={following}>
@@ -167,7 +169,7 @@ const diffOf = (markup: string) =>
     .replaceAll("&#x27;", "'")
 
 describe("a block's Script changed notice", () => {
-  // Review of rebuild/main at ea085423, finding 23: the button's click
+  // The button's click
   // failed no test, as the trust button's did.
   it("asks the engine to reload the block's files at the hash it shows when the person clicks Reload script", async () => {
     const user = userEvent.setup()

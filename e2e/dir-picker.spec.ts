@@ -1,12 +1,14 @@
 /**
  * DirPicker in the window, end to end: each of its test runbooks
  * (blocks/dir-picker/testdata) opened in place and trusted through the
- * trust prompt, then used as its runbook_test.yml uses it: the path picked
- * through the folder dropdowns, one level at a time, and submitted, and
- * the block that reads `PATH` run, with each block's status and outputs as
- * the window shows them; a typed path that the dropdowns follow; and each
- * configuration error in its block's place. The old app's kitchen-sink
- * check ("renders with labels", "has no errors") runs on these runbooks.
+ * trust prompt, which says the block may list the folders under its root,
+ * as it lists none before, then used as its runbook_test.yml uses it: the
+ * path picked through the folder dropdowns, one level at a time, and
+ * submitted, and the block that reads `PATH` run, with each block's status
+ * and outputs as the window shows them; a typed path that the dropdowns
+ * follow; and each configuration error in its block's place. The old
+ * app's kitchen-sink check ("renders with labels", "has no errors") runs
+ * on these runbooks.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -30,15 +32,25 @@ test.describe("DirPicker in the window", () => {
     await expectCleanRunbook(page)
     const target = page.locator("#runbook-block-target")
     const show = page.locator("#runbook-block-show")
+    // Listing reads this computer, so the block lists nothing until the runbook is trusted:
+    // it says so, with no dropdown to show empty, and the prompt says what it will read.
+    await expect(
+      target.getByText("Lists folders to pick from once you trust this runbook."),
+    ).toBeVisible()
+    await expect(target.getByRole("combobox")).toHaveCount(0)
+    const prompt = page.getByRole("region", { name: "Trust this runbook" })
+    await expect(prompt.getByRole("listitem").filter({ hasText: "<DirPicker> target" })).toHaveText(
+      "<DirPicker> target (Pick the environment folder) may list the folders under its root folder.",
+    )
     await trust(page)
 
-    await expect(target.locator(".block-header")).toContainText("<DirPicker>")
-    await expect(target.getByLabel("Configuration errors")).toHaveCount(0)
+    await expect(target).toHaveAttribute("aria-label", "<DirPicker> block")
+    await expect(target.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(target.locator(".form-label")).toHaveText(["Path*"])
     await expect(target.getByTestId("field-path").locator(".form-description")).toHaveText(
       "The folder, relative to the runbook's folder, such as production/us-east-1.",
     )
-    await expect(target.locator(".block-status")).toHaveText("Needs input: Path")
+    await expect(target).toHaveAttribute("data-status", "NeedsInput")
     await expectWaitingFor(show, ["target to run successfully"])
     await expect(target.getByText("Target Path", { exact: true })).toBeVisible()
     await expect(target.getByText("The folder show reads.")).toBeVisible()
@@ -71,7 +83,7 @@ test.describe("DirPicker in the window", () => {
     await expect(field).toHaveValue("production/us-east-1")
     // Two labels, two levels: us-east-1 has no folders, and none is listed below it anyway.
     await expect(target.getByRole("combobox")).toHaveCount(2)
-    await expect(target.locator(".block-status")).toHaveText("Ready")
+    await expect(target).toHaveAttribute("data-status", "Idle")
     // Until the first Submit, the reader still waits.
     await expectWaitingFor(show, ["target to run successfully"])
     await target.getByRole("button", { name: "Submit" }).click()
@@ -81,8 +93,8 @@ test.describe("DirPicker in the window", () => {
     await show.getByRole("button", { name: "Run" }).click()
     await expect(show).toHaveAttribute("data-status", "Done")
     await expect(show).toHaveAttribute("data-outcome", "success")
-    await expect(show.getByLabel("Outputs").locator("dt")).toHaveText(["seen"])
-    await expect(show.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(show.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["seen"])
+    await expect(show.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "production/us-east-1/terragrunt.hcl",
     ])
 
@@ -96,7 +108,7 @@ test.describe("DirPicker in the window", () => {
     await environment.selectOption("")
     await expect(field).toHaveValue("")
     await expect(region).toHaveCount(0)
-    await expect(target.locator(".block-status")).toHaveText("Needs input: Path")
+    await expect(target).toHaveAttribute("data-status", "NeedsInput")
     await show.getByRole("button", { name: "Reset" }).click()
     await expectWaitingFor(show, ["target to run successfully"])
   })
@@ -106,7 +118,7 @@ test.describe("DirPicker in the window", () => {
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const errorsOf = (id: string) =>
-      page.locator(`#runbook-block-${id}`).getByLabel("Configuration errors")
+      page.locator(`#runbook-block-${id}`).getByLabel("Configuration errors", { exact: true })
     await trust(page)
 
     await expect(errorsOf("no_root")).toContainText("set the root to pick a folder in")

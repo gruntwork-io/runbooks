@@ -11,8 +11,7 @@
  */
 import { Effect, Schema } from "effect"
 import { type EngineClient, HIDDEN_LIMITS, Settings } from "@runbooks/core/protocol"
-import { catchUnlessInterrupted } from "./defect.ts"
-import type { SettingsStore } from "./settings.ts"
+import { askToChange, type SettingsStore } from "./settings.ts"
 
 type HiddenInRunbooks = Settings["hiddenInRunbooks"]
 
@@ -60,13 +59,5 @@ export const askToHide = (
     if (now === undefined) return Effect.void
     const next = withHidden(now.hiddenInRunbooks, runbook, key)
     if (next === now.hiddenInRunbooks) return Effect.void
-    return engine.ChangeSettings({ changes: { hiddenInRunbooks: next } }).pipe(
-      Effect.flatMap((result) =>
-        Effect.sync(() => {
-          if (result._tag === "Changed") settings.set(result.settings.settings)
-        }),
-      ),
-      // Refused (Forbidden, SettingsNotSaved), unanswered or failed: the settings stay as they are.
-      catchUnlessInterrupted(() => Effect.void),
-    )
+    return askToChange(engine, settings, { hiddenInRunbooks: next })
   })

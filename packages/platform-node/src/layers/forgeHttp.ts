@@ -9,7 +9,7 @@
  * redirect is followed only within the request's own https origin, at most
  * `FORGE_HTTP.maxRedirects` times (see fetchWithinOrigin).
  */
-import { Effect, Schema } from "effect"
+import { Clock, Effect, Schema } from "effect"
 import type { VcsTransportErrorKind } from "@runbooks/core/errors"
 import { quoteLines } from "@runbooks/core/services/ProcessSpawner"
 import { classifyTlsError, transportReason } from "@runbooks/core/domain/tls/system-ca"
@@ -24,9 +24,12 @@ export const FORGE_HTTP = {
   maxPages: 100,
   /**
    * How long one list may take, all its pages included, on top of
-   * `requestMillis` for each request: one still reading fails. The human
-   * ruled: "A github/Gitlab List should have an overall time limit of 2
-   * minutes".
+   * `requestMillis` for each request: one still reading fails. Without it
+   * a list of slow pages holds its caller for up to `maxPages` requests'
+   * time, and a GitPullRequest run is one: it lists the requests open
+   * from its branch when the forge refuses a second (`findOpenPullRequest`).
+   * 2 minutes is a limit chosen for a whole list: with none, one could take
+   * `maxPages` times `requestMillis`, 50 minutes.
    */
   listMillis: 2 * 60_000,
   /**
@@ -46,13 +49,71 @@ export const FORGE_HTTP = {
    * project or repository once.
    */
   maxRedirects: 5,
+  /**
+   * The longest wait a rate limit's headers are taken at. GitHub's limits
+   * reset within the hour; a wait past a day is a header, or a clock,
+   * that is wrong.
+   */
+  maxRateLimitWaitMillis: 24 * 60 * 60 * 1000,
 } as const
 
-/** A forge error's fields: status 0 when no answer came that the app can use, `kind` for a transport failure. */
+/**
+ * A forge error's fields: status 0 when no answer came that the app can
+ * use, `kind` for a transport failure, `rateLimited` for an answer that
+ * says the forge takes no more requests for now.
+ */
 export interface ForgeErrorFields {
   readonly status: number
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
+  readonly rateLimited?: boolean | undefined
+  readonly retryAfterMillis?: number | undefined
+}
+
+/**
+ * Whether `answer` says the forge takes no more requests for now: a 429,
+ * which GitHub and GitLab both give, or a 403 with GitHub's rate-limit
+ * headers, `x-ratelimit-remaining: 0` (its primary limit) or a
+ * `retry-after` (its secondary one). A 403 without them is the token's.
+ *
+ * A `retry-after` counts whatever its value, an empty one too: its name
+ * says the request may be tried again, its value only when. Any other
+ * `remaining` than 0, such as 1, leaves a point to spend: the 403 is the
+ * token's. Headers come trimmed (fetch's own rule), so " 0 " is "0".
+ */
+const rateLimited = (answer: ForgeAnswer): boolean =>
+  answer.status === 429 ||
+  (answer.status === 403 &&
+    (answer.headers.get("x-ratelimit-remaining") === "0" || answer.headers.has("retry-after")))
+
+/**
+ * How long a rate-limited `answer` says to wait from `now`, in
+ * milliseconds, in GitHub's order: its `retry-after`, seconds or an HTTP
+ * date; else, when `x-ratelimit-remaining` is 0, its `x-ratelimit-reset`,
+ * in epoch seconds. A reset with points left is the primary limit's, not
+ * this refusal's. Each counts only for a time after `now` and at most
+ * `FORGE_HTTP.maxRateLimitWaitMillis` past it: a value that reads as no
+ * time (empty, "soon", NaN to Date.parse or Number) is none. With none,
+ * undefined, and the words say to wait without saying how long.
+ */
+const waitOf = (answer: ForgeAnswer, now: number): number | undefined => {
+  const within = (millis: number) =>
+    millis > 0 && millis <= FORGE_HTTP.maxRateLimitWaitMillis ? millis : undefined
+  const retry = answer.headers.get("retry-after") ?? ""
+  const retryWait = within(/^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - now)
+  if (retryWait !== undefined || answer.headers.get("x-ratelimit-remaining") !== "0")
+    return retryWait
+  return within(Number(answer.headers.get("x-ratelimit-reset")) * 1000 - now)
+}
+
+/** What a refused `answer` says of a rate limit, its wait measured from `now`. */
+const rateLimitFields = (
+  answer: ForgeAnswer,
+  now: number,
+): Pick<ForgeErrorFields, "rateLimited" | "retryAfterMillis"> => {
+  if (!rateLimited(answer)) return {}
+  const wait = waitOf(answer, now)
+  return wait === undefined ? { rateLimited: true } : { rateLimited: true, retryAfterMillis: wait }
 }
 
 /** An answer, its body read whole. */
@@ -72,7 +133,10 @@ export interface ForgeHttp<E> {
   /**
    * `answer` when its status is 2xx; otherwise its status, and its body,
    * quoted, as the message, or with no body its status line: `502 Bad
-   * Gateway`, or `502` with no reason, as HTTP/2 gives none.
+   * Gateway`, or `502` with no reason, as HTTP/2 gives none; and
+   * `rateLimited` when the answer says it is a rate limit, with
+   * `retryAfterMillis` when its headers say how long to wait, as the
+   * Clock measures it.
    */
   readonly ok: (answer: ForgeAnswer) => Effect.Effect<ForgeAnswer, E>
   /** `answer`'s body as `schema` reads it. `what` names it in the error, which quotes none of it. */
@@ -136,7 +200,9 @@ const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 
 /**
  * `fetch(url, init)`, following a redirect only to `url`'s own origin, and
- * only when that is https, at most `FORGE_HTTP.maxRedirects` times. fetch
+ * only when that is https, at most `FORGE_HTTP.maxRedirects` times. The
+ * origin is scheme, host and port: another port on the same host is
+ * another server, which may be no forge, so a redirect there is refused. fetch
  * would follow one anywhere, and Bun and Node send a header such as
  * GitLab's PRIVATE-TOKEN on to the new origin (they drop only
  * Authorization): a host answering 302 to http://127.0.0.1 got the token
@@ -194,14 +260,17 @@ export const makeForgeHttp = <E>(
   const ok: ForgeHttp<E>["ok"] = (answer) =>
     answer.ok
       ? Effect.succeed(answer)
-      : Effect.fail(
-          error({
-            status: answer.status,
-            message:
-              answer.body === ""
-                ? `${answer.status} ${answer.statusText}`.trim()
-                : quoteLines(answer.body.split(/\r?\n/u)).join("\n"),
-          }),
+      : Effect.flatMap(Clock.currentTimeMillis, (now) =>
+          Effect.fail(
+            error({
+              status: answer.status,
+              message:
+                answer.body === ""
+                  ? `${answer.status} ${answer.statusText}`.trim()
+                  : quoteLines(answer.body.split(/\r?\n/u)).join("\n"),
+              ...rateLimitFields(answer, now),
+            }),
+          ),
         )
 
   const decode: ForgeHttp<E>["decode"] = (schema, answer, what) => {

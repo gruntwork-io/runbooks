@@ -38,7 +38,7 @@ export const Blocker = Schema.Union([
     block: BlockId,
     runsAlone: Schema.Literals(["running", "waiting"]),
   }),
-])
+]).annotate({ identifier: "Blocker" })
 export type Blocker = typeof Blocker.Type
 
 /** How a done block finished. A warning (exit 2) still satisfies `dependsOn` and `envFrom`. */
@@ -52,9 +52,18 @@ export const BlockStatus = Schema.Union([
   /** A form, or a task's own form, has fields that are empty or invalid. */
   Schema.TaggedStruct("NeedsInput", { fields: Schema.Array(Schema.String) }),
   Schema.TaggedStruct("Running", {}),
-  Schema.TaggedStruct("Done", { outcome: Outcome }),
+  Schema.TaggedStruct("Done", {
+    outcome: Outcome,
+    /**
+     * For a warning its script's exit code gave (2), that code, which a
+     * client's status line explains, as the log holds only what the script
+     * printed. Absent for a pass, and for a warning the block said in its
+     * log.
+     */
+    exitCode: Schema.optionalKey(Schema.Int),
+  }),
   Schema.TaggedStruct("Failed", { error: Schema.Union([TaskError, CredentialError]) }),
   /** Its configuration has errors, which its document node holds. It never runs; the others do. */
   Schema.TaggedStruct("Misconfigured", {}),
-])
+]).annotate({ identifier: "BlockStatus" })
 export type BlockStatus = typeof BlockStatus.Type

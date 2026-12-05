@@ -96,13 +96,10 @@ describe("GitAuth's hosts in an error", () => {
 })
 
 describe("GitAuth's OAuth app", () => {
-  it("is the host's own, else the one for every host, else none", () => {
-    const settings = {
-      oauthClientId: "Iv1.every",
-      [oauthClientIdSetting("ghes.example.com")]: "Iv1.ghes",
-    }
+  it("is the host's own, or none", () => {
+    const settings = { [oauthClientIdSetting("ghes.example.com")]: "Iv1.ghes" }
     expect(oauthClientIdFor(settings, "ghes.example.com")).toBe("Iv1.ghes")
-    expect(oauthClientIdFor(settings, "acme.ghe.com")).toBe("Iv1.every")
+    expect(oauthClientIdFor(settings, "acme.ghe.com")).toBeUndefined()
     expect(oauthClientIdFor({}, "acme.ghe.com")).toBeUndefined()
   })
 })

@@ -3,7 +3,7 @@
  * (blocks/finish/testdata) opened in place and trusted through the trust
  * prompt, then run in the window as their runbook_test.yml runs them,
  * block by block, with the Finish button: each block's status, log and
- * outputs as the window shows them, and "Running the final check" while
+ * outputs as the window shows them, and "Running the final check..." while
  * one runs. Then Finish's view: its next steps and success message only
  * once it passes, and the confetti as it does. Then the session: a warning
  * leaves it to resume, and a clean pass finishes it, so the runbook's next
@@ -55,7 +55,7 @@ test.describe("Finish in the window", () => {
     const failed = page.locator("#runbook-block-failed")
     await trust(page)
 
-    await expect(done.locator(".block-status")).toHaveText("Ready")
+    await expect(done).toHaveAttribute("data-status", "Idle")
     await expect(done.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
     // checked reads setup's variables.
     await expect(checked.getByText("Waiting for:")).toBeVisible()
@@ -64,7 +64,7 @@ test.describe("Finish in the window", () => {
     await done.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(done).toHaveAttribute("data-status", "Done")
     await expect(done).toHaveAttribute("data-outcome", "success")
-    await expect(done.getByLabel("Log")).toHaveText("")
+    await expect(done.getByLabel("Log output", { exact: true })).toHaveText("")
 
     await setup.getByRole("button", { name: "Run", exact: true }).click()
     await expect(setup).toHaveAttribute("data-status", "Done")
@@ -73,17 +73,19 @@ test.describe("Finish in the window", () => {
     await checked.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(checked).toHaveAttribute("data-status", "Done")
     await expect(checked).toHaveAttribute("data-outcome", "success")
-    await expect(checked.getByLabel("Log")).toHaveText(/^\[[\dTZ:-]+\] \[INFO\] +the setup ran\n$/)
-    await expect(checked.getByLabel("Outputs").locator("dt")).toHaveText(["state"])
-    await expect(checked.getByLabel("Outputs").locator("dd")).toHaveText(["ready"])
+    await expect(checked.getByLabel("Log output", { exact: true })).toHaveText(
+      /^\[[\dTZ:-]+\] \[INFO\] +the setup ran\n$/,
+    )
+    await expect(checked.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["state"])
+    await expect(checked.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText(["ready"])
 
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(warned).toHaveAttribute("data-outcome", "warning")
     // Its warnMessage, in place of "Done, with warnings".
     await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
-    // The log_warn line, then why a warning still gives its outputs.
-    await expect(warned.getByLabel("Log")).toHaveText(
-      /^\[[\dTZ:-]+\] \[WARN\] +one service is still starting\nThe script exited with code 2, a warning: its outputs are kept, and the blocks after it can run\.\n$/,
+    // The log_warn line alone: the log holds only what the script printed.
+    await expect(warned.getByLabel("Log output", { exact: true })).toHaveText(
+      /^\[[\dTZ:-]+\] \[WARN\] +one service is still starting\n$/,
     )
 
     await failed.getByRole("button", { name: "Finish", exact: true }).click()
@@ -94,7 +96,7 @@ test.describe("Finish in the window", () => {
     await expect(failed.getByRole("button", { name: "Finish", exact: true })).toBeVisible()
   })
 
-  test("says Running the final check while one runs, and offers Cancel in place of Finish", async ({
+  test("says Running the final check... while one runs, and offers Stop, with Finish off", async ({
     launch,
   }, testInfo) => {
     // The final check waits for this file (blocks/finish/testdata/waits).
@@ -106,9 +108,9 @@ test.describe("Finish in the window", () => {
     await trust(page)
 
     await waits.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(waits.locator(".block-status")).toHaveText("Running the final check")
-    await expect(waits.getByRole("button", { name: "Finish", exact: true })).toHaveCount(0)
-    await expect(waits.getByRole("button", { name: "Cancel" })).toBeVisible()
+    await expect(waits.locator(".block-status")).toHaveText("Running the final check...")
+    await expect(waits.getByRole("button", { name: "Finish", exact: true })).toBeDisabled()
+    await expect(waits.getByRole("button", { name: "Stop" })).toBeEnabled()
 
     fs.writeFileSync(go, "")
     await expect(waits).toHaveAttribute("data-status", "Done")
@@ -141,8 +143,8 @@ test.describe("Finish in the window", () => {
     const third = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
     await expect(prompt(third.page)).toBeVisible()
     await trust(third.page)
-    await expect(third.page.locator("#runbook-block-done .block-status")).toHaveText("Ready")
-    await expect(third.page.locator("#runbook-block-warned .block-status")).toHaveText("Ready")
+    await expect(third.page.locator("#runbook-block-done")).toHaveAttribute("data-status", "Idle")
+    await expect(third.page.locator("#runbook-block-warned")).toHaveAttribute("data-status", "Idle")
   })
 
   test("draws a Finish's next steps and success message only once it passes, with confetti that Escape clears; a warning draws neither and fires none", async ({
@@ -153,7 +155,7 @@ test.describe("Finish in the window", () => {
     const warned = page.locator("#runbook-block-warned")
     await trust(page)
 
-    await expect(done.locator(".block-status")).toHaveText("Ready")
+    await expect(done).toHaveAttribute("data-status", "Idle")
     await expect(done.getByText("Next: tell your team.")).toHaveCount(0)
     await expect(done.getByText("You finished this runbook!")).toHaveCount(0)
 

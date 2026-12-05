@@ -7,21 +7,25 @@
  *
  * - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value;
  * - `{{ if C }}`, `{{ else if C }}`, `{{ else }}` and `{{ end }}`, nested,
- *   C a reference or `eq` or `ne` of two operands, a reference with no
- *   value empty in C;
+ *   C a reference, true as Go's `if` decides (`isTemplateTrue`), or `eq`
+ *   or `ne` of two operands' text, a reference with no value empty in C;
  * - comments, string constants and the `{{-` and `-}}` trims.
  *
  * A sensitive value is `<redacted>`, an empty one empty (`maskOutput`), in
- * C too. Anything else stays as written: a reference with no value, any
- * other action, and every conditional of a text whose conditionals do not
- * pair. An action left as written trims nothing beside it.
+ * `eq` and `ne` too; a bare reference decides on the value itself, as the
+ * template a block renders does. Anything else stays as written: a
+ * reference with no value, any other action, and every conditional of a
+ * text whose conditionals do not pair. An action left as written trims
+ * nothing beside it.
  *
  * Markdown (`fillMarkdown`) is filled as the contract's Filling says: each
  * reference a hole, the author's text parsed, then each hole its value, as
  * text.
  */
-import { Result, Schema, SchemaIssue } from "effect"
-import type { BlockId } from "@runbooks/blocks-core/contract"
+import { Redacted, Result, Schema, SchemaIssue } from "effect"
+import type { BlockId, ViewInput } from "@runbooks/blocks-core/contract"
+import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
+import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
 import { markdownTree } from "./markdown.ts"
@@ -31,17 +35,32 @@ import {
   type Operand,
   type TemplateAction,
   templateActions,
+  valueAt,
   type ValueNames,
 } from "./valueTemplate.ts"
 
 /**
- * What a fill reads: the value a reference names, as text, `Redacted` when
- * it is sensitive, or undefined where it has none.
+ * What a fill reads: the value a reference names, `Redacted` when it is
+ * sensitive, or undefined where it has none. A form's value is as the form
+ * holds it (a bool, a number, a list, a map or text), so an `if` decides
+ * on it as a template does; an output is text.
  */
 export interface FillSources {
-  readonly input: (path: ReadonlyArray<string>) => OutputValue | undefined
+  readonly input: (
+    path: ReadonlyArray<string>,
+  ) => FieldValue | Redacted.Redacted<FieldValue> | undefined
   readonly output: (block: BlockId, key: string) => OutputValue | undefined
 }
+
+/**
+ * What a text a read of view data shows reads (`ViewInput`): its values and
+ * outputs, each as every client may see it, a sensitive one `<redacted>`.
+ */
+export const viewFillSources = (input: Pick<ViewInput, "values" | "outputs">): FillSources => ({
+  input: ([name, ...keys]) =>
+    name === undefined ? undefined : valueAt(input.values.get(name), keys),
+  output: (block, key) => input.outputs.get(block)?.get(key),
+})
 
 export interface Filled<A> {
   readonly value: A
@@ -246,10 +265,23 @@ export interface MissingIn {
   readonly written: string
 }
 
+/** A prop whose text still holds `{{ }}` once filled, and the first such text, filled. */
+export interface TemplatedIn {
+  readonly prop: string
+  readonly text: string
+}
+
 export interface FilledProps<P> {
   readonly value: P
   /** Each reference left as written for want of a value, in the order met. */
   readonly missing: ReadonlyArray<MissingIn>
+  /**
+   * Each prop whose references all have values, and whose text still holds
+   * `{{ }}` once filled (`isTemplateString`): an action the fill leaves as
+   * written, a constant's `{{`, or a value that holds one, which the fill
+   * puts in as text and never fills.
+   */
+  readonly templated: ReadonlyArray<TemplatedIn>
 }
 
 /** The prop a block's schema refused once filled, and why, as the schema says of that prop. */
@@ -277,10 +309,13 @@ export function fillProps<P>(
   // The props decoded with this schema, so they encode with it.
   if (Result.isFailure(encoded)) return Result.fail({ prop: "", message: encoded.failure.message })
   const missing: MissingIn[] = []
+  const templated: TemplatedIn[] = []
   const filled = (at: Schema.Json, prop: string) => {
     if (asWritten.includes(prop)) return at
     const done = fillJson(at, sources)
     missing.push(...done.missing.map((written) => ({ prop, written })))
+    const text = done.missing.length === 0 ? templateIn(done.value) : undefined
+    if (text !== undefined) templated.push({ prop, text })
     return done.value
   }
   const written = encoded.success
@@ -289,7 +324,7 @@ export function fillProps<P>(
       ? Object.fromEntries(Object.entries(written).map(([prop, at]) => [prop, filled(at, prop)]))
       : filled(written, "")
   return Result.match(Schema.decodeUnknownResult(props)(entries), {
-    onSuccess: (decoded) => Result.succeed({ value: decoded, missing }),
+    onSuccess: (decoded) => Result.succeed({ value: decoded, missing, templated }),
     onFailure: (error) => {
       const [first] = formatIssue(error.issue).issues
       const [head] = first?.path ?? []
@@ -300,6 +335,17 @@ export function fillProps<P>(
       })
     },
   })
+}
+
+/** The first string in `value`, a JSON value, that holds `{{ }}`. */
+function templateIn(value: Schema.Json): string | undefined {
+  if (typeof value === "string") return isTemplateString(value) ? value : undefined
+  if (value === null || typeof value !== "object") return undefined
+  for (const entry of Object.values(value)) {
+    const text = templateIn(entry)
+    if (text !== undefined) return text
+  }
+  return undefined
 }
 
 /** Whether `text` reads a value: a reference in an action, or in a condition the fill evaluates. */
@@ -411,16 +457,22 @@ function trim(items: Item[], evaluated: (holds: ActionHolds) => boolean): void {
 /** A value a template reads: `.inputs.<path>` (or a name, as `boilerplate` reads one), or `.outputs.<block>.<key>`. */
 export type Reference = Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
 
-function lookup(reference: Reference, sources: FillSources): OutputValue | undefined {
+function lookup(
+  reference: Reference,
+  sources: FillSources,
+): FieldValue | Redacted.Redacted<FieldValue> | undefined {
   return reference._tag === "Input"
     ? sources.input(reference.path)
     : sources.output(reference.block, reference.key)
 }
 
-/** A reference's value as text, a sensitive one `<redacted>`, or undefined where it has none. */
+/** A reference's value as a template prints it, a sensitive one `<redacted>`, or undefined where it has none. */
 function textOf(reference: Reference, sources: FillSources): string | undefined {
   const value = lookup(reference, sources)
-  return value === undefined ? undefined : maskOutput(value)
+  if (value === undefined) return undefined
+  return Redacted.isRedacted(value)
+    ? maskOutput(Redacted.make(templateText(Redacted.value(value))))
+    : templateText(value)
 }
 
 /** An operand's text: a reference with no value is empty, a sensitive one `<redacted>`. */
@@ -428,10 +480,18 @@ function operandText(operand: Operand, sources: FillSources): string {
   return operand._tag === "Constant" ? operand.text : (textOf(operand, sources) ?? "")
 }
 
+/** Whether an operand is true in an `if`, from its value in clear: a reference with no value is false. */
+function operandTrue(operand: Operand, sources: FillSources): boolean {
+  if (operand._tag === "Constant") return isTemplateTrue(operand.text)
+  const value = lookup(operand, sources)
+  if (value === undefined) return false
+  return isTemplateTrue(Redacted.isRedacted(value) ? Redacted.value(value) : value)
+}
+
 function isTrue(condition: Condition, sources: FillSources): boolean {
   switch (condition._tag) {
     case "Set":
-      return operandText(condition.operand, sources) !== ""
+      return operandTrue(condition.operand, sources)
     case "Compare":
       return (
         (operandText(condition.left, sources) === operandText(condition.right, sources)) ===

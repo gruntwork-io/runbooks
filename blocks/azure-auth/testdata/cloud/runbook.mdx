@@ -1,0 +1,41 @@
+# AzureAuth, in Azure Government
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake Azure provider (`blocks/azure-auth/fake.ts`). It knows the client secret `fake-azure-secret-0001`, a service principal's in the tenant Fake Contoso, and gives a run the cloud a block names in `ARM_ENVIRONMENT`.
+
+`gov` signs in to Azure Government. Through the plugin, it runs `az cloud set --name AzureUSGovernment` in its own Azure CLI folder before it signs in. It pins the service principal's tenant and subscription, so it needs no confirmation.
+
+<AzureAuth
+  id="gov"
+  title="Sign in to Azure Government"
+  cloud="usgovernment"
+  detectCredentials={["env"]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+/>
+
+`deploy` gets `gov`'s sign-in through `envFrom`, and checks its cloud.
+
+<Command id="deploy" envFrom={["gov"]} command={`test "$ARM_ENVIRONMENT" = usgovernment || exit 7`} />
+
+`chosen` reads its cloud from a form, and waits for it as for any value its props read. It checks the cloud once the form is submitted.
+
+<Inputs id="where">
+```yaml
+variables:
+  - name: Cloud
+    type: string
+    default: usgovernment
+```
+</Inputs>
+
+<AzureAuth
+  id="chosen"
+  inputsId="where"
+  title="Sign in to {{ .inputs.Cloud }}"
+  cloud="{{ .inputs.Cloud }}"
+  detectCredentials={["env"]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+/>
+
+<Command id="deploy_chosen" envFrom={["chosen"]} command={`test "$ARM_ENVIRONMENT" = usgovernment || exit 7`} />

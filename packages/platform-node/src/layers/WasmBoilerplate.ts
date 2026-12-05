@@ -70,7 +70,7 @@ export function varFileContent(variables: Record<string, unknown> | undefined): 
  * value and map key as a template, and has no flag to stop it, so each `{{`
  * becomes `{{ "{{" }}`, an action that renders as `{{`. A value is data,
  * never a template: a value a script published could otherwise call `env`
- * or `include` any file (audit 2026-11-19).
+ * or `include` any file.
  */
 const literalText = (text: string): string => text.replaceAll("{{", '{{ "{{" }}')
 
@@ -137,11 +137,10 @@ export interface BoilerplateCli {
  * "exit code 1"). `label` names the command in that error. Nothing goes to
  * stdout, which `runbooks mcp` speaks JSON-RPC on.
  *
- * Every boilerplate subprocess goes through here: the cold render below and
- * the bundle build in NodeBundleProducer, each with the CLI the entry point
- * names.
+ * Every boilerplate subprocess goes through here, with the CLI the entry
+ * point names.
  */
-export function runBoilerplateCli(
+function runBoilerplateCli(
   cli: BoilerplateCli,
   args: string[],
   label: string,
@@ -192,7 +191,7 @@ export function runBoilerplateCli(
  * `--no-hooks` keeps the template's `hooks:` from running: a render writes
  * files and runs nothing. With `--non-interactive`, the CLI runs every
  * `before` and `after` hook without asking, and `--no-shell` does not stop
- * them (audit 2026-11-19, "Generate runs the template's hooks").
+ * them.
  *
  * `--no-shell` turns the `shell` template helper off: it returns
  * `replace-me` instead of running its command, as it already does in the
@@ -278,6 +277,7 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
                   message: err.message,
                   cause: err,
                   ...(err.kind === "tookTooLong" ? { tookTooLong: true as const } : {}),
+                  ...(err.millis === undefined ? {} : { millis: err.millis }),
                 }),
             ),
           ),

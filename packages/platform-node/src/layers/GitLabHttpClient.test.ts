@@ -41,7 +41,6 @@ const validate = (token: string, host?: string) =>
     return yield* client.validateToken(token, host)
   }).pipe(Effect.provide(GitLabHttpClientLive))
 
-// Review of rebuild/main at ea085423, finding 34.
 describe("GitLabHttpClient bounds", () => {
   const listLabels = Effect.gen(function* () {
     const client = yield* GitLabClient
@@ -140,7 +139,7 @@ describe("GitLabHttpClient bounds", () => {
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
 
-  // Review of rebuild/main at ea085423, finding 34 (follow-up): a refused
+  // A refused
   // answer's body went whole, up to 8 MiB, into the error's message.
   it("quotes a refused answer's body as ERROR_TEXT_BOUNDS keeps a failure's text", async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `${i}:${"x".repeat(5_000)}`)
@@ -166,7 +165,7 @@ describe("GitLabHttpClient bounds", () => {
     expect(bare).toMatchObject({ _tag: "GitLabApiError", status: 502, message: "502" })
   })
 
-  // Review of rebuild/main at ea085423, finding 34 (follow-up): 100 pages of 8 MiB each.
+  // 100 pages of 8 MiB each.
   it("fails a list whose pages hold more than FORGE_HTTP.maxListBytes, having read no more", async () => {
     const page = JSON.stringify(
       Array.from({ length: 100 }, (_, i) => ({ name: `${i}`.padEnd(75_000, "x") })),
@@ -203,7 +202,7 @@ describe("GitLabHttpClient bounds", () => {
     expect(pages).toBeLessThan(needed + 5)
   })
 
-  // The human's ruling: a whole list has 2 minutes, on top of each request's 30 seconds.
+  // A whole list has 2 minutes, on top of each request's 30 seconds.
   describe("a list's FORGE_HTTP.listMillis", () => {
     const pageNumber = (url: string) => Number(new URL(url).searchParams.get("page"))
 
@@ -571,6 +570,36 @@ describe("GitLabHttpClient.createPullRequest", () => {
       return yield* client.createPullRequest(token, params)
     }).pipe(Effect.provide(GitLabHttpClientLive))
 
+  // A rate limit is not the token's fault; GitLab's 403 is.
+  // GitLab's Retry-After says how long to wait.
+  it("says a 429 is a rate limit, with the wait its Retry-After gives, and a 403 is not", async () => {
+    const refusals = []
+    for (const [status, headers] of [
+      [429, {}],
+      [429, { "Retry-After": "60" }],
+      [403, {}],
+    ] as const) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
+      const result = await Effect.runPromise(Effect.result(createMR("glpat-abc")))
+      refusals.push(
+        result._tag === "Failure"
+          ? [result.failure.status, result.failure.rateLimited, result.failure.retryAfterMillis]
+          : "opened",
+      )
+    }
+    expect(refusals).toEqual([
+      [429, true, undefined],
+      [429, true, 60_000],
+      [403, undefined, undefined],
+    ])
+  })
+
   it("URL-encodes the nested project path, maps iid (not id), and sends labels as a comma string", async () => {
     let requestedUrl: string | null = null
     let sentBody: Record<string, unknown> | null = null
@@ -639,6 +668,95 @@ describe("GitLabHttpClient.createPullRequest", () => {
       expect(result.failure).toBeInstanceOf(GitLabApiError)
       expect(result.failure.status).toBe(409)
     }
+  })
+})
+
+// Since 0.34.0 (main's #1602) the app takes the request already open
+// from the branch, so the rebuild does too.
+describe("GitLabHttpClient.findOpenPullRequest", () => {
+  /** A merge request as GitLab lists one: open, from the project's runbook/123 into its main. */
+  const mr = (over: Record<string, unknown> = {}) => ({
+    id: 9999,
+    iid: 7,
+    web_url: "https://gitlab.example.com/group/sub/proj/-/merge_requests/7",
+    state: "opened",
+    source_branch: "runbook/123",
+    target_branch: "main",
+    source_project_id: 5,
+    target_project_id: 5,
+    ...over,
+  })
+  const lookup = Effect.flatMap(GitLabClient, (c) =>
+    c.findOpenPullRequest(
+      "glpat-abc",
+      { owner: "group/sub", repo: "proj", baseBranch: "main", headBranch: "runbook/123" },
+      "https://gitlab.example.com",
+    ),
+  ).pipe(Effect.provide(GitLabHttpClientLive))
+  const find = () => Effect.runPromise(lookup)
+
+  it("asks the instance for the open merge requests from the branch into the base, every page, and gives the one from the same project by its iid", async () => {
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      return json([mr()])
+    })
+    expect(await find()).toEqual(
+      Option.some({
+        url: "https://gitlab.example.com/group/sub/proj/-/merge_requests/7",
+        number: 7,
+        branch: "runbook/123",
+      }),
+    )
+    expect(urls).toEqual([
+      "https://gitlab.example.com/api/v4/projects/group%2Fsub%2Fproj/merge_requests?state=opened&source_branch=runbook%2F123&target_branch=main&per_page=100&page=1",
+    ])
+  })
+
+  it("finds none from a fork's branch of the same name, closed, merged, locked, into another base, or from another branch", async () => {
+    mockFetch(() =>
+      json([
+        mr({ source_project_id: 6 }),
+        mr({ state: "closed" }),
+        mr({ state: "merged" }),
+        mr({ state: "locked" }),
+        mr({ target_branch: "dev" }),
+        mr({ source_branch: "runbook/1234" }),
+      ]),
+    )
+    expect(await find()).toEqual(Option.none())
+  })
+
+  it("gives the one from the same project among a fork's", async () => {
+    mockFetch(() => json([mr({ iid: 8, source_project_id: 6 }), mr()]))
+    expect(Option.map(await find(), (found) => found.number)).toEqual(Option.some(7))
+  })
+
+  // A first page full of forks' requests from a branch of
+  // the same name hides the one on the second.
+  it("follows x-next-page after a full page, and finds the merge request there", async () => {
+    const pages: Array<string | null> = []
+    mockFetch((url) => {
+      const page = new URL(url).searchParams.get("page")
+      pages.push(page)
+      if (page !== "1") return json([mr()])
+      const forks = Array.from({ length: 100 }, (_, i) =>
+        mr({ iid: 100 + i, source_project_id: 1000 + i }),
+      )
+      return new Response(JSON.stringify(forks), {
+        headers: { "Content-Type": "application/json", "x-next-page": "2" },
+      })
+    })
+    expect(Option.map(await find(), (found) => found.number)).toEqual(Option.some(7))
+    expect(pages).toEqual(["1", "2"])
+  })
+
+  it("fails with GitLab's status when it refuses the list", async () => {
+    mockFetch(() => json({ message: "403 Forbidden" }, 403))
+    const result = await Effect.runPromise(Effect.result(lookup))
+    if (result._tag !== "Failure") throw new Error("a refused list was taken")
+    expect(result.failure).toBeInstanceOf(GitLabApiError)
+    expect(result.failure.status).toBe(403)
   })
 })
 
@@ -769,6 +887,13 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
             client.createPullRequest(
               "glpat-abc",
               { owner: "g", repo: "p", title: "t", baseBranch: "main", headBranch: "b" },
+              baseUrl,
+            ),
+          ),
+          yield* Effect.result(
+            client.findOpenPullRequest(
+              "glpat-abc",
+              { owner: "g", repo: "p", baseBranch: "main", headBranch: "b" },
               baseUrl,
             ),
           ),
@@ -1016,7 +1141,7 @@ describe("GitLabHttpClient — repository browser", () => {
     ])
   })
 
-  // A path of "..", escaped whole, was the dot segment ".." (review of #1117).
+  // A path of "..", escaped whole, was the dot segment "..".
   it.each([
     ["..", "..", "..%2F.."],
     [".", "", ".%2F"],
@@ -1075,7 +1200,7 @@ describe("GitLabHttpClient over a replaced origin resolver", () => {
   })
 })
 
-// Review of #1630, finding 3: fetch followed a redirect anywhere, and Bun
+// fetch followed a redirect anywhere, and Bun
 // and Node send PRIVATE-TOKEN on to the new origin, so a host answering 401
 // and then 302 to http://127.0.0.1 got the token there in plaintext.
 describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
@@ -1098,12 +1223,19 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host", async () => {
+  // A check of scheme and host alone
+  // passed, as no redirect here went to another port on the same host.
+  it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })
     const otherHost = started(() => json(USER))
-    // The leaf names localhost too: another origin, on this machine, over https.
-    const elsewhere = [overHttp.origin, `https://localhost:${new URL(otherHost.origin).port}`]
+    // The leaf names localhost too: another origin, on this machine, over
+    // https. The stand-in's own origin is 127.0.0.1 at another port.
+    const elsewhere = [
+      overHttp.origin,
+      `https://localhost:${new URL(otherHost.origin).port}`,
+      otherHost.origin,
+    ]
     const forges = elsewhere.map((to) =>
       started((request) =>
         request.headers.get("private-token") === null
@@ -1129,6 +1261,22 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
         [null, TOKEN],
       ])
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
+  })
+
+  // The same host and port over http is
+  // another origin, though not another host.
+  it("sends the PRIVATE-TOKEN retry nowhere it is redirected to http:// at its own host and port", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const forge = started((request, origin) =>
+      request.headers.get("private-token") === null
+        ? new Response("401 Unauthorized", { status: 401 })
+        : redirect(302, `${origin.replace(/^https:/, "http:")}/api/v4/user`),
+    )
+
+    expect(await failureOf(makeGitLabHttpClient().validateToken(TOKEN, forge.origin))).toBe(
+      `GitLab at ${forge.origin} redirected a request to http://${forge.host}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+    )
+    expect(forge.got.map(({ privateToken }) => privateToken)).toEqual([null, TOKEN])
   })
 
   it("follows a redirect within its own https origin, the token with it, at most 5 times", async () => {

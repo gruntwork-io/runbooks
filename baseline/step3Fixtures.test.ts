@@ -48,6 +48,7 @@ import {
   GetOutputs,
   LIMITS,
   ListSessions,
+  ReadEvents,
   RunBlock,
   SetValues,
   WaitForBlock,
@@ -55,8 +56,14 @@ import {
 import { TOOLS } from "@runbooks/platform-node/mcp/contract"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { unwrittenSkipMessage, unwrittenSkips } from "../scripts/test-files/skips.ts"
-import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
-import { AGENT_REFUSED, BLOCK_TESTDATA, LEFT_OUT, NOT_OVER_MCP, STEP_3_FIXTURES } from "./step3.ts"
+import { appVersion } from "@runbooks/cli/appVersion"
+import {
+  AGENT_REFUSED,
+  BLOCK_TESTDATA,
+  LEFT_OUT,
+  notDrivenProblems,
+  STEP_3_FIXTURES,
+} from "./step3.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const MAIN = path.join(ROOT, "packages", "cli", "src", "main.ts")
@@ -113,13 +120,50 @@ describe("step 3's fixtures", () => {
       })
   })
 
-  it("keep from MCP only fixtures runbooks test runs, each with why", () => {
-    for (const [folder, why] of Object.entries(NOT_OVER_MCP))
-      expect({ folder, run: RUNBOOKS.includes(folder), why: why.length > 0 }).toEqual({
-        folder,
-        run: true,
-        why: true,
-      })
+  // provider-from-input was missing here, and
+  // only the e2e spec's own check, which runs in CI alone, saw it.
+  it("name each fixture of a block the window's spec does not drive: opened by its spec, or with why not", () => {
+    expect(notDrivenProblems()).toEqual([])
+  })
+
+  // The spec's check and this one
+  // were two copies, and differed; each rule, on a list that breaks it.
+  it("say what is wrong with a list that breaks each rule", () => {
+    const fixtures = ["a", "b", "c"].map(
+      (name) => `blocks/chapter/testdata/${name}/runbook_test.yml`,
+    )
+    expect(
+      notDrivenProblems(
+        {
+          chapter: {
+            spec: "chapter.spec.ts",
+            // "chapters" is a string the spec holds, "a" is not.
+            opens: ["a", "b"],
+            how: "",
+            unopened: { b: "why", gone: "why", c: " " },
+          },
+          ghost: { spec: "chapter.spec.ts", opens: [], how: "" },
+        },
+        fixtures,
+      ),
+    ).toEqual([
+      "blocks/chapter/testdata/b is in both opens and unopened",
+      "blocks/chapter/testdata/gone is named, and is no fixture step 3 runs",
+      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/a",
+      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/b",
+      "blocks/chapter/testdata/c is unopened with no why",
+      "blocks/ghost has no fixture step 3 runs",
+    ])
+    expect(
+      notDrivenProblems({ chapter: { spec: "chapter.spec.ts", opens: ["chapters"], how: "" } }, [
+        ...fixtures,
+        "blocks/chapter/testdata/chapters/runbook_test.yml",
+      ]),
+    ).toEqual(
+      ["a", "b", "c"].map(
+        (name) => `blocks/chapter/testdata/${name} is in neither opens nor unopened`,
+      ),
+    )
   })
 
   it("expect an agent refused only in test cases they run", () => {
@@ -177,7 +221,7 @@ describe("step 3's fixtures, through runbooks test", () => {
 })
 
 describe("step 3's fixtures, driven through runbooks mcp by an agent", () => {
-  for (const runbook of RUNBOOKS.filter((folder) => !Object.hasOwn(NOT_OVER_MCP, folder)))
+  for (const runbook of RUNBOOKS)
     it(`passes every test case of ${runbook}, but one an agent is refused, which fails as refused`, async () => {
       const { loaded, reports } = await Effect.runPromise(
         runOverMcp(path.join(ROOT, runbook)).pipe(Effect.provide(NodeFileSystemLive)),
@@ -209,9 +253,9 @@ const outcomeOf = (report: {
 const runOverMcp = (folder: string) =>
   Effect.gen(function* () {
     const file = path.join(folder, "runbook.mdx")
-    const parsed = yield* loadRunbook(file, registry, { appVersion: RUNBOOKS_VERSION })
+    const parsed = yield* loadRunbook(file, registry, { appVersion: appVersion() })
     if (parsed._tag !== "Parsed") return yield* Effect.die(`${file} does not open.`)
-    const targets = targetsOf(parsed.document, registry)
+    const targets = targetsOf(parsed.document)
     const testFile = yield* readTestFile(
       path.join(folder, "runbook_test.yml"),
       boundTestFile(targets),
@@ -304,6 +348,7 @@ const mcpClientOf = (mcp: Client): CaseClient => {
     GetBlock: toolOf(mcp, GetBlock),
     GetOutputs: toolOf(mcp, GetOutputs),
     ActOnCredential: toolOf(mcp, ActOnCredential),
+    ReadEvents: toolOf(mcp, ReadEvents),
   }
 }
 
@@ -360,6 +405,5 @@ const openOverMcp =
         client: mcpClientOf(mcp),
         session: opened.session,
         generated: path.join(working.value, opened.session, "generated"),
-        environment,
       })
     })

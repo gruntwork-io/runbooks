@@ -76,6 +76,7 @@
     "runbooks/no-node-in-block-ts": "error",
     "runbooks/block-name-outside-its-folder": "error",
     "runbooks/plugin-binary-outside-owner": "error",
+    "runbooks/git-outside-owner": "error",
     "runbooks/no-computed-import": "error",
     "runbooks/blocks-core-imports-only-effect": "error",
     "runbooks/no-throw-in-blocks": "error",
@@ -91,230 +92,9 @@
       }
     },
     {
-      "files": ["**/*.test.ts", "**/*.test.tsx", "**/__tests__/**", "**/e2e/**", "test/**"],
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/__tests__/**", "**/e2e/**"],
       "rules": {
         "typescript/unbound-method": "off"
-      }
-    },
-    {
-      "files": ["src/**/*.test.ts", "electron/**/*.test.ts", "cli/**/*.test.ts", "test/**"],
-      "rules": {
-        "typescript/await-thenable": "off"
-      }
-    },
-    {
-      "files": ["src/remarkLiteralOnly.ts", "src/mdx.ts"],
-      "rules": {
-        "typescript/switch-exhaustiveness-check": "off"
-      }
-    },
-    {
-      "files": ["src/domain/exec/outputValues.test.ts", "src/domain/exec/script.test.ts"],
-      "rules": {
-        "typescript/no-base-to-string": "off",
-        "typescript/restrict-template-expressions": "off"
-      }
-    },
-    {
-      "files": ["src/**"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "electron",
-                "message": "src/ is shared with the CLI; only electron/ may import Electron (AGENTS.md)."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/domain/**"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "electron",
-                "message": "src/ is shared with the CLI; only electron/ may import Electron (AGENTS.md)."
-              },
-              {
-                "name": "fs",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:fs",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "fs/promises",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:fs/promises",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "child_process",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:child_process",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "net",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:net",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "http",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:http",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "https",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:https",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "http2",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:http2",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "tls",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:tls",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "dgram",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:dgram",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "dns",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:dns",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "os",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:os",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "readline",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:readline",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "worker_threads",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:worker_threads",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "cluster",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:cluster",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "vm",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:vm",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "inspector",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              },
-              {
-                "name": "node:inspector",
-                "message": "Domain code does no I/O itself: reach the OS through an Effect service (AGENTS.md)."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["src/domain/**/*.test.ts"],
-      "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "paths": [
-              {
-                "name": "electron",
-                "message": "src/ is shared with the CLI; only electron/ may import Electron (AGENTS.md)."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "files": ["web/src/**"],
-      "rules": {
-        "no-restricted-properties": [
-          "error",
-          {
-            "object": "window",
-            "property": "api",
-            "message": "Use useApi() so tests and providers can supply the API (AGENTS.md)."
-          }
-        ]
-      }
-    },
-    {
-      "files": [
-        "web/src/main.tsx",
-        "web/src/contexts/ApiContext.tsx",
-        "web/src/**/*.test.ts",
-        "web/src/**/*.test.tsx",
-        "web/src/**/__tests__/**",
-        "web/src/test/**"
-      ],
-      "rules": {
-        "no-restricted-properties": "off"
       }
     },
     {
@@ -355,6 +135,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ]
           }
@@ -565,6 +360,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ],
             "patterns": [
@@ -901,6 +711,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ],
             "patterns": [
@@ -916,6 +741,17 @@
                 "message": "Only packages/platform-node imports an SDK: wrap it in a layer behind a service in packages/core (scripts/packages.ts)."
               }
             ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts"],
+      "rules": {
+        "no-console": [
+          "error",
+          {
+            "allow": ["error", "warn"]
           }
         ]
       }

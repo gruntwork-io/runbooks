@@ -8,10 +8,18 @@
  * - It must have a `title` (`requiredTitle`): today's default, "Google
  *   Cloud Authentication", is gone.
  * - Its sign-in methods are the provider's: Service Account Key, Google
- *   Sign-In and gcloud Config. `defaultTab` names the one it opens on,
- *   and none opens Service Account Key. An id it has no method for is a
- *   configuration error (`methodTab`), where today's block opened Service
- *   Account Key.
+ *   Sign-In and gcloud Config. `methods` lists those it offers, in its
+ *   order, and none offers all three. `defaultTab` names the one it opens
+ *   on, which `methods` must list; none opens the first listed, else
+ *   Service Account Key. An id it has no method for, or no method
+ *   listed, is a configuration error (`methodTab`, `methodList`), where
+ *   today's block opened Service Account Key.
+ * - The `adc` and `gcloud` sources find gcloud's own login, a gcloud
+ *   Config login (`TIES`): a block whose `methods` leaves out gcloud
+ *   Config may not list them, and by default looks in the environment
+ *   only. Instruction mode then leaves out the configuration, and the
+ *   gcloud command too when it leaves out Google Sign-In as well, as
+ *   main's does.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`), the environment under a prefix, gcloud's
  *   Application Default Credentials (`"adc"`), its active configuration
@@ -47,11 +55,20 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
-  inlineCode,
+  type MethodLook,
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
-import { methodTab } from "@runbooks/core/credential/methodTab"
+import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
+import {
+  defaultSources,
+  methodList,
+  methodsIssues,
+  methodTab,
+  openingMethod,
+  requestMethods,
+} from "@runbooks/core/credential/methodTab"
+import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 
 /**
  * Every name the provider may set for a run (the plugin's `names`), the
@@ -96,15 +113,54 @@ const IDENTITY_OUTPUTS = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["service_account", "oauth", "gcloud"] as const
 
-/** The tab the block opens on without `defaultTab`. */
+/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "service_account"
 
-/** The method the block opens on (`methodTab`). */
-const MethodTab = methodTab({
+/** Each method's tab, by its id. */
+const LABELS = {
   service_account: "Service Account Key",
   oauth: "Google Sign-In",
   gcloud: "gcloud Config",
-})
+} satisfies Record<(typeof METHODS)[number], string>
+
+/** Today's "How do I get a key?", the key given in either field: the block has no file picker. */
+const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) and select a project.
+2. Click the email address of the service account you want to use.
+3. On the **Keys** tab, click **Add key**, then **Create new key**.
+4. Select **JSON** and click **Create**. Keep the downloaded key file safe. You cannot download it again.
+5. Paste the key above, or enter the downloaded file's path in **Key file**.
+
+Organizations created on or after 3 May 2024 block new keys by default.`
+
+/** How each method's tab is drawn, in today's words. */
+const LOOKS = {
+  service_account: {
+    icon: "file-key",
+    description: "Sign in as a service account, using its key file.",
+    help: [{ question: "How do I get a key?", answer: KEY_STEPS }],
+    fields: {
+      key: { placeholder: "Paste the key JSON, or enter its file below" },
+      keyFile: { placeholder: "/path/to/key.json" },
+      project: {
+        placeholder: "my-project-123456",
+        help: "Leave blank to use the key's own `project_id`.",
+      },
+    },
+  },
+  oauth: {
+    icon: "external-link",
+    description: "Sign in as yourself in your browser.",
+    submit: "Sign in with Google",
+  },
+  gcloud: {
+    icon: "terminal",
+    description: "Use your existing gcloud login on this machine.",
+    submit: "Continue",
+  },
+} satisfies Record<(typeof METHODS)[number], MethodLook>
+
+/** The detection sources that find a method's login, by source: gcloud's own login is gcloud Config's. */
+const TIES = { adc: "gcloud", gcloud: "gcloud" } as const
 
 /** The detection sources the provider names itself. */
 const NAMED_SOURCES = ["adc", "gcloud"] as const
@@ -174,7 +230,8 @@ const GoogleAuthProps = Schema.Struct({
         'Fills in the gcloud Config tab\'s configuration. The `"gcloud"` detection source reads the active configuration, not this one.',
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: DEFAULT_TAB })),
+  defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
+  methods: Schema.optionalKey(methodList(LABELS)),
   oauthClientId: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -196,7 +253,7 @@ const GoogleAuthProps = Schema.Struct({
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
       description:
-        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration\'s; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
       default: DEFAULT_SOURCES,
     }),
   ),
@@ -235,6 +292,7 @@ const GoogleAuthProps = Schema.Struct({
           : secret && !id
             ? [{ path: ["oauthClientSecret"], issue: "oauthClientSecret needs oauthClientId" }]
             : []),
+      ...methodsIssues(p, LABELS, TIES),
     ]
   }),
 )
@@ -261,11 +319,14 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
   const scopes = (p.scopes ?? []).flatMap((scope) => given(scope) ?? [])
   return {
     detect:
-      p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
+      p.detectCredentials === false
+        ? []
+        : (p.detectCredentials ?? defaultSources(DEFAULT_SOURCES, p.methods, TIES)).map(sourceOf),
     pins: project === undefined ? {} : { project },
     requirements: scopes.length === 0 ? [] : [{ kind: "scopes", scopes }],
     settings: filledIn({ defaultRegion: p.defaultRegion, defaultZone: p.defaultZone }),
-    defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB),
+    methods: requestMethods(p.methods),
+    defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: {
       service_account: filledIn({ project }),
       oauth: filledIn({
@@ -275,44 +336,86 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
       }),
       gcloud: filledIn({ configuration: p.gcloudConfiguration }),
     },
+    methodLooks: LOOKS,
   }
 }
 
-/** `word` as bash reads it as one word: as it is when it holds nothing bash reads, single-quoted otherwise. */
-const shellWord = (word: string): string =>
-  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
-
 /**
  * Instruction mode's "Log into Google Cloud", with what the block names to
- * sign in by hand, and today's gcloud command for it, which reads the
- * Desktop OAuth client from GOOGLE_OAUTH_CLIENT_CREDENTIALS: Google's own
- * gcloud client is refused some scopes. It asks for the scopes the block
- * requires; with none, for gcloud's defaults.
+ * sign in by hand, and gcloud's command for it, which runs as copied: it
+ * asks Google for the scopes the block requires (gcloud's defaults with
+ * none), through the Desktop OAuth client `oauthClientFile` names, or
+ * gcloud's own, which Google refuses some scopes. Each word is quoted by
+ * the one owner (`shellWord`, `shellPath`); one that can't be pasted
+ * (`unsafeShellWord`: a control or invisible character, or too long)
+ * leaves its flag out, and a step says why.
+ * A block that offers neither gcloud Config nor Google Sign-In shows no
+ * command, and one that leaves out gcloud Config no configuration.
  */
 export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> => {
+  const offers = (method: (typeof METHODS)[number]) =>
+    p.methods === undefined || p.methods.includes(method)
   const project = given(p.project)
   const required = (p.scopes ?? []).flatMap((scope) => given(scope) ?? [])
-  const hints = [
+  const clientFile = given(p.oauthClientFile)
+  const scopes = required.length === 0 ? undefined : required.join(",")
+  const scopesWhy = scopes === undefined ? undefined : unsafeShellWord(scopes)
+  const fileWhy = clientFile === undefined ? undefined : unsafeShellWord(clientFile)
+  const hints = hintLines([
     ["Project", project],
     ["Region", given(p.defaultRegion)],
-    ["gcloud configuration", given(p.gcloudConfiguration)],
-    ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(", ")],
-  ].flatMap(([label, value]) => (value ? [`- ${label}: ${inlineCode(value)}`] : []))
-  const login =
-    'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS"'
+    ["gcloud configuration", offers("gcloud") ? given(p.gcloudConfiguration) : undefined],
+    // Joined as the command joins them, so the hint and the command leave the same list out.
+    ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(",")],
+  ])
+  const shownProject = pastedCode(project)
+  // A separate word, not `--client-id-file=`: bash expands a `~` only at a word's start.
+  const askScopes = scopes !== undefined && scopesWhy === undefined
+  const useFile = clientFile !== undefined && fileWhy === undefined
+  const login = [
+    "gcloud auth application-default login",
+    ...(askScopes ? [`--scopes=${shellWord(scopes)}`] : []),
+    ...(useFile ? ["--client-id-file", shellPath(clientFile)] : []),
+  ].join(" ")
+  const command = offers("gcloud") || offers("oauth")
+  const leftOut = [
+    ...(scopesWhy === undefined
+      ? []
+      : [
+          `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: ${scopesWhy}.`,
+        ]),
+    ...(fileWhy === undefined
+      ? []
+      : [
+          `The command leaves out \`--client-id-file\`, as oauthClientFile's path can't be pasted: ${fileWhy}.`,
+        ]),
+  ]
+  const asks: ReadonlyArray<InstructionStep> = !command
+    ? []
+    : [
+        ...(leftOut.length === 0 ? [] : [{ kind: "text" as const, markdown: leftOut.join(" ") }]),
+        ...(!askScopes
+          ? []
+          : [
+              {
+                kind: "text" as const,
+                markdown: useFile
+                  ? "This command asks Google for the scopes the block requires, through the block's OAuth client."
+                  : "This command asks Google for the scopes the block requires. If Google shows \"This app is blocked\", it refuses them to gcloud's own OAuth client: add `--client-id-file` and the path of your Desktop OAuth client's JSON file.",
+              },
+            ]),
+      ]
   return [
     {
       kind: "text",
-      markdown: project
-        ? `Log into Google Cloud in the ${inlineCode(project)} project.`
-        : "Log into Google Cloud.",
+      markdown:
+        shownProject === undefined
+          ? "Log into Google Cloud."
+          : `Log into Google Cloud in the ${shownProject} project.`,
     },
     { kind: "text", markdown: hints.join("\n") },
-    {
-      kind: "code",
-      language: "bash",
-      code: required.length === 0 ? login : `${login} --scopes=${shellWord(required.join(","))}`,
-    },
+    ...asks,
+    ...(command ? [{ kind: "code" as const, language: "bash", code: login }] : []),
   ]
 }
 

@@ -13,7 +13,6 @@ import {
   oneScript,
   runScript,
   SCRIPT_FILE_NOUN,
-  scriptFiles,
   scriptInstruction,
   scriptLanguage,
   scriptProps,
@@ -45,7 +44,7 @@ const CheckProps = Schema.Struct({
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the check runs, in place of "Checking". Inline markdown.',
+        'What the status line says while the check runs, in place of "Checking...". Inline markdown.',
     }),
   ),
 }).check(oneScript)
@@ -60,7 +59,8 @@ export const check = defineTask({
   props: CheckProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  runbookFiles: scriptFiles,
+  // Nothing besides its script file, which the engine reads through `scripts`.
+  runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: CheckProps): ReadonlyArray<ScriptSource<CheckProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
@@ -68,6 +68,7 @@ export const check = defineTask({
   exclusive: (p) => p.exclusive === true,
   provides: ["run", "env"],
   effects: ["process"],
+  icon: "circle-question-mark",
   outputs: declaredOutputs,
   run: runScript,
   // The old app's wording: "Run this check:" for an inline one, "Run this check script:" for a file.
@@ -75,7 +76,6 @@ export const check = defineTask({
     scriptInstruction(p, reads, { inline: "Run this check:", file: "Run this check script:" }),
   // Today's button and running line. The frame's status line has no ellipsis, as Command's "Running" has none.
   labels: { run: "Check", running: "Checking" },
-  plugins: [],
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],

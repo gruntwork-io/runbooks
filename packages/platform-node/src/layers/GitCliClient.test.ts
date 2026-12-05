@@ -16,7 +16,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Fiber, Option, Result, Layer } from "effect"
+import { Cause, Effect, Fiber, Option, Result, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   CLONE_DEADLINE_MS,
@@ -29,20 +29,23 @@ import {
   type ControlledProcess,
   makeControlledSpawner,
 } from "@runbooks/core/test-utils/TestSpawner"
-import { ERROR_TEXT_BOUNDS, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import {
+  COLLECTED_OUTPUT_BOUNDS,
+  ERROR_TEXT_BOUNDS,
+  ProcessSpawner,
+} from "@runbooks/core/services/ProcessSpawner"
 import type { SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
 import {
-  CLONE_SIZE_POLL_MS,
+  CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
-  type FolderReader,
-  folderUse,
-  GitCliClientLive,
-  MEASURE_POOL,
   pathRuns,
-} from "./GitCliClient.ts"
+} from "@runbooks/core/domain/git/gitCliClient"
+import { GitCliClientLive } from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
+import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
+import { CONFIG_READ_TIMEOUT_MS } from "@runbooks/core/domain/git/env"
 import {
   STOP_WAIT_MS,
   stopsWithin,
@@ -540,7 +543,7 @@ describe("GitCliClientLive.hasCommits (real repo)", () => {
   })
 })
 
-describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)", () => {
+describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
   let root: string
   let work: string
   let savedCeiling: string | undefined
@@ -592,19 +595,6 @@ describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)
     restoreEnv("GIT_CEILING_DIRECTORIES", savedCeiling)
   })
 
-  it("getOriginDefaultBranch gives origin's default branch as the clone recorded it", async () => {
-    expect(await run((g) => g.getOriginDefaultBranch(work))).toEqual(Result.succeed("main"))
-  })
-
-  it("getOriginDefaultBranch gives undefined when the repository records none", async () => {
-    git(work, "remote", "set-head", "origin", "--delete")
-    expect(await run((g) => g.getOriginDefaultBranch(work))).toEqual(Result.succeed(undefined))
-    // Nor does a repository with no origin.
-    const local = path.join(root, "local")
-    git(root, "init", local)
-    expect(await run((g) => g.getOriginDefaultBranch(local))).toEqual(Result.succeed(undefined))
-  })
-
   it("hasLocalBranch says whether a local branch has the name, not a branch of origin's", async () => {
     expect(await run((g) => g.hasLocalBranch(work, "main"))).toEqual(Result.succeed(true))
     // origin has feature, and the clone made no local branch of it.
@@ -612,13 +602,10 @@ describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)
     expect(await run((g) => g.hasLocalBranch(work, "nope"))).toEqual(Result.succeed(false))
   })
 
-  it("both fail, not answer, for a directory that isn't a repository", async () => {
+  it("fails, not answers, for a directory that isn't a repository", async () => {
     const plain = path.join(root, "plain")
     fs.mkdirSync(plain)
-    for (const result of [
-      await run((g) => g.getOriginDefaultBranch(plain)),
-      await run((g) => g.hasLocalBranch(plain, "main")),
-    ]) {
+    for (const result of [await run((g) => g.hasLocalBranch(plain, "main"))]) {
       expect(result._tag).toBe("Failure")
       if (result._tag === "Failure") {
         expect(result.failure).toBeInstanceOf(GitError)
@@ -627,13 +614,67 @@ describe("GitCliClientLive.getOriginDefaultBranch and hasLocalBranch (real repo)
     }
   })
 
-  it("both run git with the app's environment through gitSpawnEnvIn, as every command does", async () => {
-    await run((g) => g.getOriginDefaultBranch(work))
-    await run((g) => g.hasLocalBranch(work, "main"))
-    const queries = spawned.filter(({ args }) =>
-      ["symbolic-ref", "rev-parse"].includes(args[0] ?? ""),
+  it("configValue reads a key from the user's config, and nothing for a key that isn't set", async () => {
+    // sandboxGitConfig puts GIT_CONFIG_GLOBAL back after the test.
+    const global = path.join(root, "global.gitconfig")
+    fs.writeFileSync(global, "[runbooks]\n\tprobed = schannel\n")
+    process.env.GIT_CONFIG_GLOBAL = global
+    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(Result.succeed("schannel"))
+    expect(await run((g) => g.configValue("runbooks.unset"))).toEqual(Result.succeed(undefined))
+    // A config git can't read is git's failure, not an unset key.
+    fs.writeFileSync(global, "[runbooks\n")
+    const unread = await run((g) => g.configValue("runbooks.probed"))
+    expect(unread._tag).toBe("Failure")
+    if (unread._tag === "Failure") expect((unread.failure as GitError).exitCode).toBe(128)
+  })
+
+  it(`configValue stops a value of more than ${COLLECTED_OUTPUT_BOUNDS.chars} characters with a GitError`, async () => {
+    const global = path.join(root, "global.gitconfig")
+    fs.writeFileSync(
+      global,
+      `[runbooks]\n\tprobed = ${"x".repeat(COLLECTED_OUTPUT_BOUNDS.chars + 1)}\n`,
     )
-    expect(queries.map(({ args }) => args[0])).toEqual(["symbolic-ref", "rev-parse"])
+    process.env.GIT_CONFIG_GLOBAL = global
+    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(
+      Result.fail(
+        new GitError({
+          command: "git config --get",
+          stderr: "Runbooks stopped git config --get: it printed more than 4,194,304 characters.",
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+    )
+  })
+
+  it("listRemoteRefs names a remote's branches and tags, and nothing else it holds", async () => {
+    const seed = path.join(root, "seed")
+    git(seed, "tag", "v1.0.0")
+    git(seed, "push", "origin", "v1.0.0", "main:release/v1.2", "main:refs/pull/7/head")
+    const listed = await run((g) => g.listRemoteRefs(`file://${path.join(root, "origin.git")}`))
+    expect(listed._tag).toBe("Success")
+    if (listed._tag === "Success")
+      expect([...listed.success].sort()).toEqual(["feature", "main", "release/v1.2", "v1.0.0"])
+    // One git reads the ssh command the user set, then one lists.
+    expect(spawned.map(({ args }) => args[0])).toEqual(["config", "ls-remote"])
+  })
+
+  it("listRemoteRefs fails with git's stderr for a remote that isn't there", async () => {
+    const listed = await run((g) => g.listRemoteRefs(`file://${path.join(root, "missing.git")}`))
+    expect(listed._tag).toBe("Failure")
+    if (listed._tag === "Failure") {
+      expect(listed.failure).toBeInstanceOf(GitError)
+      expect((listed.failure as GitError).stderr).toContain(
+        "does not appear to be a git repository",
+      )
+      expect((listed.failure as GitError).stoppedByRunbooks).toBeUndefined()
+    }
+  })
+
+  it("runs git with the app's environment through gitSpawnEnvIn, as every command does", async () => {
+    await run((g) => g.hasLocalBranch(work, "main"))
+    const queries = spawned.filter(({ args }) => args[0] === "rev-parse")
+    expect(queries.map(({ args }) => args[0])).toEqual(["rev-parse"])
     for (const { env } of queries) {
       // The no-prompt guard and the untrusted repository's config overrides.
       expect(env?.["GIT_TERMINAL_PROMPT"]).toBe("0")
@@ -742,6 +783,8 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
       fs.mkdirSync(path.join(origin, "modules", dir), { recursive: true })
       fs.writeFileSync(path.join(origin, "modules", dir, "main.tf"), `# ${dir}\n`)
     }
+    // A link outside the cone, which a block may point elsewhere.
+    fs.symlinkSync("main.tf", path.join(origin, "modules", "eks", "current"))
     git(origin, "init")
     git(origin, "config", "uploadpack.allowFilter", "true")
     git(origin, "add", ".")
@@ -800,6 +843,74 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     // The file that is not on disk keeps its bit, so neither this `add` nor a
     // later one stages it as a deletion.
     expect(flags()).toBe("H modules/eks/main.tf\nS modules/rds/main.tf\n")
+  })
+
+  /** Has this git keep skip-worktree bits as git 2.34 and 2.35 do (see above). */
+  const keepSkipWorktreeBits = () => {
+    process.env.GIT_CONFIG_COUNT = "1"
+    process.env.GIT_CONFIG_KEY_0 = "sparse.expectFilesOutsideOfPatterns"
+    process.env.GIT_CONFIG_VALUE_0 = "true"
+  }
+
+  it("stages a link outside the cone that a block pointed elsewhere", async () => {
+    // The link is on disk, so its bit clears and `add` stages the new target;
+    // read as missing, it would keep its bit and the edit would be left out.
+    keepSkipWorktreeBits()
+    const current = path.join(work, "modules", "eks", "current")
+    fs.symlinkSync("v2.tf", current)
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/eks/current")).toBe(
+      "S modules/eks/current\n",
+    )
+
+    await runStageAll(work)
+
+    expect(staged()).toEqual([...EVERY_CHANGE, "M\tmodules/eks/current"].sort())
+    expect(gitOut(work, "diff", "--cached", "--", "modules/eks/current")).toContain("+v2.tf")
+  })
+
+  it("leaves a file under a symlinked folder out of the cone, as git does", async () => {
+    // A block made modules/rds a link to a folder that has a main.tf, and the
+    // checkout ignores the link, so `add` leaves it be. git reads no path
+    // through a link: cleared, the bit would have `add` stage
+    // modules/rds/main.tf as deleted.
+    keepSkipWorktreeBits()
+    const elsewhere = path.join(root, "elsewhere")
+    fs.mkdirSync(elsewhere)
+    fs.writeFileSync(path.join(elsewhere, "main.tf"), "# elsewhere\n")
+    fs.symlinkSync(elsewhere, path.join(work, "modules", "rds"))
+    fs.appendFileSync(path.join(work, ".git", "info", "exclude"), "/modules/rds\n")
+
+    await runStageAll(work)
+
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/rds/main.tf")).toBe(
+      "S modules/rds/main.tf\n",
+    )
+    expect(staged()).toEqual(EVERY_CHANGE)
+  })
+
+  it("stops when it can't tell whether a file outside the cone is there", async () => {
+    // A folder it may not search: its main.tf may be there or not, and
+    // either guess commits the wrong thing (the edit left out, or a deletion).
+    keepSkipWorktreeBits()
+    const rds = path.join(work, "modules", "rds")
+    fs.mkdirSync(rds)
+    fs.writeFileSync(path.join(rds, "main.tf"), "# rds, edited\n")
+    fs.chmodSync(rds, 0o000)
+    try {
+      const exit = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* GitClient).stageAll(work)
+        }).pipe(Effect.provide(layer), Effect.exit),
+      )
+      expect(exit._tag).toBe("Failure")
+      if (exit._tag === "Failure") expect(Cause.hasDies(exit.cause)).toBe(true)
+    } finally {
+      fs.chmodSync(rds, 0o755)
+    }
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/rds/main.tf")).toBe(
+      "S modules/rds/main.tf\n",
+    )
+    expect(staged()).toEqual([""])
   })
 
   it("names the git it needs when git has no `add --sparse` (before 2.34)", async () => {
@@ -1200,6 +1311,174 @@ describe("GitCliClientLive, interrupted (real git)", () => {
   }, 30_000)
 })
 
+/** Waits, in real time, until `ready` holds. */
+const waitFor = (ready: () => boolean) =>
+  Effect.promise(async () => {
+    const deadline = Date.now() + 10_000
+    while (!ready()) {
+      if (Date.now() > deadline) throw new Error("waited 10 seconds")
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5)
+      })
+    }
+  })
+
+describe("GitCliClientLive.checkIgnored's bounds", () => {
+  /**
+   * Starts an ignore check of `paths`, answers git's config read with no
+   * entry and its index with no gitlink, and gives what `then` gives once
+   * `git check-ignore` is running, on the test's clock.
+   */
+  const whileChecking = <A, E>(
+    paths: string[],
+    then: (
+      check: Fiber.Fiber<Set<string>, unknown>,
+      checking: ControlledProcess,
+    ) => Effect.Effect<A, E, never>,
+  ) => {
+    const spawner = makeControlledSpawner()
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        const check = yield* Effect.forkChild(client.checkIgnored(os.tmpdir(), paths))
+        yield* waitFor(() => spawner.processes.length === 1)
+        expect(spawner.processes[0]!.args[0]).toBe("config")
+        spawner.processes[0]!.finish(0)
+        yield* waitFor(() => spawner.processes.length === 2)
+        expect(spawner.processes[1]!.args[0]).toBe("ls-files")
+        spawner.processes[1]!.finish(0)
+        yield* waitFor(() => spawner.processes.length === 3)
+        expect(spawner.processes[2]!.args[0]).toBe("check-ignore")
+        return yield* then(check, spawner.processes[2]!)
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+  }
+
+  /** How `check` ended within a second of real time, or "still running". */
+  const endOf = (check: Fiber.Fiber<Set<string>, unknown>) =>
+    Effect.gen(function* () {
+      yield* Effect.promise(async () => {
+        const deadline = Date.now() + 1_000
+        while (check.pollUnsafe() === undefined && Date.now() < deadline)
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 10)
+          })
+      })
+      return check.pollUnsafe() === undefined
+        ? "still running"
+        : yield* Effect.result(Fiber.join(check))
+    })
+
+  it(`stops an ignore check still running at ${CHECK_IGNORE_DEADLINE_MS / 1000} seconds, and not before, with a GitError`, async () => {
+    const outcome = await whileChecking(["a"], (check, checking) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust(CHECK_IGNORE_DEADLINE_MS - 1)
+        const before = check.pollUnsafe()
+        yield* TestClock.adjust(1)
+        return { before, after: yield* endOf(check), killed: checking.killed() }
+      }),
+    )
+    expect(outcome).toEqual({
+      before: undefined,
+      after: Result.fail(
+        new GitError({
+          command: "git check-ignore",
+          stderr: `Runbooks stopped git check-ignore: it was still running after ${CHECK_IGNORE_DEADLINE_MS / 1000} seconds`,
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+      killed: true,
+    })
+  })
+
+  it("takes an answer no longer than what git was asked, and fails one longer, as it names a path it wasn't asked", async () => {
+    const answer = (paths: string[], said: string) =>
+      whileChecking(paths, (check, checking) =>
+        Effect.gen(function* () {
+          checking.finish(0, [{ line: said, source: "stdout" }])
+          return yield* endOf(check)
+        }),
+      )
+    expect(await answer(["a", "b/"], "a\x00b/\x00")).toEqual(Result.succeed(new Set(["a", "b/"])))
+    expect(await answer(["a"], "a\x00b\x00")).toEqual(
+      Result.fail(
+        new GitError({
+          command: "git check-ignore",
+          stderr: "Runbooks stopped git check-ignore: it answered with more than it was asked",
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+    )
+  })
+
+  it("counts none of git's warnings on standard error as its answer", async () => {
+    const answered = await whileChecking(["a"], (check, checking) =>
+      Effect.gen(function* () {
+        checking.finish(0, [
+          { line: "warning: unable to access 'excludes': Permission denied", source: "stderr" },
+          { line: "a\x00", source: "stdout" },
+        ])
+        return yield* endOf(check)
+      }),
+    )
+    expect(answered).toEqual(Result.succeed(new Set(["a"])))
+  })
+})
+
+describe("GitCliClientLive.configValue's deadline", () => {
+  it(`stops a config read still running at ${CONFIG_READ_TIMEOUT_MS / 1000} seconds, and not before, with a GitError`, async () => {
+    // git is a process the test ends, on the test's clock.
+    const spawner = makeControlledSpawner()
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const read = yield* Effect.forkChild(
+          Effect.result((yield* GitClient).configValue("http.sslBackend")),
+        )
+        yield* waitFor(() => spawner.processes.length === 1)
+        const reading = spawner.processes[0]!
+        yield* TestClock.adjust(CONFIG_READ_TIMEOUT_MS - 1)
+        const before = read.pollUnsafe()
+        yield* TestClock.adjust(1)
+        // How the read ended within a second of real time.
+        yield* Effect.promise(async () => {
+          const deadline = Date.now() + 1_000
+          while (read.pollUnsafe() === undefined && Date.now() < deadline)
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 10)
+            })
+        })
+        return {
+          args: reading.args,
+          before,
+          after: read.pollUnsafe() === undefined ? "still running" : yield* Fiber.join(read),
+          killed: reading.killed(),
+        }
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+    expect(outcome).toEqual({
+      args: ["config", "--get", "http.sslBackend"],
+      before: undefined,
+      after: Result.fail(
+        new GitError({
+          command: "git config --get",
+          stderr: "git config --get did not finish within 5 seconds.",
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+      killed: true,
+    })
+  })
+})
+
 describe("GitCliClientLive.cloneSimple's bounds", () => {
   // git is a process the test ends (makeControlledSpawner); the folder is
   // real, and the test fills it with sparse files, whose size is counted
@@ -1219,19 +1498,8 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     command: "git clone",
     stderr: `Runbooks stopped the clone: it holds more than ${GIB} GiB`,
     exitCode: 1,
+    stoppedByRunbooks: true,
   })
-
-  /** Waits, in real time, until `ready` holds. */
-  const waitFor = (ready: () => boolean) =>
-    Effect.promise(async () => {
-      const deadline = Date.now() + 10_000
-      while (!ready()) {
-        if (Date.now() > deadline) throw new Error("waited 10 seconds")
-        await new Promise((resolve) => {
-          setTimeout(resolve, 5)
-        })
-      }
-    })
 
   /** Makes `dest/name` (or `name`, absolute) a sparse file of `bytes` bytes. */
   const fill = (name: string, bytes: number) => {
@@ -1291,6 +1559,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
         command: "git clone",
         stderr: `Runbooks stopped the clone: it was still running after ${CLONE_DEADLINE_MS / 60_000} minutes`,
         exitCode: 1,
+        stoppedByRunbooks: true,
       }),
       killed: true,
     })
@@ -1317,7 +1586,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     expect(outcome.within).toBeLessThan(CLONE_SIZE_POLL_MS * 2)
   }, 20_000)
 
-  // Review of #864 (T1-g): the live test above lets any poll under two
+  // The live test above lets any poll under two
   // through; this one pins the interval.
   it(`measures each ${CLONE_SIZE_POLL_MS} ms: one over the bound from the start stops at the first, and not before`, async () => {
     const outcome = await whileCloning(
@@ -1347,7 +1616,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     expect(outcome).toEqual({ before: false, error: TOO_LARGE, killed: true })
   }, 20_000)
 
-  // Review of #864 (T1-g): empty files cost the byte bound nothing.
+  // Empty files cost the byte bound nothing.
   it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES} entries, each of them empty`, async () => {
     const outcome = await whileCloning(
       (clone, cloning) =>
@@ -1374,6 +1643,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
           command: "git clone",
           stderr: `Runbooks stopped the clone: it holds more than 100,000 files and folders`,
           exitCode: 1,
+          stoppedByRunbooks: true,
         }),
       ),
       killed: true,
@@ -1396,6 +1666,70 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
       "live",
     )
     expect(result).toEqual(Result.succeed(undefined))
+  })
+
+  it("stops a clone that holds a path too long to open, naming its start", async () => {
+    try {
+      const result = await whileCloning(
+        (clone, cloning) =>
+          Effect.gen(function* () {
+            // 25 folders of 200 characters, past the longest path Linux and macOS open: made
+            // from the bottom up, each moved into a new one by short paths.
+            let made = path.join(tmp, "0")
+            fs.mkdirSync(made)
+            for (let level = 1; level <= 25; level++) {
+              const next = path.join(tmp, String(level))
+              fs.mkdirSync(next)
+              fs.renameSync(made, path.join(next, "d".repeat(200)))
+              made = next
+            }
+            fs.renameSync(made, dest)
+            cloning.finish(0)
+            return yield* Effect.result(Fiber.join(clone))
+          }),
+        "live",
+      )
+      const failure = Result.isFailure(result) ? result.failure : undefined
+      expect(failure instanceof GitError ? failure.stderr : failure).toStartWith(
+        `Runbooks stopped the clone: it holds ${"d".repeat(120)}…, a path longer than this system opens`,
+      )
+    } finally {
+      // rm walks the tree a folder at a time, where Node's rmSync opens each whole path.
+      execFileSync("rm", ["-rf", tmp])
+    }
+  })
+
+  it("names each control or invisible character in the path too long to open by its code point", async () => {
+    // The repository names its folders: a line break, a terminal's escape and a bidi override
+    // would reach the person's screen as they are.
+    try {
+      const result = await whileCloning(
+        (clone, cloning) =>
+          Effect.gen(function* () {
+            let made = path.join(tmp, "0")
+            fs.mkdirSync(made)
+            for (let level = 1; level <= 25; level++) {
+              const next = path.join(tmp, String(level))
+              fs.mkdirSync(next)
+              fs.renameSync(made, path.join(next, "d".repeat(200)))
+              made = next
+            }
+            fs.mkdirSync(dest)
+            fs.renameSync(made, path.join(dest, "evil\n\u202E\u001B[31mRED"))
+            cloning.finish(0)
+            return yield* Effect.result(Fiber.join(clone))
+          }),
+        "live",
+      )
+      const failure = Result.isFailure(result) ? result.failure : undefined
+      const stderr = failure instanceof GitError ? failure.stderr : ""
+      expect(stderr).toStartWith(
+        "Runbooks stopped the clone: it holds evil<U+000A><U+202E><U+001B>[31mRED/d",
+      )
+      expect(stderr).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    } finally {
+      execFileSync("rm", ["-rf", tmp])
+    }
   })
 
   it("quotes the first and last lines of a failure git reports on stdout only", async () => {
@@ -1447,132 +1781,6 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
       )
     },
   )
-})
-
-// Review of #864 (T1-g): the measure's walk is bounded.
-describe("folderUse", () => {
-  /** A folder: each entry a file of that many bytes, or a folder. */
-  type Tree = { readonly [name: string]: number | Tree }
-
-  /** A reader of `tree` at /root, noting what it has open at once. */
-  const readerOf = (tree: Tree) => {
-    const seen = { opened: 0, open: 0, mostOpen: 0, stats: 0, statting: 0, mostStatting: 0 }
-    const at = (p: string) => {
-      let node: number | Tree | undefined = tree
-      for (const part of path.relative("/root", p).split(path.sep).filter(Boolean))
-        node = typeof node === "object" ? node[part] : undefined
-      return node
-    }
-    const tick = () =>
-      new Promise<void>((resolve) => {
-        setTimeout(resolve, 0)
-      })
-    const reader: FolderReader = {
-      opendir: async (dir) => {
-        const node = at(dir)
-        if (typeof node !== "object") throw new Error(`ENOENT: ${dir}`)
-        seen.opened++
-        seen.open++
-        seen.mostOpen = Math.max(seen.mostOpen, seen.open)
-        return (async function* () {
-          try {
-            for (const [name, child] of Object.entries(node)) {
-              await tick()
-              yield { name, isDirectory: () => typeof child === "object" }
-            }
-          } finally {
-            seen.open--
-          }
-        })()
-      },
-      lstat: async (p) => {
-        seen.stats++
-        seen.statting++
-        seen.mostStatting = Math.max(seen.mostStatting, seen.statting)
-        await tick()
-        seen.statting--
-        const node = at(p)
-        if (typeof node !== "number") throw new Error(`ENOENT: ${p}`)
-        return { size: node }
-      },
-    }
-    return { reader, seen }
-  }
-  const NO_BOUND = { bytes: Infinity, entries: Infinity }
-  const files = (count: number, bytes: number): Tree =>
-    Object.fromEntries(Array.from({ length: count }, (_, i) => [`f${i}`, bytes]))
-
-  it("counts each file's bytes and each entry, folders too, all the way down", async () => {
-    const { reader, seen } = readerOf({ a: 1, b: { c: 2, d: { e: 3 } }, f: {} })
-    expect(await folderUse("/root", NO_BOUND, reader)).toEqual({ bytes: 6, entries: 6 })
-    expect(seen.open).toBe(0)
-  })
-
-  it(`reads ${MEASURE_POOL} folders at once, each statting ${MEASURE_POOL} files at once`, async () => {
-    const tree = Object.fromEntries(
-      Array.from({ length: 64 }, (_d, i) => [
-        `d${i}`,
-        Object.fromEntries(Array.from({ length: 4 }, (_e, j) => [`e${j}`, files(8, 1)])),
-      ]),
-    )
-    const { reader, seen } = readerOf(tree)
-    expect(await folderUse("/root", NO_BOUND, reader)).toEqual({
-      bytes: 64 * 4 * 8,
-      entries: 64 + 64 * 4 + 64 * 4 * 8,
-    })
-    expect(seen.mostOpen).toBe(MEASURE_POOL)
-    expect(seen.mostStatting).toBeLessThanOrEqual(MEASURE_POOL ** 2)
-    expect(seen.open).toBe(0)
-
-    const flat = readerOf(files(1_000, 1))
-    expect(await folderUse("/root", NO_BOUND, flat.reader)).toEqual({
-      bytes: 1_000,
-      entries: 1_000,
-    })
-    expect([flat.seen.mostOpen, flat.seen.mostStatting]).toEqual([1, MEASURE_POOL])
-  })
-
-  it("stops reading, and closes the folder, once it holds more entries than its bound", async () => {
-    const { reader, seen } = readerOf(files(1_000, 0))
-    expect(await folderUse("/root", { bytes: Infinity, entries: 100 }, reader)).toEqual({
-      bytes: 0,
-      entries: 101,
-    })
-    expect(seen.stats).toBeLessThanOrEqual(100)
-    expect(seen.open).toBe(0)
-  })
-
-  it("stops reading once it holds more bytes than its bound", async () => {
-    // Over after its first MEASURE_POOL files, statted at once.
-    const { reader, seen } = readerOf(files(1_000, 10))
-    expect(await folderUse("/root", { bytes: 50, entries: Infinity }, reader)).toEqual({
-      bytes: 10 * MEASURE_POOL,
-      entries: MEASURE_POOL + 1,
-    })
-    expect([seen.stats, seen.open]).toEqual([MEASURE_POOL, 0])
-  })
-
-  it("reads nothing once its signal has aborted", async () => {
-    const { reader, seen } = readerOf(files(10, 1))
-    expect(await folderUse("/root", NO_BOUND, reader, AbortSignal.abort())).toEqual({
-      bytes: 0,
-      entries: 0,
-    })
-    expect(seen.opened).toBe(0)
-  })
-
-  it("finds nothing in a folder not there yet, and counts an entry that went as 0 bytes", async () => {
-    expect(await folderUse("/root/missing", NO_BOUND, readerOf({}).reader)).toEqual({
-      bytes: 0,
-      entries: 0,
-    })
-    const { reader } = readerOf({ a: 5, gone: {} })
-    const going: FolderReader = {
-      opendir: reader.opendir,
-      lstat: (p) => (p.endsWith("a") ? Promise.reject(new Error("ENOENT")) : reader.lstat(p)),
-    }
-    expect(await folderUse("/root", NO_BOUND, going)).toEqual({ bytes: 0, entries: 2 })
-  })
 })
 
 // ---------------------------------------------------------------------------

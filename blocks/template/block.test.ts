@@ -4,7 +4,7 @@ import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { ConfigError } from "@runbooks/core/document/configError"
+import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
@@ -33,6 +33,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { template } from "./block.ts"
 
@@ -68,7 +69,6 @@ const echo = defineTask({
       ).join(" "),
     },
   ],
-  plugins: [],
 })
 
 /** A task that publishes the outputs `outputs` names, with the values `values` gives. */
@@ -89,7 +89,6 @@ const publisher = defineTask({
       { _tag: "Output", key: "token", value: p.secret ?? "t0ken" },
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 /** One call of the stand-in renderer. */
@@ -194,6 +193,7 @@ interface Session {
   readonly client: EngineClient
   readonly session: SessionId
   readonly blocks: ReadonlyArray<DocumentBlock>
+  readonly warnings: ReadonlyArray<ConfigWarning>
   readonly fs: FileSystemShape
   readonly renders: ReadonlyArray<Rendered>
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
@@ -276,6 +276,7 @@ const withSession = <A>(
           agent,
           session,
           blocks: document.blocks,
+          warnings: document.warnings,
           fs,
           renders: calls,
           view,
@@ -285,12 +286,12 @@ const withSession = <A>(
               client.RunBlock(target(block)),
               Effect.map(
                 client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-                (ended) => ended.block.status,
+                (ended) => statusOf(ended.block),
               ),
             ),
           shown: (block) =>
-            Effect.map(view(block), ({ instruction }) => {
-              const [part] = instruction ?? []
+            Effect.map(view(block), (shown) => {
+              const [part] = asTask(shown).instruction ?? []
               return part?.kind === "text" ? part.markdown : undefined
             }),
         })
@@ -390,7 +391,7 @@ describe("Template's contract", () => {
       '<Template id="vpc" path="templates/vpc" />',
       (s) =>
         Effect.map(s.view("vpc"), (view) =>
-          (view.fields ?? []).map((field) => [field.name, field.value]),
+          (asTask(view).fields ?? []).map((field) => [field.name, field.value]),
         ),
       { files: VPC },
     )
@@ -404,7 +405,8 @@ describe("Template's contract", () => {
   it("takes its folder's boilerplate.yaml when it has no boilerplate.yml", async () => {
     const fields = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
-      (s) => Effect.map(s.view("vpc"), (view) => (view.fields ?? []).map(({ name }) => name)),
+      (s) =>
+        Effect.map(s.view("vpc"), (view) => (asTask(view).fields ?? []).map(({ name }) => name)),
       { files: { "templates/vpc/boilerplate.yaml": VPC_CONFIG } },
     )
     expect(fields).toEqual(["VpcName", "CidrBlock", "Environment"])
@@ -422,7 +424,7 @@ describe("Template's contract", () => {
       step: true,
       effects: ["files"],
     })
-    expect(view.labels).toEqual({ run: "Generate", running: "Generating", again: "Update" })
+    expect(asTask(view).labels).toEqual({ run: "Generate", running: "Generating", again: "Update" })
   })
 
   it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {
@@ -481,6 +483,39 @@ describe("Template's contract", () => {
       ["/rb/templates/bad/boilerplate.yml", 3, 5, "path"],
       ["/rb/templates/bad/boilerplate.yml", 5, 5, "path"],
     ])
+  })
+
+  it("warns of a setting that does nothing in its config, at its place there, and shows its form without it", async () => {
+    const { warnings, blocks } = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.succeed({ warnings: s.warnings, blocks: s.blocks }),
+      {
+        files: {
+          ...VPC,
+          "templates/vpc/boilerplate.yml": `${VPC_CONFIG}\n    x-schema: { a: string }`,
+        },
+      },
+    )
+    expect(
+      warnings.map(({ code, location: { file, span, prop }, message }) => [
+        code,
+        file,
+        span.start.line,
+        span.start.column,
+        prop,
+        message,
+      ]),
+    ).toEqual([
+      [
+        "ignoredSetting",
+        "/rb/templates/vpc/boilerplate.yml",
+        10,
+        5,
+        "path",
+        'The YAML in templates/vpc/boilerplate.yml has a setting that does nothing: `x-schema` is only for a list or map field, and "Environment" has the type enum: remove it.',
+      ],
+    ])
+    expect(blocks.map((block) => block._tag)).toEqual(["Configured"])
   })
 
   it("says a folder it names that doesn't exist is not found, in today's words, which a test's error_contains may hold", async () => {
@@ -614,11 +649,7 @@ describe("Template's contract", () => {
     )
     const status = await withSession(
       runbook,
-      (s) =>
-        Effect.andThen(
-          s.set("vpc", { Account: "9999" }),
-          Effect.map(s.view("vpc"), (view) => view.status),
-        ),
+      (s) => Effect.andThen(s.set("vpc", { Account: "9999" }), Effect.map(s.view("vpc"), statusOf)),
       {
         files: {
           "templates/vpc/boilerplate.yml": [
@@ -644,11 +675,7 @@ describe("Template's contract", () => {
     ].join("\n\n")
     const [status, errors] = await withSession(
       runbook,
-      (s) =>
-        Effect.all([
-          Effect.map(s.view("vpc"), (view) => view.status),
-          Effect.succeed(errorsOf(s.blocks)),
-        ]),
+      (s) => Effect.all([Effect.map(s.view("vpc"), statusOf), Effect.succeed(errorsOf(s.blocks))]),
       {
         files: {
           ...VPC,
@@ -686,7 +713,7 @@ describe("Template's contract", () => {
       runbook,
       (s) =>
         Effect.all([s.view("vpc"), s.view("repo")]).pipe(
-          Effect.map((views) => views.map((v) => v.instruction)),
+          Effect.map((views) => views.map((v) => asTask(v).instruction)),
         ),
       { files: VPC },
     )
@@ -710,6 +737,29 @@ describe("Template's contract", () => {
     expect(repo?.[1]).toMatchObject({
       code: expect.stringContaining("--output-folder '<repository folder>'"),
     })
+    // A path that can't be pasted gives way to a placeholder, and a step says why.
+    const hidden = template.instruction(
+      Schema.decodeUnknownSync(template.props)({ path: "templates/vpc\u200b" }),
+      {
+        values: new Map([["Name\u202e", Redacted.make<FieldValue>("x")]]),
+        outputs: new Map(),
+        files: new Map(),
+        fileBytes: new Map(),
+      },
+    )
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(hidden.slice(1)).toEqual([
+      {
+        kind: "code",
+        language: "bash",
+        code: "boilerplate --template-url '<template path>' --output-folder './generated' --non-interactive --no-hooks --no-shell",
+      },
+      {
+        kind: "text",
+        markdown: `The command leaves out path, as it can't be pasted: it holds U+200B, ${why} The command leaves out a variable, as its name can't be pasted: it holds U+202E, ${why}`,
+      },
+    ])
     // No value: a sensitive one would show where a plain one does.
     expect(JSON.stringify(vpc)).not.toContain("10.0.0.0/16")
   })
@@ -744,7 +794,7 @@ describe("Template's Generate", () => {
       { files: VPC },
     )
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(view.files).toEqual([
+    expect(asTask(view).files).toEqual([
       { path: expect.stringMatching(/\/generated\/main\.tf$/), change: "created" },
     ])
     expect(mainTf).toBe('name = "edge"\ncidr = "10.0.0.0/16"\n')
@@ -771,7 +821,7 @@ describe("Template's Generate", () => {
         Effect.gen(function* () {
           yield* s.run("vpc")
           yield* s.run("vpc")
-          return (yield* s.view("vpc")).files?.map(({ change }) => change)
+          return asTask(yield* s.view("vpc")).files?.map(({ change }) => change)
         }),
       { files: VPC },
     )
@@ -850,7 +900,7 @@ describe("Template's Generate", () => {
           yield* s.run("infra")
           yield* s.run("vpc")
           return [
-            (yield* s.view("vpc")).files,
+            asTask(yield* s.view("vpc")).files,
             yield* s.fs.readFile(`/work/${s.session}/infra/main.tf`),
           ] as const
         }),
@@ -884,7 +934,7 @@ describe("Template's Generate", () => {
         },
       },
     )
-    // net's own Environment is vpc's (the human's ruling of 2026-12-02, 2d: "the other block's value wins, read-only").
+    // net's own Environment is vpc's: the other block's value wins, read-only.
     expect(variables).toEqual({
       VpcName: "edge",
       CidrBlock: "10.0.0.0/16",
@@ -895,10 +945,6 @@ describe("Template's Generate", () => {
     })
   })
 
-  // The human's ruling of 2026-12-02 (2d): "Today's: the other block's value
-  // wins, read-only. Note: This is specifically to give the author of the
-  // runbook an ability to hard-wire values without an ability to overload by
-  // the operator."
   it("shows a variable its form shares with a form its inputsId names as that form's value, read-only, and takes no value typed in it", async () => {
     const [before, refused, after] = await withSession(
       [
@@ -908,8 +954,8 @@ describe("Template's Generate", () => {
       (s) =>
         Effect.gen(function* () {
           const environment = (block: string) =>
-            Effect.map(s.view(block), ({ fields }) =>
-              fields?.find((field) => field.name === "Environment"),
+            Effect.map(s.view(block), (view) =>
+              asTask(view).fields?.find((field) => field.name === "Environment"),
             )
           yield* s.set("vpc", { Environment: "prod" })
           const shown = yield* environment("net")
@@ -943,8 +989,6 @@ describe("Template's Generate", () => {
     expect(after?.value).toEqual({ _tag: "Shown", value: "dev" })
   })
 
-  // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and copy
-  // binary files as they are."
   it("gives the renderer each file of its template byte for byte, with its executable bit", async () => {
     const fs = fileSystemOf('<Template id="t" path="templates/t" />', {
       "templates/t/boilerplate.yml": "variables: []\n",
@@ -973,8 +1017,6 @@ describe("Template's Generate", () => {
     })
   })
 
-  // The human's ruling of 2026-12-02 (3): "Add a time limit, matching the
-  // command preview's."
   const TOOK_TOO_LONG = `The template took over ${LIMITS.previewTimeLimitMillis / 1000} seconds to render, so Runbooks stopped it.`
   /** A render of VpcName "slow" hangs, the first `times` of them. */
   const slow = (times: number): Hang => {
@@ -1050,7 +1092,7 @@ describe("Template's Generate", () => {
           "The template could not be rendered: boilerplate exited with code 1: unknown variable Nme",
       },
     })
-    expect(view.files ?? []).toEqual([])
+    expect(asTask(view).files ?? []).toEqual([])
     expect(generated).toBe(false)
   })
 
@@ -1167,17 +1209,17 @@ describe("Template's Generate", () => {
     expect(Object.fromEntries(generated)).toEqual({
       "main.tf": 'name = "main"\ncidr = "10.0.0.0/16"\n',
     })
-    expect(view.files).toEqual([
+    expect(asTask(view).files).toEqual([
       { path: expect.stringMatching(/\/generated\/main\.tf$/), change: "created" },
     ])
-    expect(view.log?.lines).toContainEqual({
+    expect(asTask(view).log?.lines).toContainEqual({
       stream: "stderr",
       text: expect.stringMatching(/link\.tf.*symbolic link/),
+      at: expect.anything(),
     })
   })
 
-  // Row 4u (runbooks-reviewer on #831, the GitPullRequest agent on Template):
-  // a cloned repository is no one's review, and a link it holds can lead a
+  // Row 4u: a cloned repository is no one's review, and a link it holds can lead a
   // file the template writes into its `.git`, where git reads it as config
   // or runs it as a hook at the next commit.
   it("refuses a rendered file a link in the repository leads into its .git, and writes nothing there", async () => {
@@ -1388,8 +1430,6 @@ describe("Template's Generate", () => {
   })
 })
 
-// Audit 2026-11-19, finding "a resumed session with a generated Template
-// renders again on open, hooks included, with no click".
 describe("Template's Update", () => {
   /** A template whose file is named by its environment, beside one that is not. */
   const NAMED = {
@@ -1407,7 +1447,7 @@ describe("Template's Update", () => {
         nextFilesVersion: version,
       })
       const ended = yield* s.client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
-      return [answer, ended.block.status] as const
+      return [answer, statusOf(ended.block)] as const
     })
 
   it("shows, once Generate ran, the files a changed value adds, changes and removes, writes none of them, and Update writes exactly those", async () => {
@@ -1444,7 +1484,7 @@ describe("Template's Update", () => {
             yield* s.fs.exists(out("dev.tfvars")),
             yield* s.fs.readFile(out("prod.tfvars")),
           ]).toEqual(['name = "edge"\n', false, "env\n"])
-          expect((yield* s.view("vpc")).files).toEqual([
+          expect(asTask(yield* s.view("vpc")).files).toEqual([
             { path: out("main.tf"), change: "modified" },
             { path: out("prod.tfvars"), change: "created" },
             { path: out("dev.tfvars"), change: "deleted" },
@@ -1544,6 +1584,8 @@ describe("Template's Update", () => {
   })
 })
 
+// A resumed session with a generated Template rendered again on open,
+// hooks included, with no click.
 describe("Template writes only when a person or an agent runs it", () => {
   it("renders nothing when the runbook opens, nor before it is trusted", async () => {
     const [renders, status] = await withSession(

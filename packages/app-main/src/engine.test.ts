@@ -13,7 +13,8 @@ import {
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Layer, Schema } from "effect"
+import { DatabaseSync } from "node:sqlite"
+import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
@@ -25,6 +26,7 @@ import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { Platform } from "@runbooks/core/plugin/transport"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
+import { asCredential, asForm, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 import { appEngine, fakeCredentialsOn } from "./engine.ts"
 import { appTrash } from "./sessions/trash.ts"
@@ -59,7 +61,7 @@ const runStuck = (client: EngineClient, blocks: ReadonlyArray<BlockId>) =>
     for (const block of blocks) {
       yield* client.RunBlock({ session, block })
       const started = Effect.map(client.GetBlock({ session, block }), (view) =>
-        (view.log?.lines ?? []).some((line) => line.text === "started"),
+        (asTask(view).log?.lines ?? []).some((line) => line.text === "started"),
       )
       while (!(yield* started)) yield* Effect.sleep("20 millis")
     }
@@ -68,7 +70,7 @@ const runStuck = (client: EngineClient, blocks: ReadonlyArray<BlockId>) =>
 
 /** The files the close fixture's traps wrote in `session`'s folder, one for each stopped script. */
 const stoppedIn = (session: string) =>
-  readdirSync(path.join(userData(), "v0", "sessions", "dirs", session)).filter((file) =>
+  readdirSync(path.join(userData(), "v1", "sessions", "dirs", session)).filter((file) =>
     file.startsWith("stopped-"),
   )
 
@@ -87,6 +89,8 @@ interface ClientOptions {
   readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
   /** What installs the `runbooks` command for the window. None unless given. */
   readonly cliInstaller?: CliInstaller["Service"]
+  /** The boilerplate WASM the repository vendors (`just fetch-boilerplate`), in place of none. */
+  readonly vendoredWasm?: boolean
 }
 
 /** The boilerplate CLI each engine here is given: a path in the test's folder, with nothing there. */
@@ -111,6 +115,7 @@ const withClient = <A>(
     trash,
     remoteRunbooks,
     cliInstaller,
+    vendoredWasm = false,
   } = options
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
@@ -118,7 +123,7 @@ const withClient = <A>(
         systemTrust: unchangedSystemTrust,
         boilerplate: { path: missingBoilerplate(), whenMissing: "Reinstall the test app." },
         boilerplateWasm: {
-          folder: missingWasm(),
+          folder: vendoredWasm ? VENDORED_WASM : missingWasm(),
           whenMissing: "Reinstall the test app.",
           worker: path.resolve(import.meta.dirname, "../../platform-node/src/layers/wasmWorker.ts"),
         },
@@ -146,6 +151,29 @@ const withClient = <A>(
         ),
   )
 }
+
+/** The boilerplate WASM the repository vendors: `just fetch-boilerplate` puts it there. */
+const VENDORED_WASM = path.resolve(import.meta.dirname, "../../../resources/wasm")
+
+/**
+ * Inputs' testdata: `greet` has a Name, "world" by default, a Greeting,
+ * which `say` gives as its output `said` and `hello` previews, and a
+ * Shout, whose default calls a function, which `say` gives as `shouted`.
+ */
+const TYPED_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/inputs/testdata/typed-values",
+)
+
+/**
+ * Inputs' testdata: `derived`'s fields read its sensitive Token directly,
+ * through a function, as one part of several, or `mint`'s sensitive
+ * output, and `use` gets each in its env.
+ */
+const DERIVED_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/inputs/testdata/derived-secrets",
+)
 
 /** AwsAuth's testdata: `aws` looks in the environment for the fake's secret key. */
 const AWS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/detect")
@@ -211,7 +239,7 @@ const reopen = (client: EngineClient) =>
     const result = yield* client.OpenSession({ path: path.join(INPUTS_FIXTURE, "runbook.mdx") })
     if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join())
     const { session, trust, resumed } = result.session
-    const { fields } = yield* client.GetBlock({ session, block: CONFIG })
+    const { fields } = asForm(yield* client.GetBlock({ session, block: CONFIG }))
     return {
       session,
       trusted: trust.trusted,
@@ -220,7 +248,157 @@ const reopen = (client: EngineClient) =>
     }
   })
 
+/**
+ * Types `value` in greet's Greeting and submits the form, then runs `say`,
+ * and gives the Greeting's view, what `say` said, and the text `hello`
+ * previews. The form and `say` are reset after.
+ */
+const echoGreeting = (client: EngineClient, session: SessionId, value: string) =>
+  Effect.gen(function* () {
+    const greet = { session, block: Schema.decodeSync(BlockId)("greet") }
+    const say = { session, block: Schema.decodeSync(BlockId)("say") }
+    yield* client.SetValues({ ...greet, values: { Greeting: value } })
+    yield* client.RunBlock(greet)
+    // A run waits for the value's render, which SetValues waited for already.
+    yield* client.RunBlock(say)
+    const { outputs } = asTask(
+      (yield* client.WaitForBlock({ ...say, timeoutMillis: 10_000 })).block,
+    )
+    const said = outputs["said"]
+    const shouted = outputs["shouted"]
+    const { fields } = asForm(yield* client.GetBlock(greet))
+    const view = fields?.find((field) => field.name === "Greeting")
+    const expected = said?._tag === "Shown" ? `Hi ${said.value}` : undefined
+    let preview: string | undefined
+    for (let tries = 0; preview !== expected && tries < 250; tries++) {
+      const { shown } = yield* client.GetSession({ session })
+      // TemplateInline's view data: the file it rendered, as JSON.
+      const hello = shown.find((block) => block.viewData !== undefined)?.viewData
+      const file: unknown = hello?._tag === "Read" ? hello.data : undefined
+      preview =
+        typeof file === "object" && file !== null && "text" in file && typeof file.text === "string"
+          ? file.text.trimEnd()
+          : undefined
+      if (preview !== expected) yield* Effect.sleep("20 millis")
+    }
+    yield* client.ResetBlock(say)
+    yield* client.ResetBlock(greet)
+    return {
+      said,
+      shouted,
+      preview,
+      value: view?.value,
+      resolvedValue: view?.resolvedValue,
+      error: view?.error,
+    }
+  })
+
 describe("the app's engine", () => {
+  it("renders a value typed with `{{ }}`, and a default's function, with boilerplate's functions and `shell` off, as today's app does, and keeps a typed one that can't render as typed", async () => {
+    const typed = [
+      "Hello {{ .Name | upper }}",
+      '{{ env "HOME" "unset" }}',
+      '{{ shell "echo" "hi" }}',
+      '{{ env "HOME" }}',
+      "${{ secrets.TOKEN }}",
+      "{{ .Values.image.tag }}",
+    ]
+    const seen = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          const session = yield* openTrusted(client, TYPED_FIXTURE)
+          return yield* Effect.forEach(typed, (value) => echoGreeting(client, session, value))
+        }),
+      { vendoredWasm: true },
+    )
+    const shown = (value: string) => ({ _tag: "Shown" as const, value })
+    expect(seen).toEqual([
+      {
+        said: shown("Hello WORLD"),
+        shouted: shown("WORLD!"),
+        preview: "Hi Hello WORLD",
+        value: shown("Hello {{ .Name | upper }}"),
+        resolvedValue: shown("Hello WORLD"),
+        error: undefined,
+      },
+      // The renderer reads no environment: today's has none either.
+      {
+        said: shown("unset"),
+        shouted: shown("WORLD!"),
+        preview: "Hi unset",
+        value: shown('{{ env "HOME" "unset" }}'),
+        resolvedValue: shown("unset"),
+        error: undefined,
+      },
+      // With `shell` off, boilerplate puts its placeholder in place of what a shell would give.
+      {
+        said: shown("replace-me"),
+        shouted: shown("WORLD!"),
+        preview: "Hi replace-me",
+        value: shown('{{ shell "echo" "hi" }}'),
+        resolvedValue: shown("replace-me"),
+        error: undefined,
+      },
+      ...typed.slice(3).map((value) => ({
+        said: shown(value),
+        shouted: shown("WORLD!"),
+        preview: `Hi ${value}`,
+        value: shown(value),
+        resolvedValue: undefined,
+        error: undefined,
+      })),
+    ])
+  })
+
+  it("holds what a template comes to a secret wherever it reads one: a field directly, through a function, one part of several, entered over, or an output", async () => {
+    const SECRETS = ["tok-SECRET-1", "TYPED-SECRET-2", "out-SECRET-3"] as const
+    const derived = ["Direct", "Fn", "Printf", "Several", "Over", "Out", "OutFn"] as const
+    const seen = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          const session = yield* openTrusted(client, DERIVED_FIXTURE)
+          const recording = yield* Effect.forkChild(Stream.runCollect(client.Events({ session })))
+          const block = (id: string) => ({ session, block: Schema.decodeSync(BlockId)(id) })
+          yield* client.RunBlock(block("mint"))
+          yield* client.WaitForBlock({ ...block("mint"), timeoutMillis: 10_000 })
+          const set = yield* client.SetValues({
+            ...block("derived"),
+            values: {},
+            parts: { Over: [{ key: "inputs.Token", value: SECRETS[1] }] },
+          })
+          // Submitted, so a run reads it.
+          yield* client.RunBlock(block("derived"))
+          const form = asForm(yield* client.GetBlock(block("derived")))
+          const { shown } = yield* client.GetSession({ session })
+          // The third block.
+          const use = shown.find((view) => view.index === 2)
+          yield* client.CloseSession({ session })
+          return { set, form, use, events: yield* Fiber.join(recording) }
+        }),
+      { vendoredWasm: true },
+    )
+    expect(seen.set.rejected).toEqual({})
+    const hidden = { _tag: "Hidden" } as const
+    expect(
+      Object.fromEntries(
+        derived.map((name) => [
+          name,
+          seen.form.fields?.find((field) => field.name === name)?.resolvedValue,
+        ]),
+      ),
+    ).toEqual(Object.fromEntries(derived.map((name) => [name, hidden])))
+    expect(
+      seen.use?.nextRun?.env.map(({ name, parts }) => [
+        name,
+        parts.map((part) => (part._tag === "Reference" ? part.state : part)),
+      ]),
+    ).toEqual(derived.map((name) => [name.toUpperCase(), [hidden]]))
+    expect(seen.events.some(({ event }) => event._tag === "FieldsChanged")).toBe(true)
+    const told = JSON.stringify([seen.form, seen.use, seen.events])
+    for (const secret of [...SECRETS, "TOK-SECRET-1", "OUT-SECRET-3"])
+      expect(told).not.toContain(secret)
+  }, 30_000)
+
   it("opens a runbook from a URL with the RemoteRunbooks it is given, and none without", async () => {
     const asked: Array<string> = []
     const remoteRunbooks = Layer.succeed(
@@ -307,7 +485,8 @@ describe("the app's engine", () => {
             const target = { session, block: Schema.decodeSync(BlockId)("aws") }
             for (;;) {
               const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
-              if (block.status?._tag !== "Running") return block.credential
+              const aws = asCredential(block)
+              if (aws.status._tag !== "Running") return aws.credential
             }
           }),
         {
@@ -338,6 +517,40 @@ describe("the app's engine", () => {
     })
   })
 
+  it("keeps a credential block's state, and the copy of its plugin each start makes, under v1 in the user data folder, and nothing in v0", async () => {
+    const signIn = (options: ClientOptions) =>
+      withClient(
+        (client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, AWS_FIXTURE)
+            const target = { session, block: Schema.decodeSync(BlockId)("aws") }
+            for (;;) {
+              const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
+              const aws = asCredential(block)
+              if (aws.status._tag !== "Running") return { session, credential: aws.credential }
+            }
+          }),
+        options,
+      )
+    const env = { AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001", RUNBOOKS_FAKE_CREDENTIALS: "1" }
+    // In dev mode the fake signs it in, in the state folder the engine makes for the block.
+    const { session, credential } = await signIn({ env, packaged: false })
+    expect(credential).toMatchObject({ _tag: "Found" })
+    // One folder for each of its two credential blocks, each named for its id.
+    expect(readdirSync(path.join(userData(), "v1", "sessions", "state", session)).sort()).toEqual([
+      expect.stringMatching(/^aws-[0-9a-f]{12}$/),
+      expect.stringMatching(/^prod-[0-9a-f]{12}$/),
+    ])
+    // Packaged, the transport owner copies the plugin into a folder of the start's own
+    // before it runs it, here to find no binary to copy.
+    mkdirSync(pluginBin())
+    expect((await signIn({ env, packaged: true })).credential).toMatchObject({
+      _tag: "Unavailable",
+    })
+    expect(readdirSync(path.join(userData(), "v1", "plugins"))).toEqual([])
+    expect(existsSync(path.join(userData(), "v0"))).toBe(false)
+  })
+
   it("opens GitAuth's provider in process: at face value in dev mode, and otherwise the one that checks with the host", async () => {
     // Every request goes to a proxy here that notes it and refuses it.
     const proxy = await refusingProxy()
@@ -355,7 +568,8 @@ describe("the app's engine", () => {
             const target = { session, block: Schema.decodeSync(BlockId)("github") }
             for (;;) {
               const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
-              if (block.credential?._tag !== "Detecting") return block.credential
+              const { credential } = asCredential(block)
+              if (credential?._tag !== "Detecting") return credential
             }
           }),
         devMode
@@ -401,7 +615,7 @@ describe("the app's engine", () => {
         const session = yield* openTrusted(client, TEMPLATE_FIXTURE)
         const target = { session, block: Schema.decodeSync(BlockId)("vpc") }
         yield* client.RunBlock(target)
-        return (yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })).block.status
+        return statusOf((yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })).block)
       }),
     )
     expect(status).toMatchObject({
@@ -436,7 +650,7 @@ describe("the app's engine", () => {
     expect(file).toMatchObject({ settings: { theme: "dark", caBundleFile: ca } })
   })
 
-  it("keeps a session in v0/sessions/db/sessions.db, and resumes it, trusted and with its values, once the engine starts again", async () => {
+  it("keeps a session in v1/sessions/db/sessions.db, nothing in v0, and resumes it, trusted and with its values, once the engine starts again", async () => {
     const before = await withClient((client) =>
       Effect.gen(function* () {
         const session = yield* openTrusted(client, INPUTS_FIXTURE)
@@ -444,7 +658,9 @@ describe("the app's engine", () => {
         return session
       }),
     )
-    expect(existsSync(path.join(userData(), "v0", "sessions", "db", "sessions.db"))).toBe(true)
+    expect(existsSync(path.join(userData(), "v1", "sessions", "db", "sessions.db"))).toBe(true)
+    // Today's app keeps its sessions in v0, which this app leaves alone: it makes nothing there.
+    expect(existsSync(path.join(userData(), "v0"))).toBe(false)
     expect(await withClient(reopen)).toEqual({
       session: before,
       trusted: true,
@@ -460,6 +676,50 @@ describe("the app's engine", () => {
     })
   })
 
+  it("keeps and resumes its sessions in a user data folder that holds today's app's sessions.db, and leaves that file as it was", async () => {
+    // Today's app's database as its first start leaves it: its schema at
+    // version 1, in WAL mode (src/domain/session/store.ts at v0.34.0).
+    const todays = path.join(userData(), "v0", "sessions", "db", "sessions.db")
+    mkdirSync(path.dirname(todays), { recursive: true })
+    const db = new DatabaseSync(todays)
+    db.exec(`PRAGMA journal_mode = WAL;
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, runbook_path TEXT NOT NULL,
+        remote_source TEXT, dir TEXT NOT NULL, working_dir TEXT NOT NULL, launch_dir TEXT,
+        env BLOB, active_worktree TEXT NOT NULL, execution_count INTEGER NOT NULL,
+        created_at TEXT NOT NULL, last_launched_at TEXT NOT NULL,
+        last_activity_at TEXT NOT NULL, vcs_bindings TEXT NOT NULL, finished_at TEXT
+      ) STRICT;
+      CREATE TABLE session_worktrees (
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL, path TEXT NOT NULL, PRIMARY KEY (session_id, position)
+      ) STRICT;
+      CREATE TABLE session_events (
+        seq INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        at TEXT NOT NULL, block_id TEXT NOT NULL, kind TEXT NOT NULL, payload BLOB NOT NULL
+      ) STRICT;
+      CREATE INDEX session_events_by_session ON session_events (session_id, seq);
+      PRAGMA user_version = 1;`)
+    db.close()
+    const before = readFileSync(todays)
+
+    const saved = await withClient((client) =>
+      Effect.gen(function* () {
+        const session = yield* openTrusted(client, INPUTS_FIXTURE)
+        yield* client.SetValues({ session, block: CONFIG, values: { Name: "web" } })
+        return session
+      }),
+    )
+    expect(await withClient(reopen)).toEqual({
+      session: saved,
+      trusted: true,
+      problems: [],
+      name: { _tag: "Shown", value: "web" },
+    })
+    expect(readFileSync(todays)).toEqual(before)
+  })
+
   it("drops a session unused for MAX_SESSION_AGE_MILLIS, with its working folder, when the engine starts", async () => {
     const before = await withClient((client) =>
       Effect.gen(function* () {
@@ -470,7 +730,7 @@ describe("the app's engine", () => {
         return session
       }),
     )
-    const working = path.join(userData(), "v0", "sessions", "dirs", before)
+    const working = path.join(userData(), "v1", "sessions", "dirs", before)
     expect(readdirSync(working)).toContain("generated")
     const after = await withClient(
       (client) =>
@@ -516,10 +776,10 @@ describe("the app's engine", () => {
     })
     expect(readdirSync(trash).sort()).toEqual([found.first, found.second].sort())
     expect(readdirSync(path.join(trash, found.second))).toContain("generated")
-    expect(readdirSync(path.join(userData(), "v0", "sessions", "dirs"))).toEqual([])
+    expect(readdirSync(path.join(userData(), "v1", "sessions", "dirs"))).toEqual([])
   })
 
-  it("runs a session's tasks in its working folder, under v0/sessions/dirs in the user data folder", async () => {
+  it("runs a session's tasks in its working folder, under v1/sessions/dirs in the user data folder", async () => {
     const opened = await withClient((client) =>
       Effect.gen(function* () {
         const result = yield* client.OpenSession({ path: path.join(FIXTURE, "runbook.mdx") })
@@ -530,11 +790,11 @@ describe("the app's engine", () => {
         const target = { session: id, block: Schema.decodeSync(BlockId)("setup") }
         yield* client.RunBlock(target)
         const ended = yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
-        return { id, status: ended.block.status }
+        return { id, status: statusOf(ended.block) }
       }),
     )
     expect(opened.status).toEqual({ _tag: "Done", outcome: "success" })
-    const working = path.join(userData(), "v0", "sessions", "dirs", opened.id)
+    const working = path.join(userData(), "v1", "sessions", "dirs", opened.id)
     expect(readFileSync(path.join(working, "generated", "made-by-setup.txt"), "utf8")).toBe(
       "made\n",
     )
@@ -551,15 +811,15 @@ describe("the app's engine", () => {
           const target = { session, block: Schema.decodeSync(BlockId)("cleanup") }
           yield* client.RunBlock(target)
           const started = Effect.map(client.GetBlock(target), (view) =>
-            (view.log?.lines ?? []).some((line) => line.text === "started"),
+            (asTask(view).log?.lines ?? []).some((line) => line.text === "started"),
           )
           while (!(yield* started)) yield* Effect.sleep("20 millis")
           yield* client.CancelBlock(target)
-          const trapRan = path.join(userData(), "v0", "sessions", "dirs", session, "trap-ran")
+          const trapRan = path.join(userData(), "v1", "sessions", "dirs", session, "trap-ran")
           return {
             trapRan,
             ended: existsSync(trapRan),
-            status: (yield* client.GetBlock(target)).status,
+            status: statusOf(yield* client.GetBlock(target)),
           }
         }),
       { env: { CLEANUP_RUNS_FOR: "300" } },

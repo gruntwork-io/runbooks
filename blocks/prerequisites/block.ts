@@ -6,16 +6,16 @@
  * ones not met is a warning, whose outputs are kept. It gives each tool's
  * path, and the version it read, as outputs (`toolOutputs`).
  *
- * It runs no script of the runbook's, so it is not a script task: bash
- * looks the tools up, then runs each version command (`check.ts`). What it
- * runs is the tool list, in the runbook's text, so trust covers it, and its
- * view shows each version command as it runs it. It runs processes
- * (`effects: ["process"]`), so it waits for an exclusive task and holds
- * one back (#679 decision 1), and takes `envFrom` and `env`, which set
- * the PATH it looks on. Before each check the app reads PATH again from
- * the login shell (`freshPath`), so it finds a tool installed since; a
- * read that fails or is stopped leaves PATH as it was, and the view and
- * the log say so (`pathNotReadText`). It must have a `title`.
+ * It runs no script of the runbook's, so it is not a script task: bash looks
+ * the tools up, then runs each version command (`check.ts`). What it runs is
+ * the tool list, in the runbook's text, so trust covers it, and its view
+ * shows each version command as it runs it. It runs processes
+ * (`effects: ["process"]`), so, as every task with that effect does, it waits
+ * for an exclusive task and holds one back, and takes `envFrom` and `env`,
+ * which set the PATH it looks on. Before each check the app reads PATH again
+ * from the login shell (`freshPath`), so it finds a tool installed since; a
+ * read that fails or is stopped leaves PATH as it was, and the engine says
+ * so under the block and in its log. It must have a `title`.
  */
 import { Schema } from "effect"
 import { defineTask, type Instruction, requiredTitle } from "@runbooks/blocks-core/contract"
@@ -102,6 +102,7 @@ export const prerequisites = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process"],
+  icon: "package-check",
   freshPath: true,
   outputs: (p: PrerequisitesProps) => toolOutputs(p.yaml),
   run: (p, input) => runCheck(p.yaml, input),
@@ -119,6 +120,5 @@ export const prerequisites = defineTask({
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
     nestedMarkdown: { yaml: listTexts },
   },
-  plugins: [],
   cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

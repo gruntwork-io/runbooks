@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import {
   DocumentBlock,
   DocumentView,
+  LIMITS,
   SessionSummary,
   Settings,
   TrustState,
@@ -22,7 +23,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
-const { cleanup, render, screen } = await import("@testing-library/react")
+const { cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -75,8 +76,25 @@ const SIGN_IN = {
 }
 const FORM = { tag: "Survey", id: "config", class: "form" }
 const NOTE = { tag: "Note", class: "display", step: false }
-const SHOWN_FILE = { tag: "Preview", class: "display", step: false, previews: true }
-const GENERATE = { tag: "Generate", id: "config", effects: ["files"], previews: true }
+const SHOWN_FILE = {
+  tag: "Preview",
+  class: "display",
+  step: false,
+  viewDataDoes: "render the file its template shows",
+}
+const GENERATE = {
+  tag: "Generate",
+  id: "config",
+  effects: ["files"],
+  viewDataDoes: "render the file its template shows",
+}
+/** A form that reads view data, as DirPicker lists its folders. */
+const PICKER = {
+  tag: "Picker",
+  id: "target",
+  class: "form",
+  viewDataDoes: "list the folders under its root folder",
+}
 const BROKEN = {
   _tag: "Misconfigured",
   tag: "Shell",
@@ -92,10 +110,13 @@ const BROKEN = {
 }
 
 interface Shown {
-  readonly trust?: { readonly trusted: boolean }
+  /** The session's trust as the engine sends it, but for its hash. */
+  readonly trust?: { readonly trusted: boolean; readonly changed?: unknown }
   readonly instructionMode?: boolean
   readonly ended?: string
   readonly trusting?: Trusting
+  /** The session is on a remote runbook's clone (`SessionSummary.remote`). */
+  readonly remote?: boolean
 }
 
 /**
@@ -105,9 +126,15 @@ interface Shown {
 const pageOf = (
   blocks: ReadonlyArray<Record<string, unknown>>,
   shown: Shown = {},
-  onTrust: () => Effect.Effect<void> = () => Effect.void,
+  onTrust: (remember: boolean) => Effect.Effect<void> = () => Effect.void,
 ) => {
-  const { trust = { trusted: false }, instructionMode = false, ended, trusting = {} } = shown
+  const {
+    trust = { trusted: false },
+    instructionMode = false,
+    ended,
+    trusting = {},
+    remote = false,
+  } = shown
   const live = makeLiveStore()
   live.set({
     blocks: new Map(),
@@ -129,8 +156,10 @@ const pageOf = (
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: onTrust,
+    forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   const document = Schema.decodeUnknownSync(DocumentView)({
     hash: HASH,
@@ -143,7 +172,7 @@ const pageOf = (
   })
   return (
     <FollowingContext value={following}>
-      <Runbook session={session} document={document} />
+      <Runbook session={remote ? { ...session, remote: true } : session} document={document} />
     </FollowingContext>
   )
 }
@@ -164,7 +193,7 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
 }
 
 describe("the trust prompt", () => {
-  // Review of rebuild/main at ea085423, finding 23: the button's click
+  // The button's click
   // failed no test.
   it("asks the engine to trust the session each time the person clicks its button", async () => {
     const user = userEvent.setup()
@@ -181,6 +210,161 @@ describe("the trust prompt", () => {
     expect(asked).toBe(1)
   })
 
+  it("offers to trust the runbook until it changes, unchecked each time it shows: the button trusts it so only once checked", async () => {
+    const user = userEvent.setup()
+    const asked: boolean[] = []
+    const prompt = () =>
+      pageOf([COMMAND], {}, (remember) =>
+        Effect.sync(() => {
+          asked.push(remember)
+        }),
+      )
+    const { unmount } = render(prompt())
+    const box = screen.getByRole("checkbox", { name: "Trust this runbook until it changes" })
+    expect((box as HTMLInputElement).checked).toBe(false)
+    const button = screen.getByRole("button", { name: "I trust this runbook" })
+    await user.click(button)
+    await user.click(box)
+    await user.click(button)
+    await user.click(box)
+    await user.click(button)
+    unmount()
+    render(prompt())
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "Trust this runbook until it changes",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(false)
+    expect(asked).toEqual([false, true, false])
+  })
+
+  it("offers no trust until it changes for a remote runbook, whose next open is another clone", async () => {
+    const user = userEvent.setup()
+    const asked: boolean[] = []
+    const onTrust = (remember: boolean) =>
+      Effect.sync(() => {
+        asked.push(remember)
+      })
+    render(pageOf([COMMAND], { remote: true }, onTrust))
+    expect(screen.queryByRole("checkbox")).toBeNull()
+    await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
+    expect(asked).toEqual([false])
+    cleanup()
+
+    // Checked on a runbook on the disk, the box asks nothing once the page shows a remote one.
+    const { rerender } = render(pageOf([COMMAND], {}, onTrust))
+    await user.click(screen.getByRole("checkbox", { name: "Trust this runbook until it changes" }))
+    rerender(pageOf([COMMAND], { remote: true }, onTrust))
+    await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
+    expect(asked).toEqual([false, false])
+  })
+
+  it("names each file that changed since the person trusted the runbook until it changed, the runbook first, and counts the rest", () => {
+    const shown = page([COMMAND], {
+      trust: {
+        trusted: false,
+        changed: {
+          _tag: "Named",
+          files: [
+            { path: "runbook.mdx", change: "changed" },
+            { path: "scripts/deploy.sh", change: "changed" },
+            { path: "new.sh", change: "added" },
+            { path: "old.sh", change: "removed" },
+          ],
+          more: 2,
+        },
+      },
+    })
+    expect(shown).toContain("You chose to trust this runbook until it changed, and it has:")
+    const list =
+      /<ul aria-label="What changed since you trusted it">(.*?)<\/ul>/.exec(shown)?.[1] ?? ""
+    expect(
+      [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
+        (item ?? "").replaceAll(/<[^>]+>/g, ""),
+      ),
+    ).toEqual([
+      "runbook.mdx changed",
+      "scripts/deploy.sh changed",
+      "new.sh added",
+      "old.sh removed",
+      "and 2 more files",
+    ])
+    // Still the prompt it was: what trusting it allows, and its button.
+    expect(listedIn(shown)).toEqual([
+      "<Shell> setup (Set up) may run commands and scripts on this computer.",
+    ])
+  })
+
+  it(`draws each path the engine names as it names it, marks and all, and takes none longer than ${LIMITS.maxTrustChangePathChars} characters`, () => {
+    const max = LIMITS.maxTrustChangePathChars
+    const cut = `${"x".repeat(max - 1)}…`
+    const changedOf = (paths: ReadonlyArray<string>) => ({
+      trust: {
+        trusted: false,
+        changed: {
+          _tag: "Named",
+          files: paths.map((path) => ({ path, change: "changed" })),
+          more: 0,
+        },
+      },
+    })
+    render(pageOf([COMMAND], changedOf(["deploy[U+202E]fdp.sh", "a[U+200B]b.sh", cut])))
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .filter((item) => item.closest('[aria-label="What changed since you trusted it"]'))
+        .map((item) => item.textContent),
+    ).toEqual(["deploy[U+202E]fdp.sh changed", "a[U+200B]b.sh changed", `${cut} changed`])
+    // The window takes the trust as the engine's client decodes it.
+    expect(() => pageOf([COMMAND], changedOf(["x".repeat(max + 1)]))).toThrow()
+  })
+
+  it("says the runbook changed since, when it can't name a file, and says nothing of it for a runbook never trusted so", () => {
+    expect(page([COMMAND], { trust: { trusted: false, changed: { _tag: "Unnamed" } } })).toContain(
+      "You chose to trust this runbook until it changed, and it has. Runbooks can&#x27;t say which of its files changed.",
+    )
+    expect(page([COMMAND])).not.toContain("You chose to trust this runbook")
+  })
+
+  it.each([
+    [0, []],
+    [1, ["and 1 more file"]],
+    [2, ["and 2 more files"]],
+  ] as const)("after the files it names, counts %i more as it says it", (more, counted) => {
+    render(
+      pageOf([COMMAND], {
+        trust: {
+          trusted: false,
+          changed: { _tag: "Named", files: [{ path: "deploy.sh", change: "changed" }], more },
+        },
+      }),
+    )
+    expect(
+      within(screen.getByRole("list", { name: "What changed since you trusted it" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["deploy.sh changed", ...counted])
+  })
+
+  it("says what changed since as a status, which a screen reader announces as the prompt shows", () => {
+    const named = {
+      _tag: "Named",
+      files: [{ path: "deploy.sh", change: "changed" }],
+      more: 0,
+    }
+    render(pageOf([COMMAND], { trust: { trusted: false, changed: named } }))
+    expect(screen.getByRole("status").textContent).toBe(
+      "You chose to trust this runbook until it changed, and it has:deploy.sh changed",
+    )
+    cleanup()
+    render(pageOf([COMMAND], { trust: { trusted: false, changed: { _tag: "Unnamed" } } }))
+    expect(screen.getByRole("status").textContent).toBe(
+      "You chose to trust this runbook until it changed, and it has. Runbooks can't say which of its files changed.",
+    )
+  })
+
   it("lists each block that declares an effect, each effect in plain words, while the session is untrusted", () => {
     const shown = page([NOTE, COMMAND, FORM, SIGN_IN, BROKEN])
     expect(shown).toContain('aria-label="Trust this runbook"')
@@ -191,6 +375,15 @@ describe("the trust prompt", () => {
       "<CloudAuth> cloud may connect over the network and open your web browser.",
     ])
     expect(shown).toContain('<button type="button">I trust this runbook</button>')
+  })
+
+  it("names each block it lists by its id as the author wrote it", () => {
+    const shown = page([
+      { tag: "Shell", id: "set_up", idAsWritten: "set-up", effects: ["process"] },
+    ])
+    expect(listedIn(shown)).toEqual([
+      "<Shell> set-up may run commands and scripts on this computer.",
+    ])
   })
 
   it("puts every effect a block may declare in words", () => {
@@ -233,8 +426,8 @@ describe("the trust prompt", () => {
     },
   )
 
-  // The engine renders a preview's template only once trusted: without the prompt, its file would never show.
-  it("is shown when the only block that waits for trust is a display block that previews a file, and says trusting renders it", () => {
+  // The engine reads view data only once trusted: without the prompt, a display's would never show.
+  it("is shown when the only block that waits for trust is a display block that reads view data, and says what its read does", () => {
     const shown = page([NOTE, SHOWN_FILE])
     expect(shown).toContain('aria-label="Trust this runbook"')
     expect(shown).toContain(
@@ -243,10 +436,11 @@ describe("the trust prompt", () => {
     expect(listedIn(shown)).toEqual(["<Preview> may render the file its template shows."])
   })
 
-  it("says a task that previews a file may render it, after what its effects allow", () => {
-    expect(listedIn(page([COMMAND, GENERATE]))).toEqual([
+  it("says what a block's read of view data does, after what its effects allow: a task's, or a form's with no effect", () => {
+    expect(listedIn(page([COMMAND, GENERATE, PICKER]))).toEqual([
       "<Shell> setup (Set up) may run commands and scripts on this computer.",
       "<Generate> config may create and change files and render the file its template shows.",
+      "<Picker> target may list the folders under its root folder.",
     ])
   })
 
@@ -289,8 +483,8 @@ describe("the trust prompt", () => {
     const shown = page([COMMAND], {
       trusting: {
         changed: {
-          shown: Schema.decodeSync(TrustState.fields.hash)(HASH),
-          hash: Schema.decodeSync(TrustState.fields.hash)(`sha256:${"2".repeat(64)}`),
+          shown: Schema.decodeSync(DocumentView.fields.hash)(HASH),
+          hash: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"2".repeat(64)}`),
           blocks: [placed({ tag: "Upload", id: "upload", effects: ["push"] })],
         },
       },
@@ -305,8 +499,8 @@ describe("the trust prompt", () => {
     const shown = page([COMMAND], {
       trusting: {
         changed: {
-          shown: Schema.decodeSync(TrustState.fields.hash)(`sha256:${"1".repeat(64)}`),
-          hash: Schema.decodeSync(TrustState.fields.hash)(`sha256:${"2".repeat(64)}`),
+          shown: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"1".repeat(64)}`),
+          hash: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"2".repeat(64)}`),
           blocks: [placed({ tag: "Upload", id: "upload", effects: ["push"] })],
         },
       },

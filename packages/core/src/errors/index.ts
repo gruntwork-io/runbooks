@@ -34,13 +34,17 @@ export class SpawnError extends Data.TaggedError("SpawnError")<{
   readonly cause: unknown
 }> {}
 
-// Path validation
-export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
-  readonly path: string
+/**
+ * A process printed more than its reader holds (`OutputBounds`), so the
+ * reader stopped it and took none of what it printed for its answer.
+ * `message` says which bound it passed: "it printed more than ...".
+ */
+export class OutputTooLarge extends Data.TaggedError("OutputTooLarge")<{
   readonly message: string
 }> {}
 
-export class PathValidationError extends Data.TaggedError("PathValidationError")<{
+// Path validation
+export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
   readonly path: string
   readonly message: string
 }> {}
@@ -64,6 +68,19 @@ export class GitHubApiError extends Data.TaggedError("GitHubApiError")<{
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
   /**
+   * The forge answered that it takes no more requests for now: a 429, or a
+   * 403 with GitHub's rate-limit headers (`x-ratelimit-remaining: 0`, or a
+   * `retry-after`). Not the token's fault: it says nothing of the sign-in.
+   */
+  readonly rateLimited?: boolean | undefined
+  /**
+   * How long a rate limit's headers said to wait, in milliseconds, as the
+   * Clock measured it when the answer came: its `retry-after`, or with
+   * `x-ratelimit-remaining: 0` its `x-ratelimit-reset`. Only a wait of
+   * more than nothing and at most a day (forgeHttp.ts, `waitOf`).
+   */
+  readonly retryAfterMillis?: number | undefined
+  /**
    * Why the system's trust store was not read again before this "tls"
    * failure was given (`withTrustReread`), when the read failed.
    */
@@ -76,10 +93,38 @@ export class GitLabApiError extends Data.TaggedError("GitLabApiError")<{
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
   /**
+   * The forge answered that it takes no more requests for now: a 429, or a
+   * 403 with GitHub's rate-limit headers (`x-ratelimit-remaining: 0`, or a
+   * `retry-after`). Not the token's fault: it says nothing of the sign-in.
+   */
+  readonly rateLimited?: boolean | undefined
+  /**
+   * How long a rate limit's headers said to wait, in milliseconds, as the
+   * Clock measured it when the answer came: its `retry-after`, or with
+   * `x-ratelimit-remaining: 0` its `x-ratelimit-reset`. Only a wait of
+   * more than nothing and at most a day (forgeHttp.ts, `waitOf`).
+   */
+  readonly retryAfterMillis?: number | undefined
+  /**
    * Why the system's trust store was not read again before this "tls"
    * failure was given (`withTrustReread`), when the read failed.
    */
   readonly trustNotRead?: string | undefined
+}> {}
+
+/**
+ * A forge refused a second pull request, or merge request, from a branch
+ * (GitHub's 422, GitLab's 409), after the push had put the commits on it,
+ * and the request open from it could not be taken in its place: none open
+ * from that branch of the repository into the base (`NotFound`), or the
+ * lookup failed (`Failed`, with its error).
+ */
+export class PullRequestAlreadyOpen extends Data.TaggedError("PullRequestAlreadyOpen")<{
+  /** The forge's own words of the refusal: GitLab's name the open request. */
+  readonly refusal: string
+  readonly lookup:
+    | { readonly _tag: "NotFound" }
+    | { readonly _tag: "Failed"; readonly error: GitHubApiError | GitLabApiError }
 }> {}
 
 // Git
@@ -87,6 +132,13 @@ export class GitError extends Data.TaggedError("GitError")<{
   readonly command: string
   readonly stderr: string
   readonly exitCode: number
+  /**
+   * Present when git didn't fail: Runbooks stopped `command`, or stopped
+   * reading what it printed, at a limit of its own or at a path it can't
+   * read. `stderr` is then Runbooks' sentence saying why, with any path
+   * in it marked as namedWord marks one, and `exitCode` is 1.
+   */
+  readonly stoppedByRunbooks?: true
 }> {}
 
 // Boilerplate
@@ -98,6 +150,8 @@ export class RenderError extends Data.TaggedError("RenderError")<{
    * (`BoilerplateRenderer.renderPreview`), and was stopped.
    */
   readonly tookTooLong?: true
+  /** How long it had the renderer to itself before it failed, in milliseconds, where the renderer times it. */
+  readonly millis?: number
 }> {}
 
 /**
@@ -110,29 +164,22 @@ export class OutputFolderNotEmptyError extends Data.TaggedError("OutputFolderNot
   readonly message: string
 }> {}
 
-export class BoilerplateConfigError extends Data.TaggedError("BoilerplateConfigError")<{
-  readonly message: string
-  readonly cause?: unknown
-}> {}
-
 /**
- * Failure from the in-process WASM runtime. Distinct from RenderError so the
- * dispatcher can route on it: a WasmError generally means "the warm path is
- * unusable for this call" (loader failed, structural error, JSON unmarshal),
- * while RenderError still implies a template-level problem.
+ * Failure from the in-process WASM runtime: it could not load, or a render
+ * failed or was stopped, where RenderError is a template's own problem.
  */
 export class WasmError extends Data.TaggedError("WasmError")<{
   readonly message: string
   /**
-   * "structural" when the boilerplate WASM bridge returned an Error with
-   * kind="structural" (bad bundle JSON, empty paths, etc.). "load" when
-   * loading or instantiating the WASM module itself failed. "internal" for
-   * unexpected JS-side problems. "tookTooLong" when a render ran past the
-   * time limit its caller gave (`WasmRuntime.renderPreview`), and was
-   * stopped.
+   * "load" when loading or instantiating the WASM module itself failed.
+   * "internal" for unexpected JS-side problems. "tookTooLong" when a render
+   * ran past the time limit its caller gave (`WasmRuntime.renderPreview`),
+   * and was stopped.
    */
-  readonly kind: "structural" | "load" | "internal" | "tookTooLong"
+  readonly kind: "load" | "internal" | "tookTooLong"
   readonly cause?: unknown
+  /** How long a bounded render (`WasmRuntime.renderPreview`) had the runtime to itself before it failed, in milliseconds. */
+  readonly millis?: number
 }> {}
 
 // Session
@@ -170,51 +217,3 @@ export class RemoteSourceError extends Schema.TaggedError<RemoteSourceError>()(
 export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
   message: Schema.String,
 }) {}
-
-// ---------------------------------------------------------------------------
-// Render vocabulary — shared between WasmRuntime, WarmRenderDispatcher, and
-// the IPC handlers that orchestrate them.
-// ---------------------------------------------------------------------------
-
-/**
- * Per-file outcome when the WASM bridge processes one output path.
- * - `output_not_produced`, `dependency_not_in_bundle`, `dynamic_filename`
- *   route to the cold-render fallback (see ROUTE_TO_COLD_KINDS).
- * - `skip_files_excluded` means the file is deliberately omitted.
- * - `render` is a template bug worth surfacing to the user.
- */
-export type WasmPerFileErrorKind =
-  | "output_not_produced"
-  | "dependency_not_in_bundle"
-  | "dynamic_filename"
-  | "skip_files_excluded"
-  | "render"
-
-/**
- * Reason the warm path was disabled for a render. Debug-logging only.
- * `partials-outside-bundle` means a bundled template declares a partial the
- * bundle never captured (typically a `../` path into a shared directory), so
- * WASM would fail every file that invokes it while the subprocess succeeds.
- */
-export type WarmDisabledReason =
-  | "wasm-not-ready"
-  | "no-output-paths-from-analyzer"
-  | "partials-outside-bundle"
-  | "warm-error-fallback"
-
-/**
- * Per-file kinds that mean "WASM can't render this file but the subprocess
- * can." The dispatcher partitions on this set.
- *
- * `render` is deliberately NOT included: it indicates a template-execution
- * error that the cold subprocess would hit the same way (template-author
- * bug). We surface those to the user instead of paying the cold cost on
- * every render. If a WASM-specific bridge gap re-surfaces under this kind
- * (we previously hit `__each__` missing from dep-variable-default scopes),
- * re-add it here as a temporary workaround and file a boilerplate bug.
- */
-export const ROUTE_TO_COLD_KINDS = new Set<WasmPerFileErrorKind>([
-  "output_not_produced",
-  "dependency_not_in_bundle",
-  "dynamic_filename",
-])

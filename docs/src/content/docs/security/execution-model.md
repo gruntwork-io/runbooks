@@ -12,6 +12,7 @@ A runbook opens untrusted. Until you click **I trust this runbook** in its trust
 - **Trust is for what you were shown.** The engine, not the window, holds it, for a hash of the runbook and every file its blocks name. A click for a hash that is no longer what the runbook holds trusts nothing, and the prompt shows what the runbook holds now.
 - **Only a person trusts.** An agent connected over [MCP](/commands/mcp/) can't trust a session, and can't open one in watch mode.
 - **Runbooks saves it with the session.** Opening the runbook again restores it only for the same hash. After any change to the runbook or its files, you are asked again.
+- **You can trust a runbook until it changes.** Check **Trust this runbook until it changes** below the button, and Runbooks keeps the runbook's path with the hash of it and of each file its blocks name, in its sessions database. Each session that opens on that path holding that hash is trusted at once: a new one, a reset one, or one an agent opens. Once anything changed, the prompt shows again and names each file that changed, added or removed since. Only your click with the box checked keeps it: an agent can't, and neither can the runbook, a reload, or a script's run. Runbooks keeps it for the 100 runbooks you chose last. **Forget trust in this runbook and its saved sessions**, in the command palette, forgets it and the trust of each of the runbook's saved sessions; the open session stays trusted until it closes.
 - **A reload in watch mode keeps it while the session is open,** for the new content. What Runbooks saves stays the hash you trusted, so opening the runbook again later asks again.
 
 ## Opening a runbook never runs its code
@@ -61,15 +62,15 @@ The window itself downloads only the files its own page makes, which are the [lo
 
 ## Git commands
 
-Runbooks runs `git` itself to clone repositories and to look at a local checkout, including one a `<GitClone>` block names before you have chosen it. A repository's own config can name commands for git to run, and that config arrives with the directory, so Runbooks overrides two settings for every `git` it runs:
+Runbooks runs `git` itself to clone repositories and to look at a checkout already on disk: a local checkout, including one a `<GitClone>` block names before you have chosen it, a folder **Use existing** takes, and a checkout **Adopt Checkout** names. A repository's own config can name commands for git to run, and that config arrives with the directory, so:
 
-- `core.fsmonitor` is off. It can name a command that `git status` and `git ls-files` run.
-- `safe.bareRepository` is `explicit`. A directory that only holds a repository's files (`HEAD`, `objects/`, `refs/`), which a clone can contain as ordinary committed files, is not opened as a repository. A `.git` directory, a linked worktree and a submodule work as usual.
+- Every `git` Runbooks runs has `core.fsmonitor` off, so no command a folder's config names for `git status` and `git ls-files` to run starts, and `safe.bareRepository` set to `explicit`. A directory that only holds a repository's files (`HEAD`, `objects/`, `refs/`), which a clone can contain as ordinary committed files, is not opened as a repository. A `.git` directory, a linked worktree and a submodule work as usual.
+- In a checkout already on disk, Runbooks first reads the config git finds there, and its submodules' config, and turns off each command it names for every `git` that runs there: its hooks, a filter's `clean`, `smudge` and `process` (the filter is then required, so git refuses a file that needs it rather than read it without), a signing program and a credential helper. Your own global and system config still applies.
 
-Git ignores settings it doesn't know without saying so. Runbooks checks the Git version before it looks at a local checkout:
+Both are passed through the environment, after any git config the block's variables pass, so they win over the folder's config. Git ignores settings it doesn't know without saying so, so Runbooks checks the Git version before any `git` looks at a checkout on disk:
 
-- Git older than 2.31 can't take either setting, so Runbooks refuses with a message.
-- Git 2.31 to 2.37 (for example Ubuntu 22.04's 2.34) doesn't know `safe.bareRepository`, so Runbooks makes the same check itself before running Git there. It walks up from the chosen directory as Git would, and refuses if it reaches a directory with `HEAD`, `objects/` and `refs/` before it reaches a `.git`.
+- A local checkout, or a folder **Use existing** takes, needs Git 2.38 or later, the first that honours `safe.bareRepository`. An older Git is refused, with a message that names its version.
+- Adopting a checkout takes the same Git 2.38 or later. Its clone runs through git's `upload-pack` (`git clone --no-local`), so no file of the checkout's is copied or linked into it. A partial clone is refused before anything is cloned, as a clone of it would fetch what it lacks with the command the checkout's own config names for the fetch, and so is a checkout another user owns, as git refuses it. That is what keeps a checkout made to turn a clone against its user (CVE-2024-32021, CVE-2024-32004) from getting anything from a Git without their fixes, such as Ubuntu 24.04's first 2.43.0.
 
 This covers the `git` commands Runbooks runs. A script that runs `git` gets your own git configuration.
 

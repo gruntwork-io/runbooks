@@ -15,21 +15,24 @@
  *   it, and takes only CheckAgain, which starts the walk over. A source
  *   whose login the provider refuses is passed over too, and the first
  *   refusal is why the block is signed out if no later source has a login.
- *   A login that lacks what the block requires is passed over as well,
- *   for a later source's that meets it (the human, 2026-11-28: "cycle
- *   credentials if possible"). If none does, the first such login is why
- *   the block is RequirementNotMet, over any refusal.
- *   Once the walk ends, a later run of a source's block changes nothing.
- * - Open decision 7: a login detected for a block that pins nothing waits
- *   in Found for the person; one detected for a block that pins its
- *   targets is used with no click if they match. Confirmed, it is
+ *   A login that lacks what the block requires is passed over as well, for a
+ *   later source's that meets it. If none does, the first such login is why
+ *   the block is RequirementNotMet, over any refusal. Once the walk ends, a
+ *   later run of a source's block changes nothing.
+ * - A login detected for a block that pins nothing waits in Found for the
+ *   person, as any login would match; one detected for a block that pins
+ *   its targets is used with no click if they match. Confirmed, it is
  *   Confirming while the provider checks it. Cancel there starts detection
  *   over, at Detecting, as CheckAgain does: stopping the check can stop a
  *   plugin that held the found login. Ready always means every pinned
  *   level's target is the pin: the engine checks, not only the provider.
  * - Every move goes through `move`, which refuses one `TRANSITIONS` does
  *   not list and keeps the credential store to its rule: it holds a
- *   block's values exactly while the block is Ready.
+ *   block's values exactly while the block is Ready. It redacts the
+ *   secrets of the provider's environment, and those the entry point
+ *   gives (`CredentialHost.secrets`), from the provider's words in the
+ *   state, then cuts them (`providerWordsIn`), so every client gets the
+ *   same bounded text with no secret in it.
  * - A person or agent moves the block with an action (`act`). `TAKEN_IN`
  *   says which states take which action; anything else is NotAllowed, and
  *   a method, level or target the state does not offer is NotOffered.
@@ -37,7 +40,8 @@
  *   does not list goes to the provider's `targets` as `typed`, within the
  *   action and bounded as any call: the one target it answers is chosen,
  *   and its error, or any other answer, is a NotOffered with its words,
- *   which leaves the block as it was. Only the person types: an agent's
+ *   redacted, cut and marked (`refusedWords`), which leaves the block as
+ *   it was. Only the person types: an agent's
  *   id the level does not list is NotOffered, whatever the block's state,
  *   before any call about it. Text over MAX_TYPED_TARGET, or with
  *   a lone surrogate, is refused before any call. A NotOffered for a typed
@@ -52,9 +56,12 @@
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
  *   the window fails, and one that sees a later expiry moves it.
  * - A resumed session's block takes back its saved login once, at its
- *   first detection, and only if its provider still finds a login in the
- *   values its `env` gave before (`resumed`). It is Ready with no click:
- *   the person signed in or confirmed it before.
+ *   first detection, and only if the block still takes a login from where
+ *   it came (`stillTakes`: a method it offers, or a detection source it
+ *   still has) and its provider still finds a login in the values its
+ *   `env` gave before (`resumed`). It is Ready with no click: the person
+ *   signed in or confirmed it before. A reloaded block's login is tried
+ *   the same way.
  * - A provider opens with the CA bundle main hands on
  *   (`SystemTrust.caBundleFile`, none without it) and the proxy the
  *   settings hold then, and keeps them while it is open: a change to
@@ -74,6 +81,7 @@
  */
 import type { Duration } from "effect"
 import {
+  Array as Arr,
   Cause,
   Clock,
   DateTime,
@@ -95,6 +103,7 @@ import {
   type CredentialErrorKind,
   type CredentialRequest,
   type DetectSource,
+  type MethodLook,
   type OutputDecls,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -103,8 +112,12 @@ import {
   EXPIRY_WARNING_MILLIS,
   type CredentialState,
   type CredentialStateTag,
+  type MethodLookView,
   type MethodView,
+  providerWords,
   TRANSITIONS,
+  unmetName,
+  withWords,
 } from "../credential/lifecycle.ts"
 import type {
   Constraints,
@@ -113,6 +126,7 @@ import type {
   Detected,
   Identity,
   Level,
+  Method,
   ProviderConfig,
   ProviderInfo,
   ResolvedSource,
@@ -125,6 +139,10 @@ import { stateDirOf } from "../credential/stateDir.ts"
 import type { CredentialStore } from "./credentialStore.ts"
 import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
+import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
+import { markedInvisible } from "../document/invisible.ts"
+import { markdownTree } from "../document/markdown.ts"
+import type { TreeNode } from "../document/tree.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -154,7 +172,7 @@ export interface CredentialSlot {
   readonly index: number
   readonly id: BlockId
   /** `any` as in `AnyBlock`: its own props, and the props it shows, which no other type admits. */
-  readonly block: CredentialBlock<any, any>
+  readonly block: CredentialBlock<any>
   /** The outputs the block declares, from its props as written. */
   readonly outputs: OutputDecls<string>
 }
@@ -198,6 +216,8 @@ export interface CredentialHost {
   readonly stateFolder: string
   /** What a provider runs with, for a block that declares `envNames` (`providerEnvironment`). */
   readonly environment: (envNames: ReadonlyArray<string>) => ProviderConfig["environment"]
+  /** Values taken out of every provider's words, beside the secrets of the environment it runs with (`EngineOptions.secrets`). */
+  readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   readonly store: CredentialStore
   /** The CA bundle and proxy a provider opens with now: main's file of what it trusts, and the settings' proxy. */
   readonly network: Effect.Effect<ProviderNetwork>
@@ -274,16 +294,64 @@ interface Credential {
 // Rules
 // ---------------------------------------------------------------------------
 
-/** The sign-in methods as the view draws them: the block's defaults filled in, never a secret field's. */
+/**
+ * The provider's methods the block offers: those its request names, in its
+ * order, each once, or every one, in the provider's order, when it names
+ * none. A name the provider does not describe offers nothing here: opening
+ * the provider refused it (`methodsDescribed`).
+ */
+const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<Method> =>
+  Option.match(request.methods, {
+    onNone: () => info.methods,
+    onSome: (names) =>
+      Arr.dedupe(names).flatMap((name) => info.methods.filter((method) => method.name === name)),
+  })
+
+/** A block's markdown as the window walks it: the block's own words, which nest no deeper than a runbook may. */
+const treeOf = (markdown: string): TreeNode =>
+  markdownTree(markdown) ?? { type: "root", children: [{ type: "text", value: markdown }] }
+
+/** A method's look as the view draws it, its markdown parsed, for the fields the method has. */
+const lookView = (look: MethodLook, method: Method): MethodLookView => ({
+  ...(look.icon === undefined ? {} : { icon: look.icon }),
+  ...(look.description === undefined ? {} : { description: treeOf(look.description) }),
+  ...(look.submit === undefined ? {} : { submit: look.submit }),
+  help: (look.help ?? []).map(({ question, answer }) => ({ question, answer: treeOf(answer) })),
+  fields: Object.fromEntries(
+    method.fields.flatMap((field) => {
+      const given = Object.hasOwn(look.fields ?? {}, field.name)
+        ? look.fields?.[field.name]
+        : undefined
+      return given === undefined
+        ? []
+        : [
+            [
+              field.name,
+              {
+                ...(given.placeholder === undefined ? {} : { placeholder: given.placeholder }),
+                ...(given.help === undefined ? {} : { help: treeOf(given.help) }),
+              },
+            ] as const,
+          ]
+    }),
+  ),
+})
+
+/** The sign-in methods the block offers, as the view draws them: the block's defaults filled in, never a secret field's, and its look. */
 const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<MethodView> =>
-  info.methods.map((method) => {
+  offeredOf(info, request).map((method) => {
     const shown = new Set(method.fields.filter((field) => !field.secret).map((field) => field.name))
     const given = Object.hasOwn(request.methodDefaults, method.name)
       ? request.methodDefaults[method.name]
       : undefined
+    const look =
+      request.methodLooks !== undefined && Object.hasOwn(request.methodLooks, method.name)
+        ? request.methodLooks[method.name]
+        : undefined
     return {
       ...method,
       defaults: Object.fromEntries(Object.entries(given ?? {}).filter(([name]) => shown.has(name))),
+      ...(look === undefined ? {} : { look: lookView(look, method) }),
     }
   })
 
@@ -461,6 +529,155 @@ const namesDeclared = (info: ProviderInfo, slot: CredentialSlot) => {
       )
 }
 
+/**
+ * Fails when the block offers a sign-in method its provider does not
+ * describe: the block was written for another version of the provider.
+ */
+const methodsDescribed = (info: ProviderInfo, request: CredentialRequest, slot: CredentialSlot) => {
+  const unknown = Option.match(request.methods, {
+    onNone: () => [],
+    onSome: (names) =>
+      Arr.dedupe(names).filter((name) => !info.methods.some((method) => method.name === name)),
+  })
+  return unknown.length === 0
+    ? Effect.void
+    : Effect.fail(
+        new CredentialError({
+          kind: "providerFailed",
+          message: `The ${slot.block.provider} credential provider has no sign-in method ${unknown.join(", ")}, which ${slot.block.name} offers: its methods are ${info.methods.map((method) => method.name).join(", ")}. The app and the provider do not match: update the app.`,
+        }),
+      )
+}
+
+/**
+ * Whether the block still takes a login from `source`, where a login it
+ * held came from: a sign-in method it offers, or one of its detection
+ * sources (`env` for an env source of any prefix, a source the provider
+ * names by its name, a block's outputs by the block's id).
+ */
+const stillTakes = (opened: Opened, request: CredentialRequest, source: string): boolean =>
+  opened.methods.some((method) => method.name === source) ||
+  request.detect.some((detect) => {
+    switch (detect.kind) {
+      case "env":
+        return source === "env"
+      case "named":
+        return source === detect.name
+      case "outputs":
+        return source === detect.from
+    }
+  })
+
+/**
+ * A provider's words as every client gets them. `secrets`, and each token
+ * `redactSecrets` knows, are redacted: a provider may quote a value of
+ * the environment it runs with, which the credential client does not know
+ * is a secret, and a run's CI log or an agent's transcript may be public.
+ * Then they are cut to MAX_PROVIDER_WORDS (`providerWords`), after the
+ * redaction so no part of a secret is left at the cut: a plugin's line
+ * may be a megabyte.
+ */
+const shownWords = (text: string, secrets: ReadonlyArray<string>): string =>
+  providerWords(redactSecrets(text, secrets))
+
+/**
+ * A provider's error as a NotOffered's message: its words as every client
+ * gets them (`shownWords`), each invisible character marked, since an
+ * agent gets the action's answer as it is.
+ */
+const refusedWords = (text: string, secrets: ReadonlyArray<string>): string =>
+  markedInvisible(shownWords(text, secrets))
+
+/** The most names of what a login lacks that a block's state keeps; the rest are counted. */
+export const MAX_UNMET_NAMES = 20
+
+type Unmet = NonNullable<CredentialError["unmet"]>
+
+/** What a login lacks as a client gets it: the scopes and roles named, and how many more (`unmetMore`). */
+type Lacks = Pick<CredentialError, "unmetMore"> & { readonly unmet: Unmet }
+
+/**
+ * What a login lacks as every client gets it: at most MAX_UNMET_NAMES
+ * scopes and roles, the rest counted in `unmetMore`, each name redacted of
+ * `secrets` and cut (`unmetName`). The names come from the provider, and
+ * from the author's `scopes` or `requiredRoles`: one name a megabyte long,
+ * or many, would make a block's state, and an agent's `get_block`, too
+ * large. Only the names a client shows are kept.
+ */
+const shownUnmet = (all: Unmet, secrets: ReadonlyArray<string>): Lacks => {
+  const name = (text: string) => unmetName(redactSecrets(text, secrets))
+  let room = MAX_UNMET_NAMES
+  let more = 0
+  const unmet = all.flatMap((requirement): Array<Unmet[number]> => {
+    const names = requirement.kind === "scopes" ? requirement.scopes : requirement.roles
+    const taken = Math.min(room, names.length)
+    room -= taken
+    more += names.length - taken
+    if (taken === 0) return []
+    return requirement.kind === "scopes"
+      ? [{ kind: "scopes" as const, scopes: requirement.scopes.slice(0, taken).map(name) }]
+      : [
+          {
+            kind: "roles" as const,
+            roles: requirement.roles
+              .slice(0, taken)
+              .map(({ role, scope }) =>
+                scope === undefined
+                  ? { role: name(role) }
+                  : { role: name(role), scope: name(scope) },
+              ),
+          },
+        ]
+  })
+  return more === 0 ? { unmet } : { unmet, unmetMore: more }
+}
+
+/** `error` with the provider's words in it as every client gets them (`shownWords`, `shownUnmet`). */
+const shownError = (error: CredentialError, secrets: ReadonlyArray<string>): CredentialError =>
+  withWords(error, {
+    message: shownWords(error.message, secrets),
+    ...(error.unmet === undefined ? {} : shownUnmet(error.unmet, secrets)),
+  })
+
+/**
+ * `next` with the provider's words in it as every client gets them
+ * (`shownWords`): each error's message and a RequirementNotMet's, and each
+ * method's reason it can't be used. A block's state and its status each
+ * carry them.
+ */
+function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
+  const words = (text: string) => shownWords(text, secrets)
+  const errorShown = (error: CredentialError) => shownError(error, secrets)
+  switch (next._tag) {
+    case "SignedOut":
+      return {
+        ...next,
+        methods: next.methods.map((method) =>
+          method.unavailable === undefined
+            ? method
+            : { ...method, unavailable: errorShown(method.unavailable) },
+        ),
+        ...(next.lastError === undefined ? {} : { lastError: errorShown(next.lastError) }),
+      }
+    case "Unavailable":
+      return { ...next, error: errorShown(next.error) }
+    case "RequirementNotMet":
+      return {
+        ...next,
+        ...shownUnmet(next.unmet, secrets),
+        ...(next.message === undefined ? {} : { message: words(next.message) }),
+      }
+    case "Detecting":
+    case "Found":
+    case "Confirming":
+    case "SigningIn":
+    case "ChoosingTarget":
+    case "Ready":
+    case "Expired":
+      return next
+  }
+}
+
 /** The error a call that stopped with `cause` ended with: a defect is the provider's failure. */
 function errorOf(cause: Cause.Cause<CredentialError>): CredentialError {
   const error = Cause.findErrorOption(cause)
@@ -598,13 +815,16 @@ export interface Credentials {
    * block of the old document stops, and nothing it was doing moves it
    * again. One the document still has starts over, with no state, and its
    * login is tried again at its first detection, as a resumed session's is
-   * (`resumed`). Returns what closes the stopped blocks' providers, which
+   * (`resumed`); a login kept so for a block the document no longer has
+   * goes. Returns what closes the stopped blocks' providers, which
    * signs nothing out, for the caller to run before any block starts again.
    */
   readonly reload: (
     next: ReadonlyArray<CredentialSlot>,
     kept: ReadonlySet<BlockId>,
   ) => Effect.Effect<void>
+  /** How many entries each store of per-block state holds, by its name (`SessionWork.reloaded`). */
+  readonly storeSizes: () => Readonly<Record<string, number>>
 }
 
 export function makeCredentials(
@@ -638,8 +858,26 @@ export function makeCredentials(
     return credential.request
   }
 
-  /** The one place a block's state changes. */
-  const move = (credential: Credential, next: Move, emit: (event: EngineEvent) => void) => {
+  /**
+   * The values taken out of the block's provider's words: those of secrets'
+   * names (`secretValues`) in the environment the provider runs with, and
+   * the entry point's (`CredentialHost.secrets`).
+   */
+  const secretsOf = (credential: Credential): ReadonlyArray<string> => [
+    ...secretValues(
+      Object.fromEntries(
+        Array.from(host.environment(credential.slot.block.envNames), ([name, value]) => [
+          name,
+          Redacted.value(value),
+        ]),
+      ),
+    ),
+    ...host.secrets.map((secret) => Redacted.value(secret)),
+  ]
+
+  /** The one place a block's state changes, and where the provider's words in it are made fit to show. */
+  const move = (credential: Credential, moved: Move, emit: (event: EngineEvent) => void) => {
+    const next = providerWordsIn(moved, secretsOf(credential))
     const from = credential.state
     const allowed =
       from === undefined ? next._tag === "Detecting" : TRANSITIONS[from._tag].includes(next._tag)
@@ -697,6 +935,8 @@ export function makeCredentials(
       return {
         _tag: "RequirementNotMet",
         unmet: error.unmet ?? [],
+        // Blank words say nothing: the window and the status say the engine's own sentence alone.
+        ...(error.message.trim() === "" ? {} : { message: error.message }),
         ...(identity === undefined ? {} : { identity }),
       }
     }
@@ -756,6 +996,7 @@ export function makeCredentials(
           )
           const info = yield* bounded(provider.describe).pipe(
             Effect.tap((described) => namesDeclared(described, credential.slot)),
+            Effect.tap((described) => methodsDescribed(described, request, credential.slot)),
             Effect.onError(() => Scope.close(scope, Exit.void)),
           )
           const opened: Opened = {
@@ -966,7 +1207,10 @@ export function makeCredentials(
       }
     })
 
-  /** The saved logins not yet tried: each is tried once, at its block's first detection. */
+  /**
+   * The saved logins not yet tried: each is tried once, at its block's
+   * first detection, or goes when a reload drops the block.
+   */
   const resuming = new Map(host.resuming)
 
   /**
@@ -1004,8 +1248,9 @@ export function makeCredentials(
 
   /**
    * The block's saved login, found again. A block that names another
-   * provider now does not try it, and one not found leaves the block to
-   * detect as it would. Its provider is opened only to try one.
+   * provider now does not try it, nor one that no longer takes a login
+   * from where it came (`stillTakes`), and one not found leaves the block
+   * to detect as it would. Its provider is opened only to try one.
    */
   const resumed = (
     credential: Credential,
@@ -1023,7 +1268,9 @@ export function makeCredentials(
       ]),
     )
     return Effect.flatMap(opening, (opened) =>
-      foundAgain(credential, opened, values, saved.source, saved.targets),
+      stillTakes(opened, requestOf(credential), saved.source)
+        ? foundAgain(credential, opened, values, saved.source, saved.targets)
+        : Effect.succeed(Option.none()),
     )
   }
 
@@ -1097,7 +1344,10 @@ export function makeCredentials(
         if (Option.isSome(login)) return login.value
         const found = yield* walk(credential, opening, turn)
         const opened = yield* opening
-        if (Option.isNone(found)) return signedOut(credential, opened)
+        if (Option.isNone(found))
+          return requestOf(credential).detect.length === 0
+            ? signedOut(credential, opened)
+            : { ...signedOut(credential, opened), nothingFound: true }
         const { identity, source } = found.value
         if (confirmsDetected(requestOf(credential))) return { _tag: "Found", identity, source }
         return yield* accept(credential, opened, identity, source)
@@ -1261,6 +1511,7 @@ export function makeCredentials(
     parent: Option.Option<string>,
     typed: string,
     offered: ReadonlyArray<string>,
+    secrets: ReadonlyArray<string>,
   ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
     bounded(opened.provider.targets(level.name, parent, Option.some(typed))).pipe(
       Effect.map((answer) => {
@@ -1272,7 +1523,9 @@ export function makeCredentials(
             )
           : { option: only }
       }),
-      Effect.catch((error) => Effect.succeed(typedRefused(offered, error.message))),
+      Effect.catch((error) =>
+        Effect.succeed(typedRefused(offered, refusedWords(error.message, secrets))),
+      ),
     )
 
   /**
@@ -1427,6 +1680,7 @@ export function makeCredentials(
           parentOf(opened.info.levels, state.level, state.chosen, pins),
           choice.typed,
           state.options.map((candidate) => candidate.id),
+          secretsOf(credential),
         )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
@@ -1469,18 +1723,20 @@ export function makeCredentials(
     parent: Option.Option<string>,
     id: string,
     origin: Origin,
+    secrets: ReadonlyArray<string>,
   ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
     Effect.gen(function* () {
       const listed = yield* Effect.result(
         bounded(opened.provider.targets(level.name, parent, Option.none())),
       )
-      if (Result.isFailure(listed)) return typedRefused([], listed.failure.message)
+      if (Result.isFailure(listed))
+        return typedRefused([], refusedWords(listed.failure.message, secrets))
       const offered = listed.success.map((candidate) => candidate.id)
       const option = listed.success.find((candidate) => candidate.id === id)
       if (option !== undefined) return { option }
       const choice = unlisted(level, id, offered, origin)
       if ("refused" in choice) return choice
-      return yield* typedTarget(opened, level, parent, choice.typed, offered)
+      return yield* typedTarget(opened, level, parent, choice.typed, offered, secrets)
     })
 
   /**
@@ -1512,7 +1768,14 @@ export function makeCredentials(
       )
       const parent = parentOf(levels, level, before, pins)
       if (id !== null && level.typed !== undefined) {
-        const checked = yield* listedOrTyped(opened, level, parent, id, origin)
+        const checked = yield* listedOrTyped(
+          opened,
+          level,
+          parent,
+          id,
+          origin,
+          secretsOf(credential),
+        )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
         if ("refused" in checked) return checked.refused
@@ -1747,6 +2010,7 @@ export function makeCredentials(
           const { state, opened, turn } = credential
           if (state?._tag !== "Ready" || Option.isNone(opened))
             return Effect.fail(noLongerReady(credential))
+          // A run's failure quotes the provider's words (env.ts, `credentialFailed`): as the state does.
           return Effect.gen(function* () {
             const env = yield* bounded(opened.value.provider.env).pipe(
               Effect.catchIf(
@@ -1781,7 +2045,7 @@ export function makeCredentials(
               case "given":
                 return env
             }
-          })
+          }).pipe(Effect.mapError((error) => shownError(error, secretsOf(credential))))
         }),
       }
     },
@@ -1800,12 +2064,16 @@ export function makeCredentials(
         before.delete(slot.id)
       }
       slots = next
+      // A login kept for a block's first detection goes with the block.
+      for (const block of resuming.keys()) if (!still.has(block)) resuming.delete(block)
       // Each block left in `before` stops.
       const stopped = Array.from(before.values(), (credential) =>
         retire(credential, still.has(credential.slot.id)),
       )
       return Effect.all(stopped, { discard: true })
     },
+
+    storeSizes: () => ({ credentials: credentials.size, resuming: resuming.size }),
 
     outputs: (index) => {
       const { slot } = at(index)

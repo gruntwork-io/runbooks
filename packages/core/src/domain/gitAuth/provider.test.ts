@@ -709,6 +709,105 @@ describe("the git provider's detection", () => {
     })
   })
 
+  // A token sent over http:// goes unencrypted, so only the instance a block
+  // pins, with the runbook's opt-in, gets one.
+  it("takes no token from a block's values for a GitLab instance over http://, in any case of the scheme, but at the instance the block pins", async () => {
+    const token = "fake-gitlab-token-0001"
+    for (const host of [
+      "http://gitlab.lab.example",
+      "HTTP://gitlab.lab.example",
+      "hTtP://gitlab.lab.example:8080",
+    ]) {
+      const { provider, seen } = await open({ settings: { providers: "gitlab" } })
+      expect(
+        await found(provider, [values("mint", { GITLAB_TOKEN: token, GITLAB_HOST: host })]),
+      ).toBe("none")
+      expect(seen.checks).toEqual([])
+    }
+    // The block pins it, which it can over http:// only with allowPlainHttp.
+    const lab = "http://gitlab.lab.example"
+    const pinned = await open({ settings: { providers: "gitlab", host: lab } })
+    expect(
+      await found(
+        pinned.provider,
+        [values("mint", { GITLAB_TOKEN: token, GITLAB_HOST: "HTTP://gitlab.lab.example" })],
+        pins({ provider: "gitlab", host: lab }),
+      ),
+    ).toMatchObject({ source: "mint", host: lab })
+    expect(pinned.seen.checks).toEqual([["gitlab", lab, token]])
+    // Over https, the values' instance is where the token goes.
+    const secure = await open({ settings: { providers: "gitlab" } })
+    expect(
+      await found(secure.provider, [
+        values("mint", { GITLAB_TOKEN: token, GITLAB_HOST: "gitlab.lab.example" }),
+      ]),
+    ).toMatchObject({ source: "mint", host: "https://gitlab.lab.example" })
+    expect(secure.seen.checks).toEqual([["gitlab", "https://gitlab.lab.example", token]])
+  })
+
+  it("takes no environment token whose host variable names a GitLab instance over http://, in any case, nor sends it to https:// there", async () => {
+    const token = "fake-gitlab-token-0001"
+    for (const GITLAB_HOST of ["http://gitlab.lab.example", "HTTP://gitlab.lab.example"]) {
+      const { provider, seen } = await open({
+        settings: { providers: "gitlab" },
+        environment: { GITLAB_TOKEN: token, GITLAB_HOST },
+      })
+      expect(await found(provider, [ENV])).toBe("none")
+      expect(
+        await found(
+          provider,
+          [ENV],
+          pins({ provider: "gitlab", host: "https://gitlab.lab.example" }),
+        ),
+      ).toBe("none")
+      expect(seen.checks).toEqual([])
+    }
+    const ci = await open({
+      settings: { providers: "gitlab" },
+      environment: { CI_GITLAB_TOKEN: token, CI_GITLAB_HOST: "http://gitlab.lab.example" },
+    })
+    expect(await found(ci.provider, [prefixed("CI_")])).toBe("none")
+    expect(ci.seen.checks).toEqual([])
+  })
+
+  // A refusal that read GITLAB_HOST alone
+  // passed, as no test set glab's other host variables over http://.
+  it("reads each of glab's host variables for that refusal, prefixed or not, the first one set winning", async () => {
+    const token = "fake-gitlab-token-0001"
+    const lab = "gitlab.lab.example"
+    const cases: ReadonlyArray<readonly [Record<string, string>, ResolvedSource]> = [
+      [{ GITLAB_TOKEN: token, GITLAB_URI: `http://${lab}` }, ENV],
+      [{ GITLAB_TOKEN: token, GL_HOST: `HTTP://${lab}` }, ENV],
+      [{ CI_GITLAB_TOKEN: token, CI_GITLAB_URI: `http://${lab}` }, prefixed("CI_")],
+      [{ CI_GITLAB_TOKEN: token, CI_GL_HOST: `http://${lab}` }, prefixed("CI_")],
+      // glab's precedence: the https GITLAB_HOST names the instance, so
+      // the http:// GITLAB_URI under it changes nothing; and the other way.
+      [{ GITLAB_TOKEN: token, GITLAB_HOST: lab, GITLAB_URI: `http://${lab}` }, ENV],
+      [{ GITLAB_TOKEN: token, GITLAB_URI: `http://${lab}`, GL_HOST: lab }, ENV],
+      [{ GITLAB_TOKEN: token, GL_HOST: lab }, ENV],
+      [{ CI_GITLAB_TOKEN: token, CI_GL_HOST: lab }, prefixed("CI_")],
+    ]
+    const outcomes = []
+    for (const [environment, source] of cases) {
+      const { provider, seen } = await open({ settings: { providers: "gitlab" }, environment })
+      const result = await found(provider, [source])
+      outcomes.push([
+        typeof result === "object" && "host" in result ? result.host : result,
+        seen.checks.length,
+      ])
+    }
+    expect(outcomes).toEqual([
+      ["none", 0],
+      ["none", 0],
+      ["none", 0],
+      ["none", 0],
+      [`https://${lab}`, 1],
+      ["none", 0],
+      [`https://${lab}`, 1],
+      [`https://${lab}`, 1],
+    ])
+  })
+
   it("refuses a source, a pin or a requirement it doesn't have, before reading anything", async () => {
     const { provider, seen } = await open({
       environment: { GITHUB_TOKEN: "fake-github-token-0001" },
@@ -1086,7 +1185,7 @@ describe("a host typed at the host level", () => {
     const { provider, seen } = await open()
     const pasted = "glpat-SECRET0000000000 oops"
     const OVER_HTTP =
-      "Runbooks sends a typed host's token only over https://. The runbook's author can set an http:// instance in the runbook."
+      "Runbooks sends a typed host's token only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp."
     const refusals = [
       await typed(provider, "github", pasted),
       await typed(provider, "gitlab", "ftp://gitlab.acme.dev"),
@@ -1116,11 +1215,16 @@ describe("a host typed at the host level", () => {
     ])
     expect(JSON.stringify(refusals)).not.toContain("SECRET")
     expect(JSON.stringify(refusals).toLowerCase()).not.toContain("gitlab.internal")
-    expect(JSON.stringify(refusals)).not.toContain("instanceUrl")
+    // The http:// refusal names the two props an author
+    // sets to reach such an instance, and no other refusal names a prop.
+    expect(refusals.filter((r) => JSON.stringify(r).includes("instanceUrl"))).toEqual([
+      ["invalidParams", OVER_HTTP],
+      ["invalidParams", OVER_HTTP],
+    ])
     expect(seen.checks).toEqual([])
   })
 
-  // Review of #1630, finding 2: each was a host, so the token typed next went to it.
+  // Each was a host, so the token typed next went to it.
   it("refuses a token pasted as a host, a dotless host but localhost, and one over DNS's limits, quoting none of it", async () => {
     const { provider, seen } = await open()
     // Built here, so no secret scanner reads a token in the source.
@@ -1228,7 +1332,7 @@ describe("a host typed at the host level", () => {
     ])
   })
 
-  it("signs in with GitHub there only with an OAuth app for every host or that host's own, else refuses before any device flow", async () => {
+  it("signs in with GitHub there only with that host's own OAuth app, else refuses before any device flow", async () => {
     const firstOf = async (settings: Record<string, string>) => {
       const { provider, seen } = await open({ settings })
       const at = pins({
@@ -1239,24 +1343,31 @@ describe("a host typed at the host level", () => {
         Stream.runCollect(Stream.take(signInWith(provider, "oauth", {}, at), 1)),
       )
       return {
-        first: first._tag === "Failure" ? first.failure.kind : first.success.map((e) => e._tag),
+        first:
+          first._tag === "Failure"
+            ? [first.failure.kind, first.failure.message]
+            : first.success.map((e) => e._tag),
         started: seen.started,
       }
     }
-    expect(await firstOf({ oauthClientId: "Iv1.every" })).toEqual({
-      first: ["OpenUrl"],
-      started: [["Iv1.every", ["repo"], "ghes.acme.dev"]],
-    })
     expect(await firstOf({ "oauthClientId:ghes.acme.dev": "Iv1.own" })).toEqual({
       first: ["OpenUrl"],
       started: [["Iv1.own", ["repo"], "ghes.acme.dev"]],
     })
-    // Another host's app, and github.com's own, are not this host's.
-    expect(await firstOf({ "oauthClientId:ghes.other.dev": "Iv1.other" })).toEqual({
-      first: "invalidParams",
+    // Another host's app, github.com's own (a string oauthClientId on a
+    // block that pins no host), and none are not this host's. The words
+    // hold for each, where they named the block's
+    // oauthClientId as what was missing.
+    const refused = {
+      first: [
+        "invalidParams",
+        "Sign-in with GitHub isn't set up for ghes.acme.dev: it needs the client ID of an OAuth app registered on that instance, and the block's oauthClientId gives none for ghes.acme.dev. Use a personal access token instead, or run: gh auth login --hostname ghes.acme.dev",
+      ],
       started: [],
-    })
-    expect(await firstOf({})).toEqual({ first: "invalidParams", started: [] })
+    }
+    expect(await firstOf({ "oauthClientId:ghes.other.dev": "Iv1.other" })).toEqual(refused)
+    expect(await firstOf({ "oauthClientId:github.com": "Iv1.dotcom" })).toEqual(refused)
+    expect(await firstOf({})).toEqual(refused)
   })
 
   it("is the host a resumed session finds its login at again, from the block's own values, with the token typed for it", async () => {

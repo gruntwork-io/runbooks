@@ -4,7 +4,7 @@
  * an assistant that names the block and the runbook file the log comes
  * from, holds the log's last lines, and asks what the block's status asks.
  */
-import type { BlockView } from "@runbooks/core/protocol"
+import type { BlockStatus } from "@runbooks/core/protocol"
 
 /** How many of the log's last lines the prompt holds: errors are usually near the end. */
 const INLINE_LINES = 200
@@ -22,7 +22,7 @@ const INSTRUCTIONS = {
 } as const
 
 /** What the prompt asks of a block with `status`. */
-function instructionFor(status: BlockView["status"]): string {
+function instructionFor(status: BlockStatus | undefined): string {
   switch (status?._tag) {
     case "Failed":
       return status.error._tag === "TaskCancelled" ? INSTRUCTIONS.pending : INSTRUCTIONS.fail
@@ -60,7 +60,7 @@ export function llmPrompt({
   readonly block: string
   /** The runbook file. */
   readonly runbook: string
-  readonly status: BlockView["status"]
+  readonly status: BlockStatus | undefined
   readonly lines: ReadonlyArray<string>
   /** How many lines the run wrote, which the session may not all keep (`LogPage.total`). */
   readonly total: number

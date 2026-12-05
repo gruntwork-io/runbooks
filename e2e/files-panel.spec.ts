@@ -2,9 +2,9 @@
  * The Files panel beside the runbook, end to end: the old app's
  * electron/e2e/files-panel.spec.ts as
  * baseline/behaviour-changes/e2e-files-panel.patch rewrites it for the
- * rulings (a TemplateInline and a Template write on Generate, a block that
- * edits a repository names it, and GitClone's local checkout is a folder in
- * the session's working folder, which a Command makes).
+ * behaviour changes (a TemplateInline and a Template write on Generate, a
+ * block that edits a repository names it, and GitClone's local checkout is a
+ * folder in the session's working folder, which a Command makes).
  *
  * Launches the app on a runbook written at test time: a Template, a
  * TemplateInline and a Command generate files; a Command checks out a
@@ -34,8 +34,9 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { readFromMain, resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import {
+  dragBy,
   expect,
   type Launched,
   type LaunchOptions,
@@ -331,6 +332,18 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await treeItem(page, "config").click()
   await expect(treeItem(page, "app.yaml")).toHaveCount(0)
 
+  // As today's: the folder in the session's own, and a card that folds by
+  // its header.
+  await expect(panelText(page, "session/generated")).toBeVisible()
+  const readme = generatedFile(page, "README.md")
+  const fold = readme.getByRole("button", { name: "README.md", exact: true })
+  await expect(fold).toHaveAttribute("aria-expanded", "true")
+  await fold.click()
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
+  await expect(readme.locator("pre")).toHaveCount(0)
+  await fold.click()
+  await expect(readme.locator("pre")).toBeVisible()
+
   // TemplateInline: writes its file on Generate, once its input has a value.
   const note = block(page, "note")
   await note.getByRole("textbox", { name: "Note" }).fill("hello from inline")
@@ -531,24 +544,6 @@ test("scrolling down past a changed generated file reviews it", async ({ launch 
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
 })
 
-/**
- * Drags `handle` `dx` pixels to the right, or to the left when negative.
- *
- * Moves in steps of a quarter of the handle's width, so each move lands on the
- * handle even once it has lost the pointer capture. On the Linux CI runner the
- * X server can send a move with no button held mid-drag, which releases it.
- */
-async function drag(page: Page, handle: Locator, dx: number): Promise<void> {
-  const box = await handle.boundingBox()
-  if (!box) throw new Error("The resize handle isn't on screen")
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
-  await page.mouse.up()
-}
-
 function divider(page: Page): Locator {
   return page.getByRole("separator", { name: "Resize the runbook" })
 }
@@ -556,6 +551,13 @@ function divider(page: Page): Locator {
 async function dividerBox(page: Page): Promise<{ x: number; width: number }> {
   const box = await divider(page).boundingBox()
   if (!box) throw new Error("The divider isn't on screen")
+  return box
+}
+
+/** The Files panel's own box, which the divider's 16px reach into past its 6px stripe. */
+async function panelBox(page: Page): Promise<{ x: number; width: number }> {
+  const box = await page.getByRole("complementary", { name: "Files" }).boundingBox()
+  if (!box) throw new Error("The Files panel isn't on screen")
   return box
 }
 
@@ -574,10 +576,20 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   launch,
 }) => {
   let { app, page } = await open(launch)
+  // Hidden, the panel's show button stands beside the runbook's card, at
+  // its top, as today's did, not at the window's edge.
+  const card = await page.locator(".runbook").boundingBox()
+  const show = await page.getByRole("button", { name: "Show generated files" }).boundingBox()
+  if (!card || !show) throw new Error("The runbook's card or the show button isn't on screen")
+  expect(show.x - (card.x + card.width)).toBeGreaterThan(4)
+  expect(show.x - (card.x + card.width)).toBeLessThan(24)
+  expect(Math.abs(show.y - card.y)).toBeLessThan(2)
   await showFiles(page)
   const defaultX = await dividerX(page)
+  // The divider takes the layout its stripe's 6px: the panel starts there.
+  expect((await panelBox(page)).x - defaultX).toBeCloseTo(6, 1)
 
-  await drag(page, divider(page), 120)
+  await dragBy(page, divider(page), 120)
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
 
   await app.close()
@@ -587,9 +599,10 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
 
   // The panel keeps at least 25rem (400px): the divider stops short of it.
-  await drag(page, divider(page), WINDOW_WIDTH)
-  const box = await dividerBox(page)
-  expect(WINDOW_WIDTH - (box.x + box.width)).toBeGreaterThanOrEqual(400)
+  await dragBy(page, divider(page), WINDOW_WIDTH)
+  const panel = await panelBox(page)
+  expect(panel.width).toBeGreaterThanOrEqual(400)
+  expect(panel.x - (await dividerX(page))).toBeCloseTo(6, 1)
 
   await divider(page).dblclick()
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)

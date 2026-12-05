@@ -5,8 +5,8 @@
 import { useEffect } from "react"
 import { latinLetter } from "../latinLetter.ts"
 
-/** Whether the window runs on macOS, where shortcuts use ⌘. */
-const onMac = (): boolean => /Mac/i.test(globalThis.navigator.userAgent)
+/** Whether the window runs on macOS, where shortcuts use ⌘ and the window controls sit at the left. */
+export const onMac = (): boolean => /Mac/i.test(globalThis.navigator.userAgent)
 
 /**
  * `key` with the platform's command key, and Shift when `shift`, as the

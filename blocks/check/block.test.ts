@@ -18,6 +18,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { check } from "./block.ts"
 
 // Check through the engine, as a client drives it: the real parser, engine,
@@ -59,9 +60,8 @@ const withSession = <A>(
         yield* client.TrustSession({ session, hash: trust.hash })
         const target = (block: string) => ({ session, block: blockId(block) })
         const wait = (block: string) =>
-          Effect.map(
-            client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-            (ended) => ended.block.status,
+          Effect.map(client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }), (ended) =>
+            statusOf(ended.block),
           )
         const start = (block: string) =>
           Effect.flatMap(client.RunBlock(target(block)), (result) =>
@@ -74,7 +74,7 @@ const withSession = <A>(
           run: (block) => Effect.andThen(start(block), wait(block)),
           start,
           stop: (block) => Effect.andThen(client.CancelBlock(target(block)), wait(block)),
-          status: (block) => Effect.map(client.GetBlock(target(block)), (view) => view.status),
+          status: (block) => Effect.map(client.GetBlock(target(block)), (view) => statusOf(view)),
         })
       }).pipe(
         Effect.provide(
@@ -117,7 +117,7 @@ describe("a check", () => {
     )
     expect(ends).toEqual([
       { _tag: "Done", outcome: "success" },
-      { _tag: "Done", outcome: "warning" },
+      { _tag: "Done", outcome: "warning", exitCode: 2 },
       expect.objectContaining({ _tag: "Failed" }),
     ])
     expect(ends[2]).toMatchObject({
@@ -134,7 +134,7 @@ describe("a check", () => {
       (s) =>
         Effect.gen(function* () {
           expect(yield* s.status("uses")).toMatchObject({ _tag: "Blocked" })
-          expect(yield* s.run("disk")).toEqual({ _tag: "Done", outcome: "warning" })
+          expect(yield* s.run("disk")).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
           const gave = yield* s.client.GetOutputs({ session: s.session })
           expect(yield* s.run("uses")).toEqual({ _tag: "Done", outcome: "success" })
           return [gave, s.spawns[1]?.env] as const
@@ -192,7 +192,7 @@ describe("a check", () => {
         }),
       () => ({ exit: "never" }),
     )
-    expect(block.labels).toEqual({ run: "Check", running: "Checking" })
+    expect(asTask(block).labels).toEqual({ run: "Check", running: "Checking" })
     expect(running).toEqual({ _tag: "Running" })
   })
 })
@@ -331,5 +331,33 @@ describe("in instruction mode", () => {
       { kind: "text", markdown: "Run this check:" },
       { kind: "code", language: "bash", code: "git --version" },
     ])
+  })
+})
+
+describe("its script file", () => {
+  // It names its file in `scripts` alone, so only the parser adding script
+  // files to a block's files puts it under the document's hash. Its change
+  // must move the hash: else a session trusted before the change would run
+  // the new text without asking again.
+  const hashOf = async (script: string) => {
+    const loaded = await Effect.runPromise(
+      loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }).pipe(
+        Effect.provide(
+          Layer.succeed(
+            FileSystem,
+            testFileSystem({ [RUNBOOK]: '<Check id="x" path="a.sh" />', "/rb/a.sh": script }, [
+              "/rb",
+            ]),
+          ),
+        ),
+      ),
+    )
+    if (loaded._tag !== "Parsed") throw new Error("the runbook did not parse")
+    return loaded.document.hash.combined
+  }
+
+  it("moves the document's hash when it changes", async () => {
+    expect(await hashOf("echo one\n")).not.toEqual(await hashOf("echo two\n"))
+    expect(await hashOf("echo one\n")).toEqual(await hashOf("echo one\n"))
   })
 })

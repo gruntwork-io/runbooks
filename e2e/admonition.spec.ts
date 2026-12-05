@@ -63,7 +63,7 @@ test.describe("Admonition in the window", () => {
     await expect(noteOf(page, "a_warning")).toContainText("A warning")
     // The frame draws no header around a note: its view draws all of it.
     await expect(page.locator("#runbook-block-a_note .block-header")).toHaveCount(0)
-    await expect(page.locator("#runbook-block-a_note .block-tag")).toHaveCount(0)
+    await expect(page.locator("#runbook-block-a_note .block-corner")).toHaveCount(0)
 
     // Each type's box has its own background, from the view's Tailwind classes.
     const backgrounds = await Promise.all(
@@ -221,19 +221,38 @@ test.describe("Admonition in the window", () => {
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const noType = page.locator("#runbook-block-no_type")
-    await expect(noType.locator(".block-header")).toContainText("<Admonition>")
-    await expect(noType.getByLabel("Configuration errors")).toHaveText(
+    // Its tag names the frame, as the header shows no tag, as today's.
+    await expect(noType).toHaveAttribute("aria-label", "<Admonition> block")
+    await expect(noType.getByLabel("Configuration errors", { exact: true })).toHaveText(
       "Line 6: <Admonition> needs the `type` prop.",
     )
     await expect(
-      page.locator("#runbook-block-unknown_type").getByLabel("Configuration errors"),
+      page
+        .locator("#runbook-block-unknown_type")
+        .getByLabel("Configuration errors", { exact: true }),
     ).toContainText(
       'the `type` prop of <Admonition>: Expected "note" | "info" | "warning" | "danger"',
     )
     await expect(
-      page.locator("#runbook-block-no_hide").getByLabel("Configuration errors"),
+      page.locator("#runbook-block-no_hide").getByLabel("Configuration errors", { exact: true }),
     ).toContainText("it names a hide, so it does nothing without allowPermanentHide={true}")
     await expect(noteOf(page, "fine")).toContainText("The runbook's other blocks still work.")
+  })
+
+  test("misconfigured: a bar at the top says the runbook has issues, and goes from one to the next", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("misconfigured")] })
+    const errors = page.getByRole("list", { name: "Configuration errors" }).getByRole("listitem")
+    await expect(errors.first()).toBeVisible()
+    const count = await errors.count()
+    const issues = page.getByRole("status").filter({ hasText: "This runbook has issues:" })
+    await expect(issues).toContainText(`${count} errors`)
+    await issues.getByRole("button", { name: "Show details" }).click()
+    await expect(page.locator("#runbook-block-no_type")).toBeInViewport()
+    await issues.getByRole("button", { name: "Next issue" }).click()
+    await expect(issues).toContainText(`2 of ${count}`)
+    await expect(page.locator("#runbook-block-unknown_type")).toBeInViewport()
   })
 
   test("values: a note's text and a task's title show the form's values, its starting ones until Submit, a sensitive one as <redacted>", async ({

@@ -5,7 +5,15 @@
  *
  * - `GetSession` gives the start: the blocks to read, and the event its
  *   view reflects last (`sequence`). `Events` starts after it, so the
- *   window misses no change and reads none twice.
+ *   window misses no change the session keeps, and takes no event the
+ *   view reflects.
+ * - A jump in `sequence` shows events the session dropped before the
+ *   window took them, as it does when the window falls further behind than
+ *   the session keeps (`Events`). What they said is lost, so the window
+ *   reads the session again whole, as after a reload. Each time it reads
+ *   the session again, on a jump or a reload, it skips the events still to
+ *   come that the view it read reflects, as at the start: one taken again
+ *   would show what it carries, older than the view's.
  * - Each batch of events says which blocks changed, and the window reads
  *   each of them again with `GetBlock` before it shows the batch: their
  *   status, actions, log and instruction come from that read, never from
@@ -24,7 +32,9 @@
  * - Why the session holds back a reload is its view's `reloadHeld`, then
  *   each `ReloadHeldChanged`'s, which clears it when it has no `held`.
  *   That the session stopped watching is its view's `unwatched`, or the
- *   `Unwatched` event's, and nothing clears it.
+ *   `Unwatched` event's, and nothing clears it. Why the session is not
+ *   saved is its view's `notSaved`, then each `NotSavedChanged`'s, which
+ *   clears it when it has no `notSaved`.
  * - What a block shows, filled (its title and description, and a display
  *   block's props), is its view's `shown`, then each `ShownChanged`'s, by
  *   the block's place in the runbook. A block with none shows its text as
@@ -36,15 +46,18 @@
  *   block whose status trust changes has a `BlockStatusChanged` of its own,
  *   which reads it again.
  * - The runbook is the one the window opened with until `DocumentChanged`
- *   says the session reloaded it. The window then reads it again
- *   (`GetDocument`), and every block with a lifecycle the session has now
- *   (`GetSession`), in place of the ones it had: a block the runbook no
- *   longer has goes, and every other block is read again, since a block
- *   that starts over may keep its status, and what each block shows is
- *   the session's again, as places moved. At the start, a session whose
- *   hash is not the opened runbook's reloaded it between the two reads,
- *   which logs no event after its view, so the window reads it again then
- *   too.
+ *   says the session reloaded it. The window then reads the session again
+ *   whole: the runbook (`GetDocument`), and the session's view
+ *   (`GetSession`), from which it takes every block with a lifecycle, in
+ *   place of the ones it had, and what each block shows, the trust, the
+ *   held reload, why it stopped watching and the name, in place of what
+ *   the batch's events say, as the view is the later. A block the runbook
+ *   no longer has goes, and every other block is read again, since a
+ *   block that starts over may keep its status, and what each block shows
+ *   is the session's again, as places moved. At the start the window
+ *   reads the runbook again too, after the session's view: a reload
+ *   between its first read and the view logs no event after the view, and
+ *   the hash can't tell, as a reload can keep it.
  * - A block the engine no longer has when the window reads it went with a
  *   reload after the event that named it, so the window drops it: the
  *   reload's `DocumentChanged` follows.
@@ -67,6 +80,7 @@ import {
   type EngineClient,
   type EngineEvent,
   LIMITS,
+  type NotSaved,
   type ReloadHeld,
   type SessionId,
   type SessionView,
@@ -74,6 +88,7 @@ import {
   type TrustState,
   type Unwatched,
 } from "@runbooks/core/protocol"
+import { approvalOf, instructionOf, logOf } from "./byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { instructionModeOf, type SettingsStore } from "./settings.ts"
 import { makeStore, type Store } from "./store.ts"
@@ -106,6 +121,8 @@ export interface Live {
   readonly reloadHeld?: ReloadHeld
   /** Why the session watches nothing, once it stopped. */
   readonly unwatched?: Unwatched
+  /** Why the session is not saved, while it isn't. */
+  readonly notSaved?: NotSaved
   /** What the person calls the session, as the engine had it after the last batch. Absent until the session is read. */
   readonly name?: string
   /** How the session opened, as its view said when the window first read it. Absent until then. */
@@ -132,12 +149,18 @@ interface Stale {
   readonly shown: ShownView[]
   /** The trust the batch's last `TrustChanged` gives, if one does. */
   trust: TrustState | undefined
-  /** The session reloaded its runbook, so every block may have changed. */
-  document: boolean
+  /**
+   * Anything may have changed: the session reloaded its runbook, or events
+   * were dropped. The window reads the session again whole, and takes
+   * nothing else the batch says but the mode and that the session closed.
+   */
+  session: boolean
   /** What the batch's last `ReloadHeldChanged` gives, if one does: `now` absent clears it. */
   held: { readonly now: ReloadHeld | undefined } | undefined
   /** What the batch's `Unwatched` gives, if one does. */
   unwatched: Unwatched | undefined
+  /** What the batch's last `NotSavedChanged` gives, if one does: `now` absent clears it. */
+  notSaved: { readonly now: NotSaved | undefined } | undefined
   /** The name the batch's last `SessionRenamed` gives, if one does. */
   name: string | undefined
   closed: boolean
@@ -164,10 +187,10 @@ function mark(
     case "LogLines":
     case "FilesChanged":
     case "FilesOnDiskChanged":
-    case "FoldersChanged":
     case "CredentialChanged":
     case "CredentialStartedOver":
-    case "ExistingFolderChanged":
+    case "QuestionChanged":
+    case "NoticesChanged":
       stale.blocks.add(event.block)
       return
     case "OutputsPublished":
@@ -191,7 +214,7 @@ function mark(
       stale.trust = event.trust
       return
     case "DocumentChanged":
-      stale.document = true
+      stale.session = true
       return
     case "ReloadHeldChanged":
       stale.held = { now: event.held }
@@ -204,6 +227,9 @@ function mark(
       return
     // The session's warnings are not drawn yet.
     case "Warning":
+      return
+    case "NotSavedChanged":
+      stale.notSaved = { now: event.notSaved }
       return
     // Nothing draws that the session finished yet. The run that finished it
     // has its own `BlockStatusChanged`, in the same step, which reads its block.
@@ -221,7 +247,23 @@ function mark(
 
 /** The blocks in `view` that have a lifecycle, which the window follows. */
 const withLifecycle = (view: SessionView): ReadonlyArray<BlockId> =>
-  view.blocks.flatMap((block) => (block.status === undefined ? [] : [block.block]))
+  view.blocks.flatMap((block) => (hasLifecycle(block.class) ? [block.block] : []))
+
+/** Whether a block of `kind` has a lifecycle: a display block has none. */
+function hasLifecycle(kind: SessionView["blocks"][number]["class"]): boolean {
+  switch (kind) {
+    case "form":
+    case "task":
+    case "credential":
+      return true
+    case "display":
+      return false
+    default: {
+      const unhandled: never = kind
+      throw new Error(`The window has no lifecycle of the class ${String(unhandled)}.`)
+    }
+  }
+}
 
 /** What each block in `view` shows, by its place. */
 const shownOf = (view: SessionView): ReadonlyMap<number, ShownView> =>
@@ -231,7 +273,7 @@ const shownOf = (view: SessionView): ReadonlyMap<number, ShownView> =>
 const readBlock = (engine: EngineClient, session: SessionId, block: BlockId) =>
   Effect.gen(function* () {
     const view = yield* engine.GetBlock({ session, block })
-    const log = view.log
+    const log = logOf(view)
     if (log === undefined || log.total <= log.lines.length) return view
     return yield* engine.GetBlock({
       session,
@@ -294,15 +336,25 @@ export const follow = (
       { concurrency: READS_AT_ONCE, discard: true },
     )
   const approvalFor = (approval: string) =>
-    [...blocks.values()].find((view) => view.approval?.approval === approval)?.block
+    [...blocks.values()].find((view) => approvalOf(view)?.approval === approval)?.block
   let instructionMode = false
   let shown: ReadonlyMap<number, ShownView> = new Map()
   let trust: TrustState | undefined
   let document = opened
   let held: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
+  let notSaved: NotSaved | undefined
   let name: string | undefined
   let openedAs: Opened | undefined
+  /** Takes what `view` gives of the session itself, at the start and each time the window reads it again. */
+  const take = (view: SessionView) => {
+    shown = shownOf(view)
+    trust = view.trust
+    held = view.reloadHeld
+    unwatched = view.unwatched
+    notSaved = view.notSaved
+    name = view.name
+  }
   const show = (ended?: string) =>
     publish({
       blocks: new Map(blocks),
@@ -312,6 +364,7 @@ export const follow = (
       ...(trust === undefined ? {} : { trust }),
       ...(held === undefined ? {} : { reloadHeld: held }),
       ...(unwatched === undefined ? {} : { unwatched }),
+      ...(notSaved === undefined ? {} : { notSaved }),
       ...(name === undefined ? {} : { name }),
       ...(openedAs === undefined ? {} : { opened: openedAs }),
       ...(ended === undefined ? {} : { ended }),
@@ -319,17 +372,13 @@ export const follow = (
   return Effect.gen(function* () {
     instructionMode = instructionModeOf(settings)
     const view = yield* engine.GetSession({ session })
-    shown = shownOf(view)
-    trust = view.trust
-    held = view.reloadHeld
-    unwatched = view.unwatched
-    name = view.name
+    take(view)
     openedAs = {
       ...(view.resumed === undefined ? {} : { resumed: view.resumed }),
       ...(view.previousFinished === undefined ? {} : { previousFinished: view.previousFinished }),
       ...(view.finished === undefined ? {} : { finished: view.finished }),
     }
-    if (view.trust.hash !== document.hash) document = yield* engine.GetDocument({ session })
+    document = yield* engine.GetDocument({ session })
     yield* read(withLifecycle(view))
     const events = yield* Queue.bounded<Stream.Success<Events>, Stream.Error<Events> | Cause.Done>(
       EVENTS_AHEAD,
@@ -350,6 +399,12 @@ export const follow = (
     yield* offerInstructionModes(settings, instructionMode, modes)
     show()
     let closed = false
+    /**
+     * The sequence of the next event to take: one past the last taken, or
+     * past the view the window last read again. A later one shows events
+     * dropped before it.
+     */
+    let next = view.sequence === undefined ? 0 : view.sequence + 1
     const changes: Stream.Stream<Change, Stream.Error<Events>> = Stream.merge(
       Stream.fromQueue(events),
       Stream.fromQueue(modes),
@@ -364,21 +419,32 @@ export const follow = (
           instructionMode: undefined,
           shown: [],
           trust: undefined,
-          document: false,
+          session: false,
           held: undefined,
           unwatched: undefined,
+          notSaved: undefined,
           name: undefined,
           closed: false,
         }
         for (const change of batch)
           if (typeof change === "boolean") stale.instructionMode = change
-          else mark(change.event, stale, approvalFor)
+          // One before `next` is in a view the window read again after an earlier event.
+          else if (change.sequence >= next) {
+            if (change.sequence !== next) stale.session = true
+            next = change.sequence + 1
+            mark(change.event, stale, approvalFor)
+          }
         const mode = stale.instructionMode ?? instructionMode
-        if (stale.document) {
+        if (stale.session) {
           const now = yield* engine.GetSession({ session })
+          // The stream goes on, rather than starting again after `now`: the
+          // events it brings that `now` reflects are skipped, which comes to
+          // the same, without stopping it or asking main again for what it
+          // sent.
+          if (now.sequence !== undefined) next = now.sequence + 1
           document = yield* engine.GetDocument({ session })
           blocks.clear()
-          shown = shownOf(now)
+          take(now)
           yield* read(withLifecycle(now))
         } else {
           // A block that hides or shows again offers other actions, so it is read again.
@@ -396,14 +462,15 @@ export const follow = (
           // Out of the mode no instruction shows. One the window holds may be stale when the mode turns on.
           if (mode && (stale.readers || !instructionMode))
             for (const [, known] of blocks)
-              if (known.instruction !== undefined) stale.blocks.add(known.block)
+              if (instructionOf(known) !== undefined) stale.blocks.add(known.block)
           yield* read(stale.blocks)
+          trust = stale.trust ?? trust
+          if (stale.held !== undefined) held = stale.held.now
+          unwatched = stale.unwatched ?? unwatched
+          if (stale.notSaved !== undefined) notSaved = stale.notSaved.now
+          name = stale.name ?? name
         }
         instructionMode = mode
-        trust = stale.trust ?? trust
-        if (stale.held !== undefined) held = stale.held.now
-        unwatched = stale.unwatched ?? unwatched
-        name = stale.name ?? name
         closed ||= stale.closed
         show(closed ? CLOSED : undefined)
       }),

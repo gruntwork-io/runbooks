@@ -22,7 +22,7 @@ import {
 import {
   type AnyBlock,
   type Registry,
-  resolveNode,
+  type Resolved,
   resolveTag,
   shownPropsOf,
 } from "@runbooks/blocks-core/registry"
@@ -31,15 +31,18 @@ import {
   byPlace,
   ConfigError,
   ConfigWarning,
+  firstWarnings,
   refusesRunbook,
   type RunbookErrorCode,
   type Span,
 } from "./configError.ts"
 import {
   type BlockNode,
+  type BoundBlock,
   type DocumentHash,
   type Edge,
   type FrontMatter,
+  type NodeFields,
   type ParseResult,
   SharedProps,
 } from "./document.ts"
@@ -52,14 +55,19 @@ import {
   RUNBOOK_FILE_LIMITS,
   type RunbookFileLimit,
 } from "./files.ts"
-import { blockName, provides, referenceGraph, type WrittenReference } from "./graph.ts"
+import {
+  blockName,
+  type GraphBlock,
+  provides,
+  referenceGraph,
+  type WrittenReference,
+} from "./graph.ts"
 import { refusals } from "./literalOnly.ts"
 import {
   attributeValue,
   expressionValue,
   MAX_NESTING,
   type MdxNode,
-  nestedTooDeep,
   parseMdx,
   type PropValue,
   splitFrontMatter,
@@ -124,15 +132,14 @@ export function startParse(
 const FURTHER_ROUNDS = 16
 
 /**
- * The props named `<cloud>AuthId` that `envFrom` replaces (open decision 5),
- * each with the scope of the credential block it names
- * (`CredentialBlock.scope`). On a block that takes `envFrom` and has no prop
- * of that name, each is read as one more `envFrom` source, after
- * `envFrom`'s own, with a warning. Today's app gave a run only each one's
- * own variables, from whatever block it named, so one that names a block of
- * another kind is a configuration error: as a source, it would give the run
- * all of that block's. `githubAuthId`, the old name of `gitAuthId`, has its
- * scope.
+ * The props named `<cloud>AuthId` that `envFrom` replaces, each with the
+ * scope of the credential block it names (`CredentialBlock.scope`). On a
+ * block that takes `envFrom` and has no prop of that name, each is read as
+ * one more `envFrom` source, after `envFrom`'s own, with a warning. Today's
+ * app gave a run only each one's own variables, from whatever block it named,
+ * so one that names a block of another kind is a configuration error: as a
+ * source, it would give the run all of that block's. `githubAuthId`, the old
+ * name of `gitAuthId`, has its scope.
  */
 const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
   ["awsAuthId", "aws"],
@@ -143,10 +150,10 @@ const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
 ])
 
 /**
- * The old name of `gitAuthId` (the human's ruling of 2026-11-30), read as
- * `gitAuthId` wherever that is read, with a warning: as the block's own
- * `git-credential` prop on a block that has one, else as an `envFrom`
- * source. A block that has both is a configuration error.
+ * The old name of `gitAuthId`, read as `gitAuthId` wherever that is read,
+ * with a warning: as the block's own `git-credential` prop on a block that
+ * has one, else as an `envFrom` source. A block that has both is a
+ * configuration error.
  */
 const GIT_AUTH_ID_ALIAS = "githubAuthId"
 const GIT_AUTH_ID = "gitAuthId"
@@ -193,18 +200,41 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
       return true
     case "description":
     case "autoCollapse":
-      return block.class !== "display"
+      return classTakes(block).header
     case "dependsOn":
     case "showWhenBlock":
-      return block.class === "task"
+      return classTakes(block).run
     case "envFrom":
     case "env":
-      return block.class === "task" && block.effects.some((effect) => effect === "process")
+      return classTakes(block).run && block.effects.some((effect) => effect === "process")
   }
 }
 
-/** Whether `block` must have an `id`: every block but a display one, which nothing names. */
-const needsId = (block: AnyBlock): boolean => block.class !== "display"
+/**
+ * What a block takes by its class: a header (`description`,
+ * `autoCollapse`), which a display block, drawn as itself, has none of; a
+ * run's (`dependsOn`, `showWhenBlock`, and `envFrom` and `env` once it runs
+ * commands), which only a task has; and an `id`, which every block but a
+ * display one needs, as nothing names a display block.
+ */
+function classTakes(block: AnyBlock): {
+  readonly header: boolean
+  readonly run: boolean
+  readonly id: boolean
+} {
+  switch (block.class) {
+    case "display":
+      return { header: false, run: false, id: false }
+    case "form":
+    case "credential":
+      return { header: true, run: false, id: true }
+    case "task":
+      return { header: true, run: true, id: true }
+  }
+}
+
+/** Whether `block` must have an `id` (`classTakes`). */
+const needsId = (block: AnyBlock): boolean => classTakes(block).id
 
 /** The prop `block`'s YAML or fenced children fill, which is read only from them. */
 const childrenPropOf = (block: AnyBlock): string | undefined =>
@@ -306,13 +336,20 @@ interface Further {
   done: boolean
 }
 
+/**
+ * A block as the walk reads it, its registry block and props as the graph
+ * reads them (`GraphBlock`). `finish` gives it its files and its errors,
+ * and with them its node.
+ */
+type Walked = Omit<NodeFields, "files"> & GraphBlock
+
 class Parse {
   /** Every error, the runbook's and the blocks'. */
   private readonly errors: ConfigError[] = []
   /** Each block's errors, by its index. */
   private readonly blockErrors = new Map<number, ConfigError[]>()
   private readonly warnings: ConfigWarning[] = []
-  private readonly blocks: Array<BlockNode | undefined> = []
+  private readonly blocks: Array<Walked | undefined> = []
   /** Every reference a block makes, in file order, checked once every block is known. */
   private readonly references: WrittenReference[] = []
   /** Attribute and expression nodes the literal check refused, which have no value to read. */
@@ -365,15 +402,14 @@ class Parse {
       return []
     }
 
-    // Before any walk that recurses: the refusals, the tree's conversion, and
-    // later the engine's encoding and the window's walk.
-    const tooDeep = nestedTooDeep(parsed.tree)
-    if (tooDeep !== undefined) {
+    // A tree too deep is refused before any walk that recurses: the
+    // refusals, the tree's conversion, the engine's encoding and the window's walk.
+    if ("tooDeep" in parsed) {
       this.stopped = this.invalid(
         this.error(
           "tooDeep",
           `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
-          spanOf(tooDeep),
+          spanOf(parsed.tooDeep),
           { expected: `at most ${MAX_NESTING} levels of nesting` },
         ),
       )
@@ -467,6 +503,7 @@ class Parse {
       if (!script) this.fileReads(named, fact.texts)
     }
     const blocks = this.blocks.filter((block) => block !== undefined)
+    for (const walked of blocks) this.ignoredSettings(walked, texts.get(walked.index))
     /** Where each *AuthId the graph refused is written: its warning would say it still works. */
     const refused = new Set<string>()
     const edges = referenceGraph(
@@ -497,14 +534,16 @@ class Parse {
         file: this.options.file,
         frontMatter: this.frontMatterRead,
         tree: this.tree,
-        blocks: blocks.map((node) => ({
-          ...node,
-          files: this.named.flatMap((named) => (named.index === node.index ? [named.path] : [])),
-          errors: [...(this.blockErrors.get(node.index) ?? [])].sort(order),
-        })),
+        blocks: blocks.map((walked) =>
+          nodeOf(
+            walked,
+            this.named.flatMap((named) => (named.index === walked.index ? [named.path] : [])),
+            [...(this.blockErrors.get(walked.index) ?? [])].sort(order),
+          ),
+        ),
         edges,
         hash: documentHash(this.source, hashes),
-        warnings: [...this.warnings].sort(order),
+        warnings: firstWarnings([...this.warnings].sort(order)),
       },
       texts,
       fileBytes,
@@ -519,12 +558,9 @@ class Parse {
    * earlier one's never reach a run. A task's exports are known only when
    * it has run, so the engine warns about those when a run starts.
    */
-  private envNameConflicts(blocks: ReadonlyArray<BlockNode>, edges: ReadonlyArray<Edge>): void {
+  private envNameConflicts(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
     const byIndex = new Map(blocks.map((node) => [node.index, node]))
-    const envNamesOf = (node: BlockNode) => {
-      const block = resolveNode(this.registry, node)?.block
-      return block?.class === "credential" ? block.envNames : []
-    }
+    const envNamesOf = ({ block }: Walked) => (block.class === "credential" ? block.envNames : [])
     for (const reader of blocks) {
       const sources = edges.flatMap((edge) => {
         const target = byIndex.get(edge.to)
@@ -551,6 +587,49 @@ class Parse {
           )
         }
       }
+    }
+  }
+
+  /**
+   * A warning for each setting a block whose props decode ignores
+   * (`ignoredSettings`): in the YAML inside it, at its line there, worded
+   * as an error there is; or in a file it names, at its place there.
+   */
+  private ignoredSettings(walked: Walked, texts: RunbookTexts | undefined): void {
+    const settingsOf = walked.block.ignoredSettings
+    if (settingsOf === undefined || walked.props === undefined) return
+    const where = {
+      tag: walked.tag,
+      ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
+    }
+    const children = walked.block.children
+    const childrenProp = children.kind === "yaml" ? children.prop : undefined
+    const yaml = this.yamlRead.get(walked.index)
+    for (const setting of settingsOf(walked.props, texts ?? new Map())) {
+      if (setting._tag === "InFile") {
+        this.warn(
+          "ignoredSetting",
+          setting.message,
+          pointSpan(setting.at.line, setting.at.column),
+          where,
+          setting.prop,
+          undefined,
+          namedFileLocation(this.options.file, setting.at.file),
+        )
+        continue
+      }
+      const offset =
+        yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
+      const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
+      this.warn(
+        "ignoredSetting",
+        `The YAML in <${walked.tag}> has a setting that does nothing: ${setting.message}.`,
+        yaml === undefined || at === undefined
+          ? walked.span
+          : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
+        where,
+        childrenProp ?? "",
+      )
     }
   }
 
@@ -598,7 +677,7 @@ class Parse {
     return {
       _tag: "Invalid",
       errors: errors.sort(byPlace(this.options.file)),
-      warnings: [...this.warnings].sort(byPlace(this.options.file)),
+      warnings: firstWarnings([...this.warnings].sort(byPlace(this.options.file))),
     }
   }
 
@@ -643,15 +722,23 @@ class Parse {
     code: ConfigWarning["code"],
     message: string,
     span: Span,
-    block: { readonly tag: string; readonly id?: string },
-    prop: string,
+    /** The block the warning is in, and its prop; neither for the front matter. */
+    block: { readonly tag: string; readonly id?: string } | undefined,
+    prop: string | undefined,
     suggestion?: string,
+    /** A file the runbook's blocks name, when the warning is in it. */
+    file?: string,
   ): void {
     this.warnings.push(
       new ConfigWarning({
         code,
         message,
-        location: { file: this.options.file, span, block, prop },
+        location: {
+          file: file ?? this.options.file,
+          span,
+          ...(block === undefined ? {} : { block }),
+          ...(prop === undefined ? {} : { prop }),
+        },
         ...(suggestion !== undefined ? { suggestion } : {}),
       }),
     )
@@ -691,6 +778,14 @@ class Parse {
 
     const frontMatter: { runbooks?: string; title?: string } = {}
     if (typeof record.title === "string") frontMatter.title = record.title
+    else if ("title" in record)
+      this.warn(
+        "ignoredSetting",
+        `The front matter's \`title\` is ${kindOf(record.title)}, not text, so it is ignored. Quote it, as in title: "2024".`,
+        lineSpan(1 + lineIn(yaml, keyOffset(doc, "title"))),
+        undefined,
+        undefined,
+      )
     if (REQUIREMENT_KEY in record) {
       const requirement = record[REQUIREMENT_KEY]
       const unmet = versionProblem(requirement, this.options.appVersion)
@@ -876,16 +971,29 @@ class Parse {
       children,
       this.decodeShared(index, shared, aliases, written, span, where, own),
     )
-    // Every problem, so an author fixes them all at once.
-    const props = Schema.decodeUnknownResult(block.props)(input, { errors: "all" })
+    // Every problem, so an author fixes them all at once: the checks of the
+    // props as written too, which the fill never runs (`writtenChecks`).
+    const checks = block.writtenChecks
+    const asWritten = checks === undefined ? block.props : block.props.check(...checks)
+    const props = Schema.decodeUnknownResult(asWritten)(input, { errors: "all" })
     if (Result.isFailure(props)) {
       // YAML that did not parse is already reported; its prop's absence is not news.
       const skip =
         yamlRead || childrenProp === undefined ? new Set<string>() : new Set([childrenProp])
-      this.badProps(index, props.failure.issue, written, span, where, block.children, fence, skip)
+      this.badProps(
+        index,
+        props.failure.issue,
+        written,
+        span,
+        where,
+        block.children,
+        fence,
+        skip,
+        resolved,
+      )
     } else {
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
-      for (const file of block.runbookFiles(props.success)) {
+      for (const file of blockFiles(block, props.success)) {
         const prop = [...written].find(([, value]) => value.value === file)?.[0]
         const at = prop === undefined ? undefined : written.get(prop)
         this.named.push({
@@ -944,17 +1052,13 @@ class Parse {
     this.blocks[index] = {
       index,
       tag,
-      block: block.name,
-      class: block.class,
+      block,
       ...(id ? { id: id.id, idAsWritten: id.asWritten } : {}),
       props: Result.isSuccess(props) ? props.success : undefined,
       shared: decodedShared,
       inputs: [...inputs],
       ...(showWhen !== undefined ? { showWhen } : {}),
       span,
-      // `finish` gives each the paths it named once they are read.
-      files: [],
-      errors: [],
     }
     return [{ type: "block", index, children }]
   }
@@ -1292,7 +1396,7 @@ class Parse {
   }
 
   /** The first block in `nodes` that gives values, not looking inside other blocks. */
-  private firstForm(nodes: ReadonlyArray<TreeNode>): BlockNode | undefined {
+  private firstForm(nodes: ReadonlyArray<TreeNode>): Walked | undefined {
     for (const node of nodes) {
       if (node.type !== "block") {
         const found = this.firstForm(node.children ?? [])
@@ -1300,8 +1404,7 @@ class Parse {
         continue
       }
       const nested = typeof node["index"] === "number" ? this.blocks[node["index"]] : undefined
-      const resolved = nested === undefined ? undefined : resolveNode(this.registry, nested)
-      if (resolved !== undefined && provides(resolved.block, "values")) return nested
+      if (nested !== undefined && provides(nested.block, "values")) return nested
     }
     return undefined
   }
@@ -1388,7 +1491,11 @@ class Parse {
     return envFrom.length > 0 ? { ...decoded.success, envFrom } : decoded.success
   }
 
-  /** One error per prop the schema refused. */
+  /**
+   * One error per prop the schema refused. A prop an alias locks held the
+   * alias's value, not the author's: its error names the alias, at the
+   * element.
+   */
   private badProps(
     index: number,
     issue: SchemaIssue.Issue,
@@ -1398,6 +1505,7 @@ class Parse {
     children: AnyBlock["children"],
     fence: { readonly span: Span } | undefined,
     skip: ReadonlySet<string> = new Set(),
+    resolved?: Resolved,
   ): void {
     const childrenProp =
       children.kind === "yaml" || children.kind === "fence" ? children.prop : undefined
@@ -1424,6 +1532,16 @@ class Parse {
     }
     for (const [prop, messages] of byProp) {
       if (skip.has(prop)) continue
+      if (resolved !== undefined && Object.hasOwn(resolved.locked, prop)) {
+        const of = resolved.block.name
+        this.error(
+          "badProp",
+          `<${where.tag}> sets \`${prop}\` itself, to a value <${of}> refuses: ${messages.join("; ")}. The fault is in how Runbooks defines <${where.tag}>, not in this runbook: use <${of}> and set \`${prop}\` yourself.`,
+          fallback,
+          { block: where, index, prop, received: kindOf(resolved.locked[prop]) },
+        )
+        continue
+      }
       // The children's prop written as an attribute is ignored, so it is not written.
       const value = prop === childrenProp ? undefined : written.get(prop)
       const missing = value === undefined && messages.every((m) => m === "Missing key")
@@ -1453,7 +1571,7 @@ class Parse {
 
   /** An error for every block whose id another block before it already has. */
   private duplicateIds(): void {
-    const first = new Map<BlockId, BlockNode>()
+    const first = new Map<BlockId, Walked>()
     for (const node of this.blocks) {
       if (node?.id === undefined) continue
       const earlier = first.get(node.id)
@@ -1479,6 +1597,35 @@ class Parse {
   }
 }
 
+/**
+ * The node of a block the walk read, given its files and its errors: one
+ * with any error is misconfigured, and has no props.
+ */
+function nodeOf(
+  { block, props, ...fields }: Walked,
+  files: ReadonlyArray<RunbookPath>,
+  [first, ...rest]: ReadonlyArray<ConfigError>,
+): BlockNode {
+  const placed = { ...fields, ...bound(block), files }
+  return first === undefined
+    ? { ...placed, _tag: "Configured", props }
+    : { ...placed, _tag: "Misconfigured", errors: [first, ...rest] }
+}
+
+/** `block` with its class beside it (`BoundBlock`). */
+function bound(block: AnyBlock): BoundBlock {
+  switch (block.class) {
+    case "display":
+      return { class: block.class, block }
+    case "form":
+      return { class: block.class, block }
+    case "task":
+      return { class: block.class, block }
+    case "credential":
+      return { class: block.class, block }
+  }
+}
+
 /** Whether an element named `name` is a block: capitalized, and no member or namespace name. */
 const isBlockTag = (name: string): boolean => /^[A-Z]/.test(name) && !/[.:-]/.test(name)
 
@@ -1497,6 +1644,19 @@ const isBlockElement = (node: MdxNode): boolean =>
   (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") &&
   typeof node.name === "string" &&
   isBlockTag(node.name)
+
+/**
+ * The files `block` names with these props: those `runbookFiles` names,
+ * then each of its scripts' files (`TaskBlock.scripts`) not among them, so
+ * a script file is read, hashed and watched as one of its files whether or
+ * not `runbookFiles` names it.
+ */
+function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> {
+  const named = block.runbookFiles(props)
+  const scripts = block.class === "task" ? (block.scripts?.(props) ?? []) : []
+  const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
+  return [...new Set([...named, ...files])]
+}
 
 /**
  * The last fenced code block among `node`'s children, at any depth but not
@@ -1651,12 +1811,17 @@ function propKeys(schema: Schema.Top): ReadonlySet<string> | undefined {
   return collect(SchemaAST.toEncoded(schema.ast)) ? keys : undefined
 }
 
-/** What kind of value a prop holds, as `received` says it: never the text, which may be a secret. */
-function kindOf(value: PropValue): string {
+/**
+ * What kind of value a prop holds, as `received` says it: never the text,
+ * which may be a secret. An alias's lock may hold any of its schema's
+ * encoded values, not only what MDX can write.
+ */
+function kindOf(value: unknown): string {
   if (typeof value === "string") return "text"
   if (typeof value === "number") return "a number"
   if (typeof value === "boolean" || value === null) return String(value)
-  return Array.isArray(value) ? "a list" : "an object"
+  if (Array.isArray(value)) return "a list"
+  return typeof value === "object" ? "an object" : typeof value
 }
 
 /**

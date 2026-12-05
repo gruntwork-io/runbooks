@@ -31,6 +31,7 @@ import {
   BlockId,
   defineTask,
   endWithExitCode,
+  type GitCredentialRef,
   type RunEnv,
   type TaskEvent,
   type TaskInput,
@@ -64,6 +65,7 @@ import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
 import { TOY_REGISTRY } from "./toyRegistry.ts"
+import { statusOf } from "./views.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
@@ -134,8 +136,11 @@ const leave = (input: TaskInput<string>, files: ReadonlyArray<string>) =>
 const declared = (names: ReadonlyArray<string> | undefined) =>
   Object.fromEntries((names ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]))
 
+/** A run's input, with the git credential it was given, for a `Clone` that names one. */
+type Input = TaskInput<string> & { readonly gitCredential?: GitCredentialRef }
+
 interface Noted {
-  readonly inputs: Map<string, TaskInput<string>>
+  readonly inputs: Map<string, Input>
   /** The values each `Run`'s latest `paths` call was given. */
   readonly pathsValues: Map<string, TaskValues>
   readonly printed: Map<string, ReadonlyArray<string>>
@@ -230,7 +235,6 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
           }),
         ),
       instruction: () => [],
-      plugins: [],
     }),
     Clone: defineTask({
       ...TOY_REGISTRY.Clone,
@@ -268,16 +272,12 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
               env: revealed(input.env),
               cwd: input.cwd,
             })
-            const { exitCode, lines } = yield* collectOutput(proc, 10_000)
-            printed.set(
-              p.label,
-              lines.flatMap(({ line, source }) => (source === "stdout" ? [line] : [])),
-            )
+            const { exitCode, stdout } = yield* collectOutput(proc, 10_000)
+            printed.set(p.label, stdout)
             return endWithExitCode(exitCode)
           }).pipe(Effect.mapError((error) => new TaskFailed({ message: `bash: ${error._tag}` }))),
         ),
       instruction: () => [],
-      plugins: [],
     }),
   }
 }
@@ -313,7 +313,7 @@ export interface EnvSession {
   readonly envOf: (label: string) => Record<string, string>
   /** The variables the engine set for the block's latest run: where it writes its files, and `$REPO_FILES`. */
   readonly runFilesOf: (label: string) => Record<string, string>
-  readonly inputOf: (label: string) => TaskInput<string> | undefined
+  readonly inputOf: (label: string) => Input | undefined
   /** The values a `Run` block's latest `paths` call was given. */
   readonly pathsValuesOf: (label: string) => TaskValues | undefined
   /** How many times a `Script` block has written its files. */
@@ -368,6 +368,8 @@ export const withEnvSession = <A>(
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
     /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
     readonly systemTrust?: SystemTrustShape
+    /** Values taken out of every provider's words, as `runbooks test` gives them (`EngineOptions.secrets`). */
+    readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
   },
   use: UseEnvSession<A>,
 ): Promise<A> => {
@@ -392,9 +394,8 @@ export const withEnvSession = <A>(
           if (started._tag !== "Started") throw new Error(`${block}: ${JSON.stringify(started)}`)
         })
       const wait = (block: string) =>
-        Effect.map(
-          engine.waitForBlock({ ...target(block), timeoutMillis: 15_000 }),
-          (ended) => ended.block.status,
+        Effect.map(engine.waitForBlock({ ...target(block), timeoutMillis: 15_000 }), (ended) =>
+          statusOf(ended.block),
         )
       const envGiven = (label: string) => {
         const input = noted.inputs.get(label)
@@ -433,7 +434,7 @@ export const withEnvSession = <A>(
         wait,
         stop: (block) => Effect.andThen(engine.cancelBlock(target(block)), wait(block)),
         reset: (block) => engine.resetBlock(target(block)),
-        status: (block) => Effect.map(engine.getBlock(target(block)), (view) => view.status),
+        status: (block) => Effect.map(engine.getBlock(target(block)), statusOf),
         set: (block, values) => engine.setValues({ ...target(block), values }),
         submit: (block) => engine.runBlock(target(block)),
         outputs: engine.getOutputs({ session }),
@@ -462,6 +463,7 @@ export const withEnvSession = <A>(
             : { liveEnvironment: setup.liveEnvironment }),
           ...(setup.formValues === undefined ? {} : { formValues: setup.formValues }),
           ...(setup.envPrefixes === undefined ? {} : { envPrefixes: setup.envPrefixes }),
+          ...(setup.secrets === undefined ? {} : { secrets: setup.secrets }),
         }),
       ),
       setup.systemTrust === undefined

@@ -23,7 +23,7 @@ import { appEngine } from "../engine.ts"
 import { chooseCustomCa, chooseDialogOptions, customCaMenu, NOT_TRUSTED } from "./customCaChoice.ts"
 import { BUNDLE_FILE, makeMainTrust, NOTHING_TRUSTED, trustedFrom } from "./trust.ts"
 
-const FIXTURES = path.resolve(import.meta.dir, "../../../../test/fixtures/tls")
+const FIXTURES = path.resolve(import.meta.dir, "../../../../testdata/test-fixtures/tls")
 const CA_FILE = path.join(FIXTURES, "ca.pem")
 const KEY_FILE = path.join(FIXTURES, "ca-key.pem")
 const LEAF_FILE = path.join(FIXTURES, "localhost-cert.pem")

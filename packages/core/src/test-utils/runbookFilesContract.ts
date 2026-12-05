@@ -82,12 +82,17 @@ const nested = (folder: string, depth: number): string =>
 
 const bytes = (...values: ReadonlyArray<number>) => Uint8Array.from(values)
 
-/** The toy blocks, and `Sh`: the toy Run, whose `path` names its script, as Command's does. */
+/**
+ * The toy blocks, and `Sh`: the toy Run, whose `path` names its script and
+ * nothing else, as Command's does, so the file is one of its files only as
+ * its script.
+ */
 const REGISTRY = {
   ...TOY_REGISTRY,
   Sh: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Sh",
+    runbookFiles: () => [],
     scripts: (p) => (p.path === undefined ? [] : [{ _tag: "File", path: p.path }]),
   }),
 }
@@ -252,7 +257,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         expect(file.hash).not.toBe(folder.hash)
       })
 
-      // Review of rebuild/main at ea085423, finding 22: leaving out every
+      // Leaving out every
       // dotfile, or only `.git`, failed no test.
       it("gives a run each file's text under its path, dotfiles too, and leaves out each version control folder", async () => {
         const kept = {
@@ -276,8 +281,6 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         expect(edited.hash).not.toBe(loaded.hash)
       })
 
-      // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and
-      // copy binary files as they are."
       it("gives a run each file's bytes as read, and whether its owner may run it, in a folder or named", async () => {
         const logo = bytes(0x89, 0x50, 0x00, 0xff, 0x0a)
         const loaded = found(
@@ -497,7 +500,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
       })
 
       // A link to itself can't be followed (ELOOP): something is there, so it
-      // is not missing (API audit B7).
+      // is not missing.
       it("a path that can't be followed is refused as unreadable, never as missing", async () => {
         refused(
           await load(

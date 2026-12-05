@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Queue, Schema } from "effect"
+import { Effect, Logger, Queue, Schema } from "effect"
 import { DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
@@ -48,21 +48,32 @@ const ADDED = {
   effects: ["network"],
 }
 
-/** A main whose session is untrusted for SHOWN, and which answers the rest with `answer`. */
-const untrusted = (answer: (tag: string, payload: unknown) => unknown) =>
-  fakeMain((tag, payload) =>
-    tag === "GetSession"
-      ? {
-          session: SESSION,
-          name: "deploy",
-          path: "/runbooks/deploy/runbook.mdx",
-          trust: { trusted: false, hash: SHOWN },
-          blocks: [],
-          shown: [],
-          warnings: [],
-        }
-      : answer(tag, payload),
-  )
+/**
+ * A main whose session is untrusted for the hash `trusting` gives, SHOWN
+ * unless a test says, and which answers the rest with `answer`, but for the
+ * window's first read of the runbook, as it starts following: that gives
+ * the runbook the session's view has.
+ */
+const untrusted = (
+  answer: (tag: string, payload: unknown) => unknown,
+  trusting: () => string = () => SHOWN,
+) => {
+  let documentReads = 0
+  return fakeMain((tag, payload) => {
+    if (tag === "GetSession")
+      return {
+        session: SESSION,
+        name: "deploy",
+        path: "/runbooks/deploy/runbook.mdx",
+        trust: { trusted: false, hash: trusting() },
+        blocks: [],
+        shown: [],
+        warnings: [],
+      }
+    if (tag === "GetDocument" && documentReads++ === 0) return held(trusting())
+    return answer(tag, payload)
+  })
+}
 
 /** The runbook as `GetDocument` gives it with `hash`, holding `blocks`. */
 const held = (hash: string, blocks: ReadonlyArray<unknown> = []) => ({
@@ -124,7 +135,7 @@ const asking = (main: FakeMain, asks = 1) =>
     Effect.gen(function* () {
       const kept: Trusting[] = []
       for (let ask = 0; ask < asks; ask++) {
-        yield* following.trust()
+        yield* following.trust(false)
         kept.push(following.trusting.get())
       }
       return { kept, sent: sentTo(main) }
@@ -138,6 +149,21 @@ describe("the window asking the engine to trust the session", () => {
     )
     expect(sent).toEqual([{ session: SESSION, hash: SHOWN }])
     expect(kept).toEqual([{}])
+  })
+
+  it("trusts the runbook until it changes only when the person checked the box: `remember` is sent then, and only then", async () => {
+    const main = untrusted((tag) => (tag === "TrustSession" ? { _tag: "Trusted" } : undefined))
+    const sent = await followed(main, (following) =>
+      Effect.gen(function* () {
+        yield* following.trust(true)
+        yield* following.trust(false)
+        return sentTo(main)
+      }),
+    )
+    expect(sent).toEqual([
+      { session: SESSION, hash: SHOWN, remember: true },
+      { session: SESSION, hash: SHOWN },
+    ])
   })
 
   it.each([
@@ -260,20 +286,24 @@ describe("the window asking the engine to trust the session", () => {
   })
 
   it("sends the hash of the runbook the page draws once the session reloaded it, not the trust's", async () => {
-    // A second reload was taken before the window read the runbook the first one gave.
-    const main = untrusted((tag) =>
-      tag === "GetDocument"
-        ? held(LATER)
-        : tag === "TrustSession"
-          ? { _tag: "Trusted" }
-          : undefined,
+    // A second reload was taken after the window read the session the first one gave, before its runbook.
+    let trusting = SHOWN
+    const main = untrusted(
+      (tag) =>
+        tag === "GetDocument"
+          ? held(LATER)
+          : tag === "TrustSession"
+            ? { _tag: "Trusted" }
+            : undefined,
+      () => trusting,
     )
     const sent = await followed(main, (following, changes) =>
       Effect.gen(function* () {
+        trusting = NOW
         main.stream("Events", reloadedTo(NOW))
         yield* Queue.take(changes)
         expect<unknown>(following.live.get().trust?.hash).toBe(NOW)
-        yield* following.trust()
+        yield* following.trust(false)
         return sentTo(main)
       }),
     )
@@ -294,12 +324,12 @@ describe("the window asking the engine to trust the session", () => {
     })
     const { kept, sent } = await followed(main, (following, changes) =>
       Effect.gen(function* () {
-        yield* following.trust()
+        yield* following.trust(false)
         const changed = following.trusting.get()
         reloaded = true
         main.stream("Events", reloadedTo(LATER))
         yield* Queue.take(changes)
-        yield* following.trust()
+        yield* following.trust(false)
         return { kept: [changed, following.trusting.get()], sent: sentTo(main) }
       }),
     )
@@ -317,7 +347,7 @@ describe("the window asking the engine to trust the session", () => {
           yield* followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
             document: OPENED,
             settings: SETTINGS,
-          }).trust()
+          }).trust(false)
         }),
       ).pipe(Effect.timeout("2 seconds")),
     )
@@ -357,6 +387,33 @@ describe("the window asking the engine to trust the session", () => {
         failed:
           "The engine did not answer, so nothing was trusted: The engine bridge refused the message.",
       },
+    ])
+  })
+})
+
+describe("the window asking the engine to forget the runbook's trust", () => {
+  it("asks for the session it follows, and says why in the console when the engine refuses", async () => {
+    const refusal = fails({
+      _tag: "TrustNotForgotten",
+      message: "The session store could not forgetTrust: disk error",
+    })
+    const main = untrusted((tag) => (tag === "ForgetTrust" ? refusal : undefined))
+    const warnings: string[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn")
+        warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+    })
+    const asked = await followed(main, (following) =>
+      Effect.gen(function* () {
+        yield* following.forgetTrust().pipe(Effect.provide(Logger.layer([logger])))
+        return main.asked.flatMap(({ tag, payload }) => (tag === "ForgetTrust" ? [payload] : []))
+      }),
+    )
+    expect(asked).toEqual([{ session: SESSION }])
+    expect(warnings).toEqual([
+      expect.stringContaining(
+        "The runbook's trust was not forgotten: The session store could not forgetTrust: disk error",
+      ),
     ])
   })
 })

@@ -54,14 +54,14 @@ export const detectCliToken = (
           ? buildCliEnv(yield* environment.getAll(), envOverrides)
           : undefined
         const proc = yield* spawner.spawn(command, args, childEnv ? { env: childEnv } : undefined)
-        const { exitCode, lines } = yield* collectOutput(proc, timeoutMs)
+        const { exitCode, stdout } = yield* collectOutput(proc, timeoutMs)
 
-        const firstStdout = lines.find((line) => line.source === "stdout")
-        if (exitCode !== 0 || !firstStdout) {
+        const firstStdout = stdout[0]
+        if (exitCode !== 0 || firstStdout === undefined) {
           return undefined
         }
 
-        const token = firstStdout.line.trim()
+        const token = firstStdout.trim()
         return token.length > 0 ? token : undefined
       }).pipe(Effect.scoped),
     )

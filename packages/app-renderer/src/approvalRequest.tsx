@@ -7,6 +7,15 @@
  * came through, and the frame shows it for as long as the block's view
  * holds it: the engine withdraws one that no longer holds (`Approval`).
  *
+ * An agent's run of a task with a next run names its version
+ * (`RunApproval.nextRunVersion`), and the request draws that next run
+ * (`nextRun.tsx`), in place of the body above Run, so the person approves
+ * what they read. While the window shows another, the request says why
+ * (a status, so a screen reader reads it), and Approve does nothing: it
+ * stays focusable, `aria-disabled` and described by that line, so a
+ * keyboard reaches it and hears why. The engine withdraws a request whose
+ * next run changed, and the agent can ask again.
+ *
  * It shows on a block folded once done too, since nothing else answers it.
  * Instruction mode runs nothing, so there it offers Deny alone and says to
  * turn the mode off to approve. Both buttons are off while the engine is
@@ -14,7 +23,7 @@
  * view. An ask that failed says why under them, and turns them on again.
  */
 import { Effect } from "effect"
-import { useContext, useState } from "react"
+import { type ReactNode, useContext, useId, useState } from "react"
 import type { Approval, BlockView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { FollowingContext, useInstructionMode } from "./following.ts"
@@ -25,9 +34,15 @@ type Answering = "open" | "asking" | "taken"
 export function ApprovalRequest({
   block,
   approval,
+  nextRun,
 }: {
   readonly block: BlockView["block"]
   readonly approval: Approval
+  /**
+   * For a run's request that names a next run's version: that next run,
+   * drawn, while the window shows it, else nothing.
+   */
+  readonly nextRun: ReactNode
 }) {
   const following = useContext(FollowingContext)
   const instructionMode = useInstructionMode()
@@ -45,19 +60,28 @@ export function ApprovalRequest({
     )
   }
   const off = answering !== "open"
+  // A run's request may name its next run and its answer to the block's question; a credential action's names neither.
+  const run = approval.action === "run" ? approval : undefined
+  // A run of a next run this window doesn't show can't be approved here.
+  const changed = run?.nextRunVersion !== undefined && nextRun === null
+  const changedId = useId()
   return (
     <section className="block-approval" aria-label="An agent's request">
       <p>
         <strong>{asked(approval.action)}</strong>
       </p>
       <p>{consequence(approval.action)}</p>
-      {approval.existingFolder === "use" ? (
-        <p>
-          If the folder it makes is already there, it uses that folder as it is, and doesn't make it
-          again.
+      {/* The answer the agent's run names to its block's question, in the block's words. */}
+      {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
+      {run?.nextRunVersion === undefined ? null : changed ? (
+        <p id={changedId} role="status">
+          What it would run changed since the agent asked, so it can't be approved. The request
+          goes, and the agent can ask again.
         </p>
-      ) : null}
-      {approval.nextFilesVersion === undefined ? null : (
+      ) : (
+        <div className="block-approval-next-run">{nextRun}</div>
+      )}
+      {run?.nextFilesVersion === undefined ? null : (
         <p>
           It writes the changes Update shows below. If a file there changes before you approve, it
           writes nothing, and the block shows the change.
@@ -67,7 +91,15 @@ export function ApprovalRequest({
         {instructionMode ? (
           <p>Turn off instruction mode to approve it.</p>
         ) : (
-          <Button type="button" size="sm" disabled={off} onClick={() => answer(true)}>
+          <Button
+            type="button"
+            size="sm"
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            disabled={off}
+            aria-disabled={changed ? true : undefined}
+            aria-describedby={changed ? changedId : undefined}
+            onClick={() => (changed ? undefined : answer(true))}
+          >
             Approve
           </Button>
         )}

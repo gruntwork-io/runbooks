@@ -51,6 +51,24 @@ export interface WatchOptions {
   readonly depth?: number
 }
 
+/** What a folder holds, all the way down (`FileSystemShape.folderUse`), or the most of each a caller takes. */
+export interface FolderUse {
+  /** The sum of its files' sizes, each link counted as itself. */
+  readonly bytes: number
+  /** Its files, folders and links. */
+  readonly entries: number
+}
+
+/** A folder's measure (`FileSystemShape.folderUse`): what it holds, and whether all of it could be read. */
+export interface FolderMeasure extends FolderUse {
+  /**
+   * The first path in it too long for the system to open (ENAMETOOLONG),
+   * counted as an entry of 0 bytes. What is under it isn't counted, so the
+   * folder may hold any amount more.
+   */
+  readonly tooLong: Option.Option<string>
+}
+
 /** The start of a file, and whether it held more. */
 export interface FileHead {
   readonly text: string
@@ -123,6 +141,16 @@ export interface FileSystemShape {
     path: string,
     options?: { recursive?: boolean; force?: boolean },
   ) => Effect.Effect<void, FileWriteError>
+  /**
+   * Moves what is at `from` to `to`, in one step: a folder with everything
+   * in it. A link at `from` moves as a link. FileNotFoundError when
+   * nothing is at `from`; a FileWriteError when something is at `to`
+   * that it can't replace, such as a folder with files in it.
+   */
+  readonly rename: (
+    from: string,
+    to: string,
+  ) => Effect.Effect<void, FileNotFoundError | FileWriteError>
   readonly copyFile: (src: string, dest: string) => Effect.Effect<void, FileWriteError>
   readonly mkdtemp: (prefix: string) => Effect.Effect<string, FileWriteError>
   readonly realpath: (path: string) => Effect.Effect<string, FileNotFoundError | FileReadError>
@@ -141,6 +169,17 @@ export interface FileSystemShape {
    */
   readonly isContainedInReal: (filePath: string, container: string) => Effect.Effect<boolean>
   readonly walk: (dir: string) => Stream.Stream<WalkEntry, FileReadError>
+  /**
+   * What `dir` holds, all the way down, no link followed but `dir` itself.
+   * It stops once either count is over its bound in `bounds`, or at the
+   * first path too long to open (`tooLong`), giving what it counted by then,
+   * so a caller learns that a folder is past a bound without reading the
+   * rest of it. A folder not there holds nothing, and an entry that goes
+   * while it is read (git renames its temporary files) counts as an entry of
+   * 0 bytes: it measures a folder that is still being written. So does one
+   * it may not read, which git, writing as the user, doesn't make.
+   */
+  readonly folderUse: (dir: string, bounds: FolderUse) => Effect.Effect<FolderMeasure>
   readonly watch: (
     paths: string[],
     options?: WatchOptions,

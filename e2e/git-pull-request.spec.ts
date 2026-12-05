@@ -18,15 +18,21 @@
  * The trust prompt's words; the form, its folded settings and the button's
  * name; the pull request opened, its outputs and what origin got; then a
  * second run with the same branch, which adds the new commit to the open
- * request and ends with a warning. And the GitLab alias's form and button.
+ * request, which GitHub's list of open requests from the branch gives, and
+ * ends with its outputs. And the GitLab alias's form and button.
+ *
+ * Then a page of two requests, which the test writes (`twoRequests`): each
+ * block shows only its own log, status, request and outputs while the other
+ * runs, and a rerun after a Cancel mid-run has a log of its own.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
+import type { TestInfo } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
-import { forgeStandIn } from "./forge-stand-in.ts"
+import { type Answer, forgeStandIn } from "./forge-stand-in.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-pull-request", "testdata", name)
@@ -55,6 +61,26 @@ function githubStandIn() {
       return [201, { number: 7, html_url: `${web}/acme/infra/pull/7`, head: { ref: head } }]
     }
     if (method === "POST" && url === "/api/v3/repos/acme/infra/issues/7/labels") return [200, []]
+    // The open pull requests from acme's add-vpc into main: the first run's.
+    if (
+      method === "GET" &&
+      url ===
+        "/api/v3/repos/acme/infra/pulls?head=acme%3Aadd-vpc&base=main&state=open&per_page=100&page=1"
+    )
+      return [
+        200,
+        opened > 0
+          ? [
+              {
+                number: 7,
+                html_url: `${web}/acme/infra/pull/7`,
+                state: "open",
+                head: { ref: "add-vpc", repo: { id: 1 } },
+                base: { ref: "main", repo: { id: 1 } },
+              },
+            ]
+          : [],
+      ]
     return [404, { message: "Not Found" }]
   })
 }
@@ -150,16 +176,19 @@ test.describe("GitPullRequest in the window", () => {
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(pr).toHaveAttribute("data-outcome", "success")
-      await expect(pr.getByLabel("Log")).toContainText(
+      await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         `Opening a pull request on ${github.host} for acme/infra, from add-vpc into main`,
       )
-      await expect(pr.getByLabel("Log")).toContainText(
+      await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
         `Opened pull request #7: ${github.web}/acme/infra/pull/7`,
       )
       // The token is nowhere in the block, its log, form and outputs.
       await expect(pr).not.toContainText(TOKEN)
-      await expect(pr.getByLabel("Outputs").locator("dt")).toHaveText(["PR_ID", "PR_URL"])
-      await expect(pr.getByLabel("Outputs").locator("dd")).toHaveText([
+      await expect(pr.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText([
+        "PR_ID",
+        "PR_URL",
+      ])
+      await expect(pr.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
         "7",
         `${github.web}/acme/infra/pull/7`,
       ])
@@ -188,18 +217,109 @@ test.describe("GitPullRequest in the window", () => {
         new Set([`Bearer ${TOKEN}`]),
       )
 
-      // Running it again with the same branch adds the new commit to the open request.
+      // Running it again with the same branch adds the new commit to the open
+      // request, which the block then gives, as today's app does.
       await run("more")
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
-      await expect(pr).toHaveAttribute("data-outcome", "warning")
-      await expect(pr.getByLabel("Log")).toContainText(
-        "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
+      await expect(pr).toHaveAttribute("data-outcome", "success")
+      await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
+        "A pull request from add-vpc is already open (#7), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
       )
+      await expect(pr.getByLabel("Log output", { exact: true })).toContainText(
+        `Updated pull request #7: ${github.web}/acme/infra/pull/7`,
+      )
+      await expect(pr.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
+        "7",
+        `${github.web}/acme/infra/pull/7`,
+      ])
+      expect(git(origin, "log", "--format=%s", "add-vpc").split("\n")).toEqual([
+        "Changes from runbook",
+        "Changes from runbook",
+        "First commit",
+      ])
       expect(git(origin, "show", "add-vpc:modules/vpc/variables.tf")).toBe('variable "cidr" {}')
+      // GitHub was asked for the open pull request from the branch, with the token.
+      const looked = github.received.filter((r) => r.method === "GET" && r.url.includes("/pulls?"))
+      expect(looked.map((r) => [r.url, r.authorization])).toEqual([
+        [
+          "/api/v3/repos/acme/infra/pulls?head=acme%3Aadd-vpc&base=main&state=open&per_page=100&page=1",
+          `Bearer ${TOKEN}`,
+        ],
+      ])
       // Nor in the block after the second run, or in what the app printed.
       await expect(pr).not.toContainText(TOKEN)
       expect(output()).not.toContain(TOKEN)
+    } finally {
+      await github.close()
+    }
+  })
+
+  test("says GitHub refused the token, and links to the block that gave it, which the link scrolls to", async ({
+    launch,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("forge")
+    fs.mkdirSync(folder, { recursive: true })
+    // GitHub's stand-in refuses the token, as for one that expired or was revoked.
+    const github = await forgeStandIn(({ method, url }) =>
+      (method === "GET" && url === "/api/v3/user") ||
+      (method === "POST" && url === "/api/v3/repos/acme/infra/pulls")
+        ? [401, { message: "Bad credentials" }]
+        : [404, { message: "Not Found" }],
+    )
+    try {
+      const origin = path.join(folder, "origin.git")
+      // As the first test: the push goes to origin through ssh's stand-in.
+      const ssh = path.join(folder, "ssh")
+      fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
+        mode: 0o755,
+      })
+      const gitconfig = path.join(folder, "gitconfig")
+      fs.writeFileSync(
+        gitconfig,
+        `[url "ssh://runbooks.test${origin}"]\n\tpushInsteadOf = ${github.web}/acme/infra.git\n`,
+      )
+      const { page } = await launch({
+        args: [testdata("end-to-end")],
+        env: {
+          ORIGIN_REPO: origin,
+          FORGE: github.host,
+          GIT_CONFIG_GLOBAL: gitconfig,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_SSH_COMMAND: ssh,
+          NODE_EXTRA_CA_CERTS: github.ca,
+        },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const block = (id: string) => page.locator(`#runbook-block-${id}`)
+      const run = async (id: string, button = "Run") => {
+        await block(id).getByRole("button", { name: button, exact: true }).click()
+        await expect(block(id)).toHaveAttribute("data-status", "Done")
+      }
+      await run("origin")
+      await block("infra")
+        .getByRole("textbox", { name: "Git URL" })
+        .fill(`${github.web}/acme/infra.git`)
+      await run("infra", "Clone")
+      await run("change")
+      await run("github")
+
+      const pr = block("pr")
+      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
+      await expect(pr).toHaveAttribute("data-status", "Failed")
+      // GitHub's own words are its answer's body, as GitHubHttpClient gives them.
+      await expect(pr.locator(".block-status")).toHaveText(
+        `Failed: GitHub at ${github.host} refused the token, so the pull request was not opened: {"message":"Bad credentials"}. Sign in again, then run this block again with Branch Name add-vpc. It relies on github.`,
+      )
+      const link = pr.locator(".block-status").getByRole("link", { name: "github", exact: true })
+      await expect(link).toHaveAttribute("href", "#runbook-block-github")
+      // The runbook's space keeps it out of the window until the link scrolls.
+      await expect(block("github")).not.toBeInViewport()
+      await link.click()
+      await expect(block("github")).toBeInViewport()
+      // The token went to GitHub's stand-in alone, and is nowhere in the block.
+      await expect(pr).not.toContainText(TOKEN)
     } finally {
       await github.close()
     }
@@ -251,10 +371,285 @@ test.describe("GitPullRequest in the window", () => {
       .click()
     await expect(page.locator("#runbook-block-infra")).toHaveAttribute("data-status", "Done")
     await expect(page.locator("#runbook-block-infra")).toHaveAttribute("data-outcome", "success")
-    await expect(mr.getByText("Needs input: MR Title")).toBeVisible()
+    await expect(mr).toHaveAttribute("data-status", "NeedsInput")
     await mr.getByRole("textbox", { name: "MR Title" }).fill("Add the VPC module")
     await expect(
       mr.getByRole("button", { name: "Create Merge Request", exact: true }),
     ).toBeVisible()
+  })
+})
+
+/** The repositories of the page of two requests, each cloned by the GitClone of its name. */
+const REPOS = ["infra", "platform"] as const
+type Repo = (typeof REPOS)[number]
+/** The branch each repository's GitPullRequest opens its request from. */
+const BRANCH = { infra: "runbook/infra-vpc", platform: "runbook/platform-dns" } as const
+/** Who the token signs in as, as GitHub's stand-in answers. */
+const OCTO = { login: "octo-e2e", name: "Octo E2E", email: "octo@example.com" }
+
+/** The repository a create of the stand-in's is for, if `url` is one. */
+const createFor = (url: string): Repo | undefined =>
+  REPOS.find((repo) => url === `/api/v3/repos/acme/${repo}/pulls`)
+
+/**
+ * The page of two requests, written to the test's folder: GitClone `infra`
+ * and `platform`, each of a bare origin of the test's with one commit, a
+ * change in each, a fake GitHub sign-in, a GitPullRequest from each,
+ * `pr_infra` and `pr_platform`, and `links`, which reads both requests'
+ * URLs. Each clone reads its origin through its own `env`'s
+ * `url.<origin>.insteadOf`; each push goes to it through ssh's stand-in,
+ * as above. GitHub's stand-in answers with `answer`. It gives the runbook's
+ * folder, the launch's environment, the stand-in and each origin.
+ */
+async function twoRequests(testInfo: TestInfo, answer: Answer) {
+  const folder = testInfo.outputPath("forge")
+  fs.mkdirSync(folder, { recursive: true })
+  const origin = (repo: Repo) => path.join(folder, `${repo}.git`)
+  for (const repo of REPOS) {
+    const source = path.join(folder, `${repo}-source`)
+    fs.mkdirSync(source)
+    git(source, "init", "-q", "-b", "main")
+    fs.writeFileSync(path.join(source, "main.tf"), "root\n")
+    git(source, "add", ".")
+    git(
+      source,
+      "-c",
+      "user.name=Runbooks",
+      "-c",
+      "user.email=runbooks@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "First commit",
+    )
+    git(folder, "clone", "-q", "--bare", source, origin(repo))
+  }
+  const github = await forgeStandIn(answer)
+  const url = (repo: Repo) => `${github.web}/acme/${repo}.git`
+  const ssh = path.join(folder, "ssh")
+  fs.writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "git ${last#git-}"\n', {
+    mode: 0o755,
+  })
+  const gitconfig = path.join(folder, "gitconfig")
+  fs.writeFileSync(
+    gitconfig,
+    REPOS.map(
+      (repo) => `[url "ssh://runbooks.test${origin(repo)}"]\n\tpushInsteadOf = ${url(repo)}\n`,
+    ).join(""),
+  )
+  const runbook = path.join(folder, "two-requests")
+  fs.mkdirSync(runbook)
+  fs.writeFileSync(
+    path.join(runbook, "runbook.mdx"),
+    [
+      ...REPOS.flatMap((repo) => [
+        `<GitClone id="${repo}" title="Clone ${repo}" prefilledUrl="${url(repo)}" env={{ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.file://${origin(repo)}.insteadOf", GIT_CONFIG_VALUE_0: "${url(repo)}" }} />`,
+        `<Command id="${repo}_change" title="Change ${repo}" repository="${repo}" command="echo ${repo} > ${repo}.tf" />`,
+      ]),
+      `<Command id="github" title="Sign in to GitHub" command={\`echo "GITHUB_TOKEN=${TOKEN}" >> "$RUNBOOK_ENV"\necho "GITHUB_HOST=${github.host}" >> "$RUNBOOK_ENV"\`} />`,
+      ...REPOS.map(
+        (repo) =>
+          `<GitPullRequest id="pr_${repo}" title="Open ${repo}'s pull request" provider="github" repository="${repo}" envFrom={["github"]} dependsOn={["${repo}_change"]} prefilledPullRequestTitle="Change ${repo}" prefilledBranchName="${BRANCH[repo]}" />`,
+      ),
+      `<Command id="links" title="Read both requests" env={{ INFRA: "{{ .outputs.pr_infra.PR_URL }}", PLATFORM: "{{ .outputs.pr_platform.PR_URL }}" }} command={'echo "infra $INFRA"; echo "platform $PLATFORM"'} />`,
+      "",
+    ].join("\n\n"),
+  )
+  return {
+    runbook,
+    env: {
+      GIT_CONFIG_GLOBAL: gitconfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_SSH_COMMAND: ssh,
+      NODE_EXTRA_CA_CERTS: github.ca,
+    },
+    github,
+    origin,
+  }
+}
+
+// Main's #669: before it, a second PR/MR block on a page showed the first
+// one's log, status and request, and registered its outputs. The rebuild
+// carries none of that fix: this test shows each block keeps its own. Each
+// state asserted here was first read from the app's engine on the same
+// runbook.
+test.describe("Two GitPullRequest blocks on one page", () => {
+  test("each shows only its own log, status, request and outputs, the second run while the first waits for GitHub", async ({
+    launch,
+  }, testInfo) => {
+    // infra's create waits until the test lets it go: its run is still running.
+    let release = () => {}
+    const infraWaits = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { runbook, env, github, origin } = await twoRequests(
+      testInfo,
+      async ({ method, url, body }, web) => {
+        if (method === "GET" && url === "/api/v3/user") return [200, OCTO]
+        const repo = createFor(url)
+        if (method !== "POST" || repo === undefined) return [404, { message: "Not Found" }]
+        if (repo === "infra") await infraWaits
+        const number = REPOS.indexOf(repo) + 1
+        const { head } = JSON.parse(body) as { head: string }
+        return [
+          201,
+          { number, html_url: `${web}/acme/${repo}/pull/${number}`, head: { ref: head } },
+        ]
+      },
+    )
+    try {
+      const { page } = await launch({ args: [runbook], env })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const block = (id: string) => page.locator(`#runbook-block-${id}`)
+      const log = (id: string) => block(id).getByLabel("Log output", { exact: true })
+      const run = async (id: string, button = "Run") => {
+        await block(id).getByRole("button", { name: button, exact: true }).click()
+        await expect(block(id)).toHaveAttribute("data-status", "Done")
+        await expect(block(id)).toHaveAttribute("data-outcome", "success")
+      }
+      for (const repo of REPOS) {
+        await run(repo, "Clone")
+        await run(`${repo}_change`)
+      }
+      await run("github")
+
+      const create = (repo: Repo) =>
+        block(`pr_${repo}`).getByRole("button", { name: "Create Pull Request", exact: true })
+      await create("infra").click()
+      await expect
+        .poll(() => github.received.filter((r) => r.method === "POST").map((r) => r.url))
+        .toEqual(["/api/v3/repos/acme/infra/pulls"])
+      await expect(block("pr_infra")).toHaveAttribute("data-status", "Running")
+      await create("platform").click()
+      await expect(block("pr_platform")).toHaveAttribute("data-status", "Done")
+      await expect(block("pr_platform")).toHaveAttribute("data-outcome", "success")
+      // pr_platform's end is not pr_infra's: it still runs, with its own lines and no outputs.
+      await expect(block("pr_infra")).toHaveAttribute("data-status", "Running")
+      await expect(log("pr_infra")).toContainText(
+        `Opening a pull request on ${github.host} for acme/infra, from runbook/infra-vpc into main`,
+      )
+      await expect(log("pr_infra")).not.toContainText("platform")
+      await expect(block("pr_infra").getByLabel("Outputs", { exact: true })).toHaveCount(0)
+
+      release()
+      await expect(block("pr_infra")).toHaveAttribute("data-status", "Done")
+      await expect(block("pr_infra")).toHaveAttribute("data-outcome", "success")
+      for (const [repo, other] of [
+        ["infra", "platform"],
+        ["platform", "infra"],
+      ] as const) {
+        const number = String(REPOS.indexOf(repo) + 1)
+        const request = `${github.web}/acme/${repo}/pull/${number}`
+        await expect(log(`pr_${repo}`)).toContainText(
+          `Opening a pull request on ${github.host} for acme/${repo}, from ${BRANCH[repo]} into main`,
+        )
+        await expect(log(`pr_${repo}`)).toContainText(`Opened pull request #${number}: ${request}`)
+        await expect(log(`pr_${repo}`).getByRole("link", { name: request })).toHaveAttribute(
+          "href",
+          request,
+        )
+        await expect(log(`pr_${repo}`)).not.toContainText(other)
+        await expect(
+          block(`pr_${repo}`).getByLabel("Outputs", { exact: true }).locator("dd"),
+        ).toHaveText([number, request])
+      }
+
+      // A later block reads each request's URL from its own block's outputs.
+      await run("links")
+      await expect(log("links")).toContainText(`infra ${github.web}/acme/infra/pull/1`)
+      await expect(log("links")).toContainText(`platform ${github.web}/acme/platform/pull/2`)
+      // GitHub got one create from each branch, and each origin got its own branch alone.
+      expect(
+        github.received
+          .filter((r) => r.method === "POST")
+          .map((r) => [r.url, (JSON.parse(r.body) as { head: string }).head]),
+      ).toEqual([
+        ["/api/v3/repos/acme/infra/pulls", "runbook/infra-vpc"],
+        ["/api/v3/repos/acme/platform/pulls", "runbook/platform-dns"],
+      ])
+      for (const repo of REPOS)
+        expect(git(origin(repo), "branch", "--list", "--format=%(refname:short)")).toBe(
+          `main\n${BRANCH[repo]}`,
+        )
+    } finally {
+      release()
+      await github.close()
+    }
+  })
+
+  test("starts a rerun after a Cancel mid-run with a log of its own: none of the cancelled run's lines", async ({
+    launch,
+  }, testInfo) => {
+    // The first check of who the token signs in as waits, so the run is cancelled before it commits.
+    let release = () => {}
+    let held = false
+    const { runbook, env, github, origin } = await twoRequests(
+      testInfo,
+      async ({ method, url, body }, web) => {
+        if (method === "GET" && url === "/api/v3/user") {
+          if (!held) {
+            held = true
+            await new Promise<void>((resolve) => {
+              release = resolve
+            })
+          }
+          return [200, OCTO]
+        }
+        if (method !== "POST" || createFor(url) !== "infra") return [404, { message: "Not Found" }]
+        const { head } = JSON.parse(body) as { head: string }
+        return [201, { number: 1, html_url: `${web}/acme/infra/pull/1`, head: { ref: head } }]
+      },
+    )
+    try {
+      const { page } = await launch({ args: [runbook], env })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const block = (id: string) => page.locator(`#runbook-block-${id}`)
+      const pr = block("pr_infra")
+      const log = pr.getByLabel("Log output", { exact: true })
+      const run = async (id: string, button = "Run") => {
+        await block(id).getByRole("button", { name: button, exact: true }).click()
+        await expect(block(id)).toHaveAttribute("data-status", "Done")
+        await expect(block(id)).toHaveAttribute("data-outcome", "success")
+      }
+      await run("infra", "Clone")
+      await run("infra_change")
+      await run("github")
+      await pr.getByRole("button", { name: "Customize commit" }).click()
+
+      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
+      await expect.poll(() => github.received.map((r) => r.url)).toEqual(["/api/v3/user"])
+      await expect(log).toContainText(
+        `Opening a pull request on ${github.host} for acme/infra, from runbook/infra-vpc into main`,
+      )
+      await pr.getByRole("button", { name: "Cancel", exact: true }).click()
+      await expect(pr.locator(".block-status")).toHaveText("Cancelled")
+      // The cancelled run's lines stay in its own log.
+      await expect(log).toContainText("from runbook/infra-vpc into main")
+
+      await pr.getByRole("textbox", { name: "Branch Name" }).fill("runbook/infra-vpc-again")
+      await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
+      await expect(pr).toHaveAttribute("data-status", "Done")
+      await expect(pr).toHaveAttribute("data-outcome", "success")
+      const request = `${github.web}/acme/infra/pull/1`
+      await expect(log).toContainText(
+        `Opening a pull request on ${github.host} for acme/infra, from runbook/infra-vpc-again into main`,
+      )
+      await expect(log).toContainText(`Opened pull request #1: ${request}`)
+      await expect(log).not.toContainText(/runbook\/infra-vpc(?!-again)/)
+      await expect(pr.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
+        "1",
+        request,
+      ])
+      // The cancelled run pushed nothing: origin has the rerun's branch alone.
+      expect(git(origin("infra"), "branch", "--list", "--format=%(refname:short)")).toBe(
+        "main\nrunbook/infra-vpc-again",
+      )
+    } finally {
+      release()
+      await github.close()
+    }
   })
 })

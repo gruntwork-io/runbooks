@@ -34,7 +34,7 @@ export type Operand = Reference | { readonly _tag: "Constant"; readonly text: st
 
 /** An `if` condition as today's app evaluates it in the text a block shows. */
 export type Condition =
-  /** True when the operand is not empty. */
+  /** True as Go's `if` decides on the operand's value (`isTemplateTrue`): not false, 0, or an empty text, list or map. */
   | { readonly _tag: "Set"; readonly operand: Operand }
   /** `eq` (`equal`) or `ne` of two operands. */
   | {

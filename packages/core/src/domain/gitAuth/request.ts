@@ -40,24 +40,23 @@ export const CLI_SOURCE = "cli"
  * The settings the request gives the provider, by name. `providers` lists
  * the ones offered, comma-separated, the one the block starts on first;
  * `host` is the pinned host; `oauthScopes` is what the device flow asks for,
- * space-separated; `oauthClientId` is the OAuth app for every host and
- * `oauthClientId:<host>` one host's.
+ * space-separated. Each host's OAuth app is a setting of its own
+ * (`oauthClientIdSetting`).
  */
 export const SETTINGS = {
   providers: "providers",
   host: "host",
   oauthScopes: "oauthScopes",
-  oauthClientId: "oauthClientId",
 } as const
 
-/** The setting that names `host`'s OAuth app. */
-export const oauthClientIdSetting = (host: string) => `${SETTINGS.oauthClientId}:${host}`
+/** The setting that names a GitHub `host`'s OAuth app, `oauthClientId:<host>`. */
+export const oauthClientIdSetting = (host: string) => `oauthClientId:${host}`
 
-/** The OAuth app the settings name for a GitHub `host`: its own, else the one for every host. */
+/** The OAuth app the settings name for a GitHub `host`: its own, or none. */
 export const oauthClientIdFor = (
   settings: { readonly [name: string]: string },
   host: string,
-): string | undefined => settings[oauthClientIdSetting(host)] ?? settings[SETTINGS.oauthClientId]
+): string | undefined => settings[oauthClientIdSetting(host)]
 
 /** What the device flow asks for when the block names nothing: today's. */
 export const DEFAULT_OAUTH_SCOPES: ReadonlyArray<string> = ["repo"]

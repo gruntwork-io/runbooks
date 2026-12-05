@@ -72,7 +72,7 @@ The block's content is a YAML code fence with a `tools:` list, and nothing else.
 | `name` | Required. The command to look for on PATH, such as `tofu`. It starts with a letter or digit, and has only letters, digits, `.`, `_`, `+` and `-`, so it can't be a path. |
 | `description` | What the runbook uses the tool for. |
 | `version` | The versions the runbook works with, such as `">= 1.6"`. See [Version constraints](#version-constraints). Quote it: YAML reads an unquoted `1.10` as the number 1.1. |
-| `versionArgs` | The arguments that make the tool print its version, as a list such as `[version, --client]`, or a string that is split at spaces. Defaults to `--version` for a tool with a `version`. Give it to a tool without a `version` to publish the version it prints and to check that the tool runs. The arguments run as written: one that reads a value, such as `{{ .inputs.context }}`, is a configuration error. A template that is the tool's own, such as `--format "{{ .Client.Version }}"` for `docker version`, is kept as written. |
+| `versionArgs` | The arguments that make the tool print its version, as a list such as `[version, --client]`, or a string that is split at spaces. Defaults to `--version` for a tool with a `version`. Give it to a tool without a `version` to publish the version it prints and to check that the tool runs. The arguments run as written: one that reads a value, such as `{{ .inputs.context }}`, is a configuration error, and so is one the block couldn't show in the command it runs and gives to paste: one with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters. The error names the argument. A line break is fine: a script given with `-c` keeps its lines, inside the command's quotes. A template that is the tool's own, such as `--format "{{ .Client.Version }}"` for `docker version`, is kept as written. |
 | `install` | How to install the tool. |
 | `optional` | `true` for a tool the runbook can do without. A missing or outdated optional tool makes the check warn. Default `false`. |
 
@@ -135,7 +135,7 @@ The check runs only when the user clicks **Check the tools**, or **Check again**
 
 The check runs no script of the runbook's. Bash looks the tools up with a script of Runbooks' own, which takes the tool names as its arguments, then runs each tool at the path it found with the tool's `versionArgs` as its arguments, and nothing else. So it runs only what the tool list says, which is part of the runbook you trust. The block shows each tool's version command, such as `kubectl version --client`, before you trust the runbook, and the [trust prompt](/authoring/opening-runbooks/#trusting-a-runbook) lists each Prerequisites block among the blocks that may run commands and scripts on your computer.
 
-A tool's `versionArgs` can run more than a version check: `name: bash` with `versionArgs: [-c, "…"]` runs that script. The block shows it as `bash -c '…'`, so read the commands it shows before you trust a runbook.
+A tool's `versionArgs` can run more than a version check: `name: bash` with `versionArgs: [-c, "…"]` runs that script. The block shows it as `bash -c '…'`, each of the script's lines on a line of its own, so read the commands it shows before you trust a runbook.
 
 ### The log
 
@@ -177,7 +177,7 @@ The check looks on the PATH it runs with: the environment Runbooks started with,
 
 Before each check, **Check again** too, Runbooks reads PATH again from your login shell, on macOS and Linux, and adds the folders it has and Runbooks' doesn't to the end of the PATH every script starts with. It does the same each time its window comes to the front. So a tool you install yourself, in a terminal, is found when you check again, even into a folder your shell profile only now puts on PATH. One read runs at a time: a check that starts while one runs waits for the next, which starts when that one ends, so it sees what changed before you clicked. A check can wait up to about 20 seconds for a slow login shell.
 
-A login shell that hasn't finished within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. When PATH can't be read again, the check looks on the PATH from before, and says so below the tools and in its log, such as "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds. The check used the PATH from before." The tools still decide whether the check passes.
+A login shell that hasn't finished within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. When PATH can't be read again, the check looks on the PATH from before, and the block says so under its description as the check starts: **The run used the PATH from before**, and why, such as "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds." Its log says so too. The tools still decide whether the check passes. The block's note goes when it runs again or is reset, and a resumed session doesn't show it. The window shows a notice too, until a read ends well or you dismiss it: see [When PATH is read again](/security/shell-execution-context/#when-path-is-read-again).
 
 A block that installs a tool into a folder of its own, not one your login shell's PATH has, should put that folder on PATH in `$RUNBOOK_ENV`, and the Prerequisites block should name it in `envFrom`:
 
@@ -260,10 +260,11 @@ tests:
 ## What changed
 
 - The block needs a `title`. Before, it defaulted to "Tools this runbook needs".
-- The check reads PATH again from your login shell before every check, and says below the tools when it couldn't. Before, it read PATH again only when a tool was missing, and said so only in its log. Runbooks also reads it again each time its window comes to the front, for every script.
+- The check reads PATH again from your login shell before every check, and says under the block's description when it couldn't; the window says so too, in a notice at the top, until a read ends well or you dismiss it. Before, it read PATH again only when a tool was missing, and said so only in its log. Runbooks also reads it again each time its window comes to the front, for every script.
 - The check runs with the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. Before, it ran with the session's environment, which held every variable earlier blocks exported.
 - The block shows each tool's version command, before the runbook is trusted. Before, the commands showed only in instruction mode.
 - An argument in `versionArgs` that reads a value is a configuration error. Before, it reached the tool as text.
+- An argument in `versionArgs` with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters is a configuration error, which names it. Before, the check ran it.
 - Every mistake in the tool list is reported, each at its own line. Before, the block showed the first.
 - Each of a tool's outputs is published, empty when it doesn't apply: `<tool>_version` and `<tool>_error` for each tool with a `version` or `versionArgs`. Before, `<tool>_version` was published only for a tool found on PATH, and `<tool>_error` only for a broken tool, so a block that read one waited.
 - The button says **Check the tools** before the first check, in place of **Check**. After a check it says **Check again**, as before.

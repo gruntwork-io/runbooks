@@ -1,10 +1,10 @@
 /**
- * A run's environment, built per run from what its block names (ruled
- * 2026-11-23): the base environment, then each `envFrom` source in the
- * order written, then the block's own `env`, a later layer winning. No
- * layer sets a name Runbooks sets for every run. Nothing else reaches a
- * run: not another block's environment, not what an earlier run exported,
- * not what a source got from its own sources.
+ * A run's environment, built per run from what its block names: the base
+ * environment, then each `envFrom` source in the order written, then the
+ * block's own `env`, a later layer winning. No layer sets a name Runbooks
+ * sets for every run. Nothing else reaches a run: not another block's
+ * environment, not what an earlier run exported, not what a source got from
+ * its own sources.
  *
  * Every value is `Redacted` from the moment it enters until the block hands
  * the environment to its process. A message here names variables, never
@@ -20,6 +20,7 @@ import {
 import { blocksOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { isReservedEnvName } from "../document/envName.ts"
+import { markedInvisible } from "../document/invisible.ts"
 import { renderValueTemplate, type ValueSources } from "../document/valueTemplate.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
@@ -39,10 +40,9 @@ export const variableBytes = (name: string, value: string): number =>
 export type BaseEnvironment = ReadonlyMap<string, Redacted.Redacted<string>>
 
 /**
- * Whether the base environment leaves `name` out: a name a credential
- * block in `registry` declares (ambient credentials do not load, ruled
- * 2026-11-23), or a reserved one, which a process started from a run would
- * otherwise carry.
+ * Whether the base environment leaves `name` out: a name a credential block
+ * in `registry` declares (ambient credentials do not load), or a reserved
+ * one, which a process started from a run would otherwise carry.
  */
 export function leftOutOfBase(registry: Registry): (name: string) => boolean {
   const credentialNames = new Set(
@@ -90,6 +90,19 @@ export function withLiveEnvironment(
 }
 
 /**
+ * Why PATH is the one from before, as the entry point's read of it for a
+ * run says (`LiveEnvironment.freshPath`): the read failed or didn't finish
+ * within its time limit. `message` says what wasn't read and why, in the
+ * entry point's words, as a sentence, such as "Runbooks couldn't read PATH
+ * again from your login shell: /bin/zsh didn't finish within 10
+ * seconds.". The engine posts it under the run's block, as a notice in its
+ * own words (the block contract's `TaskBlock.freshPath`).
+ */
+export interface PathNotRead {
+  readonly message: string
+}
+
+/**
  * What a credential block's provider runs with: the base environment, and
  * the names the block itself declares (`envNames`) taken back from the
  * app's process environment, so an `env` detection source finds a login
@@ -131,9 +144,37 @@ export const taskSource = (
 
 /** What a Ready credential block gives a run: its provider's `env`, read as the run starts (`./credentials.ts`). */
 export interface CredentialHandle {
-  /** The provider refreshes first if it can. */
+  /**
+   * The provider refreshes first if it can. Its error's words are the
+   * provider's as a block's state holds them: redacted and cut.
+   */
   readonly env: Effect.Effect<CredentialEnv, CredentialError>
 }
+
+/**
+ * A run's failure for the credential `block` could not give it, `error`
+ * saying why, with the block and the kind for a client to name and link to
+ * (`TaskFailed.credential`). An expired login, within the engine's five
+ * minutes before its expiry or past it, says so in plain words, and where to
+ * sign in again, so the person knows what happened; any other kind keeps the
+ * provider's words, each invisible or control character marked as the block's
+ * status marks it (`markedInvisible`), since a status line and a CI log draw
+ * it raw. These are the words every client shows: the window's frame adds
+ * only the link (app-renderer's `credentialFailure`). `what` is what the run
+ * wanted of the block.
+ */
+export const credentialFailed = (
+  block: BlockId,
+  error: CredentialError,
+  what: "its credentials" | "its git credential",
+): TaskFailed =>
+  new TaskFailed({
+    message:
+      error.kind === "expired"
+        ? `The login at ${block} has expired or is about to. Sign in again there, then run this block again.`
+        : `${block} could not give the run ${what}: ${markedInvisible(error.message)}`,
+    credential: { block, kind: error.kind },
+  })
 
 /**
  * A credential block, through its handle. It gives only the names the block
@@ -148,12 +189,7 @@ export const credentialSource = (
 ): EnvSource => ({
   block,
   contribution: handle.env.pipe(
-    Effect.mapError(
-      (error) =>
-        new TaskFailed({
-          message: `${block} could not give the run its credentials: ${error.message}`,
-        }),
-    ),
+    Effect.mapError((error) => credentialFailed(block, error, "its credentials")),
     Effect.flatMap(({ values }) => {
       const declared = new Set(envNames)
       const given = values.filter((value) => value.to.includes("env"))
@@ -225,7 +261,11 @@ export const withReserved = (env: RunEnv, reserved: Readonly<Record<string, stri
   ),
 })
 
-/** Builds a run's environment from its layers, and says which variables two sources both set. */
+/**
+ * Builds a run's environment from its layers, says which variables two
+ * sources both set, and which block gave each variable a source gave
+ * (`TaskInput.envSources`).
+ */
 export const buildRunEnv = Effect.fnUntraced(function* ({
   base,
   sources,
@@ -260,7 +300,11 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
     (name) => sensitive.has(name),
   )
   if (tooLarge !== undefined) return yield* Effect.fail(tooLarge)
-  return { env: built, conflicts }
+  // The block that gave each variable a source set, but one the block's own `env` set over.
+  const givenBy: ReadonlyMap<string, BlockId> = new Map(
+    [...setBy].filter(([name]) => !Object.hasOwn(own, name)),
+  )
+  return { env: built, conflicts, givenBy }
 })
 
 const BASE = { layer: "the base environment" } as const

@@ -8,10 +8,14 @@ import type { GitHubClientShape } from "../services/GitHubClient.ts"
 import { GitLabClient } from "../services/GitLabClient.ts"
 import type { GitLabClientShape } from "../services/GitLabClient.ts"
 import { GitClient } from "../services/GitClient.ts"
+import { gitCliClient } from "../domain/git/gitCliClient.ts"
+import type { Environment } from "../services/Environment.ts"
+import type { FileSystem } from "../services/FileSystem.ts"
+import type { ProcessSpawner } from "../services/ProcessSpawner.ts"
 import type { GitClientShape } from "../services/GitClient.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import type { BoilerplateRendererShape } from "../services/BoilerplateRenderer.ts"
-import { GitHubApiError, GitLabApiError, GitError } from "../errors/index.ts"
+import { GitHubApiError, GitLabApiError, GitError, SpawnError } from "../errors/index.ts"
 
 // ---------------------------------------------------------------------------
 // Stub helpers
@@ -63,6 +67,13 @@ const makeStubGitHubClient = (overrides: Partial<GitHubClientShape> = {}): GitHu
         message: notConfigured("GitHubClient", "createPullRequest"),
       }),
     ),
+  findOpenPullRequest: (_token, _query) =>
+    Effect.fail(
+      new GitHubApiError({
+        status: 0,
+        message: notConfigured("GitHubClient", "findOpenPullRequest"),
+      }),
+    ),
   ...overrides,
 })
 
@@ -76,6 +87,13 @@ const makeStubGitLabClient = (overrides: Partial<GitLabClientShape> = {}): GitLa
       new GitLabApiError({
         status: 0,
         message: notConfigured("GitLabClient", "createPullRequest"),
+      }),
+    ),
+  findOpenPullRequest: (_token, _query) =>
+    Effect.fail(
+      new GitLabApiError({
+        status: 0,
+        message: notConfigured("GitLabClient", "findOpenPullRequest"),
       }),
     ),
   listLabels: (_token, _owner, _repo) =>
@@ -103,6 +121,33 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
       new GitError({
         command: "clone",
         stderr: notConfigured("GitClient", "cloneSimple"),
+        exitCode: 1,
+      }),
+    ),
+  environment: (_inherited, _options) => Effect.die(notConfigured("GitClient", "environment")),
+  environmentIn: (_checkout, _inherited) =>
+    Effect.fail(
+      new GitError({
+        command: "config --list",
+        stderr: notConfigured("GitClient", "environmentIn"),
+        exitCode: 1,
+      }),
+    ),
+  start: (_args, _env) =>
+    Effect.fail(new SpawnError({ command: "git", cause: notConfigured("GitClient", "start") })),
+  configValue: (_key) =>
+    Effect.fail(
+      new GitError({
+        command: "config --get",
+        stderr: notConfigured("GitClient", "configValue"),
+        exitCode: 1,
+      }),
+    ),
+  listRemoteRefs: (_url, _auth) =>
+    Effect.fail(
+      new GitError({
+        command: "ls-remote",
+        stderr: notConfigured("GitClient", "listRemoteRefs"),
         exitCode: 1,
       }),
     ),
@@ -139,14 +184,6 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
       new GitError({
         command: "remote",
         stderr: notConfigured("GitClient", "getRemoteUrl"),
-        exitCode: 1,
-      }),
-    ),
-  getOriginDefaultBranch: (_repoPath) =>
-    Effect.fail(
-      new GitError({
-        command: "symbolic-ref",
-        stderr: notConfigured("GitClient", "getOriginDefaultBranch"),
         exitCode: 1,
       }),
     ),
@@ -288,4 +325,26 @@ export const makeTestLayer = (options: TestLayerOptions = {}) =>
     makeTestGitLabClient(options.gitlab),
     makeTestGitClient(options.git),
     makeTestBoilerplate(options.boilerplate),
+  )
+
+/**
+ * The real GitClient (`gitCliClient`) over `spawner`, a test's own git, with
+ * `environment` as what git inherits (none when not given) and an empty
+ * in-memory file system unless `files` is given.
+ */
+export const gitClientOver = (
+  spawner: Layer.Layer<ProcessSpawner>,
+  options: {
+    readonly environment?: Layer.Layer<Environment>
+    readonly files?: Layer.Layer<FileSystem>
+  } = {},
+): Layer.Layer<GitClient> =>
+  gitCliClient.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        spawner,
+        options.environment ?? makeTestEnvironment(),
+        options.files ?? makeTestFileSystem(),
+      ),
+    ),
   )

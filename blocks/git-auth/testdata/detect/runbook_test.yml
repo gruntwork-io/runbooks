@@ -17,6 +17,10 @@ tests:
         expect: success
       - block: minted
         expect: success
+      - block: mint_lab
+        expect: success
+      - block: lab
+        expect: success
       - block: deploy
         expect: success
       - block: release
@@ -41,3 +45,15 @@ tests:
         expect: skip
       - block: deploy
         expect: blocked
+  # A token sent over http:// goes unencrypted, so only a block that pins
+  # the instance and sets allowPlainHttp gets one there. mint_lab's
+  # outputs name an instance over http://, in any case, which lab doesn't
+  # pin, so lab finds no token.
+  - name: an instance over plain http
+    env:
+      LAB_HOST: HTTP://gitlab.lab.example
+    steps:
+      - block: mint_lab
+        expect: success
+      - block: lab
+        expect: skip

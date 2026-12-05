@@ -1,7 +1,7 @@
 /**
  * Find in page, end to end: the old app's electron/e2e/find-in-page.spec.ts
- * on the rebuilt window (packages/app-renderer/src/find). No ruling changes
- * what it tests, so it has no behaviour-change patch. What differs:
+ * on the rebuilt window (packages/app-renderer/src/find). No behaviour change
+ * touches what it tests, so it has no behaviour-change patch. What differs:
  *
  * - Find…, Find Next and Find Previous are the Edit menu's items, clicked
  *   in main by id (`command`), as the old spec does. Each sends the page
@@ -28,7 +28,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
+import { resizeMainWindow, runInMain } from "./main-process.ts"
 import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
 
 const RUNBOOK = `# Find in page
@@ -280,7 +280,7 @@ test.describe("Find in page", () => {
   // The bar sits lower in the narrow layout, under its Markdown/Code toggle.
   for (const [layout, width] of [
     ["wide", 1280],
-    ["narrow", 900],
+    ["narrow", 1024],
   ] as const) {
     test(`brings a match out from under the find bar (${layout} layout)`, async ({
       launch,
@@ -391,7 +391,7 @@ test.describe("Find in page", () => {
   test("stays clear of the narrow layout's Markdown/Code toggle", async ({ launch }, testInfo) => {
     await launchOn(launch, testInfo, RUNBOOK, "Find in page")
     // Below 1250px, a Markdown/Code toggle shows above the runbook.
-    await resizeMainWindow(app, 900, 800)
+    await resizeMainWindow(app, 1024, 800)
     const codeTab = page.getByRole("button", { name: "Code", exact: true })
     await expect(codeTab).toBeVisible()
 

@@ -9,3 +9,7 @@
   title="Adopt a checkout of the infrastructure repository"
   prefilledUrl="https://git.example.com/acme/infra.git"
 />
+
+`writable` makes every file in the clone's `.git` writable, as a script in the clone may: the clone's objects are a pack git wrote, linked to no file of the checkout's, so the checkout's stay as they were.
+
+<Command id="writable" repository="adopt" command="chmod -R a+w .git" />

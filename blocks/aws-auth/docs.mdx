@@ -34,6 +34,26 @@ The block shows one tab per sign-in method the AWS provider offers:
 
 Each tab also has a **Default Region**, which `defaultRegion` fills in.
 
+Each tab's button, **Authenticate** on **Static Credentials**, **Sign in with SSO** on **AWS SSO** and **Use Selected Profile** on **Local Profile**, stays off until each field the tab needs holds a value.
+
+Each tab has an icon, and **AWS SSO** opens with a line saying what it does. Each field shows an example of what it takes, and **Default Region** says that it sets `AWS_REGION`.
+
+### Choosing which methods to offer
+
+`methods` lists the tabs the block shows, in the order it shows them: `"credentials"` (Static Credentials), `"sso"` (AWS SSO) and `"profile"` (Local Profile). Without it, the block shows all three. Use it when you know a method won't work for your runbook.
+
+```mdx
+<AwsAuth
+  id="aws"
+  title="Sign in to AWS"
+  methods={["sso", "profile"]}
+/>
+```
+
+The block opens on `defaultTab`, which `methods` must list, or else on the first method it lists. An empty list, a name the block has no method for, and a `defaultTab` that `methods` leaves out are configuration errors. A repeated name shows its tab once.
+
+`methods` doesn't change [credential detection](#credential-detection): keys the block finds in the environment or a block's outputs aren't tied to a tab, so it still takes them. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a login it signed in with only while it still offers that method.
+
 ## Props
 
 {/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
@@ -47,7 +67,8 @@ Each tab also has a **Default Region**, which `defaultRegion` fills in.
 | `ssoAccountId` | `string` | No |  | No | With `ssoRoleName`, the account the block signs in to: it refuses credentials that can't reach it, and after an SSO sign-in it selects it without asking. Alone, it pins nothing. |
 | `ssoRoleName` | `string` | No |  | No | With `ssoAccountId`, the role the block signs in as, in that account: it refuses credentials that can't reach it, and after an SSO sign-in it selects it without asking. Alone, it pins nothing. |
 | `defaultRegion` | `string` | No | `"us-east-1"` | No | Fills in each tab's Default Region, and is the region a run gets when the credentials name none. |
-| `defaultTab` | `string` | No | `"credentials"` | No | The tab the block opens on: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). |
+| `defaultTab` | `string` | No | `"credentials"` | No | The tab the block opens on: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). With `methods`, one it lists; without this prop, the first it lists. |
+| `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). Without it, every one. |
 | `detectCredentials` | `false \| ("env" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the AWS environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
@@ -57,7 +78,7 @@ Each tab also has a **Default Region**, which `defaultRegion` fills in.
 
 {/* End of the props table. */}
 
-More on [pre-selecting the account and role](#pre-selecting-the-account-and-role) (`ssoAccountId`, `ssoRoleName`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+More on [choosing which methods to offer](#choosing-which-methods-to-offer) (`methods`), [pre-selecting the account and role](#pre-selecting-the-account-and-role) (`ssoAccountId`, `ssoRoleName`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 ### Values in the props
 
@@ -67,7 +88,7 @@ A prop can read a form's field, as `{{ .inputs.name }}` from an Inputs block tha
 <AwsAuth title="Sign in to AWS" id="aws" inputsId="account" ssoAccountId="{{ .inputs.AccountId }}" ssoRoleName="Admin" />
 ```
 
-The block waits for what its props read, as a [Command](/authoring/blocks/command/) does: for each block whose output they read to finish, and for each field they read to have a value. Until the form is first submitted, the block gets the values it started with, as other blocks do. After that, it gets the values of the form's latest Submit, not each change as the user types: what it signs in with changes only when the user submits, so it never signs in with a half-typed account or region. A prop that reads a value that doesn't exist, or that its value makes invalid, is an error the block shows, until what it reads changes. An agent can't sign in while a form that `inputsId` names hasn't been submitted.
+The block waits for what its props read, as a [Command](/authoring/blocks/command/) does: for each block whose output they read to finish, and for each field they read to have a value. Until the form is first submitted, the block gets the values it started with, as other blocks do. After that, it gets the values of the form's latest Submit, not each change as the user types: what it signs in with changes only when the user submits, so it never signs in with a half-typed account or region. A prop that reads a value that doesn't exist, or that its value makes invalid, is an error the block shows, until what it reads changes. So is a prop that still holds `{{ }}` once filled, which Runbooks never fills in: a value that holds one, such as an answer of `{{ .inputs.Other }}`, or an action it leaves as written, such as `{{ upper .inputs.Name }}`. Its error names the prop and the character where that `{{` starts, and quotes none of the prop's text, which may be a secret. `title` and `description` may hold `{{ }}`: they only show. An agent can't sign in while a form that `inputsId` names hasn't been submitted.
 
 When a value its props read changes, the block starts over with the new values: once the user submits the form again with a field it reads changed, or once a block whose output it reads gives a new one. It stops what it was doing and drops the credentials it gave, so a block that names it in `envFrom` waits for it again. It then tries the login it had again, if that still fits the new props, and otherwise looks for credentials as it did at first. A change that only its `title` or `description` reads starts nothing over: they show the value, and wait for nothing. A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in them.
 
@@ -133,7 +154,7 @@ The block looks once the runbook is trusted, at each source in order, and offers
 | `{[{ block: 'assume-role' }, 'env']}` | Waits for `assume-role` first, and falls back to the environment if it fails or gives no credentials |
 | `{['env', { block: 'assume-role' }]}` | Checks the environment first, and waits for `assume-role` only if the environment has no credentials |
 
-If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to AWS trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)).
+If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. When no source had any, it says "No existing credentials found. Sign in below." beside **Check again**. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to AWS trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)).
 
 Each of these is a configuration error, which shows in the block's place:
 
@@ -162,11 +183,11 @@ When the block finds credentials and pins no account and role, it shows who they
 
 ## Expiring credentials
 
-The card shows when the credentials expire. Five minutes before then, the block gets fresh ones where it can, and the card shows the new expiry: an AWS SSO role's, while the SSO sign-in lasts; a profile's, by signing in with it again; and a web identity's, by assuming its role again with the token its file holds then. Keys typed in **Static Credentials**, or found as keys in a source, aren't renewed. If the block gets no fresh credentials, it treats them as expired: the blocks that name it no longer get them, and it asks the user to sign out and sign in again.
+The card shows when the credentials expire. Five minutes before then, the block gets fresh ones where it can, and the card shows the new expiry: an AWS SSO role's, while the SSO sign-in lasts; a profile's, by signing in with it again; and a web identity's, by assuming its role again with the token its file holds then. Keys typed in **Static Credentials**, or found as keys in a source, aren't renewed. If the block gets no fresh credentials, it treats them as expired: it says "The login has expired or is about to", the blocks that name it no longer get them and wait for it again, and it asks the user to sign out and sign in again. A run fails for them only when it starts before the block has moved, such as one started just as the computer wakes from sleep: it fails, saying the login has expired or is about to, with a link to this block.
 
 ## Instruction mode
 
-In instruction mode, the block shows "Log into AWS", with the account `ssoAccountId` names, and the SSO start URL, region and role, so the reader can sign in by hand. It doesn't sign in.
+In instruction mode, the block shows "Log into AWS", with the account `ssoAccountId` names, and the SSO start URL, region and role, so the reader can sign in by hand. It leaves out the SSO start URL and region when `methods` leaves out AWS SSO. A value that can't be pasted safely is left out, and the block says why: one with a line break or a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or one over 4,096 characters long. It doesn't sign in.
 
 ## Testing
 

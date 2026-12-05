@@ -185,11 +185,6 @@ describe("wasmBoilerplate's single-string renders", () => {
     const wasm: WasmRuntimeShape = {
       renderTemplate,
       renderPreview: () => notImplemented("renderPreview") as never,
-      renderFiles: () => notImplemented("renderFiles") as never,
-      prepareBundle: () => notImplemented("prepareBundle") as never,
-      renderFilesWithHandle: () => notImplemented("renderFilesWithHandle") as never,
-      releaseBundle: () => Effect.void,
-      isReady: Effect.succeed(true),
     }
     return Layer.provide(
       wasmBoilerplate(CLI),

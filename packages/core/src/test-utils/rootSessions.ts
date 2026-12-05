@@ -3,20 +3,23 @@
  * real filesystem: two toy tasks, and a trusted session to run them in.
  * `Touch` names one path, in the root its props say. `Clone` makes a
  * repository where its `localPath` field says, as GitClone does, and with
- * `fresh` makes that folder anew (`makesRepository`), as GitClone's clone
- * does: a run told to delete the folder deletes it, as GitClone's Delete &
- * Clone does. Each notes its latest run's input, by its `label` prop.
+ * `fresh` asks, as GitClone's clone does, when that folder is already
+ * there (`question`), what to do with it: a run told to delete it deletes
+ * it, as GitClone's Delete & Clone does. `Asks` asks what its props say,
+ * whatever is on disk. Each notes its latest run's input, by its `label`
+ * prop.
  */
 import path from "node:path"
 import { Effect, type Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
-  type ExistingFolderChoice,
+  type RepositoryRef,
   Root,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import { Engine } from "../engine/engine.ts"
 import { type ApprovalId, Caller, type SessionId, type SettingsChange } from "../engine/protocol.ts"
 import { SettingsStore } from "../engine/settings.ts"
@@ -26,15 +29,33 @@ import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
+import { statusOf } from "./views.ts"
 import { TOY_REGISTRY, toyFormSpec } from "./toyRegistry.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
-/** The input of each block's latest run, by its label. */
-type Seen = Map<string, TaskInput<string>>
+/**
+ * The input of each block's latest run, by its label: with the repository
+ * it was given, for a `Touch` that names one.
+ */
+type Input = TaskInput<string> & { readonly repository?: RepositoryRef }
+type Seen = Map<string, Input>
+
+/** What the toy Clone asks of a folder already there, as GitClone does. */
+export const CLONE_QUESTION = {
+  heading: "The folder is already there",
+  message: "Delete it and clone in its place, or use it as it is.",
+  choices: [
+    { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+    { key: "use", label: "Use existing", does: "It uses the folder already there, as it is." },
+  ],
+} as const
+
+/** What the toy Asks offers. */
+export const ASKS_CHOICES = [{ key: "go", label: "Go", does: "It goes." }] as const
 
 const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
-  const note = (label: string) => (input: TaskInput<string>) =>
+  const note = (label: string) => (input: Input) =>
     Stream.fromEffectDrain(Effect.sync(() => seen.set(label, input)))
   return {
     ...TOY_REGISTRY,
@@ -57,7 +78,6 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       paths: (p) => ({ target: { root: p.root, path: p.path } }),
       run: (p, input) => note(p.label)(input),
       instruction: () => [],
-      plugins: [],
     }),
     Clone: defineTask({
       name: "Clone",
@@ -67,11 +87,13 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         label: Schema.String,
         localPath: Schema.optionalKey(Schema.String),
         fresh: Schema.optionalKey(Schema.Boolean),
+        /** The branch its run says it checked out (`CheckedOut`); none unless given. */
+        branch: Schema.optionalKey(Schema.String),
       }),
       children: { kind: "none" },
       references: {},
       runbookFiles: () => [],
-      provides: ["run", "repository"],
+      provides: ["run"],
       effects: ["repository", "network"],
       outputs: () => ({}),
       fields: (p) =>
@@ -84,23 +106,70 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         return { target: { root: "working", path: typeof localPath === "string" ? localPath : "" } }
       },
       repository: "target",
-      makesRepository: (p) => p.fresh === true,
+      question: {
+        choices: CLONE_QUESTION.choices,
+        ask: (p, { paths }) =>
+          Effect.gen(function* () {
+            if (p.fresh !== true || !(yield* (yield* FileSystem).exists(paths.target)))
+              return Option.none()
+            const { heading, message } = CLONE_QUESTION
+            return Option.some({ subject: paths.target, heading, message })
+          }),
+      },
       run: (p, input) =>
         Stream.concat(
-          Stream.fromEffectDrain(
-            Effect.gen(function* () {
-              const target = input.paths["target"]
-              if (target !== undefined && Option.contains(input.existingFolder, "delete"))
-                yield* (yield* FileSystem)
-                  .rm(target, { recursive: true, force: true })
-                  .pipe(Effect.orDie)
-              yield* cloning
-            }),
+          Stream.concat(
+            Stream.fromEffectDrain(
+              Effect.gen(function* () {
+                const target = input.paths["target"]
+                if (target !== undefined && Option.contains(input.answer, "delete"))
+                  yield* (yield* FileSystem)
+                    .rm(target, { recursive: true, force: true })
+                    .pipe(Effect.orDie)
+                yield* cloning
+              }),
+            ),
+            note(p.label)(input),
           ),
-          note(p.label)(input),
+          p.branch === undefined
+            ? Stream.empty
+            : Stream.make({ _tag: "CheckedOut", branch: p.branch } as const),
         ),
       instruction: () => [],
-      plugins: [],
+    }),
+    Asks: defineTask({
+      name: "Asks",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({
+        label: Schema.String,
+        /** Its subject, `repeat` times over. */
+        subject: Schema.String,
+        repeat: Schema.optionalKey(Schema.Int),
+        subjectLabel: Schema.optionalKey(Schema.String),
+        heading: Schema.optionalKey(Schema.String),
+        message: Schema.optionalKey(Schema.String),
+      }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["files"],
+      outputs: () => ({}),
+      question: {
+        choices: ASKS_CHOICES,
+        ask: (p) =>
+          Effect.succeed(
+            Option.some({
+              subject: p.subject.repeat(p.repeat ?? 1),
+              ...(p.subjectLabel === undefined ? {} : { subjectLabel: p.subjectLabel }),
+              heading: p.heading ?? "Asks",
+              message: p.message ?? "Go?",
+            }),
+          ),
+      },
+      run: (p, input) => note(p.label)(input),
+      instruction: () => [],
     }),
   }
 }
@@ -110,33 +179,44 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
   return {
     set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       engine.setValues({ ...target(block), values }),
-    /** A form's folders, as its view has them now. */
-    folders: (block: string) => Effect.map(engine.getBlock(target(block)), (view) => view.folders),
+    /** A block's view data, as its view has it now. */
+    viewData: (block: string) =>
+      Effect.map(engine.getBlock(target(block)), (view) =>
+        view.class === "credential" ? undefined : view.viewData,
+      ),
     /** The block's status once its run ends. */
     run: (block: string) =>
       Effect.gen(function* () {
         yield* engine.runBlock(target(block))
         const done = yield* engine.waitForBlock({ ...target(block), timeoutMillis: 5000 })
-        return done.block.status
+        return statusOf(done.block)
       }),
     /**
-     * What RunBlock answers, saying what to do with an existing folder if
-     * `choice` is given: about the folder at `folder`, as a window answers
-     * the question it shows, or else ahead, as the test CLI does.
+     * What RunBlock answers, with `choice` as its answer to the block's
+     * question if given: a reply about `subject`, as a window answers the
+     * question it shows, or else sent ahead, as the test CLI does.
      */
-    ask: (block: string, choice?: ExistingFolderChoice, folder?: string) =>
+    ask: (block: string, choice?: string, subject?: string) =>
       engine.runBlock({
         ...target(block),
         ...(choice === undefined
           ? {}
-          : { existingFolder: { choice, ...(folder === undefined ? {} : { path: folder }) } }),
+          : {
+              answer:
+                subject === undefined ? { choice, ahead: true as const } : { choice, subject },
+            }),
       }),
     /** The block as it is now. */
     view: (block: string) => engine.getBlock(target(block)),
     /** The block once it is not running or waiting, or after `timeoutMillis`. */
     wait: (block: string, timeoutMillis = 5000) =>
       engine.waitForBlock({ ...target(block), timeoutMillis }),
-    cancel: (block: string) => engine.cancelBlock(target(block)),
+    /** CancelBlock, for the question about `subject` only if given, as a window's Cancel on it is. */
+    cancel: (block: string, subject?: string) =>
+      engine.cancelBlock({
+        ...target(block),
+        ...(subject === undefined ? {} : { subject }),
+      }),
     /** Answers an approval, as the person. */
     resolve: (approval: ApprovalId, approve: boolean) =>
       engine.resolveApproval({ session, approval, approve }),
@@ -178,6 +258,8 @@ export const withRootsSession = <A, E>(
     readonly cloning?: Effect.Effect<void>
     /** The settings the engine starts with: agent access, for one. */
     readonly settings?: SettingsChange
+    /** A test's own blocks, beside these. */
+    readonly blocks?: Registry
   },
   use: UseRootsSession<A, E>,
 ): Promise<A> => {
@@ -197,7 +279,7 @@ export const withRootsSession = <A, E>(
     }).pipe(
       Effect.provide(
         Engine.layer({
-          registry: rootsRegistry(seen, setup.cloning ?? Effect.void),
+          registry: { ...rootsRegistry(seen, setup.cloning ?? Effect.void), ...setup.blocks },
           appVersion: "0.31.0",
           workingFolders: setup.workingFolders,
           stateFolders: "/state",

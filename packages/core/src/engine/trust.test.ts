@@ -35,6 +35,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { asCredential, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import { RUN_FILE_LIMITS } from "./runFiles.ts"
 import { Caller, type RunResult } from "./protocol.ts"
@@ -66,7 +67,6 @@ const fileForm = defineForm({
       ),
     )
   },
-  plugins: [],
 })
 
 const failed = (what: string) => (cause: { readonly message: string }) =>
@@ -106,7 +106,6 @@ const script = defineTask({
       }),
     ),
   instruction: (p) => [{ kind: "code", language: "bash", code: `bash ${p.path}` }],
-  plugins: [],
 })
 
 /** A block of each class: Note, Form and FileForm, Script, GitLogin and CloudLogin. */
@@ -279,7 +278,7 @@ describe("an untrusted session", () => {
           expect((yield* engine.runBlock(target(form)))._tag).toBe("Submitted")
         expect((yield* engine.runBlock(target("deploy")))._tag).toBe("Started")
         const ran = yield* engine.waitForBlock({ ...target("deploy"), timeoutMillis: 5000 })
-        expect(ran.block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf(ran.block)).toEqual({ _tag: "Done", outcome: "success" })
 
         const working = `/work/${session}`
         // The folder the engine makes for the files and the folder the script writes to.
@@ -337,7 +336,7 @@ describe("an untrusted session", () => {
         const { session, trust } = opened.session
         const cloud = { session, block: blockId("cloud") }
 
-        const before = yield* engine.getBlock(cloud)
+        const before = asCredential(yield* engine.getBlock(cloud))
         expect(before.status).toEqual({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })
         expect(before.credential).toBeUndefined()
         expect(before.actions).toEqual([])
@@ -345,7 +344,7 @@ describe("an untrusted session", () => {
 
         yield* engine.trustSession({ session, hash: trust.hash })
         const after = yield* engine.waitForBlock({ ...cloud, timeoutMillis: 5000 })
-        expect(after.block.credential?._tag).toBe("SignedOut")
+        expect(asCredential(after.block).credential?._tag).toBe("SignedOut")
         expect(after.block.actions).toEqual(["credential"])
         expect(calls).toEqual([...READING_THE_RUNBOOK, ...STATE_FOLDERS(session)])
         yield* engine.closeSession({ session })

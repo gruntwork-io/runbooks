@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockView, DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockId, DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { type Following, followingOf } from "./following.ts"
@@ -14,7 +14,7 @@ import type { ScriptFilesShown } from "./scriptFiles.ts"
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const RELOADED = `sha256:${"2".repeat(64)}`
-const GREET = Schema.decodeSync(BlockView.fields.block)("greet")
+const GREET = Schema.decodeSync(BlockId)("greet")
 
 const SETTINGS = Schema.decodeUnknownSync(Settings)({
   theme: "system",
@@ -205,15 +205,16 @@ describe("the window reading a block's script files for its source view", () => 
   })
 
   it("drops a read of a runbook the page does not draw, and shows the read of the one it draws next", async () => {
-    // The engine reloaded the runbook before the window read the event that says so.
     const engine: Engine = {
-      document: documentOf(RELOADED),
+      document: documentOf(DRAWN),
       files: filesOf(RELOADED, "echo v2\n"),
     }
     const main = mainFor(engine)
     await watching(main, ({ following, until, asked }) =>
       Effect.gen(function* () {
         yield* until((drawn) => drawn === DRAWN)
+        // The engine reloads the runbook once the window drew it, before the window reads the event that says so.
+        engine.document = documentOf(RELOADED)
         following.scriptFiles.open(GREET)
         while (asked().length === 0) yield* settle
         yield* settle

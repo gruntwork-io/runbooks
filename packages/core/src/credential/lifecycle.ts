@@ -12,9 +12,14 @@ import { Schema } from "effect"
 import {
   CredentialError,
   type CredentialRequest,
+  LeftOut,
   Requirement,
 } from "@runbooks/blocks-core/contract"
+import { IconName } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { cutText } from "../cut-text.ts"
+import { markedInvisible } from "../document/invisible.ts"
+import { TreeNode } from "../document/tree.ts"
 import { Identity, Level, Method, Target } from "./provider.ts"
 
 /**
@@ -26,11 +31,82 @@ import { Identity, Level, Method, Target } from "./provider.ts"
  */
 export const EXPIRY_WARNING_MILLIS = 5 * 60_000
 
-/** A sign-in method as the view draws it: the provider's method with the block's defaults filled in. */
+/**
+ * The most of a provider's words, such as an error's message, that a
+ * client is given or draws, in UTF-16 code units, the cut's note
+ * included: a page, well below the plugin's 1,048,576-byte line.
+ */
+export const MAX_PROVIDER_WORDS = 2_000
+
+const COUNT = new Intl.NumberFormat("en-US")
+
+/** Each character past U+FFFF, which takes two UTF-16 code units. */
+const ASTRAL = /[\u{10000}-\u{10FFFF}]/gu
+
+/** What cut words end with: how long they were, in characters (code points). */
+const cutNote = (text: string): string =>
+  `… cut here: the provider's text is ${COUNT.format(text.length - (text.match(ASTRAL)?.length ?? 0))} characters long.`
+
+/**
+ * A provider's words as every client gets them: `text` whole when it
+ * fits MAX_PROVIDER_WORDS, else its start and a note of how long it was,
+ * in MAX_PROVIDER_WORDS in all, never ending in half a character
+ * (`cutText`). Words it gave back come back unchanged, so the engine and
+ * a window that both cut agree.
+ */
+export function providerWords(text: string): string {
+  if (text.length <= MAX_PROVIDER_WORDS) return text
+  const note = cutNote(text)
+  return cutText(text, MAX_PROVIDER_WORDS - note.length) + note
+}
+
+/**
+ * The longest name of what a login lacks (a scope or role in `unmet`)
+ * that a block's state keeps, in UTF-16 code units: a longer one is cut to
+ * fit with an ellipsis.
+ */
+export const MAX_UNMET_NAME = 200
+
+/**
+ * A name of what a login lacks as every client gets it: `name` whole when
+ * it fits MAX_UNMET_NAME, else its start and "…" in MAX_UNMET_NAME in all,
+ * never ending in half a character (`cutText`). A name it gave back comes
+ * back unchanged, so the engine and a window that both cut agree.
+ */
+export function unmetName(name: string): string {
+  return name.length <= MAX_UNMET_NAME ? name : `${cutText(name, MAX_UNMET_NAME - 1)}…`
+}
+
+/**
+ * The block's look of a sign-in method (`MethodLook`), its markdown parsed
+ * as the window walks it (`markdownTree`).
+ */
+export const MethodLookView = Schema.Struct({
+  icon: Schema.optionalKey(IconName),
+  /** What the method does, under the tabs. */
+  description: Schema.optionalKey(TreeNode),
+  /** The sign-in button's words. Absent: the window's own. */
+  submit: Schema.optionalKey(Schema.String),
+  /** Disclosures under the button, each a question and its answer. */
+  help: Schema.Array(Schema.Struct({ question: Schema.String, answer: TreeNode })),
+  /** By field name: an example of what to type, shown in the empty box, and a line under the field. */
+  fields: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      placeholder: Schema.optionalKey(Schema.String),
+      help: Schema.optionalKey(TreeNode),
+    }),
+  ),
+})
+export type MethodLookView = typeof MethodLookView.Type
+
+/** A sign-in method as the view draws it: the provider's method with the block's defaults and look filled in. */
 export const MethodView = Schema.Struct({
   ...Method.fields,
   /** From the block's `methodDefaults`. Never holds a secret field. */
   defaults: Schema.Record(Schema.String, Schema.String),
+  /** From the block's `methodLooks`. Absent: the block gives none for the method. */
+  look: Schema.optionalKey(MethodLookView),
 })
 export type MethodView = typeof MethodView.Type
 
@@ -43,6 +119,13 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("SignedOut", {
     methods: Schema.Array(MethodView),
     defaultMethod: Schema.optionalKey(Schema.String),
+    /**
+     * Detection just looked in each of the block's sources and found no
+     * login, which the view says. Absent once anything else signed the
+     * block out: a found login declined or refused, a sign-in that failed,
+     * a sign-out, or a block that looks nowhere.
+     */
+    nothingFound: Schema.optionalKey(Schema.Literal(true)),
     /** Why the last attempt did not sign in: cancelled, access denied. */
     lastError: Schema.optionalKey(CredentialError),
   }),
@@ -78,6 +161,14 @@ export const CredentialState = Schema.Union([
      */
     identity: Schema.optionalKey(Identity),
     unmet: Schema.Array(Requirement),
+    /** How many scopes and roles it lacks that `unmet` leaves out (the engine's `shownUnmet`). */
+    unmetMore: Schema.optionalKey(LeftOut),
+    /**
+     * The provider's `requirementNotMet` message, in its words: what the
+     * login lacks, such as the scopes it names. Text it was given may be in
+     * it, so a window draws it as plain text, bounded.
+     */
+    message: Schema.optionalKey(Schema.String),
   }),
   Schema.TaggedStruct("Ready", { identity: Identity, source: Schema.String }),
   /** Within `EXPIRY_WARNING_MILLIS` of expiry, or past it. `identity.expiresAt` says which. */
@@ -137,10 +228,32 @@ export const TRANSITIONS: {
   Unavailable: ["Detecting", "SignedOut"],
 }
 
+const encodeError = Schema.encodeSync(CredentialError)
+const decodeError = Schema.decodeSync(CredentialError)
+
+/**
+ * `error` with the provider's words in place of its own: `message`, and
+ * `unmet` and `unmetMore` when given; every other field as it was.
+ */
+export const withWords = (
+  error: CredentialError,
+  words: Pick<CredentialError, "message"> & Partial<Pick<CredentialError, "unmet" | "unmetMore">>,
+): CredentialError => decodeError({ ...encodeError(error), ...words })
+
+/** What a RequirementNotMet's status says in the engine's own words. */
+const LACKS = "The signed-in identity does not hold what the block requires."
+
 /**
  * The block's status for every client that does not draw the auth view:
  * dependents, the progress bar, the CLI and MCP. The block's env and
  * outputs exist only while it is `Done`, so `Expired` withdraws them.
+ *
+ * The provider's words in an error are for an agent or a terminal to
+ * read, so each invisible character in them is marked
+ * (`markedInvisible`). A RequirementNotMet's come after the engine's own
+ * sentence, labelled as the provider's, so none reads as the engine's.
+ * An Unavailable's error is the provider's or the engine's, which its
+ * message does not say, so it is not labelled.
  */
 export function statusOf(state: CredentialState): BlockStatus {
   switch (state._tag) {
@@ -159,8 +272,12 @@ export function statusOf(state: CredentialState): BlockStatus {
         _tag: "Failed",
         error: new CredentialError({
           kind: "requirementNotMet",
-          message: "The signed-in identity does not hold what the block requires.",
+          message:
+            state.message === undefined
+              ? LACKS
+              : `${LACKS} The provider said: ${markedInvisible(state.message)}`,
           unmet: state.unmet,
+          ...(state.unmetMore === undefined ? {} : { unmetMore: state.unmetMore }),
         }),
       }
     case "Expired":
@@ -169,15 +286,17 @@ export function statusOf(state: CredentialState): BlockStatus {
         error: new CredentialError({ kind: "expired", message: "The credential has expired." }),
       }
     case "Unavailable":
-      return { _tag: "Failed", error: state.error }
+      return {
+        _tag: "Failed",
+        error: withWords(state.error, { message: markedInvisible(state.error.message) }),
+      }
   }
 }
 
 /**
- * Open decision 7: a detected login is used with no click when the block
- * pins what it should match, and waits in `Found` for confirmation when the
- * block pins nothing. Ruling "always confirm" makes this `true`; "never
- * confirm" makes it `false`.
+ * A detected login is used with no click when the block pins what it should
+ * match, as the pins check it, and waits in `Found` for confirmation when
+ * the block pins nothing, as then any login matches.
  */
 export function confirmsDetected(request: Pick<CredentialRequest, "pins">): boolean {
   return Object.keys(request.pins).length === 0

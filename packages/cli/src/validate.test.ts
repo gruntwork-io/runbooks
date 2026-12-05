@@ -3,6 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { CliError } from "effect/cli"
+import * as blocks from "@runbooks/blocks"
+import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { FileReadError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
@@ -136,6 +138,45 @@ describe("runbooks validate", () => {
     const json = decodeReport((await validate(["big", "good", "--output", "json"])).stdout)
     expect(json.failure).toBeUndefined()
     expect(json.runbooks.map((r) => r.errors.map((e) => e.code))).toEqual([["tooLarge"], []])
+  })
+
+  it("quotes a name and a type from a boilerplate.yml cut short, with each control or invisible character named", async () => {
+    // A block whose form is the boilerplate.yml its `path` names, found by
+    // its hook, as a test outside the block's folder may not name it.
+    const registry: Registry = blocks
+    const tag = Object.keys(registry).find((name) => {
+      const entry = registry[name]!
+      return (
+        !isAlias(entry) &&
+        blocksOf(registry, name).some((block) => block.ignoredSettings !== undefined)
+      )
+    })
+    const at = path.join(folder.path, "echo")
+    mkdirSync(path.join(at, "cfg"), { recursive: true })
+    writeFileSync(path.join(at, "runbook.mdx"), `<${tag} id="cfg" path="cfg" />\n`)
+    const long = "t".repeat(250_000)
+    writeFileSync(
+      path.join(at, "cfg", "boilerplate.yml"),
+      [
+        "variables:",
+        String.raw`  - name: "a\x1b[2Jb\u202Ec"`,
+        `    type: ${long}`,
+        "    x-schema: { a: string }",
+        "  - name: d",
+        String.raw`    type: "Str\x1bing\u202E"`,
+        "    x-schema-instance-label: Entry",
+        "",
+      ].join("\n"),
+    )
+    const run = await runCliForTest(["validate", "echo"], { registry, cwd: folder.path, env: {} })
+    expect(run.code).toBe(EXIT.success)
+    for (const character of ["\u001b", "\u202e"]) expect(run.stdout).not.toContain(character)
+    expect(run.stdout).not.toContain("t".repeat(61))
+    expect(run.stdout).toContain(
+      `"a<U+001B>[2Jb<U+202E>c" has the type ${"t".repeat(60)}…: remove it.`,
+    )
+    expect(run.stdout).toContain('"d" has the type Str<U+001B>ing<U+202E>: remove it.')
+    expect(run.stdout.length).toBeLessThan(2_000)
   })
 
   it("passes a runbook that only warns", async () => {
@@ -298,7 +339,6 @@ describe("the runbooks command line", () => {
     })
   })
 
-  // Review of rebuild/main at ea085423, finding 27.
   it("refuses --wizard, which would read the keyboard, as a flag it does not have", async () => {
     const asked = (argv: ReadonlyArray<string>) =>
       runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })
@@ -317,7 +357,6 @@ describe("the runbooks command line", () => {
     expect(help.stdout).not.toContain("--wizard")
   })
 
-  // Review of rebuild/main at ea085423, finding 28.
   it("writes a refused command line's json report from what the parser read: the command, and the flag as written", async () => {
     const asked = (argv: ReadonlyArray<string>) =>
       runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })
@@ -383,7 +422,7 @@ describe("the runbooks command line", () => {
     expect(run.stdout).toContain("--output")
   })
 
-  // Review of rebuild/main at ea085423, finding 46: it said open "lands with phase 3".
+  // Before the fix, the refusal said open "lands with phase 3".
   it("fails open, which is not built yet, saying how to open a runbook instead", async () => {
     for (const argv of [["open"], ["open", "./runbook"], ["./runbook"]]) {
       const run = await runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })

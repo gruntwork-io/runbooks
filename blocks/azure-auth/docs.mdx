@@ -34,11 +34,33 @@ The block shows one tab per sign-in method the Azure provider offers:
 
 Each tab takes a **Tenant ID**, optional on **Azure CLI** and **Device Code**. Enter one to sign in to that tenant directly, such as a tenant where you're a guest. A `tenantId` prop fills it in.
 
+Each tab's button, **Sign in with browser** on **Azure CLI**, **Get a device code** on **Device Code** and **Sign in** on **Service Principal**, stays off until each field the tab needs holds a value: on **Service Principal**, the client ID, the tenant ID and one of the three.
+
+Each tab has an icon, and **Azure CLI** and **Device Code** open with a line saying how they sign in. **Tenant ID** and the service principal's fields show an example of what each takes, with a line of help under **Tenant ID** and the certificate.
+
 The block opens on **Azure CLI**. `defaultTab` picks another.
 
 <Aside type="note">
 Every tab signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), so `az` must be installed and on your `PATH`. If it isn't, each tab says it can't be used, and where to install it.
 </Aside>
+
+### Choosing which methods to offer
+
+`methods` lists the tabs the block shows, in the order it shows them: `"cli"` (Azure CLI), `"device_code"` (Device Code) and `"service_principal"` (Service Principal). Without it, the block shows all three. Use it when you know a method won't work for your runbook, such as Azure CLI's browser on a remote machine.
+
+```mdx
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  methods={["device_code", "service_principal"]}
+/>
+```
+
+The block opens on `defaultTab`, which `methods` must list, or else on the first method it lists. An empty list, a name the block has no method for, and a `defaultTab` that `methods` leaves out are configuration errors. A repeated name shows its tab once.
+
+Your own `az login` is an **Azure CLI** sign-in. So when `methods` leaves out `"cli"`, `detectCredentials` can't list `'cli'`, which is a configuration error, and without `detectCredentials` the block looks in the environment only.
+
+A service principal in the environment or a block's outputs isn't tied to a tab, so the block still takes it, whatever `methods` lists. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a sign-in it made only while it still offers that method.
 
 ## Props
 
@@ -48,11 +70,13 @@ Every tab signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/in
 | --- | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
+| `cloud` | `string` | No |  | No | The Azure cloud the block signs in to: `"public"` or `"usgovernment"` (Azure Government). The block sets it in its own Azure CLI folder before it signs in, and in its copy of a detected `az login`, so it finds only a login in that cloud. Without it, a new sign-in is to the public cloud, and a detected `az login` keeps its own. |
 | `tenantId` | `string` | No |  | No | The tenant the block signs in to, by ID or domain, such as `contoso.onmicrosoft.com`: it refuses a sign-in in another tenant, and after an Azure CLI or Device Code sign-in it selects it without asking. It also fills in each tab's Tenant ID. |
 | `subscriptionId` | `string` | No |  | No | The subscription the block selects, by ID or name: it refuses a sign-in that can't use it, and selects it without asking. |
 | `requiredRoles` | `{ role: string, scope?: string }[]` | No |  | No | Roles the signed-in principal must hold, each at a scope: an ARM scope such as `/`, or `"subscription"`, the chosen subscription, which is the scope of a role that names none. The block refuses a sign-in that lacks one. |
-| `defaultTab` | `string` | No | `"cli"` | No | The tab the block opens on: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). |
-| `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user's own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
+| `defaultTab` | `string` | No | `"cli"` | No | The tab the block opens on: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). With `methods`, one it lists; without this prop, the first it lists. |
+| `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). Without it, every one. |
+| `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user's own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"cli"` needs `methods` to offer Azure CLI, and a block whose `methods` leaves it out looks in `["env"]` by default. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
@@ -61,12 +85,13 @@ Every tab signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/in
 
 {/* End of the props table. */}
 
-More on [pinning the tenant and subscription](#pinning-the-tenant-and-subscription) (`tenantId`, `subscriptionId`), [required roles](#required-roles) (`requiredRoles`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+More on [Azure Government](#azure-government) (`cloud`), [choosing which methods to offer](#choosing-which-methods-to-offer) (`methods`), [pinning the tenant and subscription](#pinning-the-tenant-and-subscription) (`tenantId`, `subscriptionId`), [required roles](#required-roles) (`requiredRoles`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 A blank text prop sets nothing, as if it weren't there, and so does a role with a blank name.
 
 Each of these is a configuration error, shown at the prop:
 
+- A `cloud` other than `public` or `usgovernment`, such as `cloud="gov"`.
 - `requiredRoles` that isn't an array of `{ role: "...", scope: "..." }`, such as `requiredRoles="Owner"`.
 - A `detectCredentials` source the block doesn't know, such as `'adc'`.
 - An `{ env: { prefix } }` source whose prefix isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as `CI_`.
@@ -86,7 +111,7 @@ A prop can read a form's field, as `{{ .inputs.name }}` from an Inputs block tha
 />
 ```
 
-The block waits for what its props read, as a [Command](/authoring/blocks/command/) does: for each block whose output they read to finish, and for each field they read to have a value. Until the form is first submitted, the block gets the values it started with, as other blocks do. After that, it gets the values of the form's latest Submit, not each change as the user types: what it signs in with changes only when the user submits, so it never signs in to a half-typed tenant. A prop that reads a value that doesn't exist, or that its value makes invalid, is an error the block shows, until what it reads changes. An agent can't sign in while a form that `inputsId` names hasn't been submitted.
+The block waits for what its props read, as a [Command](/authoring/blocks/command/) does: for each block whose output they read to finish, and for each field they read to have a value. Until the form is first submitted, the block gets the values it started with, as other blocks do. After that, it gets the values of the form's latest Submit, not each change as the user types: what it signs in with changes only when the user submits, so it never signs in to a half-typed tenant. A prop that reads a value that doesn't exist, or that its value makes invalid, is an error the block shows, until what it reads changes. So is a prop that still holds `{{ }}` once filled, which Runbooks never fills in: a value that holds one, such as an answer of `{{ .inputs.Other }}`, or an action it leaves as written, such as `{{ upper .inputs.Name }}`. Its error names the prop and the character where that `{{` starts, and quotes none of the prop's text, which may be a secret. `title` and `description` may hold `{{ }}`: they only show. An agent can't sign in while a form that `inputsId` names hasn't been submitted.
 
 When a value its props read changes, the block starts over with the new values: once the user submits the form again with a field it reads changed, or once a block whose output it reads gives a new one. It stops what it was doing and drops the sign-in it gave, so a block that names it in `envFrom` waits for it again. It then tries the sign-in it had again, if that still fits the new props, and otherwise looks for a sign-in as it did at first. A change that only its `title` or `description` reads starts nothing over: they show the value, and wait for nothing. A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in them.
 
@@ -109,6 +134,7 @@ Its run gets the Azure variables the sign-in holds, of these:
 | `AZURE_TENANT_ID` | The tenant |
 | `AZURE_SUBSCRIPTION_ID`, `ARM_SUBSCRIPTION_ID` | The subscription, when there is one |
 | `ARM_USE_CLI` | `true`, unless the sign-in is a service principal with a client secret: `azurerm` and `azuread` use the Azure CLI's sign-in |
+| `ARM_ENVIRONMENT` | The cloud the sign-in is in, as `az cloud show` names it after signing in: `public` or `usgovernment`. The `azurerm`, `azuread` and `azapi` providers and the `azurerm` state backend read it. Not set for a cloud the block can't name, such as Azure China: a run's environment never inherits it from the app's |
 | `ARM_CLIENT_ID`, `AZURE_CLIENT_ID` | A service principal's client (app) ID |
 | `ARM_CLIENT_SECRET`, `AZURE_CLIENT_SECRET`, `ARM_TENANT_ID` | A service principal's client secret, and the tenant, for a sign-in with one |
 | `AZURE_CLIENT_CERTIFICATE_PATH` | A copy of a service principal's certificate, for a sign-in with one. `azurerm` reads certificates only as PKCS#12, so it uses the Azure CLI's sign-in |
@@ -139,6 +165,7 @@ The block publishes identity, not credentials. Its outputs are the values the si
 | `AZURE_TENANT_NAME` | The tenant's display name, when Azure gives one |
 | `AZURE_SUBSCRIPTION_ID`, `ARM_SUBSCRIPTION_ID` | The subscription, when there is one |
 | `AZURE_SUBSCRIPTION_NAME` | The subscription's name, when there is one |
+| `ARM_ENVIRONMENT` | The cloud, `public` or `usgovernment`, as above |
 | `ARM_CLIENT_ID`, `AZURE_CLIENT_ID` | A service principal's client ID |
 | `AZURE_PRINCIPAL_NAME`, `AZURE_PRINCIPAL_OBJECT_ID`, `AZURE_PRINCIPAL_TYPE` | Who signed in, as above |
 | `AZURE_AUTH_TYPE` | The tab it signed in with |
@@ -159,6 +186,29 @@ Reference them with `{{ .outputs.azure.AZURE_PRINCIPAL_NAME }}`. The tenant and 
 <Aside type="caution">
 Earlier versions also published `AZURE_CONFIG_DIR`, `AZURE_EXTENSION_DIR`, `ARM_USE_CLI`, the client secret, the certificate's path and `__AUTHENTICATED`. The configuration directory holds the sign-in, and is as good as it to whatever reads it, so none of these is an output now. To wait for the block, name it in `envFrom`.
 </Aside>
+
+## Azure Government
+
+Set `cloud="usgovernment"` to sign in to Azure Government:
+
+```mdx
+<AzureAuth
+  id="gov"
+  title="Sign in to Azure Government"
+  cloud="usgovernment"
+  tenantId="contoso.onmicrosoft.us"
+/>
+```
+
+Before it signs in, the block runs `az cloud set --name AzureUSGovernment` in its own `AZURE_CONFIG_DIR`, so the sign-in, the tenant list and every `az` command a run makes with that directory use Azure Government's endpoints. `ARM_ENVIRONMENT` is then `usgovernment`, so OpenTofu's Azure providers and the `azurerm` state backend use the same cloud.
+
+The block reads a detected `az login` from a copy of your Azure CLI directory set to the block's cloud, so it finds only a sign-in to that cloud: for `usgovernment`, an `az login` you ran after `az cloud set --name AzureUSGovernment`. Your own `~/.azure` keeps its active cloud. If `AZURE_CLOUD_NAME` in the environment Runbooks started in names another cloud, `az` stays in that cloud, and the block refuses to sign in, naming both clouds: unset it.
+
+Without `cloud`, the block runs no `az cloud set`: a detected `az login` is used in whichever cloud you last chose with `az cloud set`, and any other sign-in is to the public cloud. `ARM_ENVIRONMENT` names the cloud `az` signed in to. For one the block can't name, such as Azure China, it isn't set, and a value of your own is removed from the environment a run inherits.
+
+`cloud` can read a form's field, as `cloud="{{ .inputs.Cloud }}"`. The block waits for it, as for any value its props read, and fails on a value other than `public` or `usgovernment`.
+
+A federated token is requested for the audience `api://AzureADTokenExchange` in every cloud, unless the request URL names another. See [Workload identity federation](#workload-identity-federation).
 
 ## Pinning the tenant and subscription
 
@@ -229,13 +279,14 @@ The block looks once the runbook is trusted, at each source in order, and offers
 | `{['env', { block: 'create-sp' }]}` | Checks the environment first, and waits for `create-sp` only if the environment has no service principal |
 | `{['cli', 'env']}` with `requiredRoles` | Takes your `az login` if it holds the roles, and otherwise the environment's service principal |
 
-If no source has a sign-in that works, the user signs in, and the block says why the first one it found didn't work. Once the block has found a sign-in, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to Azure trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)). The Azure CLI that the block runs trusts that CA, and a custom CA, beside the operating system's CAs.
+If no source has a sign-in that works, the user signs in, and the block says why the first one it found didn't work. When no source had one, it says "No existing credentials found. Sign in below." beside **Check again**. Once the block has found a sign-in, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to Azure trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)). The Azure CLI that the block runs trusts that CA, and a custom CA, beside the operating system's CAs.
 
 Each of these is a configuration error, which shows in the block's place:
 
 - a `{ block }` source whose id no block has, such as a misspelled one. The error names the nearest id.
 - a `{ block }` source that names a block that doesn't run, such as an Inputs form or a sign-in block. See [A source must run](#a-source-must-run).
 - two `{ block }` sources.
+- `'cli'` when `methods` leaves out `"cli"`. See [Choosing which methods to offer](#choosing-which-methods-to-offer).
 
 ### A source must run
 
@@ -278,7 +329,7 @@ A client secret or a certificate in the same names comes first. A prefix goes be
 
 The Azure CLI renews its own tokens, so a sign-in with the Azure CLI, a device code, a client secret or a certificate doesn't expire, and its card shows no expiry.
 
-The Azure CLI can't renew a federated token, so a federated sign-in expires with the access token the Azure CLI got for it. The card shows when. Five minutes before then, a sign-in whose token is in a file, or requested from a URL, signs in again, with the file's token or a new one, and the card shows the new expiry. A token typed in the **Federated Token** field, or given in `ARM_OIDC_TOKEN`, isn't renewed. If the token isn't renewed, or signing in again fails, the block treats the sign-in as expired: the blocks that name it no longer get it, and it asks the user to sign out and sign in again.
+The Azure CLI can't renew a federated token, so a federated sign-in expires with the access token the Azure CLI got for it. The card shows when. Five minutes before then, a sign-in whose token is in a file, or requested from a URL, signs in again, with the file's token or a new one, and the card shows the new expiry. A token typed in the **Federated Token** field, or given in `ARM_OIDC_TOKEN`, isn't renewed. If the token isn't renewed, or signing in again fails, the block treats the sign-in as expired: it says "The login has expired or is about to", the blocks that name it no longer get it and wait for it again, and it asks the user to sign out and sign in again. A run fails for it only when it starts before the block has moved, such as one started just as the computer wakes from sleep: it fails, saying the login has expired or is about to, with a link to this block.
 
 A run's tool that needs a token for another resource, such as `azuread`'s for Microsoft Graph, can fail sooner, once the federated token itself has expired: the Azure CLI can't get a new token without it.
 
@@ -286,7 +337,7 @@ After Runbooks restarts, a sign-in from a token file signs in from its file agai
 
 ## Instruction mode
 
-In instruction mode, the block shows "Sign in to Azure.", with the tenant `tenantId` names, and the tenant, subscription and required roles, so the reader can sign in by hand. The block doesn't sign in.
+In instruction mode, the block shows "Sign in to Azure.", with the tenant `tenantId` names, and the tenant, subscription and required roles, so the reader can sign in by hand. With `cloud="usgovernment"`, it shows `az cloud set --name AzureUSGovernment` first. A value that can't be pasted safely is left out, and the block says why: one with a line break or a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or one over 4,096 characters long. The block doesn't sign in.
 
 ## Testing
 
@@ -303,7 +354,7 @@ tests:
 
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 
-Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AzureAuth blocks in against a fake Azure provider instead, which never contacts Azure. Its service principal's client secret is `fake-azure-secret-0001`, in the tenant `00000000-0000-0000-0000-0000000c0501`, with the Owner and Reader roles: set it in a test's `env` as `ARM_CLIENT_SECRET`, or under the prefix the block reads, such as `CI_ARM_CLIENT_SECRET`, and the block finds it. It also knows a CI app's federated token, `fake-azure-federated-0001`, in the same tenant, with the Contributor and Reader roles. Set it as `ARM_CLIENT_SECRET` too: the fake reads no `ARM_OIDC_*` name. The fake always finds an `az login` with the Reader role only, in that tenant and its subscription `00000000-0000-0000-0000-00000000a001`. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs AzureAuth blocks in against a fake Azure provider instead, which never contacts Azure. Its service principal's client secret is `fake-azure-secret-0001`, in the tenant `00000000-0000-0000-0000-0000000c0501`, with the Owner and Reader roles: set it in a test's `env` as `ARM_CLIENT_SECRET`, or under the prefix the block reads, such as `CI_ARM_CLIENT_SECRET`, and the block finds it. It also knows a CI app's federated token, `fake-azure-federated-0001`, in the same tenant, with the Contributor and Reader roles. Set it as `ARM_CLIENT_SECRET` too: the fake reads no `ARM_OIDC_*` name. The fake always finds an `az login` with the Reader role only, in that tenant and its subscription `00000000-0000-0000-0000-00000000a001`. It gives a run the cloud a block's `cloud` names in `ARM_ENVIRONMENT`, and none for a block without `cloud`. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 
@@ -316,8 +367,11 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 
 ## Changes from earlier versions
 
+- `cloud="usgovernment"` signs in to Azure Government. See [Azure Government](#azure-government).
+- A run gets `ARM_ENVIRONMENT`, the sign-in's cloud, and the block publishes it as an output. See [Giving blocks the sign-in](#giving-blocks-the-sign-in).
 - In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
 - A service principal signs in with a federated token, typed in the **Service Principal** tab or found in the environment. See [Workload identity federation](#workload-identity-federation). Earlier versions took a client secret or a certificate only.
+- `methods` chooses the tabs the block shows. Earlier versions showed all three.
 - A `defaultTab` that names no tab, such as `"browser"`, is a configuration error. The block opened **Azure CLI**. One that reads a value is checked once filled.
 - `title` is required. It was "Azure Authentication" by default.
 - The sign-in reaches only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the sign-in](#giving-blocks-the-sign-in).

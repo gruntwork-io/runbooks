@@ -3,7 +3,8 @@
  * today's: the runbook is at least 400px wide and leaves the panel at least
  * 432px (27rem, the panel's 25rem and the divider's room), an arrow key
  * moves it 16px, and the width the person dragged is the
- * `Settings.runbookWidth` the engine keeps, null for the layout's own.
+ * `Settings.runbookWidth` the engine keeps, null for the layout's own. Not
+ * as today's: a press drags only once it moves past `DRAG_THRESHOLD`.
  */
 
 /** The narrowest the runbook's pane is dragged. */
@@ -14,6 +15,14 @@ export const PANEL_ROOM = 432
 
 /** How far an arrow key moves the divider. */
 export const KEY_STEP = 16
+
+/**
+ * How far a press moves, in CSS pixels, before it drags the divider: one
+ * that moves no further is a click, so a double-click's presses save no
+ * width beside its reset. Windows' default drag width (SM_CXDRAG); a
+ * renderer can't read the OS's own.
+ */
+export const DRAG_THRESHOLD = 4
 
 /** `width`, whole pixels, in the bounds a split `splitWidth` wide gives the runbook. */
 export const clampWidth = (width: number, splitWidth: number): number =>
@@ -27,15 +36,15 @@ export const keyedWidth = (key: string, width: number, splitWidth: number): numb
 }
 
 /**
- * The width a drag or key shows while its save is out (`held`), over the
- * settings' `saved`: the held one while the settings still say what they
- * said as the drag began (`basis`); once they change, to the width saved or
- * any other, the settings'.
+ * A width the window shows in place of the settings': where a drag has the
+ * divider, or a width the window asked the engine to keep, from the ask
+ * until the engine answers it. Each ask holds its own value, and its
+ * answer drops only that value, so one a later drag or ask holds stays.
  */
-export interface Held {
-  readonly width: number | null
-  readonly basis: number | null
-}
+export type Held =
+  | { readonly _tag: "Dragged"; readonly width: number }
+  | { readonly _tag: "Asked"; readonly width: number | null }
 
+/** The width the split shows: the held one, else the settings' `saved`. */
 export const shownWidth = (saved: number | null, held: Held | undefined): number | null =>
-  held !== undefined && held.basis === saved ? held.width : saved
+  held === undefined ? saved : held.width

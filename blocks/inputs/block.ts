@@ -7,7 +7,7 @@
  * - Its fields are read once, when the runbook opens, before trust, by the
  *   shared boilerplate reader (`formSpec.ts`), in the form's order. Each
  *   malformed setting is a configuration error naming the field, at its
- *   line, and the block never runs (H2).
+ *   line, and the block never runs.
  * - `path` names the config itself, or a folder: its `boilerplate.yml`, or
  *   else its `boilerplate.yaml`. The file is the one the engine read and
  *   hashed when the runbook opened, never read again.
@@ -15,7 +15,7 @@
  *   defaults: what a field starts with and what its Reset puts back. A name
  *   the form lacks is a configuration error.
  * - Until its first Submit its readers get each field's starting value;
- *   from then on, each valid change, live (H1). Inside a task it has no
+ *   from then on, each valid change, live. Inside a task it has no
  *   Submit, so its values are always live. The engine keeps both rules.
  * - It publishes no outputs: its values reach other blocks as values.
  */
@@ -24,6 +24,7 @@ import { defineForm, PropError, type PropErrors, RunbookPath } from "@runbooks/b
 import { FieldValue, type FormSpec } from "@runbooks/blocks-core/form"
 import {
   boilerplateFileIn,
+  ignoredInFile,
   prefilledProblems,
   readBoilerplateFile,
   readBoilerplateForm,
@@ -103,7 +104,7 @@ function fileForm(
           new PropError({ prop: "path", message, at: { file: found.file, line, column } }),
       ),
     )
-  const problems = prefilledProblems(read.success, p.prefilledVariables)
+  const problems = prefilledProblems(read.success.spec, p.prefilledVariables)
   if (problems.length > 0)
     return Effect.fail([
       new PropError({
@@ -111,7 +112,7 @@ function fileForm(
         message: `the \`prefilledVariables\` prop of <Inputs>: ${problems.map(({ message }) => message).join("; ")}`,
       }),
     ])
-  return Effect.succeed(withPrefilled(read.success, p.prefilledVariables))
+  return Effect.succeed(withPrefilled(read.success.spec, p.prefilledVariables))
 }
 
 export const inputs = defineForm({
@@ -122,6 +123,14 @@ export const inputs = defineForm({
   children: { kind: "yaml", prop: "yaml" },
   references: {},
   runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
+  ignoredSettings: (p, files) =>
+    p.path !== undefined
+      ? ignoredInFile(files, p.path, "path")
+      : readBoilerplateForm(p.yaml).warnings.map(({ path, message }) => ({
+          _tag: "InChildren",
+          path,
+          message,
+        })),
   provides: ["values"],
   effects: [],
   outputs: () => ({}),
@@ -129,5 +138,4 @@ export const inputs = defineForm({
     p.path !== undefined
       ? fileForm({ ...p, path: p.path }, files)
       : Effect.succeed(withPrefilled(readBoilerplateForm(p.yaml).spec, p.prefilledVariables)),
-  plugins: [],
 })

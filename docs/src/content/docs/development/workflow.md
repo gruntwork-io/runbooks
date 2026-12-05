@@ -17,26 +17,30 @@ This installs Node.js, bun, and the [just](https://github.com/casey/just) comman
 ## Running the app in dev mode
 
 ```bash
-just dev
+just app-dev
 ```
 
-`just dev-runbook <path>` does the same and opens the runbook at that path. Without a path it opens `testdata/sample-runbooks/my-first-runbook`.
+`just app-dev <path>` does the same and opens the runbook at that path, relative to the repo root, or at a URL. Without one it resumes the session last launched from the repo root, or shows the welcome screen.
+
+`just app-dev --watch <path>` opens it in [watch mode](/commands/watch/), which reloads it each time you save `runbook.mdx`. The recipe passes each of its arguments to the app unchanged, so `--disable-live-file-reload` works too.
+
+It keeps its settings and sessions in `runbooks-app-dev` in the temp folder (`$TMPDIR`, else `/tmp`), not in the installed app's [user data folder](/commands/mcp/), `runbooks`. There it would write into the installed app's data, and while the installed app runs, it would hand that app its arguments and quit. To use another folder, pass `--user-data-dir=<folder>`, with the `=`.
+
+Before it starts the app, it fetches what a release ships beside it into `resources/`: the boilerplate CLI and its WASM build, which Template and TemplateInline render with, and the credential plugins `resources/plugins.lock` pins, which AwsAuth, GoogleAuth and AzureAuth sign in through. Each file is checked against its pinned SHA-256, and one already there with that hash isn't downloaded again, so only the first start needs the network.
 
 This runs `electron-vite` in dev mode with hot module replacement (HMR) for the renderer process.
 
-It first runs `just fetch-boilerplate`, which downloads the pinned [Boilerplate](https://github.com/gruntwork-io/boilerplate) release (CLI + WASM build) into `resources/`. The app renders templates with this vendored copy and ignores any `boilerplate` on your `PATH`, so you develop against the version that ships in the packaged app. To bump it, change `boilerplate_version` in the `justfile` and re-run `just fetch-boilerplate`.
+It first runs `just fetch-boilerplate`, which downloads the pinned [Boilerplate](https://github.com/gruntwork-io/boilerplate) release (CLI + WASM build) into `resources/`. The app renders templates with this vendored copy and ignores any `boilerplate` on your `PATH`, so you develop against the version that ships in the packaged app. [Boilerplate's pins](#boilerplate-pins) say how it is checked and bumped.
 
-It also checks that the Electron binary for your platform is in `node_modules/electron/dist`, and downloads it if not. `bun install` doesn't download it (Electron stopped doing that in version 42), so the first `just dev` after an install or an Electron upgrade needs network access. `bun run dev` and `bun run preview` run the same check.
-
-To test a custom Boilerplate build, set `RUNBOOKS_BOILERPLATE_BIN` (path to the CLI) and/or `RUNBOOKS_BOILERPLATE_WASM_DIR` (directory containing `boilerplate-full.wasm.br` and `wasm_exec.js`) before launching. The main process logs a warning at startup whenever an override is active. The CLI and WASM build must come from the same Boilerplate source, or renders will differ between the warm (WASM) and cold (CLI) paths.
+It also checks that the Electron binary for your platform is in `node_modules/electron/dist`, and downloads it if not. `bun install` doesn't download it (Electron stopped doing that in version 42), so the first `just app-dev` after an install or an Electron upgrade needs network access.
 
 ## Making changes
 
 | You edit | What happens |
 |----------|--------------|
-| `web/src/` | The renderer picks up the change through HMR. No restart. |
-| `src/` or `electron/` | The main process rebuilds and restarts. |
-| The runbook you're testing with | Nothing, until you reload the window with **View > Reload**. |
+| Code the renderer runs: `packages/app-renderer/`, `packages/ui/` or a block's `View.tsx` | The renderer picks up the change through HMR. No restart. |
+| Code the main process runs: `packages/app-main/`, `packages/platform-node/`, `packages/core/` or a block's `block.ts` | The main process keeps the code it started with. `just app-dev` builds main and the preload scripts once, so stop it and run it again. |
+| The runbook you're testing with | Nothing. The session keeps the text it opened, and **View > Reload** shows that text again. Start the app with `just app-dev --watch <path>` and each save reloads the runbook, or open it again with **File > Open Runbook…**. |
 
 ## Testing
 
@@ -44,28 +48,71 @@ To test a custom Boilerplate build, set `RUNBOOKS_BOILERPLATE_BIN` (path to the 
 # Everything below, in this order
 just test
 
-# Unit tests (Bun test runner for src/, Vitest for web/ and test/integration/)
+# Unit tests (Bun test runner): every test file but docs/'s and the Playwright specs.
+# Fetches the boilerplate CLI first, which the template tests run.
 just test-unit
 
-# End-to-end tests (Playwright). Builds the app first.
-just test-e2e
+# End-to-end tests (Playwright, e2e/). Builds the app first.
+just app-test-e2e
 
-# Runbook tests: runs the compiled test CLI on every runbook under testdata/
-just test-runbooks
+# Runbook tests: runs the baseline's runbooks under testdata/ through `runbooks test`.
+# Fetches the boilerplate CLI and the plugin binaries first.
+just gate-fixtures
 
 # Docs: spellcheck, build, and link check
 just test-docs
 ```
 
+To test one runbook, run `runbooks test` from source: `bun packages/cli/src/main.ts test <path>`. `<path>/...` tests every runbook under a folder.
+
 ## Building
 
 ```bash
-# Build the app (electron-vite build)
-just build
+# Build the app (electron-vite build) into app-out/
+just app-build
 
-# Package distributable (electron-builder). Fetches the plugin binaries first.
-just package
+# Compile the runbooks CLI into resources/bin/runbooks-test, for this machine or another platform
+just cli-build
+just cli-build darwin amd64
+
+# Package the app for this machine into out/, unsigned and as a folder (electron-builder --dir).
+# Builds the app, fetches the boilerplate CLI and the plugin binaries, and compiles the CLI first.
+just app-package
+
+# Run the Playwright specs tagged @packaged against that package
+just app-test-e2e-packaged
+
+# Run the package's runbooks-test on fixtures that use the bin and wasm folders beside it
+just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 ```
+
+`just app-package` makes no installer and signs nothing. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just app-test-e2e-packaged` launches the app, as CI sets it.
+
+The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run.
+
+CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it in every CI run that tests: a push to `main` or `rebuild/main`, and a pull request at the tip of its stack. A pull request below the tip passes on the tip's run, whose tree holds it (the Stack tip job, `scripts/stack-tip.ts`).
+
+### Boilerplate pins
+
+`resources/boilerplate.lock` pins the Boilerplate release the app bundles, with one SHA-256 per file the app runs: the CLI for each OS and architecture, the WASM build and its `wasm_exec.js`. Three recipes work from it:
+
+```bash
+# Download the pinned CLI for this machine's platform, or another one, and the WASM build
+just fetch-boilerplate
+just fetch-boilerplate darwin amd64
+
+# Move to another release. This rewrites the lock, so the version and every hash change in one diff.
+just bump-boilerplate 0.18.0
+
+# Check that every pin in the lock is the digest GitHub gives for that file of the release
+just check-boilerplate-pins
+```
+
+`fetch-boilerplate` downloads into a temporary folder and starts moving the files into `resources/bin` and `resources/wasm` only when every hash matches the lock. On a mismatch it prints the file, the expected hash and the actual one, moves nothing, and exits non-zero. A file already there with its pinned hash isn't downloaded again. It asks again after a failed download as `fetch-plugins` does.
+
+Boilerplate's releases publish no checksums file, so `bump-boilerplate` takes each hash from the digest GitHub's API gives for that file, which GitHub computes as the file is uploaded. It prints every pin it changes, the old hash and the new, says when the release is older than the lock's, and refuses to change a pin of the release the lock already names. CI runs `check-boilerplate-pins`, so a lock edited by hand fails it.
+
+A bump is trust on first use: GitHub set each digest when the file was uploaded, and nothing else vouches for it unless the release is immutable or attested, so read the release, whether it is either, and the bump's diff before you commit it. A pin protects against a download that was tampered with or corrupted, and against a file swapped in the release after the pin. It doesn't protect against a release that was malicious before the pin: one published by anyone who can publish gruntwork-io/boilerplate's releases, or from an account of theirs someone else took over.
 
 ### Plugin binaries
 
@@ -96,7 +143,7 @@ The protocol schemas in `plugin/` are the ones the pinned release lists in its `
 
 CI also runs `check-plugin-pins`: every hash in the lock is the one the release's `SHA256SUMS` lists for that binary, on every platform, and the lock pins every binary the release lists for a platform the app knows. A lock edited by hand, rather than by `bump-plugins`, fails it, though CI fetches only the Linux binaries.
 
-CI fetches the Linux binaries and checks them on every pull request. The release workflow fetches and checks each platform's binaries before it packages that platform, then checks the `bin` folder of the app it built. On macOS, `mac.signIgnore` in `package.json` keeps electron-builder from signing the plugin binaries again: they are signed and notarized by their own release, and a new signature would change their hash.
+CI fetches the Linux binaries and checks them in every run that tests, as above. The release workflow fetches and checks each platform's binaries before it packages that platform, then checks the `bin` folder of the app it built. On macOS, `mac.signIgnore` in `package.json` keeps electron-builder from signing the plugin binaries again: they are signed and notarized by their own release, and a new signature would change their hash.
 
 ## Code quality
 
@@ -119,26 +166,26 @@ just check
 
 ## Adding dependencies
 
-The app has one `package.json` and one `bun.lock`, both at the repo root. They cover the Electron main process, the preload script, the test CLI in `cli/` and the React renderer in `web/`. Neither `cli/` nor `web/` has a `package.json` of its own, so run `bun add` from the repo root. The docs site in `docs/` is the one exception: it is a separate project with its own `package.json` and `bun.lock`.
+The app has one `package.json` and one `bun.lock`, both at the repo root. They cover every package under `packages/` and `blocks/`: the Electron main process, the preload scripts, the renderer, the `runbooks` CLI and the blocks. None of these has a `package.json` of its own, so run `bun add` from the repo root. The docs site in `docs/` is the one exception: it is a separate project with its own `package.json` and `bun.lock`.
 
-If your checkout has a `web/node_modules` or `cli/node_modules` with packages in it, delete it. It shadows the root packages for imports from that directory. These commands stop with an error until it is gone:
+Delete any `node_modules` with packages in it from a folder at the repo root that has no `package.json`, such as a `web/node_modules` left from the released app's tree. It shadows the root packages for imports from that folder. These commands stop with an error until it is gone:
 
-- `just dev`, `just dev-runbook`, `just build`, `just typecheck`, `just compile-test-cli`, `just test-backend`, `just test-web`, `just test-integration` and `just test-e2e-run`, and every recipe that depends on one of them, such as `just package` and `just test`.
-- `bun run dev`, `bun run build`, `bun run preview`, `bun run typecheck`, `bun run test`, `bun run test:backend`, `bun run test:web`, `bun run test:watch`, `bun run test:coverage`, `bun run test:integration`, `bun run test:e2e` and `bun run test:electron-e2e`. Running `electron-vite` directly, or `vitest` or Playwright on the tests in `web/`, is covered too, because their config files (`electron.vite.config.ts`, `web/vitest.config.ts` and `web/playwright.config.ts`) run the check.
+- `just test-unit` and `just typecheck`, and the recipes that depend on them, `just test` and `just check`.
+- `bun run test` and `bun run typecheck`.
 
-Running `bun check`, `bun test` or `bun cli/index.ts` directly skips the check. `bun scripts/no-nested-node-modules.ts` runs it on its own.
+Every other recipe skips the check, as does running `bun check`, `bun test` or `bun packages/cli/src/main.ts` directly. `bun scripts/no-nested-node-modules.ts` runs it on its own.
 
 The section a package goes in decides whether it ships inside the packaged app:
 
-- `dependencies` is for packages that `electron/`, `src/` or `cli/` import at runtime. electron-builder copies these into the app's `node_modules`. Add them with `bun add <package>`.
-- `devDependencies` is for packages that only `web/` imports, plus build and test tools. Vite bundles the renderer's packages into `dist/renderer`, so the app doesn't need its own copy of them. Add them with `bun add -d <package>`.
+- `dependencies` is for packages that the main process, the CLI, `packages/platform-node/`, `packages/core/` or the blocks import at runtime. electron-builder copies these into the app's `node_modules`. Add them with `bun add <package>`.
+- `devDependencies` is for packages that only the renderer imports (`packages/app-renderer/`, `packages/ui/` and the blocks' views), plus build and test tools. Vite bundles the renderer's packages into `app-out/renderer`, so the app doesn't need its own copy of them. Add them with `bun add -d <package>`.
 
-## Adding shadcn/ui components
+## Adding UI kit components
 
-The renderer's UI components come from [shadcn/ui](https://ui.shadcn.com/). To add one, run the shadcn CLI from the repo root, where `components.json` lives:
+The renderer's UI kit, `packages/ui/`, takes its components from [shadcn/ui](https://ui.shadcn.com/). The repo has no shadcn config (`components.json`), so add a component by hand, as `packages/ui/src/dialog.tsx` was:
 
-```bash
-bunx shadcn@latest add <component-name>
-```
+1. Write it at `packages/ui/src/<name>.tsx`: shadcn's source, with `cn` from `packages/ui/src/cn.ts`.
+2. Add `@runbooks/ui/<name>` to the paths in `tsconfig.packages.json` and `packages/app-renderer/tsconfig.json`.
+3. Add the file to the UI kit's entries in `knip.json`.
 
-The CLI writes the component to `web/src/components/ui/`. It installs any packages a component needs with `bun add`, which puts them under `dependencies`. Move them to `devDependencies`, because only the renderer uses them.
+Add any package the component needs with `bun add -d`, because only the renderer uses them.

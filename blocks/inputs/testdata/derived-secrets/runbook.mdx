@@ -1,0 +1,54 @@
+# Inputs, values that read a secret
+
+What a linked default comes to is a secret wherever it reads one: a sensitive field directly, through a function, as one part of several, or a sensitive output; and so is a value entered in place of a part that reads one.
+
+`mint` gives its output `key`, which its script marks sensitive.
+
+The scripts write each secret with a quote inside it, as in `out-SECRET-"3`, which the shell reads as the secret: the page shows a task's script, and so never holds a secret as typed.
+
+<Command id="mint" outputs={["key"]} command={`echo "sensitive:key=out-SECRET-"3 >> "$RUNBOOK_OUTPUT"`} />
+
+`derived` has a sensitive `Token`, and fields whose defaults read it, or `mint`'s `key`.
+
+<Inputs id="derived">
+```yaml
+variables:
+  - name: Name
+    type: string
+    default: web
+  - name: Token
+    type: string
+    sensitive: true
+    default: tok-SECRET-1
+  - name: Direct
+    type: string
+    default: '{{ .Token }}'
+  - name: Fn
+    type: string
+    default: '{{ .Token | upper }}'
+  - name: Printf
+    type: string
+    default: '{{ printf "%s-p" .Token }}'
+  - name: Several
+    type: string
+    default: '{{ .Name }}/{{ .Token }}/x'
+  - name: Over
+    type: string
+    default: 'https://{{ .Token }}'
+  - name: Out
+    type: string
+    default: '{{ .outputs.mint.key }}'
+  - name: OutFn
+    type: string
+    default: '{{ .outputs.mint.key | upper }}'
+```
+</Inputs>
+
+`use` gets each in its `env`.
+
+<Command
+  id="use"
+  inputsId="derived"
+  env={{ DIRECT: "{{ .inputs.Direct }}", FN: "{{ .inputs.Fn }}", PRINTF: "{{ .inputs.Printf }}", SEVERAL: "{{ .inputs.Several }}", OVER: "{{ .inputs.Over }}", OUT: "{{ .inputs.Out }}", OUTFN: "{{ .inputs.OutFn }}" }}
+  command={`test "$DIRECT" = tok-SECRET-"1" && test "$FN" = TOK-SECRET-"1" && test "$PRINTF" = tok-SECRET-"1"-p && test "$SEVERAL" = web/tok-SECRET-"1"/x && test "$OUT" = out-SECRET-"3" && test "$OUTFN" = OUT-SECRET-"3"`}
+/>

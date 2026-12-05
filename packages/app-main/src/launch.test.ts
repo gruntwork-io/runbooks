@@ -14,9 +14,12 @@ import {
   findLaunchRunbook,
   type Launch,
   launchArgument,
+  type LaunchNotice,
   launchOf,
   laterLaunch,
   makeLaterLaunches,
+  oneBoxAtATime,
+  openDropped,
   openFromUrl,
   watchModeOf,
 } from "./launch.ts"
@@ -199,7 +202,7 @@ describe("findLaunchRunbook", () => {
     )
   })
 
-  // API audit B7: any stat failure read as nothing there. A link to itself
+  // Any stat failure read as nothing there. A link to itself
   // can't be followed (ELOOP), for root too.
   it("can't read, saying why, a path that is there but can't be followed", async () => {
     symlinkSync("loop", path.join(folder, "loop"))
@@ -290,7 +293,7 @@ describe("openFromUrl", () => {
       }).pipe(Effect.provide(services)),
     )
 
-  it("clones the source's repository and has the runbook it names wait to open, in place of the shown one", async () => {
+  it("clones the source's repository and has the runbook it names wait to open, in place of the shown one, as a remote runbook", async () => {
     const { result, waiting, lines } = await open(
       "git::ssh://git@git.example.com/org/repo.git//runbooks/vpc",
     )
@@ -298,7 +301,7 @@ describe("openFromUrl", () => {
     expect(cloned).toEqual(["ssh://git@git.example.com/org/repo.git"])
     expect(waiting).toHaveLength(1)
     const [launch] = waiting
-    expect(launch).toMatchObject({ startedIn: undefined, inPlace: true })
+    expect(launch).toMatchObject({ startedIn: undefined, inPlace: true, remote: true })
     expect(launch?.argument?.startsWith(path.join(folder, "clones"))).toBe(true)
     expect(launch?.argument?.endsWith(path.join("repo", "runbooks", "vpc", "runbook.mdx"))).toBe(
       true,
@@ -323,5 +326,118 @@ describe("openFromUrl", () => {
       message: '"runbooks/gone" was not found in git.example.com/org/repo',
     })
     expect(waiting).toEqual([])
+  })
+})
+
+describe("openDropped", () => {
+  /** The launches that wait to open after main hears each of `dropped`, and the lines it logged. */
+  const drop = (...dropped: ReadonlyArray<unknown>) =>
+    Effect.runSync(
+      Effect.gen(function* () {
+        const later = yield* makeLaterLaunches()
+        const lines: Array<string> = []
+        for (const one of dropped) openDropped(one, later, (line) => lines.push(line))
+        return { waiting: yield* Queue.clear(later), lines }
+      }),
+    )
+
+  it("has a dropped runbook's path open in place of the shown one, as File > Open Runbook… has one chosen open, with how many files were dropped together", () => {
+    const file = path.join(os.tmpdir(), "dropped", "runbook.mdx")
+    const folder = path.join(os.tmpdir(), "dropped")
+    expect(drop({ path: file, files: 1 }, { path: folder, files: 3 })).toEqual({
+      waiting: [
+        { argument: file, startedIn: undefined, inPlace: true, dropped: { files: 1 } },
+        { argument: folder, startedIn: undefined, inPlace: true, dropped: { files: 3 } },
+      ],
+      lines: [],
+    })
+  })
+
+  it("opens nothing for what no drop gives: a relative path, a remote source, an empty path, no count of files, or no drop at all", () => {
+    const file = path.join(os.tmpdir(), "dropped", "runbook.mdx")
+    expect(
+      drop(
+        { path: "dropped/runbook.mdx", files: 1 },
+        { path: "github.com/acme/runbooks//vpc", files: 1 },
+        { path: "", files: 1 },
+        { path: file },
+        { path: file, files: 0 },
+        { path: file, files: 1.5 },
+        { path: file, files: "1" },
+        file,
+        1,
+        undefined,
+        [file],
+      ),
+    ).toEqual({ waiting: [], lines: [] })
+  })
+})
+
+describe("oneBoxAtATime", () => {
+  /** Once every box's promise has settled, and each next box shows. */
+  const settle = () =>
+    new Promise<void>((settled) => {
+      setTimeout(settled, 0)
+    })
+  const failed = (n: number): LaunchNotice => ({
+    type: "error",
+    message: `Runbooks could not open /work/r${n}.mdx`,
+    detail: "There is no file or folder there.",
+  })
+  /** A window's boxes: each shown one, and a way to close the one up. */
+  const boxes = (
+    shows: (notice: LaunchNotice) => Promise<unknown> = () => new Promise(() => {}),
+  ) => {
+    const shown: LaunchNotice[] = []
+    const closes: Array<() => void> = []
+    const tell = oneBoxAtATime((notice) => {
+      shown.push(notice)
+      return Promise.race([
+        shows(notice),
+        new Promise<void>((close) => {
+          closes.push(close)
+        }),
+      ])
+    })
+    const close = async () => {
+      closes.at(-1)?.()
+      await settle()
+    }
+    return { shown, tell, close }
+  }
+  const more = (count: number): LaunchNotice => ({
+    type: "error",
+    message: `${count} more ${count === 1 ? "runbook" : "runbooks"} could not open`,
+    detail: "They came while the last box was up. Runbooks shows one box at a time.",
+  })
+
+  it("shows one box at a time: those that fail while one is up are counted, and one box says how many once it closes", async () => {
+    const { shown, tell, close } = boxes()
+    for (let n = 0; n < 40; n++) tell(failed(n))
+    expect(shown).toEqual([failed(0)])
+    await close()
+    expect(shown).toEqual([failed(0), more(39)])
+    tell(failed(40))
+    await close()
+    expect(shown).toEqual([failed(0), more(39), more(1)])
+    await close()
+    tell(failed(41))
+    expect(shown).toEqual([failed(0), more(39), more(1), failed(41)])
+  })
+
+  it("leaves out, and doesn't count, that a drop opened its first file while a box is up: the window shows the runbook", async () => {
+    const { shown, tell, close } = boxes()
+    tell(failed(0))
+    tell({ type: "info", message: "3 files dropped; opened the first", detail: "…" })
+    await close()
+    expect(shown).toEqual([failed(0)])
+  })
+
+  it("shows the next box once one could not be shown", async () => {
+    const { shown, tell } = boxes(() => Promise.reject(new Error("no window")))
+    tell(failed(0))
+    await settle()
+    tell(failed(1))
+    expect(shown).toEqual([failed(0), failed(1)])
   })
 })

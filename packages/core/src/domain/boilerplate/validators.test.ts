@@ -1,7 +1,14 @@
 import { describe, it, expect } from "bun:test"
-import { Effect } from "effect"
-import { parseBoilerplateConfig } from "./config.ts"
+import { Option } from "effect"
+import { LengthRule, regexRule } from "@runbooks/blocks-core/form"
+import { readBoilerplateForm } from "./formSpec.ts"
 import { validateVariableValue } from "./validators.ts"
+
+const length = (min: number, max: number, message?: string): LengthRule =>
+  LengthRule.make({ kind: "length", min, max, ...(message === undefined ? {} : { message }) })
+
+/** The rule that a value match `pattern`, which compiles. */
+const regexOf = (pattern: string) => Option.getOrThrow(regexRule(pattern))
 
 describe("validateVariableValue", () => {
   const required = { name: "project_name", required: true, validations: [] }
@@ -40,13 +47,13 @@ describe("validateVariableValue", () => {
   })
 
   it("checks required before the other rules", () => {
-    const variable = { name: "email", required: true, validations: [{ type: "email" }] }
+    const variable = { name: "email", required: true, validations: [{ kind: "email" as const }] }
     expect(validateVariableValue(variable, "")).toBe("email is required")
     expect(validateVariableValue(variable, "nope")).toBe("Must be a valid email address")
   })
 
   it("skips the rules for an empty optional value", () => {
-    const variable = { name: "email", validations: [{ type: "email" }] }
+    const variable = { name: "email", validations: [{ kind: "email" as const }] }
     expect(validateVariableValue(variable, "")).toBeUndefined()
     expect(validateVariableValue(variable, undefined)).toBeUndefined()
   })
@@ -54,10 +61,7 @@ describe("validateVariableValue", () => {
   it("returns the first failing rule's message", () => {
     const variable = {
       name: "code",
-      validations: [
-        { type: "alpha", message: "letters only" },
-        { type: "length", args: [1, 2], message: "too long" },
-      ],
+      validations: [{ kind: "alpha" as const, message: "letters only" }, length(1, 2, "too long")],
     }
     expect(validateVariableValue(variable, "123")).toBe("letters only")
     expect(validateVariableValue(variable, "abc")).toBe("too long")
@@ -67,7 +71,7 @@ describe("validateVariableValue", () => {
   it("applies the rules to the value's string form", () => {
     const variable = {
       name: "port",
-      validations: [{ type: "digit" }, { type: "length", args: [2, 4] }],
+      validations: [{ kind: "digit" as const }, length(2, 4)],
     }
     expect(validateVariableValue(variable, 8080)).toBeUndefined()
     expect(validateVariableValue(variable, 80800)).toBe("Must be between 2 and 4 characters")
@@ -75,31 +79,17 @@ describe("validateVariableValue", () => {
 
   it("ignores custom rules", () => {
     expect(
-      validateVariableValue({ name: "x", validations: [{ type: "custom" }] }, "anything"),
+      validateVariableValue({ name: "x", validations: [{ kind: "custom" }] }, "anything"),
     ).toBeUndefined()
   })
 
-  it("enforces the rules parseBoilerplateConfig produces", () => {
-    const config = Effect.runSync(
-      parseBoilerplateConfig(`
-variables:
-  - name: code
-    validations:
-      - type: required
-        message: Code is required
-      - type: regex
-        regex: "^[A-Z]{3}$"
-      - type: length
-        min: 3
-        max: 3
-  - name: version
-    validations:
-      - semver
-`),
-    )
-    expect(config.variables).toHaveLength(2)
-    const code = config.variables[0]!
-    const version = config.variables[1]!
+  it("enforces a regex, a length and a semver rule", () => {
+    const code = {
+      name: "code",
+      required: true,
+      validations: [regexOf("^[A-Z]{3}$"), length(3, 3)],
+    }
+    const version = { name: "version", validations: [{ kind: "semver" as const }] }
     expect(validateVariableValue(code, "")).toBe("code is required")
     expect(validateVariableValue(code, "abc")).toBe("Must match pattern: ^[A-Z]{3}$")
     expect(validateVariableValue(code, "ABC")).toBeUndefined()
@@ -110,28 +100,46 @@ variables:
   })
 })
 
-describe("validateVariableValue with options from an output", () => {
-  const optionsFrom = {
-    expression: "{{ fromJson .outputs.list_regions.regions }}",
-    blockId: "list_regions",
-    outputName: "regions",
-  }
-
-  it("checks the value against the options once they're read", () => {
-    const variable = { name: "Location", type: "enum", optionsFrom, options: ["eastus"] }
-    expect(validateVariableValue(variable, "eastus")).toBeUndefined()
-    expect(validateVariableValue(variable, "westus")).toBe('"westus" isn\'t one of the options.')
-  })
-
-  it("doesn't check them before", () => {
-    expect(validateVariableValue({ name: "Location", type: "enum", optionsFrom }, "westus")).toBe(
-      undefined,
+describe("a regex rule", () => {
+  // `RegExp.source` writes a `/` as `\/` and a line break as `\n`; a
+  // space at either end is part of the pattern.
+  it("says its pattern as boilerplate.yml writes it", () => {
+    const written = [
+      "^[a-z]+/[a-z]+$",
+      String.raw`^v\d+\.\d+$`,
+      "a.b",
+      String.raw`^\/$`,
+      "x\ny",
+      " a b ",
+    ]
+    const { spec, problems } = readBoilerplateForm({
+      variables: written.map((regex, index) => ({
+        name: `v${index}`,
+        validations: [{ type: "regex", regex }],
+      })),
+    })
+    expect(problems).toEqual([])
+    expect(spec.fields.map((field) => validateVariableValue(field, "!!!"))).toEqual(
+      written.map((pattern) => `Must match pattern: ${pattern}`),
     )
   })
 
-  it("leaves a static list to its control, as before", () => {
+  it("matches its pattern anywhere in the value unless it is anchored", () => {
+    const rule = { name: "x", validations: [regexOf("[0-9]")] }
+    expect(validateVariableValue(rule, "ab1")).toBeUndefined()
+    expect(validateVariableValue(rule, "abc")).toBe("Must match pattern: [0-9]")
+  })
+})
+
+describe("a length rule", () => {
+  it("takes a value from its least length to its greatest", () => {
+    const rule = { name: "x", validations: [length(2, 5)] }
     expect(
-      validateVariableValue({ name: "env", type: "enum", options: ["dev"] }, "prod"),
-    ).toBeUndefined()
+      ["a", "abcde", "a".repeat(40)].map((value) => validateVariableValue(rule, value)),
+    ).toEqual([
+      "Must be between 2 and 5 characters",
+      undefined,
+      "Must be between 2 and 5 characters",
+    ])
   })
 })

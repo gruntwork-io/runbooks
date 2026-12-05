@@ -24,7 +24,7 @@ import {
 } from "./customCa.ts"
 
 // The committed TLS fixtures: a root CA, and a localhost server certificate it issued.
-const FIXTURES = path.resolve(import.meta.dir, "../../../../../test/fixtures/tls")
+const FIXTURES = path.resolve(import.meta.dir, "../../../../../testdata/test-fixtures/tls")
 const read = (name: string) => readFileSync(path.join(FIXTURES, name))
 const CA = read("ca.pem")
 const LEAF = read("localhost-cert.pem")

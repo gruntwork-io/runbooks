@@ -117,7 +117,6 @@ describe("the renderer bundle of Effect Schema and the engine protocol", () => {
 
   it(`stays under ${MAX_GZIP_BYTES} gzipped bytes`, () => {
     const gzipped = gzipSync(chunk.code).length
-    console.log(`renderer bundle: ${chunk.code.length} bytes minified, ${gzipped} gzipped`)
     expect(gzipped).toBeLessThan(MAX_GZIP_BYTES)
   })
 

@@ -11,7 +11,6 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Cause, Effect, Exit, Fiber, FiberMap, Layer, ManagedRuntime, Option, Result } from "effect"
-import { renderPreview } from "@runbooks/core/preview"
 import { RenderError } from "@runbooks/core/errors"
 import { LIMITS } from "@runbooks/core/protocol"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -26,24 +25,33 @@ const VENDORED = path.join(REPOSITORY, "resources/wasm")
 const FETCH = "Run `just fetch-boilerplate` before these tests."
 const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
 
-/** Each worker started, in order, whether it has ended, and its end. */
-const workers: Array<{ ended: boolean; readonly exited: Promise<void> }> = []
+/**
+ * Each worker started, in order: whether the runtime has ended it, and
+ * whether it has ended. A test asks whether the runtime ended a worker,
+ * which it records as it calls `terminate`: a thread's `exit` event can
+ * come seconds late, or not at all, when every core is busy.
+ */
+const workers: Array<{ terminated: boolean; ended: boolean }> = []
 class CountedWorker extends threads.Worker {
+  readonly #counted: (typeof workers)[number]
   constructor(...args: ConstructorParameters<typeof threads.Worker>) {
     super(...args)
-    const worker = {
-      ended: false,
-      exited: new Promise<void>((resolve) => {
-        this.once("exit", () => {
-          worker.ended = true
-          resolve()
-        })
-      }),
-    }
+    const worker = { terminated: false, ended: false }
+    this.once("exit", () => {
+      worker.ended = true
+    })
+    this.#counted = worker
     workers.push(worker)
+  }
+  override terminate() {
+    this.#counted.terminated = true
+    return super.terminate()
   }
 }
 void mock.module("node:worker_threads", () => ({ ...threads, Worker: CountedWorker }))
+
+/** The workers the runtimes have not ended: the shared runtime's alone, once a test has rendered in it. */
+const unended = () => workers.filter((worker) => !worker.terminated && !worker.ended)
 
 /** The renderer over the vendored WASM, in a runtime of its own; the CLI is never run here. */
 const runtimeOver = (worker = WORKER) =>
@@ -59,20 +67,40 @@ const runtimeOver = (worker = WORKER) =>
     ),
   )
 
-/** The strict render of `template` with `variables`, as a preview's is. */
+/**
+ * The bounds TemplateInline renders its file within: the engine's time
+ * for a render a block shows, and the most characters it shows.
+ */
+const PREVIEW = { timeLimitMillis: LIMITS.previewTimeLimitMillis, maxChars: 262_144 }
+
+/**
+ * What a render of `template` within `bounds` gave: its text, cut, and
+ * the whole text's length; that it took too long; or its failure.
+ */
+const previewOf = (
+  template: string,
+  bounds: { readonly timeLimitMillis: number; readonly maxChars: number } = PREVIEW,
+) =>
+  Effect.gen(function* () {
+    const renderer = yield* BoilerplateRenderer
+    return yield* renderer.renderPreview(template, {}, bounds).pipe(
+      Effect.map(({ text, length }) => ({ _tag: "Rendered" as const, text, length })),
+      Effect.catch((error) =>
+        Effect.succeed(
+          error.tookTooLong === true
+            ? ({ _tag: "TookTooLong" } as const)
+            : ({ _tag: "Failed", message: error.message } as const),
+        ),
+      ),
+    )
+  })
+
+/** The strict render of `template` with `variables`, as a run's is. */
 const renderWith = (template: string, variables: Record<string, unknown> = {}) =>
   Effect.gen(function* () {
     const renderer = yield* BoilerplateRenderer
     return yield* renderer.renderFileStrict(template, variables)
   })
-
-/** The share of one core this process used over `millis`: every thread, the worker's too. */
-const busy = async (millis: number): Promise<number> => {
-  const before = process.cpuUsage()
-  await Bun.sleep(millis)
-  const used = process.cpuUsage(before)
-  return (used.user + used.system) / 1000 / millis
-}
 
 /** A million characters: past a preview's bound, and quick to render. */
 const MILLION = '{{ repeat 1000000 "x" }}'
@@ -96,53 +124,41 @@ afterAll(() => shared.dispose())
 describe("a template's render, in a worker thread of its own", () => {
   it("is cut at the engine's limit while this thread runs on, and the next render renders in a fresh worker", async () => {
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "loaded" }))).toBe("loaded")
+    const running = unended()
+    expect(running).toHaveLength(1)
     const before = workers.length
     let ticks = 0
     const timer = setInterval(() => ticks++, 10)
     const started = performance.now()
-    const view = await shared.runPromise(
-      Effect.gen(function* () {
-        const renderer = yield* BoilerplateRenderer
-        return yield* renderPreview(renderer.renderPreview, {
-          file: "endless.txt",
-          template: ENDLESS,
-          variables: {},
-        })
-      }),
-    )
+    const view = await shared.runPromise(previewOf(ENDLESS))
     const took = performance.now() - started
     clearInterval(timer)
-    expect(view).toEqual({ _tag: "TookTooLong", file: "endless.txt" })
+    expect(view).toEqual({ _tag: "TookTooLong" })
     expect(took).toBeGreaterThanOrEqual(LIMITS.previewTimeLimitMillis)
     expect(took).toBeLessThan(LIMITS.previewTimeLimitMillis + 1_000)
     // A 10 ms timer, had the render held this thread, would not have ticked at all.
     expect(ticks).toBeGreaterThan(LIMITS.previewTimeLimitMillis / 10 / 2)
-    // The cut render no longer runs anywhere.
-    expect(await busy(500)).toBeLessThan(0.5)
-    expect(workers.at(-1)?.ended).toBe(true)
+    // The cut render's worker is ended: only that stops Go's render.
+    expect(running[0]?.terminated).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
   }, 20_000)
 
-  // Each block keeps only its latest render, so one waits behind at most one
-  // render of each other block: a preview queued behind an endless one is
+  // Each block keeps only its latest read, so one waits behind at most one
+  // render of each other block: a render queued behind an endless one is
   // not cut for that wait.
   it("times a render from when it has the worker, so one queued behind a render cut at its limit renders", async () => {
+    // A worker that has loaded, whatever the tests before left.
+    await shared.runPromise(renderWith("warm"))
     const before = workers.length
     const views = await shared.runPromise(
-      Effect.gen(function* () {
-        const renderer = yield* BoilerplateRenderer
-        const preview = (file: string, template: string) =>
-          renderPreview(renderer.renderPreview, { file, template, variables: {} })
-        return yield* Effect.all(
-          [preview("endless.txt", ENDLESS), preview("after.txt", 'still {{ "renders" }}')],
-          { concurrency: "unbounded" },
-        )
+      Effect.all([previewOf(ENDLESS), previewOf('still {{ "renders" }}')], {
+        concurrency: "unbounded",
       }),
     )
     expect(views).toEqual([
-      { _tag: "TookTooLong", file: "endless.txt" },
-      { _tag: "Rendered", file: "after.txt", text: "still renders" },
+      { _tag: "TookTooLong" },
+      { _tag: "Rendered", text: "still renders", length: 13 },
     ])
     // The cut render's worker ended, and the queued one rendered in a fresh one.
     expect(workers.length).toBe(before + 1)
@@ -162,27 +178,18 @@ describe("a template's render, in a worker thread of its own", () => {
     )
     const runtime = runtimeOver(slow)
     try {
-      const view = await runtime.runPromise(
-        Effect.gen(function* () {
-          const renderer = yield* BoilerplateRenderer
-          return yield* renderPreview(renderer.renderPreview, {
-            file: "a.txt",
-            template: 'still {{ "renders" }}',
-            variables: {},
-          })
-        }),
-      )
-      expect(view).toEqual({ _tag: "Rendered", file: "a.txt", text: "still renders" })
+      const view = await runtime.runPromise(previewOf('still {{ "renders" }}'))
+      expect(view).toEqual({ _tag: "Rendered", text: "still renders", length: 13 })
     } finally {
       await runtime.dispose()
       fs.rmSync(folder, { recursive: true, force: true })
     }
   }, 20_000)
 
-  // The whole text stays in the worker: only what a preview keeps crosses to this thread.
+  // The whole text stays in the worker: only what a block shows crosses to this thread.
   it("posts back at most the characters asked for, with the whole text's length", async () => {
     const worker = new threads.Worker(WORKER, {
-      workerData: { folder: VENDORED, whenMissing: FETCH },
+      workerData: { folder: VENDORED, whenMissing: FETCH, maxMemoryBytes: 1024 * 1024 * 1024 },
     })
     try {
       const next = () =>
@@ -213,33 +220,45 @@ describe("a template's render, in a worker thread of its own", () => {
     }
   }, 20_000)
 
-  it("gives a preview its text cut at the engine's bound, and how much of the whole text it left out", async () => {
-    const [bounded, view] = await shared.runPromise(
+  it("says how long each bounded render had the worker: not its wait behind another, and its limit for one stopped there", async () => {
+    const bounds = { timeLimitMillis: 400, maxChars: 10 }
+    const [stopped, queued, working] = await shared.runPromise(
       Effect.gen(function* () {
         const renderer = yield* BoilerplateRenderer
-        return [
-          yield* renderer.renderPreview(
-            MILLION,
-            {},
-            {
-              timeLimitMillis: LIMITS.previewTimeLimitMillis,
-              maxChars: 10,
-            },
-          ),
-          yield* renderPreview(renderer.renderPreview, {
-            file: "million.txt",
-            template: MILLION,
-            variables: {},
-          }),
-        ] as const
+        const [cut, waited] = yield* Effect.all(
+          [
+            Effect.flip(renderer.renderPreview(ENDLESS, {}, bounds)),
+            renderer.renderPreview('{{ "quick" }}', {}, bounds),
+          ],
+          { concurrency: "unbounded" },
+        )
+        const started = performance.now()
+        const long = yield* renderer.renderPreview(
+          "{{ range until 300000 }}x{{ end }}",
+          {},
+          { ...bounds, timeLimitMillis: LIMITS.previewTimeLimitMillis },
+        )
+        return [cut, waited, { ...long, wall: performance.now() - started }] as const
       }),
     )
-    expect(bounded).toEqual({ text: "x".repeat(10), length: 1_000_000 })
-    expect(view).toEqual({
+    expect(stopped).toMatchObject({ tookTooLong: true, millis: 400 })
+    expect(queued.text).toBe("quick")
+    // It waited 400 ms behind the endless one, and a fresh worker's load: none of it counted.
+    expect(queued.millis).toBeLessThan(200)
+    // One that renders for a while says so, within the time it took.
+    expect(working.millis).toBeGreaterThan(0)
+    expect(working.millis).toBeLessThanOrEqual(Math.ceil(working.wall))
+  }, 20_000)
+
+  it("gives a render its text cut at the bound it asks for, and the whole text's length", async () => {
+    const [bounded, shown] = await shared.runPromise(
+      Effect.all([previewOf(MILLION, { ...PREVIEW, maxChars: 10 }), previewOf(MILLION)]),
+    )
+    expect(bounded).toEqual({ _tag: "Rendered", text: "x".repeat(10), length: 1_000_000 })
+    expect(shown).toEqual({
       _tag: "Rendered",
-      file: "million.txt",
-      text: "x".repeat(LIMITS.maxPreviewChars),
-      cut: 1_000_000 - LIMITS.maxPreviewChars,
+      text: "x".repeat(PREVIEW.maxChars),
+      length: 1_000_000,
     })
   }, 20_000)
 
@@ -250,28 +269,52 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "warm" }))).toBe("warm")
     const before = workers.length
     const view = await shared.runPromise(
-      Effect.gen(function* () {
-        const renderer = yield* BoilerplateRenderer
-        return yield* renderPreview(
-          (template, variables, bounds) =>
-            renderer.renderPreview(template, variables, {
-              ...bounds,
-              timeLimitMillis: OUT_OF_MEMORY_LIMIT_MILLIS,
-            }),
-          { file: "huge.txt", template: OUT_OF_MEMORY, variables: {} },
-        )
-      }),
+      previewOf(OUT_OF_MEMORY, { ...PREVIEW, timeLimitMillis: OUT_OF_MEMORY_LIMIT_MILLIS }),
     )
     expect(view).toEqual({
       _tag: "Failed",
-      file: "huge.txt",
       message: expect.stringContaining("as Go does when it runs out of memory"),
     })
     // The runtime ends the worker as it fails the render, and does not wait for its end.
-    await workers.at(-1)?.exited
-    expect(workers.at(-1)?.ended).toBe(true)
+    expect(workers.at(-1)?.terminated).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
+  // A TemplateInline's file, or a preview's whole text, may be far longer
+  // than a value, which comes to at most 1 MiB and renders in under 80 MiB.
+  it("renders a text that grows the WASM's memory past 512 MiB, within a worker's 1 GiB", async () => {
+    await shared.runPromise(renderWith("warm"))
+    const before = workers.length
+    const rendered = await shared.runPromise(
+      Effect.gen(function* () {
+        const renderer = yield* BoilerplateRenderer
+        // A 100 KiB body over 1,500 items: 612 MiB on a laptop, in 70 ms,
+        // given far longer, so a slow runner can fail it only for its memory.
+        return yield* renderer.renderPreview(
+          `{{ range until 1500 }}${"x".repeat(100 * 1024)}{{ end }}`,
+          {},
+          { timeLimitMillis: 10_000, maxChars: 10 },
+        )
+      }),
+    )
+    expect(rendered).toEqual({
+      text: "x".repeat(10),
+      length: 1_500 * 100 * 1024,
+      millis: expect.any(Number),
+    })
+    // Past the 256 MB a worker is kept to: the next render starts a fresh one.
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
+    expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
+  it("stops a render that would grow the WASM's memory past a worker's 1 GiB, as Go does out of memory", async () => {
+    // 1.5 GB of text: under the 4 GiB a WASM module may take, past a worker's bound.
+    const failed = await shared.runPromise(
+      Effect.flip(renderWith('{{ len (repeat 1500000000 "x") }}')),
+    )
+    expect(failed.message).toContain("as Go does when it runs out of memory")
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
   }, 20_000)
 
   // A worker that answers a render as one that stopped did before this
@@ -302,7 +345,7 @@ describe("a template's render, in a worker thread of its own", () => {
         expect(failed.message).toBe(
           "The boilerplate WASM's worker answered with a message it does not send.",
         )
-        await workers.at(-1)?.exited
+        expect(workers.at(-1)?.terminated).toBe(true)
       } finally {
         await runtime.dispose()
         fs.rmSync(folder, { recursive: true, force: true })
@@ -312,27 +355,32 @@ describe("a template's render, in a worker thread of its own", () => {
   )
 
   it("stops a render when a newer one starts in its place, as the engine's previews do", async () => {
-    const [during, olderExit, newer] = await shared.runPromise(
+    // A loaded worker, so the older render is rendering when the newer one starts.
+    await shared.runPromise(renderWith("warm"))
+    const running = unended()
+    expect(running).toHaveLength(1)
+    const [olderExit, newer] = await shared.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const renders = yield* FiberMap.make<number>()
           const older = yield* FiberMap.run(renders, 0, renderWith(ENDLESS))
-          const cpu = yield* Effect.promise(() => busy(500))
+          yield* Effect.sleep("500 millis")
           const latest = yield* FiberMap.run(renders, 0, renderWith("{{ .a }}", { a: "newer" }))
-          return [cpu, yield* Fiber.await(older), yield* Fiber.join(latest)] as const
+          return [yield* Fiber.await(older), yield* Fiber.join(latest)] as const
         }),
       ),
     )
-    expect(during).toBeGreaterThan(0.5)
     expect(Exit.isFailure(olderExit) && Cause.hasInterruptsOnly(olderExit.cause)).toBe(true)
     expect(newer).toBe("newer")
-    expect(await busy(500)).toBeLessThan(0.5)
+    // The older render's worker is ended: only that stops Go's render.
+    expect(running[0]?.terminated).toBe(true)
   }, 20_000)
 
   it("does not use again a worker whose memory grew past its bound, and uses one that did not", async () => {
     await shared.runPromise(renderWith("warm"))
     const before = workers.length
-    const used = workers.at(-1)
+    const [used, ...others] = unended()
+    expect(others).toHaveLength(0)
     const million = await shared.runPromise(renderWith("{{ range until 1000000 }}x{{ end }}"))
     expect(million.length).toBe(1_000_000)
     expect(await shared.runPromise(renderWith("same"))).toBe("same")
@@ -342,7 +390,7 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(tenMillion.length).toBe(10_000_000)
     expect(await shared.runPromise(renderWith("fresh"))).toBe("fresh")
     expect(workers.length).toBe(before + 1)
-    expect(used?.ended).toBe(true)
+    expect(used?.terminated).toBe(true)
   }, 20_000)
 
   it("leaves a worker loading when the render waiting on it is interrupted", async () => {
@@ -365,10 +413,9 @@ describe("a template's render, in a worker thread of its own", () => {
     const runtime = runtimeOver()
     await runtime.runPromise(renderWith("idle"))
     const worker = workers.at(-1)
-    expect(worker?.ended).toBe(false)
+    expect(worker?.terminated).toBe(false)
     await runtime.dispose()
-    await Bun.sleep(200)
-    expect(worker?.ended).toBe(true)
+    expect(worker?.terminated).toBe(true)
   }, 20_000)
 
   it.each([

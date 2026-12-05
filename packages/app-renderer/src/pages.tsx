@@ -11,10 +11,8 @@
  *   last when the runbook has fewer pages.
  * - The page shown starts with a bar that stays at the top as the runbook
  *   scrolls: Contents, a menu of every page with how many of its progress
- *   steps are done, a mark when all are, that goes to the page picked. A
- *   step the engine hides (`ShownView.hidden`) counts in neither, until it
- *   shows, but in instruction mode, where nothing hides;
- *   where the person is ("Chapter 2 of 3 · Deploy"); and buttons to the
+ *   steps are done (`step.ts`), a mark when all are, that goes to the page
+ *   picked; where the person is ("Chapter 2 of 3 · Deploy"); and buttons to the
  *   previous and next pages. It ends with links to the previous and next.
  * - A page is named by its title, as it shows, or by its noun and number
  *   when it has none: an untitled page is misconfigured, and still a page.
@@ -22,7 +20,8 @@
  *   and brings its start into view when it is above.
  * - A link to a block's frame (`BlockLink`) or to a fragment in a hidden
  *   page, and an agent's request for approval of a block in one, show that
- *   page, then scroll to what they name. A request the window has not seen
+ *   page, then scroll to what they name; a link to a block's frame focuses
+ *   it too, as it does on the page shown. A request the window has not seen
  *   is new, one it finds as it reads the session too.
  *
  * They look as today's chapter bar and pager do (ChapterNav.tsx), drawn
@@ -43,7 +42,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { DocumentBlock, DocumentView } from "@runbooks/core/protocol"
+import type { DocumentView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   DropdownMenu,
@@ -51,11 +50,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
-import { frameId, type Pages } from "./blockLink.tsx"
+import { focusFrame, frameId, type Pages } from "./blockLink.tsx"
+import { approvalOf, pageOf } from "./byClass.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
-import { stepDone } from "./step.ts"
+import { progressOf, type Step, stepsAmong } from "./step.ts"
 
 /** A page of the runbook, as the document places it. */
 interface Page {
@@ -66,8 +66,8 @@ interface Page {
   readonly title: string | undefined
   /** The ids of the blocks framed in it, its own among them. */
   readonly ids: ReadonlySet<string>
-  /** Its blocks that are progress steps, each with its id. */
-  readonly steps: ReadonlyArray<{ readonly id: string; readonly block: DocumentBlock }>
+  /** Its blocks that are progress steps. */
+  readonly steps: ReadonlyArray<Step>
 }
 
 /** The runbook's pages, in order. */
@@ -75,19 +75,16 @@ function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray
   return (document.tree.children ?? []).flatMap((node) => {
     const index = node.type === "block" ? node["index"] : undefined
     const block = typeof index === "number" ? document.blocks[index] : undefined
-    if (block?.page === undefined) return []
+    const page = block === undefined ? undefined : pageOf(block)
+    if (block === undefined || page === undefined) return []
     const framed = framedBlocksIn({ type: "root", children: [node] }, document.blocks)
     return [
       {
         index: block.index,
-        noun: block.page.noun,
+        noun: page.noun,
         title: block.title,
         ids: new Set(framed.flatMap((each) => each.id ?? [])),
-        steps: framed.flatMap((each) =>
-          each._tag === "Configured" && each.step && each.id !== undefined
-            ? [{ id: each.id, block: each }]
-            : [],
-        ),
+        steps: stepsAmong(framed),
       },
     ]
   })
@@ -125,8 +122,13 @@ const capitalized = (noun: string): string => noun.charAt(0).toUpperCase() + nou
 type Move =
   /** By the bar, Contents or a link: focus goes to the page. */
   | { readonly _tag: "Page" }
-  /** To show what `id` names: it is scrolled into view, and focus stays. */
-  | { readonly _tag: "Target"; readonly id: string; readonly position: ScrollLogicalPosition }
+  /** To show what `id` names: it is scrolled into view, and focused when `focus` is true, else focus stays. */
+  | {
+      readonly _tag: "Target"
+      readonly id: string
+      readonly position: ScrollLogicalPosition
+      readonly focus: boolean
+    }
 
 interface At {
   /** The page shown, as many pages as the runbook had when it was chosen. */
@@ -138,12 +140,17 @@ interface At {
  * Shows the hidden page that holds the element `id` names, if one does
  * (`Pages.show`): `at` takes the page shown.
  */
-function showIn(at: (next: At) => void, id: string, position: ScrollLogicalPosition): boolean {
+function showIn(
+  at: (next: At) => void,
+  id: string,
+  position: ScrollLogicalPosition,
+  focus: boolean,
+): boolean {
   const holder = globalThis.document.getElementById(id)?.closest("[data-runbook-page]")
   if (holder == null || !holder.hasAttribute("hidden")) return false
   at({
     page: Number(holder.getAttribute("data-runbook-page")),
-    move: { _tag: "Target", id, position },
+    move: { _tag: "Target", id, position, focus },
   })
   return true
 }
@@ -162,23 +169,39 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const instructionMode = useInstructionMode()
   const [at, setAt] = useState<At>({ page: 0 })
   const [linked] = useState<Pages>(() => ({
-    show: (id, position) => showIn(setAt, id, position),
+    show: (id, position, focus) => showIn(setAt, id, position, focus),
   }))
   const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
   const paged = pages.length > 1
   const current = Math.min(at.page, pages.length - 1)
 
-  // An agent's request the window has not seen shows the page of its block.
-  const requests = [...views.values()].flatMap((view) =>
-    view.approval === undefined ? [] : [{ block: view.block, approval: view.approval.approval }],
-  )
-  const fresh = requests.filter((request) => !asked.has(request.approval))
+  // An agent's request the window has not seen shows the page of its block: an approval, or
+  // the question its run met, which the person's answer approves. Each is seen while it is
+  // pending, so a question that went and is asked again shows its page again.
+  const requests = [...views.values()].flatMap((view) => {
+    const approval = approvalOf(view)
+    // Only a task's run asks a question.
+    const question = view.class === "task" ? view.question : undefined
+    return [
+      ...(approval === undefined
+        ? []
+        : [{ block: view.block, key: `approval ${approval.approval}` }]),
+      ...(question?.origin === "agent"
+        ? [{ block: view.block, key: `question ${view.block} ${question.subject}` }]
+        : []),
+    ]
+  })
+  const pending = new Set(requests.map((request) => request.key))
+  const fresh = requests.filter((request) => !asked.has(request.key))
+  if (fresh.length > 0 || [...asked].some((key) => !pending.has(key))) setAsked(pending)
   if (fresh.length > 0) {
-    setAsked(new Set([...asked, ...fresh.map((request) => request.approval)]))
     const last = fresh.at(-1)
     const page = last === undefined ? -1 : pages.findIndex((each) => each.ids.has(last.block))
     if (paged && last !== undefined && page !== -1 && page !== current)
-      setAt({ page, move: { _tag: "Target", id: frameId(last.block), position: "center" } })
+      setAt({
+        page,
+        move: { _tag: "Target", id: frameId(last.block), position: "center", focus: false },
+      })
   }
 
   const shownRef = useRef<HTMLDivElement>(null)
@@ -187,9 +210,9 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     const section = shownRef.current
     if (move === undefined || section === null) return
     if (move._tag === "Target") {
-      section.ownerDocument
-        .getElementById(move.id)
-        ?.scrollIntoView({ behavior: "smooth", block: move.position })
+      const target = section.ownerDocument.getElementById(move.id)
+      target?.scrollIntoView({ behavior: "smooth", block: move.position })
+      if (move.focus && target !== null) focusFrame(target)
       return
     }
     const scroller = scrollParent(section)
@@ -203,14 +226,10 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
 
   const entries = pages.map((page, number): Entry => {
     const title = (shownViews?.get(page.index)?.title ?? page.title)?.trim()
-    const steps = page.steps.filter(
-      ({ block }) => instructionMode || shownViews?.get(block.index)?.hidden !== true,
-    )
     return {
       noun: page.noun,
       name: title === undefined || title === "" ? `${capitalized(page.noun)} ${number + 1}` : title,
-      done: steps.filter(({ id, block }) => stepDone(block, views.get(id)?.status)).length,
-      total: steps.length,
+      ...progressOf(page.steps, views, shownViews, instructionMode),
     }
   })
   const goTo = (page: number) => setAt({ page, move: { _tag: "Page" } })
@@ -238,7 +257,7 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
     } catch {
       return
     }
-    if (linked.show(id, "start")) event.preventDefault()
+    if (linked.show(id, "start", false)) event.preventDefault()
   }
 
   const shown = pages[current]

@@ -75,16 +75,8 @@ const CREDENTIAL_PROVIDERS = {
   ),
 }
 
-/**
- * The vendored boilerplate WASM, from the CLI's release: beside it, or this
- * repository's. Its worker is the source Bun runs: a compiled `runbooks`
- * would need it as an entry point of its own.
- */
-const BOILERPLATE_WASM = vendoredWasm(
-  RUNBOOKS,
-  path.resolve(import.meta.dir, "../../.."),
-  path.resolve(import.meta.dir, "../../platform-node/src/layers/wasmWorker.ts"),
-)
+/** The vendored boilerplate WASM, from the CLI's release, and its worker: a compiled `runbooks`'s, or this repository's. */
+const BOILERPLATE_WASM = vendoredWasm(RUNBOOKS, path.resolve(import.meta.dir, "../../.."))
 
 /** What the next Ctrl-C or SIGTERM does while `runbooks test` or `mcp` waits for one: stop it. */
 let onStop: (() => void) | undefined

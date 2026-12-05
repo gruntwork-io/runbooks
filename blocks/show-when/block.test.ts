@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { ShowCondition } from "@runbooks/blocks-core/contract"
 import { configErrors, type ParseResult } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import { propsOf } from "@runbooks/core/test-utils/blockNode"
 import { bigOverSmall } from "@runbooks/core/test-utils/linear"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { showWhen } from "./block.ts"
@@ -50,7 +51,7 @@ describe("ShowWhen's props", () => {
   it("decodes output to the block, its id normalized, and the key", () => {
     const result = parsed(withShowWhen('output="pick-provider.PROVIDER" equals="gitlab"'))
     if (result._tag !== "Parsed") throw new Error("the runbook did not parse")
-    expect(result.document.blocks[1]?.props).toEqual({
+    expect(propsOf(result.document.blocks[1])).toEqual({
       output: { block: "pick_provider", key: "PROVIDER" },
       equals: "gitlab",
     })

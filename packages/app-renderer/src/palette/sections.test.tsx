@@ -124,10 +124,14 @@ describe("the runbook's sections", () => {
       enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
       resolve: () => Effect.succeed(undefined),
       trust: () => Effect.void,
+      forgetTrust: () => Effect.void,
       reload: () => Effect.void,
       hide: () => Effect.void,
+      keepWidth: () => Effect.void,
     }
-    const Content: View<Schema.Json, Schema.Json> = ({ children }) => <section>{children}</section>
+    const Content: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
+      <section>{children}</section>
+    )
     const session = Schema.decodeUnknownSync(SessionSummary)({
       session: "s-1",
       name: "demo",

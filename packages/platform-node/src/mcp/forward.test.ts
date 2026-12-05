@@ -49,7 +49,7 @@ async function appListening(userData: string, token: string) {
 /** An agent's MCP client of the tools `runbooks mcp --app` serves for the app in `userData`. */
 async function forwarding(userData: string) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
-  await makeToolServer(forwardToApp(userData, "0.31.0"), "0.31.0").connect(serverSide)
+  await makeToolServer(forwardToApp(userData, "0.31.0"), "0.31.0", "window").connect(serverSide)
   const mcp = new Client({ name: "agent", version: "0.0.0" })
   await mcp.connect(clientSide)
   return { mcp, close: () => mcp.close() }

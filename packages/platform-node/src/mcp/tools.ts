@@ -13,16 +13,33 @@ import {
 import { Cause, Effect, Exit, Schema } from "effect"
 import { RpcSchema } from "effect/rpc"
 import { type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
-import { type AgentCommand, MCP_LIMITS, type McpFault, TOOLS } from "./contract.ts"
+import { AGENT_RESULTS } from "./agentViews.ts"
+import {
+  type AgentCommand,
+  MCP_LIMITS,
+  type McpFault,
+  TOOLS,
+  type ToolsServed,
+  toolsFor,
+} from "./contract.ts"
 
-/** What an agent reads first: how the tools fit together. */
-const INSTRUCTIONS = [
-  "Runbooks runs a runbook's blocks on the person's machine: forms, tasks that run scripts, and sign-in blocks.",
-  "list_sessions shows the open sessions; open_session opens a runbook. get_session lists a session's blocks, each with its status and the `actions` it takes now.",
-  "Fill a form with set_inputs or confirm_inputs, then run_block submits it. run_block runs a task.",
-  "A run may await the person's approval: tell them to answer in the Runbooks window, then wait_for_block.",
-  "read_events follows a session from get_session's `sequence`. Sensitive values are Hidden.",
-].join(" ")
+/** Who answers what a call asks, in the instructions, where the tools are `served`. */
+const ANSWERS: { readonly [S in ToolsServed]: string } = {
+  window:
+    "A run may await the person's approval: tell them to answer in the Runbooks window, then wait_for_block.",
+  headless:
+    "No window is open: nothing awaits the person's approval, and you answer a block's question yourself.",
+}
+
+/** What an agent reads first: how the tools fit together, where they are `served`. */
+const instructionsFor = (served: ToolsServed) =>
+  [
+    "Runbooks runs a runbook's blocks on the person's machine: forms, tasks that run scripts, and sign-in blocks.",
+    "list_sessions shows the open sessions; open_session opens a runbook. get_session lists a session's blocks, each with its class and the `actions` it takes now, and each form, task and credential block with its status.",
+    "Fill a form with set_inputs or confirm_inputs, then run_block submits it. run_block runs a task.",
+    ANSWERS[served],
+    "read_events follows a session from get_session's `sequence`. Sensitive values are Hidden, except in a task's log, which is its script's output as printed.",
+  ].join(" ")
 
 /** What a tool reads of its command: its schemas, none of which needs a service. */
 interface Schemas {
@@ -113,6 +130,10 @@ const COMMANDS = (Object.keys(TOOLS) as Array<AgentCommand>).map((tag) => {
   return [tag, rpc] as const
 })
 
+/** The schema of a tool's result: its command's success, or what the tool gives of it (`AGENT_RESULTS`). */
+const resultSchemaOf = (tag: AgentCommand, rpc: Schemas): Schema.Codec<unknown, unknown> =>
+  AGENT_RESULTS[tag]?.schema ?? rpc.successSchema
+
 /**
  * One tool's call: the command, sent by `client`, its success encoded as
  * the protocol encodes it, and its typed error as a tool error. Anything
@@ -122,7 +143,8 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
   // Each method of the client is the command of its name, as RpcClient makes them.
   const send = client[tag] as (payload: unknown) => Effect.Effect<unknown, unknown>
   const noPayload = rpc.payloadSchema.ast._tag === "Void"
-  const encodeSuccess = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.successSchema))
+  const project = AGENT_RESULTS[tag]?.project ?? ((success: unknown) => success)
+  const encodeSuccess = Schema.encodeUnknownEffect(Schema.toCodecJson(resultSchemaOf(tag, rpc)))
   const encodeError = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.errorSchema))
   const isTypedError = Schema.is(rpc.errorSchema)
   return (args: unknown, signal: AbortSignal): Promise<CallToolResult> =>
@@ -130,7 +152,9 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
       Effect.exit(send(noPayload ? undefined : args)).pipe(
         Effect.flatMap((exit) => {
           if (Exit.isSuccess(exit))
-            return Effect.map(encodeSuccess(exit.value), (result) => answer({ result }, false))
+            return Effect.map(encodeSuccess(project(exit.value)), (result) =>
+              answer({ result }, false),
+            )
           const error = Cause.findErrorOption(exit.cause)
           if (error._tag === "Some" && isTypedError(error.value))
             return Effect.map(encodeError(error.value), (encoded) =>
@@ -144,36 +168,42 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
 }
 
 /**
- * An MCP server with every tool, each sending its command with `client`.
- * Connect it to one transport.
+ * An MCP server with every tool, each sending its command with `client`,
+ * its words for where it is `served`. Connect it to one transport.
  */
-export function makeMcpServer(client: EngineClient, version: string): McpServer {
+export function makeMcpServer(
+  client: EngineClient,
+  version: string,
+  served: ToolsServed,
+): McpServer {
   const calls = new Map(COMMANDS.map(([tag, rpc]) => [tag, callOf(client, rpc, tag)]))
-  return makeToolServer((tag, args, signal) => calls.get(tag)!(args, signal), version)
+  return makeToolServer((tag, args, signal) => calls.get(tag)!(args, signal), version, served)
 }
 
 /**
  * An MCP server with every tool, each call answered by `call` once its
- * arguments decode. Connect it to one transport.
+ * arguments decode, its words for where it is `served`. Connect it to one
+ * transport.
  */
-export function makeToolServer(call: ToolCall, version: string): McpServer {
+export function makeToolServer(call: ToolCall, version: string, served: ToolsServed): McpServer {
   const server = new McpServer(
     { name: "runbooks", version },
     {
       capabilities: { tools: {} },
-      instructions: INSTRUCTIONS,
+      instructions: instructionsFor(served),
       maxToolInputElements: MCP_LIMITS.maxArgumentElements,
     },
   )
+  const tools = toolsFor(served)
   for (const [tag, rpc] of COMMANDS) {
-    const { name, title, description, hints } = TOOLS[tag]
+    const { name, title, description, hints } = tools[tag]
     server.registerTool(
       name,
       {
         title,
         description,
         inputSchema: standardOf(payloadOf(rpc), true),
-        outputSchema: standardOf(Schema.Struct({ result: rpc.successSchema }), false),
+        outputSchema: standardOf(Schema.Struct({ result: resultSchemaOf(tag, rpc) }), false),
         annotations: { title, ...hints },
       },
       (args, ctx) => call(tag, args, ctx.mcpReq.signal),

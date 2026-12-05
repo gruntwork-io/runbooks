@@ -1,23 +1,15 @@
 /**
- * Where today's app keeps its data, which the rebuilt app's first start
- * imports settings from (`appEngine`'s `legacySettings`).
+ * The layout of the app's user data folder, `APP_USER_DATA`, which it
+ * shares with today's app: today's settings files are there, which a
+ * start with no settings file imports (`appEngine`'s `legacySettings`),
+ * and today's sessions.
  */
-import path from "node:path"
-
-/** Today's app's folder in the OS's app data folder. */
-export const TODAYS_APP_FOLDER = "runbooks"
 
 /**
- * Today's app's user data folder: `--user-data-dir`'s when the launch
- * gives one (`userData` is then that folder), as today's app takes it too,
- * else `runbooks` in the OS's app data folder (`appData`).
+ * The folder, in the user data folder, that holds what this app keeps there
+ * of its own: its sessions, clones and plugin copies. Today's app keeps its
+ * sessions in `v0`, in a database this app can't read (its schema is
+ * today's version 1), so this app keeps its own here and leaves today's
+ * file as it is.
  */
-export const todaysUserDataFolder = ({
-  userDataDirGiven,
-  userData,
-  appData,
-}: {
-  readonly userDataDirGiven: boolean
-  readonly userData: string
-  readonly appData: string
-}): string => (userDataDirGiven ? userData : path.join(appData, TODAYS_APP_FOLDER))
+export const LAYOUT_FOLDER = "v1"

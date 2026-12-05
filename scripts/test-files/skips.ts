@@ -1,7 +1,7 @@
 /**
  * The repository's own runbook tests skip a block only where the skip is
- * the test (the human, 2026-11-30): on a sign-in block, whose `expect:
- * skip` looks for a login and passes only when it finds none. Any other
+ * the test: on a sign-in block, whose `expect: skip` looks for a login and
+ * passes only when it finds none. Any other
  * block's `expect: skip` doesn't run it, and checks nothing.
  *
  * - `writtenSkips` reads a test file and its runbook: each step that
@@ -20,7 +20,7 @@
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Predicate, Result } from "effect"
-import { type Registry, resolveNode } from "@runbooks/blocks-core/registry"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import type { TestCaseReport } from "@runbooks/cli/contract"
 import { kindOf, parseTestFile, type TestFile } from "@runbooks/cli/testFile"
 import { configErrors } from "@runbooks/core/document/document"
@@ -112,8 +112,7 @@ export function writtenSkips(
       // The block the runner runs for the step: the first with the id, as written or not.
       const node = blocks.find((b) => b.id === step.block || b.idAsWritten === step.block)
       if (node?.class === "credential") return []
-      const block = node === undefined ? undefined : resolveNode(registry, node)?.block
-      if (node !== undefined && block !== undefined && kindOf(block) === "external")
+      if (node !== undefined && kindOf(node.block) === "external")
         return [
           {
             kind: "neverRuns",

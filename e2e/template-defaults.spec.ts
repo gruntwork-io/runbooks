@@ -2,17 +2,16 @@
  * Linked defaults in the window, end to end: the old app's
  * web/e2e/template-defaults.spec.ts on the rebuilt window, on the same
  * feature demo (testdata/feature-demos/template-defaults). A field that
- * holds a default that uses other values shows what it comes to, follows
- * the values it uses as they change, and says which block it waits for
- * until that block has run. A default as written with no place to break
- * wraps inside the form. Clear linked value empties it for a value of the
- * person's own, and Reset links it again.
- *
- * What differs from the old spec: the rebuilt form draws a linked default as
- * one value, not as a chip for each value it uses (linkedValue.tsx), so
- * there is no chip to type a value in place of, nor its Reset. The default
- * as written shows below the value, where the old app showed each chip's
- * expression.
+ * holds a default that uses other values draws it as today's chips: its
+ * text, and a chip for each value it uses, which shows what that comes to
+ * and follows it as it changes, or names the block output it waits for
+ * until that block has run, and links to that block. A chip takes a value
+ * typed in its place, a waiting one by its pencil, which its own reset
+ * takes out. Clear linked value empties the field for a
+ * value of the person's own, and Reset links it again. A value typed with
+ * `{{ }}` in it renders, and becomes a chip once the person leaves its box.
+ * A default as written with no place to break wraps inside the form, and
+ * shows on hover.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -27,12 +26,15 @@ const QUEUES = ["orders", "payments", "invoices", "shipments", "refunds", "retur
   (kind) => `${kind}_{{.AppName}}`,
 )
 
-/** The value a field that holds its linked default shows, named by the field's label. */
+/** The value a field that holds a template draws, its text and chips, named by the field's label. */
 const linkedValue = (block: Locator, label: string) =>
   block.getByRole("group", { name: label, exact: true })
 
+/** The lines a template's value draws: a list's items, or a map's entries. */
+const linesOf = (value: Locator) => value.locator(":scope > div > div")
+
 test.describe("Linked defaults in the window", () => {
-  test("show what they come to and what they wait for, follow the values they use, and clear for a value of the person's own", async ({
+  test("show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [DEMO] })
@@ -41,20 +43,24 @@ test.describe("Linked defaults in the window", () => {
 
     // In an Inputs block: Service Name follows App Name as it is typed. The
     // TemplateInline that reads the form shows its starting values until
-    // the form is submitted (ruling H1), then the submitted ones.
+    // the form is submitted, then the submitted ones.
     const naming = page.locator("#runbook-block-naming")
     const serviceName = linkedValue(naming, "Service Name")
     await expect(serviceName).toHaveText("web-service")
-    await expect(naming.getByText("{{ .AppName }}-service", { exact: true })).toBeVisible()
+    await expect(serviceName.getByRole("button", { name: "App Name: web" })).toHaveAttribute(
+      "data-state",
+      "linked",
+    )
+    await expect(serviceName).toHaveAttribute("title", "{{ .AppName }}-service")
     await expect(naming.getByRole("textbox", { name: "Service Name" })).toHaveCount(0)
 
     // Queues' default as written wraps inside the form: what the field draws
     // ends inside the runbook's column, and the pane doesn't scroll sideways.
     const queues = linkedValue(naming, "Queues")
-    await expect(queues.locator("span")).toHaveText(
+    await expect(linesOf(queues)).toHaveText(
       QUEUES.map((queue) => queue.replace("{{.AppName}}", "web")),
     )
-    await expect(naming.getByText(JSON.stringify(QUEUES), { exact: true })).toBeVisible()
+    await expect(queues).toHaveAttribute("title", JSON.stringify(QUEUES))
     const fits = await naming.getByTestId("field-Queues").evaluate((field) => {
       const drawn = field.ownerDocument.createRange()
       drawn.selectNodeContents(field)
@@ -66,7 +72,9 @@ test.describe("Linked defaults in the window", () => {
       }
     })
     expect(fits).toEqual({ within: true, scrolls: false })
-    const preview = page.locator("#runbook-block-naming_preview").getByLabel("File text")
+    const preview = page
+      .locator("#runbook-block-naming_preview")
+      .getByLabel("File text", { exact: true })
     await expect(preview).toContainText("Service name: web-service")
     await naming.getByRole("textbox", { name: "App Name" }).fill("api")
     await expect(serviceName).toHaveText("api-service")
@@ -74,13 +82,44 @@ test.describe("Linked defaults in the window", () => {
     await naming.getByRole("button", { name: "Submit" }).click()
     await expect(preview).toContainText("Service name: api-service")
 
-    // Waiting on a script's output: the field says which block it waits
-    // for, then shows the value once the block has run.
+    // Waiting on a script's output: the chip is yellow, names the output it
+    // waits for, and goes to its block. A value typed in its place, by its
+    // pencil, stands for it until its reset.
     const alias = linkedValue(page.locator("#runbook-block-account"), "Account Alias")
-    await expect(alias).toHaveText(
-      "Waits for create_account to run: the default reads its output account_id.",
-    )
+    await expect(alias).toHaveText("acme-create_account.account_id")
+    const waiting = alias.getByRole("link", {
+      name: "create_account.account_id: Waiting for create_account to run.",
+    })
     const createAccount = page.locator("#runbook-block-create_account")
+    // The account block at the foot of the pane puts Create Account below it.
+    await page
+      .locator("#runbook-block-account")
+      .evaluate((frame) => frame.scrollIntoView({ block: "end" }))
+    await expect(createAccount).not.toBeInViewport()
+    await waiting.click()
+    await expect(createAccount).toBeInViewport()
+    await expect(createAccount).toBeFocused()
+    // Enter on the chip goes there too.
+    await waiting.focus()
+    await expect(waiting).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(createAccount).toBeFocused()
+    await alias
+      .getByRole("button", { name: "Enter a value in place of create_account.account_id" })
+      .click()
+    const accountId = alias.getByLabel("Value for create_account.account_id")
+    await expect(accountId).toBeFocused()
+    await accountId.fill("111111111111")
+    await accountId.press("Enter")
+    // What create_account outputs may be a secret until it has run, so a
+    // value typed in its place is held as one: its box is a password box
+    // the window gets back empty.
+    await expect(accountId).toHaveAttribute("type", "password")
+    await expect(accountId).toHaveValue("")
+    await expect(accountId).toHaveAttribute("data-state", "entered")
+    await alias.getByRole("button", { name: "Reset create_account.account_id" }).click()
+    await expect(waiting).toBeVisible()
+    // Then it shows the value once the block has run.
     await createAccount.getByRole("button", { name: "Run" }).click()
     await expect(createAccount.locator(".block-status")).toHaveText("Done")
     await expect(alias).toHaveText("acme-123456789012")
@@ -110,10 +149,24 @@ test.describe("Linked defaults in the window", () => {
     await expect(size).toHaveText("large")
     await expect(tags).toContainText("Environment: prod")
 
-    // Cleared for a value of the person's own, Bucket Name resets to its
-    // default, and Replica Bucket follows each.
+    // A value typed in place of Bucket Name's Project Name chip is what
+    // Replica Bucket, linked to Bucket Name, comes to, until its reset.
     const resetBucket = template.getByRole("button", { name: "Reset Bucket Name to its default" })
     await expect(resetBucket).toHaveCount(0)
+    await bucket.getByRole("button", { name: "Project Name: globex" }).click()
+    const projectPart = bucket.getByLabel("Value for Project Name")
+    await projectPart.fill("initech")
+    await projectPart.press("Enter")
+    await expect(projectPart).toHaveAttribute("data-state", "entered")
+    await expect(replica).toHaveText("initech-state")
+    await expect(resetBucket).toBeVisible()
+    await bucket.getByRole("button", { name: "Reset Project Name" }).click()
+    await expect(bucket.getByRole("button", { name: "Project Name: globex" })).toBeVisible()
+    await expect(replica).toHaveText("globex-state")
+    await expect(resetBucket).toHaveCount(0)
+
+    // Cleared for a value of the person's own, Bucket Name resets to its
+    // default, and Replica Bucket follows each.
     await bucket.getByRole("button", { name: "Clear linked value" }).click()
     const bucketBox = template.getByRole("textbox", { name: "Bucket Name" })
     await expect(bucketBox).toHaveValue("")
@@ -125,5 +178,32 @@ test.describe("Linked defaults in the window", () => {
     await expect(replica).toHaveText("globex-state")
     await expect(resetBucket).toHaveCount(0)
     await expect(bucketBox).toHaveCount(0)
+  })
+
+  test("render a value typed with {{ }} in it, which becomes a chip once the person leaves its box, and a reader gets what it comes to", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [DEMO] })
+    await expectCleanRunbook(page)
+    await trust(page)
+
+    const naming = page.locator("#runbook-block-naming")
+    const serviceName = linkedValue(naming, "Service Name")
+    await serviceName.getByRole("button", { name: "Clear linked value" }).click()
+    const box = naming.getByRole("textbox", { name: "Service Name" })
+    await expect(box).toBeFocused()
+    // A box while the person types in it, `{{ }}` and all.
+    await box.fill("{{ .AppName | upper }}-svc")
+    await expect(box).toHaveValue("{{ .AppName | upper }}-svc")
+    await box.press("Tab")
+    // Then a chip, for a string that calls a function, of what it comes to.
+    await expect(serviceName).toHaveText("WEB-svc")
+    await expect(
+      serviceName.getByRole("button", { name: "Based on App Name: WEB-svc" }),
+    ).toHaveAttribute("data-state", "linked")
+    await expect(serviceName).toHaveAttribute("title", "{{ .AppName | upper }}-svc")
+    await naming.getByRole("button", { name: "Submit" }).click()
+    const preview = page.locator("#runbook-block-naming_preview").getByLabel("File text")
+    await expect(preview).toContainText("Service name: WEB-svc")
   })
 })

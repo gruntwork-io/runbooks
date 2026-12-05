@@ -15,6 +15,7 @@ const { CustomCaDialog, customCaCommands, makeDialogOpener } = await import("./c
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { COMMAND_SOURCES } = await import("../palette/commands.ts")
 const { App } = await import("../app.tsx")
+const { findTextRanges } = await import("../find/matches.ts")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -61,10 +62,11 @@ const LEAF = {
 
 /**
  * The dialog, opened, over a main that gives `views` to GetCustomCa in
- * turn (the last for the rest) and `answer` to the other commands.
+ * turn (the last for the rest), a promise's once it settles, and `answer`
+ * to the other commands.
  */
 const opened = (
-  views: ReadonlyArray<CustomCaView>,
+  views: ReadonlyArray<CustomCaView | Promise<CustomCaView>>,
   answer: (tag: string) => unknown = () => null,
 ) => {
   let read = 0
@@ -97,6 +99,8 @@ describe("the Custom CA Certificate dialog", () => {
     expect(screen.getByText("Loading…")).toBeDefined()
     main.stream("WatchSettings", [settings(null)])
     await until(() => screen.queryByText("No custom CA certificate is set.") !== null)
+    // Find in page leaves the dialog out, as the window's other dialogs.
+    expect(findTextRanges(document.body, "No custom CA")).toEqual([])
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull()
     await user.click(screen.getByRole("button", { name: "Choose File…" }))
     await until(() => sent(main, "SendAppCommand").length === 1)
@@ -139,7 +143,10 @@ describe("the Custom CA Certificate dialog", () => {
 
   it("says why main refused what was asked, and that nothing changed", async () => {
     const user = userEvent.setup()
-    const { main } = opened([{ certificates: [] }], (tag) =>
+    // Main reads the custom CA slowly, as from a slow disk: Choose File…
+    // stays disabled until it has, and a click before then does nothing.
+    const slowRead = Bun.sleep(50).then((): CustomCaView => ({ certificates: [] }))
+    const { main } = opened([slowRead], (tag) =>
       tag === "SendAppCommand"
         ? fails({
             _tag: "Forbidden",
@@ -150,8 +157,9 @@ describe("the Custom CA Certificate dialog", () => {
         : null,
     )
     main.stream("WatchSettings", [settings(null)])
-    await until(() => screen.queryByRole("button", { name: "Choose File…" }) !== null)
-    await user.click(screen.getByRole("button", { name: "Choose File…" }))
+    const choose = () => screen.getByRole("button", { name: "Choose File…" })
+    await until(() => !choose().hasAttribute("disabled"))
+    await user.click(choose())
     await until(() => screen.queryByRole("alert") !== null)
     expect(screen.getByRole("alert").textContent).toContain("so nothing changed")
   })
@@ -207,7 +215,7 @@ describe("the Custom CA Certificate dialog", () => {
     }
   })
 
-  it("closes when focus leaves it, and leaves focus where it went, not on what had it before", async () => {
+  it("closes when focus leaves it for the page behind its backdrop, and gives focus back to what had it, as the window's other dialogs do", async () => {
     const run = document.body.appendChild(document.createElement("button"))
     const elsewhere = document.body.appendChild(document.createElement("button"))
     try {
@@ -221,7 +229,7 @@ describe("the Custom CA Certificate dialog", () => {
       })
       await until(() => screen.queryByRole("dialog") === null)
       await act(() => Bun.sleep(10))
-      expect(document.activeElement).toBe(elsewhere)
+      expect(document.activeElement).toBe(run)
     } finally {
       run.remove()
       elsewhere.remove()
@@ -275,7 +283,7 @@ describe("the window's Custom CA Certificate… items", () => {
     const commands = makeWindowCommands(engine, [...COMMAND_SOURCES, customCaCommands(opener)])
     render(
       <>
-        <App engine={engine} commands={commands} />
+        <App engine={engine} commands={commands} version="0.31.0" />
         <CustomCaDialog engine={engine} opener={opener} />
       </>,
     )

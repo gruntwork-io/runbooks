@@ -1,15 +1,23 @@
 /**
  * The spawner against real processes: how a signal reads as an exit code,
- * that a reader slower than its child gets every line, and that a stopped
- * script's grace can be waited for.
+ * that a reader slower than its child gets every line, how much it holds
+ * for a reader, and that a stopped script's grace can be waited for and
+ * ends in time.
  */
+import { heapStats } from "bun:jsc"
 import { describe, expect, it } from "bun:test"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Fiber, Option, Stream } from "effect"
 import { collectOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
-import { ChildProcessSpawnerLive, stopsEnded } from "../../layers/ChildProcessSpawner.ts"
+import {
+  ChildProcessSpawnerLive,
+  PENDING_LIMIT,
+  RECORD_COST,
+  STOP_GRACE_MS,
+  stopsEnded,
+} from "../../layers/ChildProcessSpawner.ts"
 import { MAX_LINE_LENGTH } from "../../layers/lineSplitter.ts"
 import { STOP_WAIT_MS, stopsWithin } from "../../test-utils/stuckCommand.ts"
 
@@ -118,7 +126,7 @@ describe("the spawner, on real processes", () => {
     })
     const value = build(3000)
     expect(JSON.stringify(value).length).toBeGreaterThan(2 * MAX_LINE_LENGTH)
-    const { exitCode, lines } = await Effect.runPromise(
+    const { exitCode, stdout } = await Effect.runPromise(
       Effect.gen(function* () {
         const spawner = yield* ProcessSpawner
         const proc = yield* spawner.spawn(process.execPath, [
@@ -129,7 +137,6 @@ describe("the spawner, on real processes", () => {
       }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
     )
     expect(exitCode).toBe(0)
-    const stdout = lines.filter((l) => l.source === "stdout").map((l) => l.line)
     expect(JSON.parse(stdout.join("\n"))).toEqual(value)
   })
 
@@ -144,52 +151,151 @@ describe("the spawner, on real processes", () => {
     expect(code).toBe(0)
   }, 30_000)
 
-  // Review of rebuild/main at ea085423, finding 20: the pause, and the
-  // limit it pauses at, failed no test.
-  it("makes a child wait once its reader has 8 MB of lines yet to take, and not before", async () => {
+  /** Waits until `file` exists, or `ms` pass, and gives whether it does. */
+  const appears = async (file: string, ms: number) => {
+    const until = Date.now() + ms
+    while (!existsSync(file) && Date.now() < until)
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 20)
+      })
+    return existsSync(file)
+  }
+
+  /**
+   * Runs `script` under /bin/sh in a fresh folder, given as `$1`: the
+   * reader holds its first line, still reading, while `look` looks at the
+   * folder, then stops reading. Gives what `look` saw, the exit code, and
+   * whether the script got to its end, `$1/end`, with nobody reading.
+   */
+  const holding = async <A>(
+    script: string,
+    look: (mark: (name: string) => string) => Promise<A>,
+  ) => {
     const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-pause-"))
     const mark = (name: string) => path.join(folder, name)
-    /** Waits until `file` exists, or `ms` pass, and gives whether it does. */
-    const appears = async (file: string, ms: number) => {
-      const until = Date.now() + ms
-      while (!existsSync(file) && Date.now() < until)
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 20)
-        })
-      return existsSync(file)
-    }
-    // Lines of 10 characters (11 bytes): 7.3 million characters before
-    // `below`, 9.5 million before `past`, 20 million before `end`.
-    const lines = (bytes: number) => `yes 0123456789 | head -c ${bytes}`
-    const script = [
-      `${lines(8_000_000)}; touch '${mark("below")}'`,
-      `${lines(2_400_000)}; touch '${mark("past")}'`,
-      `${lines(11_600_000)}; touch '${mark("end")}'`,
-    ].join("; ")
     try {
-      let held: { below: boolean; past: boolean } | undefined
-      // The reader holds its first line, still reading, while it looks.
-      const code = await run(script, () =>
-        held !== undefined
-          ? Effect.void
-          : Effect.promise(async () => {
-              held = { below: false, past: false }
-              held.below = await appears(mark("below"), 10_000)
-              held.past = await appears(mark("past"), 1_000)
-            }),
+      const [seen, code] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const spawner = yield* ProcessSpawner
+          const proc = yield* spawner.spawn("/bin/sh", ["-c", `set -- '${folder}'; ${script}`])
+          const looked = yield* Stream.runHead(
+            Stream.mapEffect(proc.output, () => Effect.promise(() => look(mark))),
+          )
+          return [Option.getOrThrow(looked), yield* proc.exitCode] as const
+        }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
       )
-      expect({ held, code, end: existsSync(mark("end")) }).toEqual({
-        held: { below: true, past: false },
-        code: 0,
-        end: true,
-      })
+      return { seen, code, end: existsSync(mark("end")) }
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }
+
+  it(`makes a child wait once its reader has ${PENDING_LIMIT} characters of lines yet to take, each line counting ${RECORD_COST} more, and not before`, async () => {
+    // Lines of 1,000 characters, so 1,064 each: the pipes pause past 7,884
+    // of them. The OS's pipe and Bun's read hold up to about 1 MB more.
+    const lines = (count: number) => `yes "$(printf "%01000d" 0)" | head -n ${count}`
+    const held = await holding(
+      [
+        `${lines(7_000)}; touch "$1/below"`,
+        `${lines(2_500)}; touch "$1/past"`,
+        `${lines(10_000)}; touch "$1/end"`,
+      ].join("; "),
+      async (mark) => ({
+        below: await appears(mark("below"), 10_000),
+        past: await appears(mark("past"), 1_000),
+      }),
+    )
+    expect(held).toEqual({ seen: { below: true, past: false }, code: 0, end: true })
+  }, 30_000)
+
+  it(`holds no more than ${PENDING_LIMIT / RECORD_COST} empty lines its reader has yet to take, so a child that prints 4 million waits for it`, async () => {
+    // Past 131,072 empty lines the pipes pause, and the OS's pipe and
+    // Bun's read hold up to about a million more: 4 MB.
+    const held = await holding(`yes '' | head -n 4000000; touch "$1/end"`, (mark) =>
+      appears(mark("end"), 2_000),
+    )
+    expect(held).toEqual({ seen: false, code: 0, end: true })
+  }, 30_000)
+
+  it("holds nothing a child says after its reader stops, on its pipes or in its log files, and gives the exit code", async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-unread-"))
+    const log = path.join(folder, "log")
+    try {
+      const { first, code, grew } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const spawner = yield* ProcessSpawner
+          // 4 million empty lines on stdout and 4 million in its log file, after its first line.
+          const proc = yield* spawner.spawn(
+            "/bin/sh",
+            ["-c", `echo first; yes '' | head -n 4000000; yes '' | head -n 4000000 >> '${log}'`],
+            { logChannels: [{ path: log }] },
+          )
+          const taken = yield* Stream.runHead(proc.output)
+          Bun.gc(true)
+          const before = heapStats().heapSize
+          const exited = yield* proc.exitCode
+          Bun.gc(true)
+          return {
+            first: Option.getOrThrow(taken).line,
+            code: exited,
+            grew: heapStats().heapSize - before,
+          }
+        }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+      )
+      expect(first).toBe("first")
+      expect(code).toBe(0)
+      // Held, its 8 million lines would take more than 350 MB, 44 bytes each.
+      expect(grew).toBeLessThan(32 * 1024 ** 2)
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
   }, 30_000)
 
+  // A child that ignores SIGTERM and floods its pipes: its reader has
+  // stopped at a bound, or there is none and the flood starts as it is
+  // stopped. What it prints in its grace is dropped, so it costs nothing
+  // to hold and no time that would keep the SIGKILL from coming on time.
+  it.each([
+    ["it is read to a bound", "exec yes ''", true],
+    [
+      "it is never read",
+      'trap \'trap "" TERM; exec yes ""\' TERM; while :; do sleep 0.1; done',
+      false,
+    ],
+  ] as const)(
+    "SIGKILLs a child that floods its pipes, ignoring SIGTERM, once its grace is over, and its scope closes then, when %s",
+    async (_case, flood, read) => {
+      const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-flood-"))
+      const pidFile = path.join(folder, "pid")
+      try {
+        const started = Date.now()
+        const failure = await Effect.runPromise(
+          Effect.gen(function* () {
+            const spawner = yield* ProcessSpawner
+            const proc = yield* spawner.spawn("/bin/bash", [
+              "-c",
+              `echo $$ > '${pidFile}'; trap '' TERM; ${flood}`,
+            ])
+            if (read)
+              return yield* Effect.flip(collectOutput(proc, 30_000, { chars: 1e9, lines: 10_000 }))
+            yield* Effect.promise(() => appears(pidFile, 10_000))
+            return undefined
+          }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+        )
+        const took = Date.now() - started
+        expect(failure?._tag).toBe(read ? "OutputTooLarge" : undefined)
+        expect(took).toBeGreaterThanOrEqual(STOP_GRACE_MS)
+        expect(took).toBeLessThan(STOP_GRACE_MS + 2_500)
+        expect(await stopsWithin([Number(readFileSync(pidFile, "utf8"))], STOP_WAIT_MS)).toBe(true)
+      } finally {
+        rmSync(folder, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+
   // #594: once the child ended, what was left of a log file was read in one go.
-  // #1377's review: nothing held exitCode to every line being in output.
+  // Nothing held exitCode to every line being in output.
   it("reads a log file the child filled before it ended no further ahead of its reader than the pause allows, and gives the exit code once it is all in output", async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-log-"))
     const log = path.join(folder, "log")

@@ -37,7 +37,6 @@ const json = (body: unknown, status = 200) =>
 const withClient = <A, E>(effect: Effect.Effect<A, E, GitHubClient>) =>
   effect.pipe(Effect.provide(GitHubHttpClientLive))
 
-// Review of rebuild/main at ea085423, finding 34.
 describe("GitHubHttpClient bounds", () => {
   const REPO = {
     id: 42,
@@ -145,7 +144,7 @@ describe("GitHubHttpClient bounds", () => {
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
 
-  // Review of rebuild/main at ea085423, finding 34 (follow-up): a refused
+  // A refused
   // answer's body went whole, up to 8 MiB, into the error's message.
   it("quotes a refused answer's body as ERROR_TEXT_BOUNDS keeps a failure's text", async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `${i}:${"x".repeat(5_000)}`)
@@ -195,7 +194,7 @@ describe("GitHubHttpClient bounds", () => {
     expect(asked).toBe(pages)
   })
 
-  // Review of rebuild/main at ea085423, finding 34 (follow-up): 100 pages of 8 MiB each.
+  // 100 pages of 8 MiB each.
   it("fails a list whose pages hold more than FORGE_HTTP.maxListBytes, having read no more", async () => {
     const page = JSON.stringify(
       Array.from({ length: 100 }, (_, i) => ({ name: `${i}`.padEnd(75_000, "x") })),
@@ -215,7 +214,7 @@ describe("GitHubHttpClient bounds", () => {
     expect(pages).toBe(needed)
   })
 
-  // The human's ruling: a whole list has 2 minutes, on top of each request's 30 seconds.
+  // A whole list has 2 minutes, on top of each request's 30 seconds.
   describe("a list's FORGE_HTTP.listMillis", () => {
     const fullPage = (page: number) =>
       Array.from({ length: 100 }, (_, i) => ({ name: `label-${page}-${i}` }))
@@ -476,6 +475,126 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 })
 
 describe("GitHubHttpClient pull requests", () => {
+  // A rate limit's 403 is not the token's fault. An empty retry-after
+  // still counts, its name being the forge's word, and one point left is
+  // no rate limit.
+  it("says a refusal is a rate limit for a 429, and for a 403 with GitHub's rate-limit headers, and not for a plain 403", async () => {
+    const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
+      [429, {}],
+      [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1767225600" }],
+      [403, { "retry-after": "60" }],
+      [403, { "retry-after": "" }],
+      [403, { "x-ratelimit-remaining": " 0 " }],
+      [403, { "x-ratelimit-remaining": "4999" }],
+      [403, { "x-ratelimit-remaining": "1" }],
+      [403, {}],
+      [401, { "x-ratelimit-remaining": "0" }],
+    ]
+    const refusals = []
+    for (const [status, headers] of answers) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
+      const result = await Effect.runPromise(
+        Effect.result(
+          withClient(Effect.flatMap(GitHubClient, (c) => c.createPullRequest("ghp_t", params))),
+        ),
+      )
+      refusals.push(
+        result._tag === "Failure" ? [result.failure.status, result.failure.rateLimited] : "opened",
+      )
+    }
+    expect(refusals).toEqual([
+      [429, true],
+      [403, true],
+      [403, true],
+      [403, true],
+      [403, true],
+      [403, undefined],
+      [403, undefined],
+      [403, undefined],
+      [401, undefined],
+    ])
+  })
+
+  // "Wait" said no more, though the headers said how
+  // long. The wait is measured with the Clock, a TestClock here, set far
+  // from the real time so that Date.now() would give other waits.
+  it("says how long a rate limit's headers say to wait, by the Clock, and nothing for a time past or more than a day off", async () => {
+    const NOW = Date.UTC(2031, 2, 1, 12, 0, 0)
+    /** `x-ratelimit-reset`, `s` seconds from NOW. */
+    const reset = (s: number) => ({
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": String(NOW / 1000 + s),
+    })
+    const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
+      [403, { "retry-after": "120" }],
+      [429, { "retry-after": new Date(NOW + 30 * 60_000).toUTCString() }],
+      [403, reset(600)],
+      // retry-after first, as GitHub says; the reset when it says nothing usable.
+      [403, { "retry-after": "60", ...reset(600) }],
+      [403, { "retry-after": "", ...reset(300) }],
+      [403, { "retry-after": "soon", ...reset(300) }],
+      // A day, and no more.
+      [429, { "retry-after": "86400" }],
+      [429, { "retry-after": "86401" }],
+      [403, reset(2 * 86_400)],
+      // Nothing to wait for, or a time past.
+      [429, { "retry-after": "0" }],
+      [429, { "retry-after": new Date(NOW - 60_000).toUTCString() }],
+      [403, reset(-60)],
+      // A reset with points left is the primary limit's, not this refusal's.
+      [429, { "x-ratelimit-remaining": "5", "x-ratelimit-reset": String(NOW / 1000 + 300) }],
+      [403, { "retry-after": "soon" }],
+    ]
+    const waits = []
+    for (const [status, headers] of answers) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
+      const result = await Effect.runPromise(
+        Effect.result(
+          withClient(
+            Effect.gen(function* () {
+              yield* TestClock.setTime(NOW)
+              const client = yield* GitHubClient
+              return yield* client.createPullRequest("ghp_t", params)
+            }),
+          ).pipe(Effect.provide(TestClock.layer())),
+        ),
+      )
+      waits.push(
+        result._tag === "Failure"
+          ? [result.failure.rateLimited, result.failure.retryAfterMillis]
+          : "opened",
+      )
+    }
+    expect(waits).toEqual([
+      [true, 120_000],
+      [true, 30 * 60_000],
+      [true, 600_000],
+      [true, 60_000],
+      [true, 300_000],
+      [true, 300_000],
+      [true, 86_400_000],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+    ])
+  })
+
   const params: PullRequestParams = {
     owner: "o",
     repo: "r",
@@ -563,6 +682,122 @@ describe("GitHubHttpClient pull requests", () => {
       ...opened,
       labelsRefused: "status 0",
     })
+  })
+})
+
+// Since 0.34.0 (main's #1602) the app takes the request already open
+// from the branch, so the rebuild does too.
+describe("GitHubHttpClient.findOpenPullRequest", () => {
+  const query = { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" }
+  /** A pull request as GitHub lists one: open, from acme/infra's add-vpc into its main. */
+  const pull = (over: Record<string, unknown> = {}) => ({
+    html_url: "https://github.com/acme/infra/pull/20",
+    number: 20,
+    state: "open",
+    head: { ref: "add-vpc", repo: { id: 1 } },
+    base: { ref: "main", repo: { id: 1 } },
+    ...over,
+  })
+  const find = (host?: string) =>
+    Effect.runPromise(
+      withClient(Effect.flatMap(GitHubClient, (c) => c.findOpenPullRequest("ghp_t", query, host))),
+    )
+
+  it("asks for the open pull requests from owner:branch into the base, every page, with the token, and gives the one from the same repository", async () => {
+    const asked: Array<{ url: string; authorization: string | null }> = []
+    mockFetch((url, init) => {
+      asked.push({ url, authorization: new Headers(init?.headers).get("authorization") })
+      return json([pull()])
+    })
+    expect(await find()).toEqual(
+      Option.some({ url: "https://github.com/acme/infra/pull/20", number: 20, branch: "add-vpc" }),
+    )
+    expect(asked).toEqual([
+      {
+        url: "https://api.github.com/repos/acme/infra/pulls?head=acme%3Aadd-vpc&base=main&state=open&per_page=100&page=1",
+        authorization: "Bearer ghp_t",
+      },
+    ])
+  })
+
+  // A first page full of other repositories' requests
+  // from a branch of the same name hides the one on the second.
+  it("reads the next page after a full one, and finds the pull request there", async () => {
+    const pages: Array<string | null> = []
+    mockFetch((url) => {
+      const page = new URL(url).searchParams.get("page")
+      pages.push(page)
+      return json(
+        page === "1"
+          ? Array.from({ length: 100 }, (_, i) =>
+              pull({ number: 100 + i, head: { ref: "add-vpc", repo: { id: 1000 + i } } }),
+            )
+          : [pull()],
+      )
+    })
+    expect(await find()).toEqual(
+      Option.some({ url: "https://github.com/acme/infra/pull/20", number: 20, branch: "add-vpc" }),
+    )
+    expect(pages).toEqual(["1", "2"])
+  })
+
+  it("asks the enterprise host it names", async () => {
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      return json([])
+    })
+    expect(await find("ghes.example.com")).toEqual(Option.none())
+    expect(urls).toEqual([
+      "https://ghes.example.com/api/v3/repos/acme/infra/pulls?head=acme%3Aadd-vpc&base=main&state=open&per_page=100&page=1",
+    ])
+  })
+
+  it("finds none from a fork's branch of the same name, or a deleted fork's, whatever the owner's name says", async () => {
+    mockFetch(() =>
+      json([
+        pull({ head: { ref: "add-vpc", repo: { id: 2 } } }),
+        pull({ head: { ref: "add-vpc", repo: null } }),
+        pull({ head: { ref: "add-vpc" } }),
+      ]),
+    )
+    expect(await find()).toEqual(Option.none())
+  })
+
+  it("finds none closed or merged, into another base, or from another branch", async () => {
+    mockFetch(() =>
+      json([
+        pull({ state: "closed" }),
+        pull({ state: "closed", merged_at: "2026-12-01T10:00:00Z" }),
+        pull({ base: { ref: "develop", repo: { id: 1 } } }),
+        pull({ head: { ref: "add-vpc-2", repo: { id: 1 } } }),
+      ]),
+    )
+    expect(await find()).toEqual(Option.none())
+  })
+
+  it("gives the one from the same repository among a fork's", async () => {
+    mockFetch(() =>
+      json([
+        pull({ number: 21, head: { ref: "add-vpc", repo: { id: 2 } } }),
+        pull({ number: 22, html_url: "https://github.com/acme/infra/pull/22" }),
+      ]),
+    )
+    expect(await find()).toEqual(
+      Option.some({ url: "https://github.com/acme/infra/pull/22", number: 22, branch: "add-vpc" }),
+    )
+  })
+
+  it("fails with GitHub's status when it refuses the list", async () => {
+    mockFetch(() => json({ message: "Resource not accessible by integration" }, 403))
+    const result = await Effect.runPromise(
+      Effect.result(
+        withClient(Effect.flatMap(GitHubClient, (c) => c.findOpenPullRequest("ghp_t", query))),
+      ),
+    )
+    if (result._tag !== "Failure") throw new Error("a refused list was taken")
+    expect(result.failure).toBeInstanceOf(GitHubApiError)
+    expect(result.failure.status).toBe(403)
   })
 })
 
@@ -899,6 +1134,13 @@ describe("GitHubHttpClient host routing", () => {
         runResult((c) => c.listRefs("t", "o", "r", undefined, bad)),
         runResult((c) => c.listLabels("t", "o", "r", bad)),
         runResult((c) =>
+          c.findOpenPullRequest(
+            "t",
+            { owner: "o", repo: "r", baseBranch: "main", headBranch: "f" },
+            bad,
+          ),
+        ),
+        runResult((c) =>
           c.createPullRequest(
             "t",
             {
@@ -1070,7 +1312,7 @@ describe("GitHubHttpClient host routing", () => {
     })
   })
 
-  // Review of #1069 at 427d8f5d: the owner and the repository went into the
+  // The owner and the repository went into the
   // request's path as given, so a clone whose origin was
   // git@github.com:../../user/keys.git sent its pull request, token and all,
   // to /user/keys/pulls.
@@ -1182,6 +1424,15 @@ describe("GitHubHttpClient host routing", () => {
           `https://api.github.com/${path}/issues/7/labels`,
         ],
       },
+      {
+        name: "findOpenPullRequest",
+        call: (c, owner, repo) =>
+          c.findOpenPullRequest("ghp_t", { owner, repo, baseBranch: "main", headBranch: "feat" }),
+        answer: () => json([]),
+        urls: (path) => [
+          `https://api.github.com/${path}/pulls?head=${encodeURIComponent(path.split("/")[1] ?? "")}%3Afeat&base=main&state=open&per_page=100&page=1`,
+        ],
+      },
     ]
 
     for (const { name, call, answer, urls } of REPO_CALLS) {
@@ -1291,7 +1542,7 @@ describe("GitHubHttpClient over a replaced endpoint resolver", () => {
   })
 })
 
-// Review of #1630, finding 3: fetch followed a redirect anywhere. GitHub's
+// fetch followed a redirect anywhere. GitHub's
 // client sends only Authorization, which Bun and Node drop at another
 // origin, but the request went there all the same, and over http.
 describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
@@ -1309,11 +1560,18 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  it("sends nothing where a host redirects its API: not over http, nor to another host", async () => {
+  // A check of scheme and host alone
+  // passed, as no redirect here went to another port on the same host.
+  it("sends nothing where a host redirects its API: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })
     const otherHost = started(() => json(USER))
-    const elsewhere = [overHttp.origin, `https://localhost:${new URL(otherHost.origin).port}`]
+    // https at 127.0.0.1, the forge's own host, but another port: another origin.
+    const elsewhere = [
+      overHttp.origin,
+      `https://localhost:${new URL(otherHost.origin).port}`,
+      otherHost.origin,
+    ]
     const forges = elsewhere.map((to) => started(() => redirect(302, `${to}/api/v3/user`)))
     const messages = []
     for (const forge of forges) {
@@ -1334,6 +1592,23 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
         ["/api/v3/user", `Bearer ${TOKEN}`],
       ])
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
+  })
+
+  // The same host and port over http is
+  // another origin, though not another host.
+  it("follows no redirect to http:// at its own host and port", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const forge = started((_request, origin) =>
+      redirect(302, `${origin.replace(/^https:/, "http:")}/api/v3/user`),
+    )
+    const result = await Effect.runPromise(
+      Effect.result(makeGitHubHttpClient().validateToken(TOKEN, forge.host)),
+    )
+
+    expect(result._tag === "Failure" ? result.failure.message : "validated").toBe(
+      `GitHub at ${forge.origin} redirected a request to http://${forge.host}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+    )
+    expect(forge.got.map(({ path }) => path)).toEqual(["/api/v3/user"])
   })
 
   it("follows a redirect within its own https origin, the token with it", async () => {

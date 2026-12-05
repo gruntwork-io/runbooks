@@ -3,26 +3,37 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
+  CredentialError,
   defineTask,
   type TaskError,
   type TaskEvent,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
+import { MAX_PROVIDER_WORDS } from "@runbooks/core/credential/lifecycle"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import { type EngineClient, type SettingsChange } from "@runbooks/core/protocol"
+import {
+  type EngineClient,
+  FieldView,
+  type SettingsChange,
+  ValidationView,
+} from "@runbooks/core/protocol"
 import {
   type ScriptedProvider,
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import {
+  type MemorySessionDatabase,
+  memorySessionDatabase,
+} from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { MCP_LIMITS, TOOLS } from "./contract.ts"
+import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -108,7 +119,6 @@ const REGISTRY = {
             shown: (at) => at,
           }),
     instruction: () => [],
-    plugins: [],
   }),
 }
 
@@ -144,8 +154,38 @@ const NOTES = "/rb/notes.mdx"
 /** A runbook whose one block finishes the session. */
 const FINISHING = "/rb/finishing.mdx"
 
+/**
+ * Two display blocks that read view data, each text `fill` `size` times
+ * over: one whose marks fit, and one whose marks take it past the bound:
+ * 521,000 characters with 1,000 marks of 9, which fit `MAX_MARKS` and so
+ * are all written, for 528,000.
+ */
+const GAUGES = "/rb/gauges.mdx"
+/** The large block's `fill`: one invisible character, then plain text. */
+const LARGE_FILL = `a\u200b${"x".repeat(519)}`
+const GAUGES_TEXT = [
+  '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
+  `<Gauge id="large" value="2" size={1000} fill={"a\\u200b${"x".repeat(519)}"} />`,
+].join("\n\n")
+
 /** A runbook whose one block is a form with a field only its view sets (`Field.setBy`). */
 const ASKING = "/rb/asking.mdx"
+
+/** A form with a field only the person sets (`Field.setBy`), whose default reads another field. */
+const PERSONS = "/rb/persons.mdx"
+const PERSONS_TEXT = [
+  '<Form id="pick">',
+  "```yaml",
+  "- name: project",
+  "  type: string",
+  "  default: acme",
+  "- name: checkout",
+  "  type: string",
+  "  setBy: person",
+  '  default: "/home/{{ .project }}"',
+  "```",
+  "</Form>",
+].join("\n")
 
 /** A form whose defaults read its other fields, a sensitive one too, and whose dropdown's options are an output. */
 const LINKED = "/rb/linked.mdx"
@@ -169,7 +209,7 @@ const LINKED_TEXT = [
     '  default: "admin:{{ .password }}"',
     "- name: region",
     "  type: enum",
-    "  optionsFrom: { block: regions, output: names }",
+    "  options: { _tag: FromOutput, block: regions, output: names }",
     "  default: eu-west-1",
     "```",
     "</Form>",
@@ -220,7 +260,39 @@ const gitProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
-const served = (settings: SettingsChange, fs: FileSystemShape) =>
+/** A runbook whose one block's provider refuses each login it finds as lacking a scope, in a megabyte of words. */
+const REFUSING = "/rb/refusing.mdx"
+
+/** A megabyte of words, as a plugin's line may hold, and the page of them every client gets. */
+const MEGABYTE = "x".repeat(1_048_000)
+const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
+const PAGE = `${"x".repeat(MAX_PROVIDER_WORDS - NOTE.length)}${NOTE}`
+
+/** `<CloudLogin>`'s provider, whose detection finds a login it says lacks the repo scope. */
+const refusingProvider = (): ScriptedProvider => ({
+  info: {
+    methods: [{ name: "sso", label: "SSO", fields: [] }],
+    levels: [],
+    sources: [],
+    requirements: ["scopes"],
+    names: [],
+  },
+  detect: () =>
+    Effect.fail(
+      new CredentialError({
+        kind: "requirementNotMet",
+        message: MEGABYTE,
+        unmet: [{ kind: "scopes", scopes: ["repo"] }],
+      }),
+    ),
+  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+})
+
+const served = (
+  settings: SettingsChange,
+  fs: FileSystemShape,
+  database = memorySessionDatabase(),
+) =>
   serveEngine({
     registry: REGISTRY,
     appVersion: "0.31.0",
@@ -231,8 +303,8 @@ const served = (settings: SettingsChange, fs: FileSystemShape) =>
     Layer.provideMerge(testSettingsStore(settings)),
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
-    Layer.provide(testCredentialProviders({ git: gitProvider }, [])),
-    Layer.provide(testSessionStore()),
+    Layer.provide(testCredentialProviders({ git: gitProvider, cloud: refusingProvider }, [])),
+    Layer.provide(testSessionStore({ database })),
     Layer.provide(Layer.succeed(FileSystem, fs)),
   )
 
@@ -241,10 +313,13 @@ const FILES = () =>
   testFileSystem({
     [RUNBOOK]: RUNBOOK_TEXT,
     [FINISHING]: '<Wrap id="done" />',
+    [GAUGES]: GAUGES_TEXT,
     [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
+    [PERSONS]: PERSONS_TEXT,
     [LINKED]: LINKED_TEXT,
     [AGAIN]: AGAIN_TEXT,
     [SIGNIN]: '<GitLogin id="git" />',
+    [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
     [NOTES]: [RUNBOOK_TEXT.split("\n\n")[0], '<Notes id="notes" inputsId={["config"]} />'].join(
       "\n\n",
     ),
@@ -252,6 +327,17 @@ const FILES = () =>
 
 /** Agents may drive the app; their runs wait for the person's approval, as the setting's default has it. */
 const AGENTS: SettingsChange = { agentAccess: true }
+
+/** Every key a JSON Schema's objects name, however deep. */
+const propertyNames = (schema: unknown): ReadonlyArray<string> => {
+  if (Array.isArray(schema)) return schema.flatMap(propertyNames)
+  if (typeof schema !== "object" || schema === null) return []
+  const named = "properties" in schema ? schema.properties : undefined
+  return [
+    ...(typeof named === "object" && named !== null ? Object.keys(named) : []),
+    ...Object.values(schema).flatMap(propertyNames),
+  ]
+}
 
 interface Harness {
   readonly mcp: Client
@@ -261,15 +347,24 @@ interface Harness {
   readonly fs: FileSystemShape
 }
 
-/** Runs `use` with an MCP client of the tools over an agent's engine client, and a person's client. */
-const withTools = (settings: SettingsChange, use: (harness: Harness) => Promise<void>) => {
+/**
+ * Runs `use` with an MCP client of the tools over an agent's engine client,
+ * served beside a window unless `where` says otherwise, and a person's client,
+ * the sessions saved in `database`.
+ */
+const withTools = (
+  settings: SettingsChange,
+  use: (harness: Harness) => Promise<void>,
+  where: ToolsServed = "window",
+  database?: MemorySessionDatabase,
+) => {
   const fs = FILES()
   return Effect.runPromise(
     Effect.gen(function* () {
       const person = yield* makeInProcessClient("person")
       const agent = yield* makeInProcessClient("agent")
       const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
-      yield* Effect.promise(() => makeMcpServer(agent, "0.31.0").connect(serverSide))
+      yield* Effect.promise(() => makeMcpServer(agent, "0.31.0", where).connect(serverSide))
       const mcp = new Client({ name: "test", version: "0.0.0" })
       yield* Effect.acquireRelease(
         Effect.promise(() => mcp.connect(clientSide)),
@@ -278,7 +373,7 @@ const withTools = (settings: SettingsChange, use: (harness: Harness) => Promise<
       yield* Effect.tryPromise(() =>
         use({ mcp, person: (command) => Effect.runPromise(command(person)), fs }),
       )
-    }).pipe(Effect.scoped, Effect.provide(served(settings, fs))),
+    }).pipe(Effect.scoped, Effect.provide(served(settings, fs, database))),
   )
 }
 
@@ -325,6 +420,144 @@ describe("the MCP tools", () => {
       const reset = tools.find((tool) => tool.name === "reset_block")
       expect(reset?.outputSchema?.properties).toEqual({ result: { type: "null" } })
     })
+  })
+
+  it("holds once, in its `$defs`, each big schema every member of a field's view has, in a tool that answers field views", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["confirm_inputs", "get_block"]) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        expect(
+          ["ValueLine", "ValidationView", "FieldValueView"].map((id) => [
+            name,
+            id,
+            defs[id] === undefined ? 0 : times(JSON.stringify(defs[id])),
+          ]),
+        ).toEqual(["ValueLine", "ValidationView", "FieldValueView"].map((id) => [name, id, 1]))
+        // Each member of a field's view refers to its parts' schema.
+        expect(times(`"$ref":"#/$defs/ValueLine"`)).toBe(FieldView.members.length)
+      }
+    })
+  })
+
+  it("takes no key of a field's view, or of its rules, in any tool's input, but the value and parts a field is set with", async () => {
+    // A field's shape, and its rules', change what a tool answers, never what it takes.
+    const rules = Schema.toStandardJSONSchemaV1(Schema.toCodecJson(ValidationView))["~standard"]
+    const shown = new Set([
+      ...FieldView.members.flatMap((member) => Object.keys(member.fields)),
+      ...propertyNames(rules.jsonSchema.input({ target: "draft-2020-12" })),
+    ])
+    for (const setWith of ["value", "parts"]) shown.delete(setWith)
+    expect([...shown]).toEqual(expect.arrayContaining(["multiline", "items", "min", "pattern"]))
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      expect(tools.length).toBeGreaterThan(0)
+      for (const tool of tools)
+        expect([
+          tool.name,
+          propertyNames(tool.inputSchema).filter((key) => shown.has(key)),
+        ]).toEqual([tool.name, []])
+    })
+  })
+
+  // Beside the window, the person's answer to a block's question approves the agent's run.
+  // Headless, no person is there to confirm, so the agent answers it itself.
+  it("says where no window is open that nothing awaits approval and the agent answers a block's question itself, and beside the window that the person answers there, with the same tools either way", async () => {
+    const listed = async (where: ToolsServed) => {
+      let said = {
+        tools: [] as Awaited<ReturnType<Client["listTools"]>>["tools"],
+        instructions: "",
+      }
+      await withTools(
+        AGENTS,
+        async ({ mcp }) => {
+          said = { tools: (await mcp.listTools()).tools, instructions: mcp.getInstructions() ?? "" }
+        },
+        where,
+      )
+      const of = (name: string) => said.tools.find((tool) => tool.name === name)?.description ?? ""
+      return { ...said, of }
+    }
+    const [headless, window] = [await listed("headless"), await listed("window")]
+    // The same tools and schemas wherever served: only the words differ.
+    expect(headless.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema])).toEqual(
+      window.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema]),
+    )
+    const NO_WINDOW = /no window is open/i
+    const NO_APPROVAL = /nothing awaits the person's approval/i
+    const ANSWER_IT = "`answer: { choice, subject }`"
+
+    // Headless: no window, nothing awaits approval, and the agent answers
+    // a block's question itself, the answer bound to its subject first.
+    for (const text of [
+      headless.instructions,
+      headless.of("run_block"),
+      headless.of("act_on_block"),
+    ]) {
+      expect(text).toMatch(NO_WINDOW)
+      expect(text).toMatch(NO_APPROVAL)
+      expect(text).not.toContain("wait_for_block")
+    }
+    expect(headless.of("open_session")).toMatch(NO_WINDOW)
+    expect(headless.instructions).toMatch(/you answer a block's question yourself/i)
+    const run = headless.of("run_block")
+    expect(run).toContain(ANSWER_IT)
+    expect(run).toContain("cancel_block")
+    expect(run.indexOf(ANSWER_IT)).toBeLessThan(run.indexOf("ahead: true"))
+    expect(headless.of("wait_for_block")).toMatch(NO_WINDOW)
+    expect(headless.of("wait_for_block")).toMatch(/don't wait/i)
+    // What each sentence must still say.
+    // Headless, no one but the agent answers the block's question.
+    expect(run).toMatch(/no window is open to answer, so you do/i)
+    // `ahead: true` only as the agent's own answer, to any question the block may ask.
+    expect(run).toMatch(
+      /`ahead: true`[^]*only as your own explicit answer to any question the block may ask/,
+    )
+    // Headless, a credential action awaits no approval.
+    expect(headless.of("act_on_block")).not.toMatch(/may await/i)
+    // Beside the window, the person may answer the block's question there: the agent waits.
+    expect(window.of("run_block")).toMatch(
+      /The person may answer in the window: follow with wait_for_block\./,
+    )
+    // Beside the window, the agent may still answer, with a choice the person alone doesn't give, or withdraw it.
+    expect(window.of("run_block")).toContain(
+      "Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
+    )
+
+    // Beside the window, none of that: the person answers there, and the agent waits.
+    for (const text of [
+      window.instructions,
+      window.of("run_block"),
+      window.of("act_on_block"),
+      window.of("open_session"),
+      window.of("wait_for_block"),
+    ]) {
+      expect(text).not.toMatch(NO_WINDOW)
+      expect(text).not.toMatch(NO_APPROVAL)
+    }
+    for (const text of [window.instructions, window.of("run_block"), window.of("act_on_block")]) {
+      expect(text).toMatch(/window/)
+      expect(text).toContain("wait_for_block")
+    }
+    // Wherever served, an agent never gives a choice only the person gives, and the words name no block.
+    for (const said of [headless, window]) {
+      expect(said.of("run_block")).toContain(
+        "Only the person gives a `personOnly` choice: yours is Forbidden.",
+      )
+      // What Asked means, and where the question's words and choices are.
+      expect(said.of("run_block")).toContain(
+        "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly`.",
+      )
+      // With a subject, cancel_block withdraws that question alone, and says when it's no longer asked.
+      expect(said.of("cancel_block")).toContain(
+        "With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
+      )
+      for (const name of ["run_block", "cancel_block", "reset_block", "wait_for_block"])
+        expect(said.of(name)).not.toMatch(/folder/i)
+    }
   })
 
   it("answers a success as { result }, its text the same JSON, and a typed error as { error }", async () => {
@@ -375,38 +608,174 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("describes what to do with an existing folder, saying an agent's delete is Forbidden, and the folder an answer names", async () => {
+  it("describes an answer to a block's question, saying an agent's personOnly choice is Forbidden, the subject a reply names, and what an answer ahead skips", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const run = tools.find((tool) => tool.name === "run_block")
-      const answer = run?.inputSchema.properties?.["existingFolder"] as
-        | {
-            readonly description?: string
-            readonly properties?: Record<string, { readonly description?: string }>
-          }
+      type Described = { readonly description?: string }
+      const answer = run?.inputSchema.properties?.["answer"] as
+        | (Described & {
+            readonly anyOf?: ReadonlyArray<{
+              readonly properties?: Record<string, Described>
+              readonly required?: ReadonlyArray<string>
+            }>
+          })
         | undefined
-      expect(answer?.description).toContain("an agent's delete is Forbidden")
-      expect(answer?.properties?.["choice"]?.description).toContain(
-        "an agent's is Forbidden, deletesFolder",
+      expect(answer?.description).toContain("get_block's question")
+      // A reply, with the question's subject, or an answer ahead, saying so: each needs its key.
+      const [reply, ahead] = answer?.anyOf ?? []
+      expect([reply?.required, ahead?.required]).toEqual([
+        ["choice", "subject"],
+        ["choice", "ahead"],
+      ])
+      for (const variant of [reply, ahead])
+        expect(variant?.properties?.["choice"]?.description).toContain(
+          "An agent's choice that is personOnly is Forbidden; one the block doesn't offer is Refused NotOffered.",
+        )
+      expect(reply?.properties?.["subject"]?.description).toContain("get_block's question.subject")
+      expect(ahead?.properties?.["ahead"]?.description).toContain(
+        "It skips the question and its checks",
       )
-      expect(answer?.properties?.["path"]?.description).toContain("existingFolder.path")
+      expect(run?.description).toContain("`ahead: true` in place of `subject`")
     })
   })
 
-  it("refuses an agent's delete of an existing folder as Forbidden, whatever the block", async () => {
+  it("holds a question's choice and a block's notice once each, in its `$defs`, though a non-empty list names its element twice", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const held = {
+        open_session: ["ChoiceView"],
+        get_session: ["ChoiceView"],
+        get_block: ["ChoiceView", "NoticeView"],
+        wait_for_block: ["ChoiceView", "NoticeView"],
+        read_events: ["ChoiceView"],
+      }
+      for (const [name, ids] of Object.entries(held)) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        for (const id of ids) {
+          expect([name, id, defs[id] === undefined ? 0 : times(JSON.stringify(defs[id]))]).toEqual([
+            name,
+            id,
+            1,
+          ])
+          // The list's first element and the rest each refer to it.
+          expect([name, id, times(`"$ref":"#/$defs/${id}"`)]).toEqual([name, id, 2])
+        }
+      }
+    })
+  })
+
+  it("holds a file a session's trust names as changed once, in its `$defs`, though a non-empty list names its element twice", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["open_session", "get_session", "read_events"]) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        expect([name, times('"added"'), times(`"$ref":"#/$defs/TrustChange"`)]).toEqual([
+          name,
+          1,
+          2,
+        ])
+        expect([name, JSON.stringify(defs["TrustChange"]).includes('"added"')]).toEqual([
+          name,
+          true,
+        ])
+      }
+    })
+  })
+
+  it("holds in its `$defs`, once, each part a block's summary, view or place in the document repeats, and refers to it from each class that has it", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      // By how many classes carry it: a status the three with a lifecycle, fields, sections and whether only they hold a run a form and a task, actions, files on disk and a sequence all four.
+      const summary = { BlockStatus: 3, Actions: 4, RunNeedsInput: 2 }
+      const view = {
+        ...summary,
+        FieldView: 2,
+        Sections: 2,
+        FilesOnDisk: 4,
+        Sequence: 4,
+        ViewDataView: 3,
+        Instruction: 2,
+        Outputs: 3,
+      }
+      const held = {
+        get_block: view,
+        wait_for_block: view,
+        get_session: summary,
+        open_session: summary,
+        // Every variant of a document's block has a span and an index, five configured and three misconfigured, and a nested form its task's index too.
+        get_document: {
+          Span: 8,
+          Index: 9,
+          MarkdownTrees: 5,
+          ShowCondition: 2,
+          Effects: 2,
+          Page: 2,
+          ConfigErrors: 3,
+        },
+      }
+      for (const [name, ids] of Object.entries(held)) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        for (const [id, classes] of Object.entries(ids))
+          expect([name, id, id in defs, text.split(`"$ref":"#/$defs/${id}"`).length - 1]).toEqual([
+            name,
+            id,
+            true,
+            classes,
+          ])
+      }
+    })
+  })
+
+  it("says what a task's question and notices are where an agent reads them: get_block, get_session and read_events, wherever served", async () => {
+    for (const where of ["window", "headless"] as const)
+      await withTools(
+        AGENTS,
+        async ({ mcp }) => {
+          const { tools } = await mcp.listTools()
+          const of = (name: string) => tools.find((tool) => tool.name === name)?.description ?? ""
+          expect(of("get_block")).toContain(
+            "Present only while it holds: a task's `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and its `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset.",
+          )
+          expect(of("get_session")).toContain(
+            "A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block.",
+          )
+          expect(of("read_events")).toContain(
+            "QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them.",
+          )
+        },
+        where,
+      )
+  })
+
+  it("refuses an agent's answer to a block that asks no question as NotOffered, naming no choice, and runs nothing", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)
       const run = await call(mcp, "run_block", {
         session,
         block: "greet",
-        existingFolder: { choice: "delete" },
+        answer: { choice: "delete", ahead: true },
       })
-      expect(run).toMatchObject({
-        isError: true,
-        structured: {
-          error: { _tag: "Forbidden", command: "RunBlock", reason: "deletesFolder" },
-        },
+      expect(run.structured).toEqual({
+        result: { _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } },
       })
+      // An answer that left out its subject is no answer ahead: it doesn't decode.
+      const subjectless = await call(mcp, "run_block", {
+        session,
+        block: "greet",
+        answer: { choice: "use" },
+      })
+      expect(subjectless.isError).toBe(true)
+      expect(subjectless.text).toContain("Input validation error")
+      expect(subjectless.text).toContain("answer")
       const view = await call(mcp, "get_block", { session, block: "greet" })
       expect(view.structured?.result.approval).toBeUndefined()
       expect(view.structured?.result.log).toBeUndefined()
@@ -512,6 +881,41 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("rejects an agent's value and its parts for a field only the person sets, and enters neither", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, PERSONS))
+      const set = await call(mcp, "set_inputs", {
+        session,
+        block: "pick",
+        values: { checkout: "/tmp/elsewhere" },
+      })
+      const parts = await call(mcp, "set_inputs", {
+        session,
+        block: "pick",
+        values: {},
+        parts: { checkout: [{ key: "inputs.project", value: "elsewhere" }] },
+      })
+      const refused = {
+        checkout: '"checkout" is set by the person, in the window, not by an agent.',
+      }
+      expect(set.structured?.result.rejected).toEqual(refused)
+      expect(parts.structured?.result.rejected).toEqual(refused)
+      const block = await call(mcp, "get_block", { session, block: "pick" })
+      const checkout = block.structured?.result.fields.find(
+        (field: Record<string, unknown>) => field["name"] === "checkout",
+      )
+      expect(checkout).toMatchObject({
+        setBy: "person",
+        resolvedValue: { _tag: "Shown", value: "/home/acme" },
+      })
+      expect(checkout?.parts?.[0]?.value[1]).toMatchObject({
+        _tag: "Part",
+        key: "inputs.project",
+        state: { _tag: "Ready", value: { _tag: "Shown", value: "acme" } },
+      })
+    })
+  })
+
   it("says, through each tool's schema, which run finished the session: get_session's `finished` and read_events' SessionFinished", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, FINISHING))
@@ -537,6 +941,281 @@ describe("the MCP tools", () => {
           event: { _tag: "SessionFinished", block: "done" },
         }),
       ])
+    })
+  })
+
+  it("says, through get_block's schema, the exit code that made a run a warning, on a Done status", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      /** Every object schema in `schema` whose `_tag` is `tag`. */
+      const tagged = (schema: unknown, tag: string): ReadonlyArray<Record<string, unknown>> => {
+        if (typeof schema !== "object" || schema === null) return []
+        const parts = Object.values(schema).flatMap((part) => tagged(part, tag))
+        const props = (schema as { properties?: { _tag?: { enum?: unknown; const?: unknown } } })
+          .properties
+        const named =
+          props?._tag?.const === tag || JSON.stringify(props?._tag?.enum) === `["${tag}"]`
+        return named ? [props as Record<string, unknown>, ...parts] : parts
+      }
+      const done = tagged(tools.find((tool) => tool.name === "get_block")?.outputSchema, "Done")
+      expect(done.length).toBeGreaterThan(0)
+      for (const props of done) expect(Object.keys(props)).toContain("exitCode")
+    })
+  })
+
+  it("says, through each tool's schema, that the session is not being saved, and why: get_session's `notSaved` and read_events' NotSavedChanged", async () => {
+    const database = memorySessionDatabase()
+    await withTools(
+      AGENTS,
+      async ({ mcp, person }) => {
+        const session = await person(openTrusted)
+        database.failing.add("putEvent")
+        await person((client) =>
+          client.SetValues({ session, block: blockId("config"), values: { region: "eu-west-1" } }),
+        )
+        const view = await call(mcp, "get_session", { session })
+        expect(view.isError).toBe(false)
+        const notSaved = view.structured?.result.notSaved
+        expect(notSaved).toEqual({
+          message: expect.stringContaining("The session store could not putEvent: disk error"),
+        })
+        const read = await call(mcp, "read_events", { session, limit: 1000 })
+        expect(
+          read.structured?.result.events
+            .map((envelope: { event: { _tag: string } }) => envelope.event)
+            .filter((event: { _tag: string }) => event._tag === "NotSavedChanged"),
+        ).toEqual([{ _tag: "NotSavedChanged", notSaved }])
+      },
+      "window",
+      database,
+    )
+  })
+
+  it("says, through each tool's schema, what a block reads for its view: get_block's `viewData`, and get_session's `shown`", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const schemaOf = (name: string) =>
+        JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema)
+      for (const name of ["get_block", "get_session"]) {
+        const schema = schemaOf(name)
+        expect(schema).toContain('"viewData"')
+        for (const state of [
+          "Waiting",
+          "Reading",
+          "Read",
+          "TooLarge",
+          "SessionFull",
+          "Unencodable",
+          "ReadFailed",
+          "TookTooLong",
+        ])
+          expect(schema).toContain(`"${state}"`)
+        // A form's folders and a block's preview are view data now, with no key of their own.
+        expect(schema).not.toContain('"folders"')
+        expect(schema).not.toContain('"preview"')
+      }
+      // Each block's data has its own shape, which its docs page gives.
+      const getBlock = tools.find((tool) => tool.name === "get_block")?.description
+      expect(getBlock).toContain("has `viewData` once the session is trusted")
+      expect(getBlock).toContain(
+        "the block's own, given under View data on its page: https://runbooks.gruntwork.io/authoring/blocks/ and the block's tag in lower case",
+      )
+    })
+  })
+
+  it("opens an agent's session trusted on a runbook the person trusts until it changes, and says so, as open_session's words do", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      // The person's session stays open, so the agent's open starts a new one.
+      await person((client) =>
+        Effect.gen(function* () {
+          const result = yield* client.OpenSession({ path: RUNBOOK })
+          if (result._tag !== "Opened") throw new Error("the runbook did not open")
+          const { session, trust } = result.session
+          yield* client.TrustSession({ session, hash: trust.hash, remember: true })
+        }),
+      )
+      const opened = await call(mcp, "open_session", { path: RUNBOOK })
+      expect(opened.isError).toBe(false)
+      const trust = opened.structured?.["result"]?.session?.trust
+      expect(trust).toEqual({ trusted: true, hash: trust?.hash, remembered: true })
+      const { tools } = await mcp.listTools()
+      const words = tools.find((tool) => tool.name === "open_session")?.description
+      expect(words).toContain(
+        "unless they chose to trust this runbook until it changes and it hasn't (its `trust` says `remembered`)",
+      )
+      expect(words).toContain("its `trust` names what `changed`")
+    })
+  })
+
+  it("opens an agent's session untrusted when the person trusted the runbook only in their own session", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      await person((client) => Effect.asVoid(openTrusted(client)))
+      const opened = await call(mcp, "open_session", { path: RUNBOOK })
+      const trust = opened.structured?.["result"]?.session?.trust
+      expect(trust).toEqual({ trusted: false, hash: trust?.hash })
+    })
+  })
+
+  it("says, through each schema that gives a session's trust, whether it is remembered, and what changed since the person chose to trust it until it changed", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["open_session", "get_session", "read_events"]) {
+        const schema = JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema)
+        for (const part of [
+          '"remembered"',
+          '"changed"',
+          '"Named"',
+          '"Unnamed"',
+          '"added"',
+          '"removed"',
+          '"more"',
+        ])
+          expect(`${name}: ${schema.includes(part)}`).toBe(`${name}: true`)
+      }
+    })
+  })
+
+  it("marks each string of a block's view data in get_block and wait_for_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, GAUGES))
+      const read = async (block: string) => {
+        for (let tries = 0; tries < 500; tries++) {
+          const viewData = (await call(mcp, "get_block", { session, block })).structured?.result
+            .viewData
+          if (viewData !== undefined && viewData._tag !== "Reading") return viewData
+          await Bun.sleep(10)
+        }
+        throw new Error(`${block} read nothing`)
+      }
+      expect(await read("small")).toEqual({
+        _tag: "Read",
+        data: { value: 1, text: "a[U+202E]a[U+202E]" },
+      })
+      expect(await read("large")).toEqual({ _tag: "TooLarge" })
+      // wait_for_block gives the block as get_block does, marks and all.
+      const waited = await call(mcp, "wait_for_block", { session, block: "small" })
+      expect(waited.structured?.result.timedOut).toBe(false)
+      expect(waited.structured?.result.block.viewData).toEqual({
+        _tag: "Read",
+        data: { value: 1, text: "a[U+202E]a[U+202E]" },
+      })
+      expect(waited.text).not.toContain("\u202e")
+      expect(waited.text).not.toContain("\\u202e")
+      const { shown } = await person((client) => client.GetSession({ session }))
+      expect(shown.map(({ viewData }) => viewData)).toEqual([
+        { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
+        { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(1_000) } },
+      ])
+    })
+  })
+
+  it("holds a block's view data's schema once in each tool's `$defs`: its state only where a session's view or its events give it, whole in get_block, as each tool says", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const toolOf = (name: string) => tools.find((tool) => tool.name === name)
+      const STATES = [
+        "Waiting",
+        "Reading",
+        "Read",
+        "TooLarge",
+        "SessionFull",
+        "Unencodable",
+        "ReadFailed",
+        "TookTooLong",
+      ]
+      for (const [name, id] of [
+        ["open_session", "ViewDataState"],
+        ["get_session", "ViewDataState"],
+        ["read_events", "ViewDataState"],
+        ["get_block", "ViewDataView"],
+        ["wait_for_block", "ViewDataView"],
+      ] as const) {
+        const schema = toolOf(name)?.outputSchema
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const def = JSON.stringify(defs[id])
+        const text = JSON.stringify(schema)
+        expect([name, Object.keys(defs).filter((key) => key.startsWith("ViewData"))]).toEqual([
+          name,
+          [id],
+        ])
+        expect([name, text.split(def).length - 1]).toEqual([name, 1])
+        for (const state of STATES) expect(def).toContain(`"${state}"`)
+        // Why a block waits, as its status and its view data say it: once.
+        expect([name, defs["Blocker"] === undefined]).toEqual([name, false])
+        expect([name, def.includes('"data"')]).toEqual([name, id === "ViewDataView"])
+      }
+      expect(toolOf("get_session")?.description).toContain(
+        "A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
+      )
+      expect(toolOf("open_session")?.description).toContain(
+        "It gives the session as get_session does.",
+      )
+      expect(toolOf("read_events")?.description).toContain(
+        "ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`.",
+      )
+      expect(toolOf("get_block")?.description).toContain(
+        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data that marks take past 524,288 characters as JSON; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`, when the read failed.",
+      )
+    })
+  })
+
+  it("shows an agent a field's placeholder, a description shown as a tip, an enum's tabs and their icons, and a section that folds though it starts open, in get_block's answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      for (const key of ["placeholder", "descriptionAsTip", "tabs", "folder-git-2", "foldable"])
+        expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
+    })
+  })
+
+  it("tells an agent, through get_session's and get_block's schema, what runNeedsInput means: only the block's own fields hold its run, `run` is still not offered, and a run is refused NeedsInput", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      interface Described {
+        readonly description?: unknown
+        readonly $ref?: string
+      }
+      /** The `runNeedsInput` property of each object schema in `schema`, however deep, through its `$ref` in `defs`. */
+      const found = (
+        schema: unknown,
+        defs: Record<string, Described>,
+      ): ReadonlyArray<Described> => {
+        if (typeof schema !== "object" || schema === null) return []
+        const own = (schema as { properties?: { runNeedsInput?: Described } }).properties
+          ?.runNeedsInput
+        const resolved = own?.$ref === undefined ? own : defs[own.$ref.replace("#/$defs/", "")]
+        return [
+          ...(resolved === undefined ? [] : [resolved]),
+          ...Object.values(schema).flatMap((each) => found(each, defs)),
+        ]
+      }
+      for (const name of ["get_session", "get_block"]) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const properties = found(schema, Object.assign({}, schema?.["$defs"]))
+        expect([name, properties.length > 0]).toEqual([name, true])
+        for (const { description } of properties) {
+          expect(description).toEqual(expect.stringContaining("own fields"))
+          expect(description).toEqual(expect.stringContaining("`actions` still lack `run`"))
+          expect(description).toEqual(expect.stringContaining("NeedsInput"))
+        }
+      }
+    })
+  })
+
+  it("shows an agent a question's shorter name for its subject, such as a folder in the session's working folder, beside the subject, in get_block's answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      expect(answer).toContain('"subjectLabel"')
+    })
+  })
+
+  it("shows an agent a sign-in method's look in get_block's answer: its icon, words, help and fields' placeholders, and that detection found nothing", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      for (const key of ["look", "submit", "question", "answer", "key-round", "nothingFound"])
+        expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
     })
   })
 
@@ -600,6 +1279,33 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("gives a page of a provider's megabyte of words, in get_block's state and status and in get_session", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, REFUSING))
+      const read = () => call(mcp, "get_block", { session, block: "cloud" })
+      for (
+        let i = 0;
+        i < 100 && (await read()).structured?.result.credential?._tag !== "RequirementNotMet";
+        i++
+      )
+        await Bun.sleep(10)
+      const block = await read()
+      expect(block.structured?.result.credential).toEqual({
+        _tag: "RequirementNotMet",
+        unmet: [{ kind: "scopes", scopes: ["repo"] }],
+        message: PAGE,
+      })
+      expect(block.structured?.result.status.error.message).toBe(
+        `The signed-in identity does not hold what the block requires. The provider said: ${PAGE}`,
+      )
+      // The page is in the state and the status: a block's result is a few pages, not two megabytes.
+      expect(block.text.length).toBeLessThan(4 * MAX_PROVIDER_WORDS)
+      expect((await call(mcp, "get_session", { session })).text.length).toBeLessThan(
+        4 * MAX_PROVIDER_WORDS,
+      )
+    })
+  })
+
   it("answers a result over MCP_LIMITS.maxResultChars as ResultTooLarge, naming its size", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)
@@ -617,6 +1323,10 @@ describe("the MCP tools", () => {
       expect(whole.structured?.error.chars).toBeGreaterThan(MCP_LIMITS.maxResultChars)
       const page = await call(mcp, "get_block", { session, block: "loud", logLimit: 10 })
       expect(page.structured?.result.log.lines).toHaveLength(10)
+      // An agent reads when each line was taken, as ISO text.
+      expect(page.structured?.result.log.lines[0]?.at).toMatch(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      )
     })
   })
 
@@ -664,8 +1374,8 @@ describe("the MCP tools", () => {
     })
   })
 
-  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
-  // block is no longer done, but a block that reads its outputs still can.
+  // A cancelled rerun of a done block is no longer done, but a block that
+  // reads its outputs still can.
   it("shows a cancelled rerun as Cancelled, with the outputs of the done run before it, a sensitive one Hidden, which only a block that reads them runs with", async () => {
     againRuns = 0
     await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
@@ -708,7 +1418,7 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("shows what a linked default comes to, a sensitive one Hidden, and options from an output once its block runs", async () => {
+  it("shows what a linked default, or a value typed with `{{ }}`, comes to, and its parts, a sensitive one Hidden, and options from an output once its block runs; takes a value in place of a part", async () => {
     await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, LINKED))
       const seen: Array<string> = []
@@ -733,6 +1443,29 @@ describe("the MCP tools", () => {
       expect(after["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "shop-state" })
       expect(after["region"]?.options).toEqual(["us-east-1", "eu-west-1"])
       expect(after["region"]?.unresolved).toEqual([])
+
+      // A value it types with `{{ }}` in it renders as a default does: it sees both.
+      const typed = "{{ .project }}-logs"
+      await call(mcp, "set_inputs", { session, block: "config", values: { bucket: typed } })
+      const own = await fields()
+      expect(own["bucket"]?.value).toEqual({ _tag: "Shown", value: typed })
+      expect(own["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "shop-logs" })
+      // It sees the template's parts, and enters a value in place of one.
+      expect(own["bucket"]?.parts?.[0]?.value[0]).toMatchObject({
+        _tag: "Part",
+        key: "inputs.project",
+        written: "{{ .project }}",
+        state: { _tag: "Ready", value: { _tag: "Shown", value: "shop" } },
+      })
+      const part = await call(mcp, "set_inputs", {
+        session,
+        block: "config",
+        values: {},
+        parts: { bucket: [{ key: "inputs.project", value: "web" }] },
+      })
+      expect(part.structured?.result.rejected).toEqual({})
+      const entered = await fields()
+      expect(entered["bucket"]?.resolvedValue).toEqual({ _tag: "Shown", value: "web-logs" })
       expect(seen.join("\n")).not.toContain(SECRET_FIELD)
     })
   })
@@ -746,7 +1479,7 @@ describe("the MCP tools", () => {
       GetSettings: () => Effect.die(new Error("the settings store broke")),
     } as unknown as EngineClient
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
-    await makeMcpServer(client, "0.31.0").connect(serverSide)
+    await makeMcpServer(client, "0.31.0", "window").connect(serverSide)
     const mcp = new Client({ name: "test", version: "0.0.0" })
     await mcp.connect(clientSide)
     try {

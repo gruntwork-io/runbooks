@@ -147,8 +147,22 @@ export const ConfigWarningCode = Schema.Literals([
   "envConflict",
   /** A prop the block does not take. It is ignored, as today. */
   "unknownProp",
+  /**
+   * A setting in a block's YAML, or in a file it names, that does nothing
+   * where it is written, such as a boilerplate.yml's `x-schema` on a
+   * string (`BlockBase.ignoredSettings`). It is ignored, as today. Also a
+   * front matter `title` that isn't text, which the title bar can't show.
+   */
+  "ignoredSetting",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
+
+/**
+ * The most warnings a runbook's document lists, in file order. One more
+ * counts the rest, so a file full of ignored settings can't make what
+ * lists them too big to show, send or read.
+ */
+export const MAX_WARNINGS = 100
 
 export class ConfigWarning extends Schema.TaggedClass<ConfigWarning>()("ConfigWarning", {
   code: ConfigWarningCode,
@@ -156,3 +170,33 @@ export class ConfigWarning extends Schema.TaggedClass<ConfigWarning>()("ConfigWa
   location: Location,
   suggestion: Schema.optionalKey(Schema.String),
 }) {}
+
+/** What the warning that counts the rest calls them, when they are all of one kind. */
+const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
+  deprecatedProp: "props `envFrom` replaces",
+  envConflict: "variables two `envFrom` sources set",
+  unknownProp: "props a block doesn't take",
+  ignoredSetting: "ignored settings",
+}
+
+/**
+ * The first `MAX_WARNINGS` of `warnings`, which are in file order, and, when
+ * there are more, one at the first of the rest that counts them, of its
+ * code: "And 50 more ignored settings from here on", or "warnings" when
+ * they are of more than one kind.
+ */
+export function firstWarnings(
+  warnings: ReadonlyArray<ConfigWarning>,
+): ReadonlyArray<ConfigWarning> {
+  const [next, ...after] = warnings.slice(MAX_WARNINGS)
+  if (next === undefined) return warnings
+  const kind = after.every(({ code }) => code === next.code) ? MORE_OF[next.code] : "warnings"
+  return [
+    ...warnings.slice(0, MAX_WARNINGS),
+    new ConfigWarning({
+      code: next.code,
+      message: `And ${after.length + 1} more ${kind} from here on, not listed one by one.`,
+      location: next.location,
+    }),
+  ]
+}

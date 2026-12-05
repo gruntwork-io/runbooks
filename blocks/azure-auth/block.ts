@@ -10,9 +10,14 @@
  * - Its sign-in methods are the provider's: Azure CLI, Device Code and
  *   Service Principal, each through `az`. The view draws each field the
  *   provider describes, a Service Principal's Federated Token among them.
- *   `defaultTab` names the tab it opens on, and none opens Azure CLI. An
- *   id it has no method for is a configuration error (`methodTab`), where
- *   today's block opened Azure CLI.
+ *   `methods` lists those it offers, in its order, and none offers all
+ *   three. `defaultTab` names the tab it opens on, which `methods` must
+ *   list; none opens the first listed, else Azure CLI. An id it has no
+ *   method for, or no method listed, is a configuration error
+ *   (`methodTab`, `methodList`), where today's block opened Azure CLI.
+ * - The `cli` source finds the person's own `az` login, an Azure CLI login
+ *   (`TIES`): a block whose `methods` leaves out Azure CLI may not list
+ *   it, and by default looks in the environment only.
  * - `detectCredentials` lists where to look for a login first: a service
  *   principal in the environment (`"env"`), the environment under a
  *   prefix, the person's own `az` login (`"cli"`), and a block's outputs
@@ -34,10 +39,15 @@
  *   no confirmation. `requiredRoles` are the roles the principal must
  *   hold, each at an ARM scope or the chosen subscription (the plugin's
  *   rule when it names no scope).
- * - Its outputs are identity: the tenant, the subscription, the client id
- *   of a service principal, the principal's name, object id and kind, and
- *   the sign-in method. The secret, the certificate, and the `az` login's
- *   folder reach a run only through `envFrom`.
+ * - `cloud` names the Azure cloud, `public` or `usgovernment`, which the
+ *   request sends as the plugin's `cloud` setting: the plugin runs `az
+ *   cloud set` in the block's own `az` folder before it signs in, and in
+ *   its copy of a detected `az login`. A blank one sets nothing, and one
+ *   that reads a value is checked once filled, as `defaultTab` is.
+ * - Its outputs are identity: the cloud, the tenant, the subscription, the
+ *   client id of a service principal, the principal's name, object id and
+ *   kind, and the sign-in method. The secret, the certificate, and the
+ *   `az` login's folder reach a run only through `envFrom`.
  */
 import { Option, Schema } from "effect"
 import {
@@ -45,11 +55,20 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
-  inlineCode,
+  type MethodLook,
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
-import { methodTab } from "@runbooks/core/credential/methodTab"
+import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
+import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
+import {
+  defaultSources,
+  methodList,
+  methodsIssues,
+  methodTab,
+  openingMethod,
+  requestMethods,
+} from "@runbooks/core/credential/methodTab"
 
 /**
  * Every name the provider may set for a run: every one is stripped from
@@ -69,6 +88,7 @@ const AZURE_NAMES = [
   "ARM_TENANT_ID",
   "ARM_SUBSCRIPTION_ID",
   "ARM_USE_CLI",
+  "ARM_ENVIRONMENT",
   "ARM_CLIENT_ID",
   "ARM_CLIENT_SECRET",
   "ARM_CLIENT_CERTIFICATE_PATH",
@@ -97,6 +117,7 @@ const IDENTITY_OUTPUTS = [
   "AZURE_SUBSCRIPTION_ID",
   "ARM_SUBSCRIPTION_ID",
   "AZURE_SUBSCRIPTION_NAME",
+  "ARM_ENVIRONMENT",
   "ARM_CLIENT_ID",
   "AZURE_CLIENT_ID",
   "AZURE_PRINCIPAL_NAME",
@@ -108,15 +129,56 @@ const IDENTITY_OUTPUTS = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
-/** The tab the block opens on without `defaultTab`. */
+/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "cli"
 
-/** The method the block opens on (`methodTab`). */
-const MethodTab = methodTab({
+/** Each method's tab, by its id. */
+const LABELS = {
   cli: "Azure CLI",
   device_code: "Device Code",
   service_principal: "Service Principal",
-})
+} satisfies Record<(typeof METHODS)[number], string>
+
+/** Each tab's Tenant ID, with today's placeholder and help. */
+const TENANT_LOOK = {
+  tenantId: {
+    placeholder: "00000000-0000-0000-0000-000000000000 or contoso.onmicrosoft.com",
+    help: "Guest in another organization's tenant? Enter that tenant to sign in to it directly.",
+  },
+}
+
+/** How each method's tab is drawn, in today's words. */
+const LOOKS = {
+  cli: {
+    icon: "terminal",
+    fields: TENANT_LOOK,
+    description:
+      "Signs in with az login, which opens your browser. The sign-in stays with this block and doesn't change your own az login.",
+    submit: "Sign in with browser",
+  },
+  device_code: {
+    icon: "smartphone",
+    description:
+      "For a remote or headless machine: open the sign-in page on any device and enter the code shown here.",
+    submit: "Get a device code",
+    fields: TENANT_LOOK,
+  },
+  service_principal: {
+    icon: "key-round",
+    submit: "Sign in",
+    fields: {
+      clientId: { placeholder: "00000000-0000-0000-0000-000000000000" },
+      ...TENANT_LOOK,
+      clientCertificatePath: {
+        placeholder: "/path/to/service-principal.pem",
+        help: "A PEM file with the private key and certificate, as `az login --certificate` takes.",
+      },
+    },
+  },
+} satisfies Record<(typeof METHODS)[number], MethodLook>
+
+/** The detection sources that find a method's login, by source: the person's own `az` login is Azure CLI's. */
+const TIES = { cli: "cli" } as const
 
 /** Where today's block looks with no `detectCredentials`. */
 const DEFAULT_SOURCES = ["env", "cli"] as const
@@ -150,8 +212,34 @@ const given = (text: string | undefined): string | undefined => {
   return trimmed === undefined || trimmed === "" ? undefined : trimmed
 }
 
+/** The clouds the plugin's `cloud` setting names, each as `az cloud set --name` names it. */
+const CLOUDS = { public: "AzureCloud", usgovernment: "AzureUSGovernment" } as const
+
+type AzureCloud = keyof typeof CLOUDS
+
+const isCloud = (text: string): text is AzureCloud => Object.hasOwn(CLOUDS, text)
+
+/**
+ * `cloud`: a cloud, trimmed, or a blank one, which names none; one that
+ * reads a value, `{{ .inputs.Cloud }}`, is checked once filled.
+ */
+const Cloud = Schema.String.check(
+  Schema.makeFilter((cloud: string) => {
+    const named = given(cloud)
+    return named === undefined || isCloud(named) || isTemplateString(cloud)
+      ? undefined
+      : 'it is "public" or "usgovernment": the Azure cloud the block signs in to'
+  }),
+)
+
 const AzureAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to Azure"'),
+  cloud: Schema.optionalKey(
+    Cloud.annotate({
+      description:
+        'The Azure cloud the block signs in to: `"public"` or `"usgovernment"` (Azure Government). The block sets it in its own Azure CLI folder before it signs in, and in its copy of a detected `az login`, so it finds only a login in that cloud. Without it, a new sign-in is to the public cloud, and a detected `az login` keeps its own.',
+    }),
+  ),
   tenantId: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -170,26 +258,30 @@ const AzureAuthProps = Schema.Struct({
         'Roles the signed-in principal must hold, each at a scope: an ARM scope such as `/`, or `"subscription"`, the chosen subscription, which is the scope of a role that names none. The block refuses a sign-in that lacks one.',
     }),
   ),
-  defaultTab: Schema.optionalKey(MethodTab.annotate({ default: DEFAULT_TAB })),
+  defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
+  methods: Schema.optionalKey(methodList(LABELS)),
   detectCredentials: Schema.optionalKey(
     Schema.Union([Schema.Literal(false), Schema.Array(Source)]).annotate({
       description:
-        'Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user\'s own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere.',
+        'Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user\'s own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"cli"` needs `methods` to offer Azure CLI, and a block whose `methods` leaves it out looks in `["env"]` by default.',
       default: DEFAULT_SOURCES,
     }),
   ),
 }).check(
-  Schema.makeFilter((p) =>
-    Array.isArray(p.detectCredentials) &&
+  Schema.makeFilter((p) => [
+    ...(Array.isArray(p.detectCredentials) &&
     p.detectCredentials.filter((source) => typeof source === "object" && "block" in source).length >
       1
-      ? {
-          path: ["detectCredentials"],
-          issue:
-            "it names more than one block: an AzureAuth block reads one block's outputs at most",
-        }
-      : undefined,
-  ),
+      ? [
+          {
+            path: ["detectCredentials"],
+            issue:
+              "it names more than one block: an AzureAuth block reads one block's outputs at most",
+          },
+        ]
+      : []),
+    ...methodsIssues(p, LABELS, TIES),
+  ]),
 )
 export type AzureAuthProps = typeof AzureAuthProps.Type
 
@@ -209,48 +301,67 @@ const rolesOf = (p: AzureAuthProps) =>
     return [at === undefined ? { role: name } : { role: name, scope: at }]
   })
 
+/** The cloud its filled props name, or undefined for none: the schema refuses any other. */
+const cloudOf = (p: AzureAuthProps): AzureCloud | undefined => {
+  const cloud = given(p.cloud)
+  return cloud !== undefined && isCloud(cloud) ? cloud : undefined
+}
+
 export const request = (p: AzureAuthProps): CredentialRequest => {
+  const cloud = cloudOf(p)
   const tenant = given(p.tenantId)
   const subscription = given(p.subscriptionId)
   const roles = rolesOf(p)
   const tenantField = tenant === undefined ? {} : { tenantId: tenant }
   return {
     detect:
-      p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
+      p.detectCredentials === false
+        ? []
+        : (p.detectCredentials ?? defaultSources(DEFAULT_SOURCES, p.methods, TIES)).map(sourceOf),
     pins: {
       ...(tenant === undefined ? {} : { tenant }),
       ...(subscription === undefined ? {} : { subscription }),
     },
     requirements: roles.length === 0 ? [] : [{ kind: "roles", roles }],
-    settings: {},
-    defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB),
+    settings: cloud === undefined ? {} : { cloud },
+    methods: requestMethods(p.methods),
+    defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
+    methodLooks: LOOKS,
   }
 }
 
 /**
  * Instruction mode's "Sign in to Azure", as today's: the tenant it pins
- * in the heading, then the tenant, the subscription and each role it
- * requires, at its scope or the subscription.
+ * in the heading, then the `az cloud set` command for a cloud other than
+ * the public one, az's own, the tenant, the subscription and each role it
+ * requires, at its scope or the subscription. A value that can't be pasted
+ * is left out (`hintLines`), and its hint says why.
  */
 export const instruction = (p: AzureAuthProps): ReadonlyArray<InstructionStep> => {
+  const cloud = cloudOf(p)
   const tenant = given(p.tenantId)
-  const subscription = given(p.subscriptionId)
-  const hints = [
-    ...(tenant === undefined ? [] : [`- Tenant: ${inlineCode(tenant)}`]),
-    ...(subscription === undefined ? [] : [`- Subscription: ${inlineCode(subscription)}`]),
+  const shownTenant = pastedCode(tenant)
+  const hints = hintLines([
+    [
+      "Cloud",
+      cloud === undefined || cloud === "public"
+        ? undefined
+        : `az cloud set --name ${CLOUDS[cloud]}`,
+    ],
+    ["Tenant", tenant],
+    ["Subscription", given(p.subscriptionId)],
     ...rolesOf(p).map(
-      ({ role, scope }) =>
-        `- Required role: ${inlineCode(`${role} at ${scope ?? "subscription"}`)}`,
+      ({ role, scope }) => ["Required role", `${role} at ${scope ?? "subscription"}`] as const,
     ),
-  ]
+  ])
   return [
     {
       kind: "text",
       markdown:
-        tenant === undefined
+        shownTenant === undefined
           ? "Sign in to Azure."
-          : `Sign in to Azure in tenant ${inlineCode(tenant)}.`,
+          : `Sign in to Azure in tenant ${shownTenant}.`,
     },
     ...(hints.length === 0 ? [] : [{ kind: "text" as const, markdown: hints.join("\n") }]),
   ]

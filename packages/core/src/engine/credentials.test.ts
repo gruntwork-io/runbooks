@@ -25,7 +25,12 @@ import { TestClock } from "effect/testing"
 import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { type CredentialStateTag, TRANSITIONS } from "../credential/lifecycle.ts"
+import {
+  type CredentialStateTag,
+  MAX_PROVIDER_WORDS,
+  MAX_UNMET_NAME,
+  TRANSITIONS,
+} from "../credential/lifecycle.ts"
 import { FAKE_SCRIPT, type FakeScript, fakeCredentialPlugin } from "../credential/fake.ts"
 import { CREDENTIAL_LIMITS, pluginCredentialProviders } from "../credential/plugin.ts"
 import {
@@ -43,6 +48,7 @@ import {
 import type { SystemTrustShape } from "../services/SystemTrust.ts"
 import { TargetsParams } from "../plugin/generated/credential.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import { asCredential, asTask, statusOf } from "../test-utils/views.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import {
   blockOfStateDir,
@@ -57,11 +63,13 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { unchangedSystemTrust } from "../test-utils/TestSystemTrust.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import {
   makeCredentials,
   PROVIDER_CALL_TIMEOUT_MILLIS,
   SIGN_IN_TIMEOUT_MILLIS,
+  MAX_UNMET_NAMES,
 } from "./credentials.ts"
 import { Engine } from "./engine.ts"
 import {
@@ -74,6 +82,7 @@ import {
 } from "./protocol.ts"
 import type { FormValues } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
+import type { TreeNode } from "../document/tree.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -172,6 +181,9 @@ const cloud =
 const signedIn = (identity: Identity): SignInEvent => ({ _tag: "SignedIn", identity })
 const WAITING: SignInEvent = { _tag: "Waiting" }
 
+/** What a RequirementNotMet's status says in the engine's own words, before the provider's. */
+const LACKS = "The signed-in identity does not hold what the block requires."
+
 const credentialError = (kind: CredentialError["kind"], message: string, more = {}) =>
   new CredentialError({ kind, message, ...more })
 
@@ -231,6 +243,9 @@ const movesOf = (block: string) =>
     event._tag === "CredentialChanged" && event.block === block ? [event.state._tag] : [],
   )
 
+/** The credential block `block` as it is now, which the test made one. */
+const credentialOf = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asCredential)
+
 /**
  * A trusted session of `runbook` whose credential providers are `scripts`.
  * With `testClock`, the session's time starts at the epoch and moves only
@@ -249,6 +264,7 @@ const withCloud = <A>(
     readonly formValues?: FormValues
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
     readonly systemTrust?: SystemTrustShape
+    readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
     /** The providers, in place of `scripts`: the credential client over plugins in memory. */
     readonly providers?: Layer.Layer<CredentialProviders, never, FileSystem>
   } = {},
@@ -610,6 +626,20 @@ describe("detecting a credential", () => {
     )
   })
 
+  // DetectionHint.tsx's "No existing credentials found. Sign in below."
+  it("says it found nothing once each source was looked in, and not for a block that looks nowhere", async () => {
+    await withCloud('<CloudLogin id="cloud" />', { cloud: cloud() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({ nothingFound: true })
+      }),
+    )
+    await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.until("cloud", "SignedOut")).not.toHaveProperty("nothingFound")
+      }),
+    )
+  })
+
   // useGoogleAuth.test.ts "detectCredentials={false} starts done and never
   // probes for credentials". Its detection phase ended at once; here the
   // block starts signed out, so the name says that.
@@ -722,14 +752,14 @@ describe("detecting a credential", () => {
     expect(argsOf("cloud", "detect")[0]?.[1]).toMatchObject({ pins: { account: "AKIAKEYS" } })
   })
 
-  it("is neither held nor failed by what the props it only shows read, and logs them filled", async () => {
+  it("is neither held nor failed by what its title reads, and logs it filled", async () => {
     const config =
       '<Form id="config">\n```yaml\n- name: team\n  type: string\n  sensitive: true\n```\n</Form>'
     await withCloud(
       runbookOf(
         KEYS,
         config,
-        '<CloudLogin id="cloud" account="111" note="For {{ .inputs.team }} with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" inputsId="config" />',
+        '<CloudLogin id="cloud" account="111" title="For {{ .inputs.team }} with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" inputsId="config" />',
       ),
       { cloud: ready },
       (rb) =>
@@ -742,14 +772,14 @@ describe("detecting a credential", () => {
         }),
     )
     const notes = log.flatMap(({ event }) =>
-      event._tag === "ShownChanged" && event.shown.index === 2 ? [event.shown.props] : [],
+      event._tag === "ShownChanged" && event.shown.index === 2 ? [event.shown.title] : [],
     )
     expect(notes).toEqual([
-      { note: "For  with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" },
-      { note: "For <redacted> with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" },
-      { note: "For <redacted> with AKIAKEYS, as {{ .inputs.gone }}" },
+      "For  with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}",
+      "For <redacted> with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}",
+      "For <redacted> with AKIAKEYS, as {{ .inputs.gone }}",
     ])
-    // It signed in once: nothing it shows started it over.
+    // It signed in once: its title started nothing over.
     expect(callsOf("cloud").filter((method) => method === "detect")).toEqual(["detect"])
   })
 
@@ -785,7 +815,7 @@ describe("detecting a credential", () => {
           })
           expect([callsOf("cloud"), callsOf("other")]).toEqual([[], []])
           // Its instruction gets its props filled where they fill, and as written where they do not.
-          const instruction = Effect.map(rb.view("cloud"), (view) =>
+          const instruction = Effect.map(credentialOf(rb, "cloud"), (view) =>
             view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
           )
           expect(yield* instruction).toEqual([
@@ -806,6 +836,54 @@ describe("detecting a credential", () => {
       pins: { account: "111", role: "Ops" },
     })
     expect(callsOf("other")).toEqual([])
+  })
+
+  // GitAuth read a provider filled with
+  // `{{ .inputs.Nope }}` as one still to come, and pinned none.
+  it("fails with PropError on a prop that still holds {{ }} once filled: an action left as written, a value that holds one", async () => {
+    const config =
+      '<Form id="config">\n```yaml\n- name: acct\n  type: string\n  default: "111"\n- name: key\n  type: string\n  sensitive: true\n  default: "k"\n```\n</Form>'
+    await withCloud(
+      runbookOf(
+        config,
+        // A sensitive value fills as <redacted>, so it is never quoted.
+        '<CloudLogin id="secret" account="111" role="{{ .inputs.key }}" inputsId="config" />',
+        // Its title may hold one: it fails nothing.
+        '<CloudLogin id="cloud" account="{{ .inputs.acct }}" title="{{ upper .inputs.acct }}" inputsId="config" />',
+        '<CloudLogin id="upper" account="111" role="{{ upper .inputs.acct }}" inputsId="config" />',
+      ),
+      { cloud: ready, upper: ready, secret: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.status("upper")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "PropError", prop: "role" },
+          })
+          yield* rb.until("cloud", "Ready")
+          yield* rb.set("config", { acct: "{{x}}", key: "{{ tok-FAKESECRET }}" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          expect(yield* rb.status("cloud")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "PropError", prop: "account" },
+          })
+          const messages = [yield* rb.status("upper"), yield* rb.status("cloud")].map((status) =>
+            status?._tag === "Failed" && status.error._tag === "PropError"
+              ? status.error.message
+              : undefined,
+          )
+          expect(messages).toEqual([
+            "is refused once filled: it still holds {{ }} at character 1, which nothing fills in.",
+            "is refused once filled: it still holds {{ }} at character 1, which nothing fills in.",
+          ])
+          expect((yield* rb.status("secret"))?._tag).not.toBe("Failed")
+        }),
+    )
+    expect(JSON.stringify(log)).not.toContain("FAKESECRET")
+    // Neither asked the provider anything with what it still held.
+    expect(argsOf("cloud", "detect").map(([, request]) => request)).toEqual([
+      expect.objectContaining({ pins: expect.objectContaining({ account: "111" }) }),
+    ])
+    expect(callsOf("upper")).toEqual([])
   })
 
   it("starts over when a block whose output its props read runs again, waiting for it, and starts once it is done", async () => {
@@ -892,7 +970,7 @@ describe("detecting a credential", () => {
       await withCloud(
         runbookOf(
           config,
-          '<CloudLogin id="cloud" account="{{ .outputs.config.account }}" role="Admin" note="For {{ .outputs.config.account }}" />',
+          '<CloudLogin id="cloud" account="{{ .outputs.config.account }}" role="Admin" title="For {{ .outputs.config.account }}" />',
         ),
         {
           cloud: cloud({
@@ -920,16 +998,12 @@ describe("detecting a credential", () => {
       )
       expect([accounts[0], [...new Set(accounts.slice(1))]]).toEqual(["222", ["333"]])
       expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toHaveLength(1)
-      // What it shows reads each change, once the form is done: never its
+      // Its title reads each change, once the form is done: never its
       // value before the first Submit, then the edit before its Submit.
       const notes = log.flatMap(({ event }) =>
-        event._tag === "ShownChanged" && event.shown.index === 1 ? [event.shown.props] : [],
+        event._tag === "ShownChanged" && event.shown.index === 1 ? [event.shown.title] : [],
       )
-      expect(notes).toEqual([
-        { note: "For {{ .outputs.config.account }}" },
-        { note: "For 222" },
-        { note: "For 333" },
-      ])
+      expect(notes).toEqual(["For {{ .outputs.config.account }}", "For 222", "For 333"])
     })
 
     it("starts, with no false failure, once the form after it whose output its props read is submitted", async () => {
@@ -1065,7 +1139,7 @@ describe("detecting a credential", () => {
       },
       (rb) =>
         Effect.gen(function* () {
-          const instruction = Effect.map(rb.view("cloud"), (view) =>
+          const instruction = Effect.map(credentialOf(rb, "cloud"), (view) =>
             view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
           )
           yield* rb.until("cloud", "Ready")
@@ -1098,6 +1172,32 @@ describe("detecting a credential", () => {
       { pins: { role: "Admin" } },
       { pins: { role: "Ops" } },
       { pins: { role: "Ops" } },
+    ])
+  })
+
+  it("reads a form a person reset as of its latest Submit: an edit not submitted before the reset starts nothing over", async () => {
+    await withCloud(
+      SIGNS_IN_WITH_FORM,
+      {
+        cloud: cloud({
+          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
+          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          const called = callsOf("cloud").length
+          yield* rb.set("config", { role: "Ops" })
+          yield* rb.reset("config")
+          expect(yield* rb.status("cloud")).toEqual(done)
+          expect(callsOf("cloud")).toHaveLength(called)
+        }),
+    )
+    expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toEqual([])
+    expect(argsOf("cloud", "detect").map(([, constraints]) => constraints)).toMatchObject([
+      { pins: { role: "Admin" } },
     ])
   })
 
@@ -1168,7 +1268,7 @@ describe("detecting a credential", () => {
           yield* rb.until("cloud", "Ready")
           expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
           yield* rb.set("config", { region: "us-east-1" })
-          const view = yield* rb.view("cloud")
+          const view = asCredential(yield* rb.view("cloud"))
           expect(
             view.instruction?.map((step) => (step.kind === "text" ? step.markdown : "")),
           ).toEqual(["Signs in to us-east-1."])
@@ -1274,7 +1374,7 @@ describe("confirming a found login", () => {
         Effect.gen(function* () {
           yield* rb.until("cloud", "Found")
           expect(yield* rb.act("cloud", { _tag: "Confirm" })).toEqual({ _tag: "Accepted" })
-          const confirming = yield* rb.view("cloud")
+          const confirming = asCredential(yield* rb.view("cloud"))
           expect(confirming.credential).toEqual({
             _tag: "Confirming",
             identity: who("111"),
@@ -1494,7 +1594,7 @@ describe("confirming a found login", () => {
           yield* rb.until("cloud", "Confirming")
           expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
           expect(yield* rb.until("cloud", "Found")).toMatchObject({ identity: who("111") })
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("Found")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Found")
         }),
     )
     expect(checks).toBe(1)
@@ -1511,7 +1611,7 @@ describe("confirming a found login", () => {
           yield* rb.act("cloud", { _tag: "Confirm" })
           yield* rb.until("cloud", "Confirming")
           yield* TestClock.adjust(159_999)
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("Confirming")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Confirming")
           yield* TestClock.adjust(1)
           expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
             lastError: { kind: "timedOut", message: "The credential provider did not answer." },
@@ -1600,7 +1700,7 @@ describe("walking a credential block's detection sources in order", () => {
       (rb) =>
         Effect.gen(function* () {
           expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
-          expect((yield* rb.view("cloud")).credential).toBeUndefined()
+          expect(asCredential(yield* rb.view("cloud")).credential).toBeUndefined()
           expect(askedOf("cloud")).toEqual(["env"])
           expect(yield* rb.run("keys")).toEqual(done)
           expect(yield* rb.until("cloud", "Found")).toMatchObject({
@@ -1752,6 +1852,183 @@ describe("walking a credential block's detection sources in order", () => {
     expect(askedOf("cloud")).toEqual(["env", "keys"])
   })
 
+  // A 1,040,000-character scope made get_block 2,080,468 characters.
+  it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
+    const TOKEN = "tok-unmet-SECRET-0042"
+    const huge = `${TOKEN}${"s".repeat(1_040_000)}`
+    const others = Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)
+    let state: unknown
+    let status: unknown
+    await withCloud(
+      '<CloudLogin id="cloud" scopes={["repo"]} sources={["env"]} />',
+      {
+        cloud: cloud({
+          detect: () =>
+            Effect.fail(
+              credentialError("requirementNotMet", "Lacks scopes.", {
+                unmet: [
+                  { kind: "scopes", scopes: [huge, ...others] },
+                  { kind: "roles", roles: [{ role: "Owner", scope: "/" }] },
+                ],
+              }),
+            ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          state = yield* rb.until("cloud", "RequirementNotMet")
+          status = statusOf(yield* rb.view("cloud"))
+        }),
+      { processEnvironment: { CLOUD_TOKEN: TOKEN } },
+    )
+    const first = `[REDACTED]${"s".repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
+    // 20 of the 26 names, and a count of the five other scopes and the role, which no name is.
+    const kept = {
+      unmet: [{ kind: "scopes", scopes: [first, ...others.slice(0, MAX_UNMET_NAMES - 1)] }],
+      unmetMore: 6,
+    }
+    expect(state).toEqual({ _tag: "RequirementNotMet", message: "Lacks scopes.", ...kept })
+    expect(status).toMatchObject({ _tag: "Failed", error: { kind: "requirementNotMet", ...kept } })
+    expect(JSON.stringify(state).length).toBeLessThan(MAX_UNMET_NAMES * (MAX_UNMET_NAME + 10) + 500)
+  })
+
+  /** The block's own CLOUD_TOKEN, which `refusedLacking`'s provider runs with. */
+  const UNMET_TOKEN = "tok-unmet-SECRET-0042"
+
+  /**
+   * The state a detection the provider refuses as lacking `unmet` leaves
+   * the block in, its provider running with UNMET_TOKEN.
+   */
+  const refusedLacking = async (unmet: NonNullable<CredentialError["unmet"]>) => {
+    let state: unknown
+    await withCloud(
+      '<CloudLogin id="cloud" scopes={["repo"]} sources={["env"]} />',
+      {
+        cloud: cloud({
+          detect: () =>
+            Effect.fail(credentialError("requirementNotMet", "Lacks scopes.", { unmet })),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          state = yield* rb.until("cloud", "RequirementNotMet")
+        }),
+      { processEnvironment: { CLOUD_TOKEN: UNMET_TOKEN } },
+    )
+    return state
+  }
+
+  /** A name holding UNMET_TOKEN and a thousand of `letter`, and how the state keeps it. */
+  const longName = (letter: string) => `${UNMET_TOKEN}${letter.repeat(1_000)}`
+  const keptName = (letter: string) =>
+    `[REDACTED]${letter.repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
+
+  // No test held a role or its scope to the cut, nor counted roles.
+  it("keeps at most MAX_UNMET_NAMES roles, each role and scope redacted and cut, and counts the rest in unmetMore", async () => {
+    const others = Array.from({ length: 22 }, (_, at) => ({
+      role: `Role${at + 1}`,
+      scope: `/s${at + 1}`,
+    }))
+    expect(
+      await refusedLacking([
+        {
+          kind: "roles",
+          roles: [
+            { role: longName("r"), scope: longName("s") },
+            { role: longName("q") },
+            ...others,
+          ],
+        },
+      ]),
+    ).toEqual({
+      _tag: "RequirementNotMet",
+      message: "Lacks scopes.",
+      // 20 of the 24 roles.
+      unmet: [
+        {
+          kind: "roles",
+          roles: [
+            { role: keptName("r"), scope: keptName("s") },
+            { role: keptName("q") },
+            ...others.slice(0, MAX_UNMET_NAMES - 2),
+          ],
+        },
+      ],
+      unmetMore: 4,
+    })
+  })
+
+  it("keeps the first MAX_UNMET_NAMES names across scopes and roles, in order, leaving out a requirement with none kept", async () => {
+    const names = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, at) => `${prefix}${at + 1}`)
+    const roles = names("Role", 10).map((role) => ({ role }))
+    expect(
+      await refusedLacking([
+        { kind: "scopes", scopes: names("scope", 15) },
+        { kind: "roles", roles },
+        { kind: "scopes", scopes: names("later", 3) },
+      ]),
+    ).toEqual({
+      _tag: "RequirementNotMet",
+      message: "Lacks scopes.",
+      // 15 scopes and 5 roles; the other 5 roles and the 3 later scopes are counted.
+      unmet: [
+        { kind: "scopes", scopes: names("scope", 15) },
+        { kind: "roles", roles: roles.slice(0, 5) },
+      ],
+      unmetMore: 8,
+    })
+  })
+
+  // An error's `unmet` (a last error, an Unavailable's, a method's) had no test.
+  it("keeps at most MAX_UNMET_NAMES of what a login lacks in a refused confirmation's last error, each cut, and counts the rest", async () => {
+    const scopes = [longName("s"), ...Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)]
+    let state: unknown
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          env: Effect.fail(
+            credentialError("requirementNotMet", "Lacks scopes.", {
+              unmet: [{ kind: "scopes", scopes }],
+            }),
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          state = yield* rb.until("cloud", "SignedOut")
+        }),
+      { processEnvironment: { CLOUD_TOKEN: UNMET_TOKEN } },
+    )
+    expect(state).toMatchObject({
+      lastError: {
+        kind: "requirementNotMet",
+        unmet: [{ kind: "scopes", scopes: [keptName("s"), ...scopes.slice(1, MAX_UNMET_NAMES)] }],
+        unmetMore: 5,
+      },
+    })
+  })
+
+  // mcp.mdx said each name is at most 200; the ellipsis made a cut one 201.
+  it("keeps a name of MAX_UNMET_NAME whole, and cuts a longer one to MAX_UNMET_NAME, its ellipsis included", async () => {
+    expect(
+      await refusedLacking([
+        { kind: "scopes", scopes: ["s".repeat(MAX_UNMET_NAME), "t".repeat(MAX_UNMET_NAME + 1)] },
+      ]),
+    ).toMatchObject({
+      unmet: [
+        {
+          kind: "scopes",
+          scopes: ["s".repeat(MAX_UNMET_NAME), `${"t".repeat(MAX_UNMET_NAME - 1)}…`],
+        },
+      ],
+    })
+  })
+
   it("is RequirementNotMet with what the first source's login lacks, when no source's login meets what the block requires", async () => {
     const lacks = (scope: string) => [{ kind: "scopes" as const, scopes: [scope] }]
     await withCloud(
@@ -1777,6 +2054,7 @@ describe("walking a credential block's detection sources in order", () => {
           expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
             _tag: "RequirementNotMet",
             unmet: lacks("repo"),
+            message: "No repo scope.",
           })
         }),
     )
@@ -1811,6 +2089,7 @@ describe("walking a credential block's detection sources in order", () => {
             expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
               _tag: "RequirementNotMet",
               unmet,
+              message: "No repo scope.",
             })
           }),
       )
@@ -1929,10 +2208,10 @@ describe("walking a credential block's detection sources in order", () => {
 })
 
 // ---------------------------------------------------------------------------
-// Decision 7: no click when the pins match
+// No click when the pins match
 // ---------------------------------------------------------------------------
 
-describe("a detected login the block pins (open decision 7)", () => {
+describe("a detected login the block pins", () => {
   // useAwsAuth.sso.test.ts
   it("signs straight in when the block pins the account and role", async () => {
     await withCloud(
@@ -2389,7 +2668,7 @@ describe("signing in", () => {
             value: "org",
             offered: ["host"],
           })
-          expect((yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
+          expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
         }),
     )
     expect(callsOf("git")).toEqual(["open", "describe", "targets"])
@@ -2601,7 +2880,7 @@ describe("signing in", () => {
                 offered: ["github.com", "gitlab.com"],
                 message,
               })
-              expect((yield* rb.view("git")).credential).toEqual(choosing)
+              expect(asCredential(yield* rb.view("git")).credential).toEqual(choosing)
               // The sign-in it was choosing for goes on with the next choice.
               yield* rb.act("git", choose("gitlab.com"))
               yield* rb.until("git", "Ready")
@@ -2621,6 +2900,60 @@ describe("signing in", () => {
       },
     )
 
+    it("gives the provider's words for an id it refuses before sign-in redacted of its environment's secrets, cut and marked", async () => {
+      const TOKEN = "ghp-typed-SECRET-0042"
+      let acted: unknown
+      await withCloud(
+        '<GitLogin id="git" />',
+        {
+          git: typedGit(() =>
+            Effect.fail(
+              credentialError("providerFailed", `Refused ${TOKEN}\u202e ${"x".repeat(1_048_000)}`),
+            ),
+          ),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", TOKEN_SIGN_IN)
+            yield* rb.until("git", "ChoosingTarget")
+            acted = yield* rb.act("git", choose("not a host"))
+          }),
+        { processEnvironment: { GITHUB_TOKEN: TOKEN } },
+      )
+      const message =
+        acted !== null && typeof acted === "object" && "message" in acted
+          ? String(acted.message)
+          : ""
+      expect(message.startsWith("Refused [REDACTED][U+202E] xxx")).toBe(true)
+      // Cut to a page, then the one invisible character marked: "[U+202E]" for one character.
+      expect(message.length).toBe(MAX_PROVIDER_WORDS + "[U+202E]".length - 1)
+    })
+
+    // `runbooks test` gives the engine the case's secrets: one the provider
+    // never reads from its environment is still taken out.
+    it("takes the entry point's secrets out of the provider's words for an id it refuses before sign-in", async () => {
+      const SECRET = "fake-entry-SECRET-0042"
+      let acted: unknown
+      await withCloud(
+        '<GitLogin id="git" />',
+        {
+          git: typedGit(() =>
+            Effect.fail(credentialError("providerFailed", `Refused with ${SECRET}.`)),
+          ),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", TOKEN_SIGN_IN)
+            yield* rb.until("git", "ChoosingTarget")
+            acted = yield* rb.act("git", choose("not a host"))
+          }),
+        { secrets: [Redacted.make(SECRET)] },
+      )
+      expect(acted).toMatchObject({ _tag: "NotOffered", message: "Refused with [REDACTED]." })
+    })
+
     it("leaves a defect in the provider's check a defect: the id is not answered as refused, and the block stays where it was", async () => {
       await withCloud(
         '<GitLogin id="git" />',
@@ -2632,7 +2965,7 @@ describe("signing in", () => {
             const choosing = yield* rb.until("git", "ChoosingTarget")
             const acted = yield* Effect.exit(rb.act("git", choose("git.example.com")))
             expect(Exit.isFailure(acted) && Cause.hasDies(acted.cause)).toBe(true)
-            expect((yield* rb.view("git")).credential).toEqual(choosing)
+            expect(asCredential(yield* rb.view("git")).credential).toEqual(choosing)
           }),
       )
       expect(argsOf("git", "signIn")).toEqual([])
@@ -2656,7 +2989,7 @@ describe("signing in", () => {
                 offered: ["github.com", "gitlab.com"],
                 message: `The provider answered with ${answer.length} targets for it, not one.`,
               })
-              expect((yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
+              expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
             }),
         )
         expect(argsOf("git", "signIn")).toEqual([])
@@ -2731,7 +3064,7 @@ describe("signing in", () => {
               offered: ["github.com", "gitlab.com"],
               message: "The credential provider did not answer.",
             })
-            expect((yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
+            expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
           }),
         { testClock: true },
       )
@@ -2817,11 +3150,50 @@ describe("signing in", () => {
                 offered: [],
                 message: "What is typed for Role holds a broken character: type it again.",
               })
-              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
             }),
         )
         expect(callsOf("cloud").filter((method) => method === "targets")).toEqual([])
       })
+
+      // The entry point's secrets, as `runbooks test` gives them, on both
+      // of a ready level's refusals: the level's listing and the typed id.
+      it.each([
+        [
+          "the level's listing fails",
+          {
+            targets: () =>
+              Effect.fail(credentialError("providerFailed", "Not listed: fake-entry-SECRET-0042.")),
+          },
+          "Not listed: [REDACTED].",
+        ],
+        ["the typed id is refused", {}, "Refused with [REDACTED]."],
+      ] as const)(
+        "takes the entry point's secrets out of the provider's words when %s, staying Ready",
+        async (_case, script, message) => {
+          let answered: ActResult | undefined
+          await withCloud(
+            '<CloudLogin id="cloud" account="111" />',
+            {
+              cloud: typedCloud(
+                () =>
+                  Effect.fail(
+                    credentialError("providerFailed", "Refused with fake-entry-SECRET-0042."),
+                  ),
+                script,
+              ),
+            },
+            (rb) =>
+              Effect.gen(function* () {
+                yield* rb.until("cloud", "Ready")
+                answered = yield* rb.act("cloud", role("Custom"))
+                expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              }),
+            { secrets: [Redacted.make("fake-entry-SECRET-0042")] },
+          )
+          expect(answered).toMatchObject({ _tag: "NotOffered", message })
+        },
+      )
 
       it("gives up on a provider that does not list the level, as on any call, and refuses the id, staying Ready", async () => {
         const asked = Effect.runSync(Deferred.make<void>())
@@ -2852,7 +3224,7 @@ describe("signing in", () => {
                 offered: [],
                 message: "The credential provider did not answer.",
               })
-              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
             }),
           { testClock: true },
         )
@@ -2926,7 +3298,7 @@ describe("signing in", () => {
                   offered,
                   message,
                 })
-                expect((yield* rb.view("cloud")).credential).toMatchObject({
+                expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
                   _tag: "Ready",
                   identity: who("111"),
                 })
@@ -2940,6 +3312,45 @@ describe("signing in", () => {
           expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Expired"])
         },
       )
+
+      describe("the provider's words in a refusal", () => {
+        const TOKEN = "tok-typed-SECRET-0042"
+        const HOSTILE = `Refused ${TOKEN}\u202e ${"x".repeat(1_048_000)}\u001b`
+        it.each([
+          ["its check", { check: () => Effect.fail(credentialError("invalidParams", HOSTILE)) }],
+          [
+            "its listing",
+            {
+              check: () => Effect.succeed(ROLES),
+              targets: () => Effect.fail(credentialError("providerFailed", HOSTILE)),
+            },
+          ],
+        ] as const)(
+          "are redacted of its environment's secrets, cut and marked when %s refuses an id",
+          async (_, { check, ...script }) => {
+            let acted: unknown
+            await withCloud(
+              '<CloudLogin id="cloud" account="111" />',
+              { cloud: typedCloud(check, script) },
+              (rb) =>
+                Effect.gen(function* () {
+                  yield* rb.until("cloud", "Ready")
+                  acted = yield* rb.act("cloud", role("Nope"))
+                }),
+              { processEnvironment: { CLOUD_TOKEN: TOKEN } },
+            )
+            expect(acted).toMatchObject({ _tag: "NotOffered", field: "id", value: null })
+            const message =
+              acted !== null && typeof acted === "object" && "message" in acted
+                ? String(acted.message)
+                : ""
+            expect(message.startsWith("Refused [REDACTED][U+202E] xxx")).toBe(true)
+            // Cut to a page, then the one invisible character marked: "[U+202E]" for one character.
+            expect(message.length).toBe(MAX_PROVIDER_WORDS + "[U+202E]".length - 1)
+            expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+          },
+        )
+      })
 
       it.each([
         ["the provider's check", { check: () => Effect.die(new Error("the check broke")) }],
@@ -2962,7 +3373,7 @@ describe("signing in", () => {
                 const acted = yield* Effect.exit(rb.act("cloud", role("Nope")))
                 expect(Exit.isFailure(acted) && Cause.hasDies(acted.cause)).toBe(true)
                 yield* TestClock.adjust(55 * MINUTE - 1)
-                expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+                expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
                 yield* TestClock.adjust(1)
                 yield* rb.until("cloud", "Expired")
               }),
@@ -2992,7 +3403,7 @@ describe("signing in", () => {
               yield* Deferred.await(asked)
               yield* Fiber.interrupt(acting)
               yield* TestClock.adjust(55 * MINUTE - 1)
-              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
               yield* TestClock.adjust(1)
               yield* rb.until("cloud", "Expired")
             }),
@@ -3056,7 +3467,7 @@ describe("signing in", () => {
               yield* rb.until("first", "Expired")
               yield* Deferred.succeed(answer, undefined)
               expect(yield* Fiber.join(acting)).toEqual({ _tag: "NotAllowed", state: "Blocked" })
-              expect((yield* rb.view("second")).credential).toBeUndefined()
+              expect(asCredential(yield* rb.view("second")).credential).toBeUndefined()
             }),
           { testClock: true },
         )
@@ -3097,6 +3508,298 @@ const selecting = (info: ProviderInfo, detected: Identity) =>
     select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
   })
 
+describe("the sign-in methods a block offers (its request's `methods`)", () => {
+  /** The methods a SignedOut block offers, by name, and the one it opens on. */
+  const offeredBy = (rb: EnvSession, block = "cloud") =>
+    Effect.map(credentialOf(rb, block), (view) =>
+      view.credential?._tag === "SignedOut"
+        ? {
+            methods: view.credential.methods.map((method) => method.name),
+            defaultMethod: view.credential.defaultMethod,
+          }
+        : view.credential?._tag,
+    )
+
+  it("offers the methods it names, in its order and each once, and every one its provider describes, in the provider's order, when it names none", async () => {
+    const cases = [
+      ["", ["sso", "keys"]],
+      ['methods={["keys", "sso"]}', ["keys", "sso"]],
+      ['methods={["keys"]}', ["keys"]],
+      ['methods={["keys", "sso", "keys"]}', ["keys", "sso"]],
+      ["methods={[]}", ["sso", "keys"]],
+    ] as const
+    const seen: Array<unknown> = []
+    for (const [methods] of cases)
+      seen.push(
+        await withCloud(
+          `<CloudLogin id="cloud" detect={false} ${methods} />`,
+          { cloud: cloud() },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "SignedOut")
+              return yield* offeredBy(rb)
+            }),
+        ),
+      )
+    expect(seen).toEqual(cases.map(([, methods]) => ({ methods, defaultMethod: undefined })))
+  })
+
+  it("fills in the defaults of each method it offers, and opens on its default method only when it offers it", async () => {
+    const views = await withCloud(
+      runbookOf(
+        '<CloudLogin id="offers" detect={false} method="keys" methods={["sso", "keys"]} defaults={{ keys: { accessKey: "AKIA1" } }} />',
+        '<CloudLogin id="leaves" detect={false} method="sso" methods={["keys"]} defaults={{ sso: { startUrl: "https://x" } }} />',
+      ),
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("offers", "SignedOut")
+          yield* rb.until("leaves", "SignedOut")
+          return [
+            asCredential(yield* rb.view("offers")).credential,
+            asCredential(yield* rb.view("leaves")).credential,
+          ]
+        }),
+    )
+    expect(views).toEqual([
+      expect.objectContaining({
+        defaultMethod: "keys",
+        methods: [
+          expect.objectContaining({ name: "sso", defaults: {} }),
+          expect.objectContaining({ name: "keys", defaults: { accessKey: "AKIA1" } }),
+        ],
+      }),
+      expect.objectContaining({
+        methods: [expect.objectContaining({ name: "keys", defaults: {} })],
+      }),
+    ])
+    expect(views[1]).not.toHaveProperty("defaultMethod")
+  })
+
+  it("draws each method with the block's look, its markdown parsed, for the fields the method has, and a method it gives none with no look", async () => {
+    const view = await withCloud(
+      runbookOf('<CloudLogin id="cloud" detect={false} looks />'),
+      { cloud: cloud() },
+      (rb) => rb.until("cloud", "SignedOut"),
+    )
+    const [sso, keys] = view._tag === "SignedOut" ? view.methods : []
+    expect(sso).not.toHaveProperty("look")
+    const text = (value: string): TreeNode => ({ type: "text", value })
+    const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    expect(keys?.look).toEqual({
+      icon: "key-round",
+      description: paragraph(
+        text("Signs in with "),
+        {
+          type: "strong",
+          children: [text("access keys")],
+        },
+        text("."),
+      ),
+      submit: "Use keys",
+      help: [
+        {
+          question: "Where are my keys?",
+          answer: paragraph(
+            text("In the "),
+            { type: "link", url: "https://example.com", title: null, children: [text("console")] },
+            text("."),
+          ),
+        },
+      ],
+      fields: {
+        accessKey: {
+          placeholder: "AKIAEXAMPLE",
+          help: paragraph(
+            text("It starts with "),
+            { type: "inlineCode", value: "AKIA" },
+            text("."),
+          ),
+        },
+        secretKey: { placeholder: "wJalrEXAMPLEKEY" },
+      },
+    })
+  })
+
+  it("refuses a sign-in with a method it doesn't offer, the person's or an agent's, naming the ones it does, and asks its provider nothing", async () => {
+    const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+      Effect.provideService(command, Caller, { origin: "agent" })
+    const sso = { _tag: "SignIn", method: "sso", fields: {} } as const
+    const refused: ActResult = {
+      _tag: "NotOffered",
+      field: "method",
+      value: "sso",
+      offered: ["keys"],
+    }
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} methods={["keys"]} />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          expect(yield* rb.act("cloud", sso)).toEqual(refused)
+          expect(yield* asAgent(rb.act("cloud", sso))).toEqual(refused)
+          expect(yield* offeredBy(rb)).toEqual({ methods: ["keys"], defaultMethod: undefined })
+        }),
+      { settings: testSettingsStore({ agentAccess: true }) },
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
+  it("is Unavailable when it offers a method its provider doesn't describe, naming the provider's, and stays so on Check again", async () => {
+    const states = await withCloud(
+      '<CloudLogin id="cloud" detect={false} methods={["keys", "passkey"]} />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          const first = yield* rb.until("cloud", "Unavailable")
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "Detecting")
+          return [first, yield* rb.until("cloud", "Unavailable")]
+        }),
+    )
+    for (const state of states)
+      expect(state).toMatchObject({
+        _tag: "Unavailable",
+        error: {
+          kind: "providerFailed",
+          message: expect.stringMatching(
+            /no sign-in method passkey, which CloudLogin offers: its methods are sso, keys\./,
+          ),
+        },
+      })
+    expect(callsOf("cloud")).toEqual(["open", "describe", "open", "describe"])
+  })
+
+  const CHOOSE =
+    '<Form id="config">\n```yaml\n- name: m\n  type: string\n  default: sso\n- name: n\n  type: string\n  default: adc\n- name: region\n  type: string\n  default: eu-west-1\n```\n</Form>'
+
+  /** A provider that signs in with sso as 111, finds 111 at the named source `adc` and in the block's own values, and nowhere else. */
+  const takesBack = cloud({
+    signIn: () => Stream.make(signedIn(who("111"))),
+    detect: (sources) =>
+      Effect.succeed(
+        Option.fromUndefinedOr(
+          sources
+            .map((source) =>
+              source.kind === "values" && source.from === "cloud"
+                ? { identity: who("111"), source: "cloud" }
+                : source.kind === "named" && source.name === "adc"
+                  ? { identity: who("111"), source: "adc" }
+                  : undefined,
+            )
+            .find((detected) => detected !== undefined),
+        ),
+      ),
+  })
+
+  /** Whether `cloud`'s provider was asked to look in the block's own values. */
+  const triedAgain = () => askedOf("cloud").includes("cloud")
+
+  it("takes back the login it signed in with, once started over, only while it still offers that method", async () => {
+    const outcomes: Array<unknown> = []
+    for (const next of [
+      { m: "sso", region: "us-east-1" },
+      { m: "keys", region: "eu-west-1" },
+    ])
+      outcomes.push(
+        await withCloud(
+          runbookOf(
+            CHOOSE,
+            '<CloudLogin id="cloud" account="111" role="Admin" detect={false} methods={["{{ .inputs.m }}", "keys"]} region="{{ .inputs.region }}" inputsId="config" />',
+          ),
+          { cloud: takesBack },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "SignedOut")
+              yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+              yield* rb.until("cloud", "Ready")
+              yield* rb.set("config", next)
+              expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+              yield* rb.until("cloud", "Detecting")
+              const state = yield* rb.until("cloud", next.m === "sso" ? "Ready" : "SignedOut")
+              return { state: state._tag, triedAgain: triedAgain() }
+            }),
+        ),
+      )
+    expect(outcomes).toEqual([
+      { state: "Ready", triedAgain: true },
+      { state: "SignedOut", triedAgain: false },
+    ])
+  })
+
+  it("takes back a login it found, once started over, only while it still detects from that source", async () => {
+    const outcomes: Array<unknown> = []
+    for (const next of [
+      { n: "adc", region: "us-east-1" },
+      { n: "gcloud", region: "eu-west-1" },
+    ])
+      outcomes.push(
+        await withCloud(
+          runbookOf(
+            CHOOSE,
+            '<CloudLogin id="cloud" account="111" role="Admin" sources={[]} named={["{{ .inputs.n }}"]} region="{{ .inputs.region }}" inputsId="config" />',
+          ),
+          { cloud: takesBack },
+          (rb) =>
+            Effect.gen(function* () {
+              const atFirst = yield* rb.until("cloud", "Ready")
+              expect(atFirst).toMatchObject({ source: "adc" })
+              yield* rb.set("config", next)
+              expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+              yield* rb.until("cloud", "Detecting")
+              const state = yield* rb.until("cloud", next.n === "adc" ? "Ready" : "SignedOut")
+              return { state: state._tag, triedAgain: triedAgain() }
+            }),
+        ),
+      )
+    expect(outcomes).toEqual([
+      { state: "Ready", triedAgain: true },
+      { state: "SignedOut", triedAgain: false },
+    ])
+  })
+
+  it("takes back a login it found in a block's outputs, once started over, while it still detects from that block", async () => {
+    await withCloud(
+      runbookOf(
+        CHOOSE,
+        // Not "keys", which names a method too.
+        KEYS.replace('id="keys"', 'id="creds"'),
+        '<CloudLogin id="cloud" account="111" role="Admin" sources={[]} keysFrom="creds" region="{{ .inputs.region }}" inputsId="config" />',
+      ),
+      {
+        cloud: cloud({
+          detect: (sources) =>
+            Effect.succeed(
+              Option.fromUndefinedOr(
+                sources
+                  .map((source) =>
+                    source.kind === "values" && ["cloud", "creds"].includes(source.from)
+                      ? { identity: who("111"), source: source.from }
+                      : undefined,
+                  )
+                  .find((detected) => detected !== undefined),
+              ),
+            ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("creds")
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({ source: "creds" })
+          yield* rb.set("config", { region: "us-east-1" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(askedOf("cloud")).toEqual(["creds", "cloud"])
+  })
+})
+
 describe("a level with no target", () => {
   it("chooses no target at an optional level, and is Ready with none", async () => {
     await withCloud(
@@ -3127,13 +3830,13 @@ describe("a level with no target", () => {
           expect(yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: null })).toEqual(
             { _tag: "NotOffered", field: "id", value: null, offered: ["Admin", "ReadOnly"] },
           )
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("ChoosingTarget")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("ChoosingTarget")
           yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
           yield* rb.until("cloud", "Ready")
           expect(yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: null })).toEqual(
             { _tag: "NotOffered", field: "id", value: null, offered: [] },
           )
-          expect((yield* rb.view("cloud")).credential).toMatchObject({
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111", "ReadOnly"),
           })
@@ -3231,10 +3934,14 @@ describe("a login that cannot be used", () => {
           expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
             _tag: "RequirementNotMet",
             unmet,
+            message: "Missing Contributor.",
           })
+          // An agent's and the CLI's status carry the provider's words after the engine's, labelled.
           const status = yield* rb.status("cloud")
           expect(status?._tag === "Failed" && status.error).toMatchObject({
             kind: "requirementNotMet",
+            message: `${LACKS} The provider said: Missing Contributor.`,
+            unmet,
           })
           expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
           expect((yield* rb.outputs).cloud).toBeUndefined()
@@ -3258,10 +3965,14 @@ describe("a login that cannot be used", () => {
           expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
             _tag: "RequirementNotMet",
             unmet,
+            message: "No repo scope.",
           })
+          // An agent's and the CLI's status carry the provider's words after the engine's, labelled.
           const status = yield* rb.status("cloud")
           expect(status?._tag === "Failed" && status.error).toMatchObject({
             kind: "requirementNotMet",
+            message: `${LACKS} The provider said: No repo scope.`,
+            unmet,
           })
           yield* rb.act("cloud", { _tag: "SignOut" })
           yield* rb.until("cloud", "SignedOut")
@@ -3357,7 +4068,7 @@ describe("a login that cannot be used", () => {
         expect(yield* rb.until("git", "Unavailable")).toMatchObject({
           error: { kind: "providerFailed", message: "There is no credential provider named git." },
         })
-        expect((yield* rb.view("git")).credential?._tag).toBe("Unavailable")
+        expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("Unavailable")
         expect((yield* rb.view("git")).actions).toEqual(["credential"])
       }),
     )
@@ -3388,6 +4099,281 @@ describe("a login that cannot be used", () => {
           expect(yield* rb.until("cloud", "Unavailable")).toMatchObject({
             error: { kind: "providerFailed" },
           })
+        }),
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The provider's words
+// ---------------------------------------------------------------------------
+
+describe("the provider's words, in each place the state carries them", () => {
+  /** A megabyte of words, as a plugin's line may hold, and the page of them every client gets. */
+  const MEGABYTE = "x".repeat(1_048_000)
+  const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
+  const PAGE = `${"x".repeat(MAX_PROVIDER_WORDS - NOTE.length)}${NOTE}`
+  /** The longest a block's view may be with a page of words in its state and its status. */
+  const VIEW_BOUND = 4 * MAX_PROVIDER_WORDS
+
+  it("cuts a RequirementNotMet's message to a page, in the state, the status and the block's view", async () => {
+    const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
+    await withCloud(
+      '<CloudLogin id="cloud" scopes={["repo"]} />',
+      {
+        cloud: cloud({
+          detect: () => Effect.fail(credentialError("requirementNotMet", MEGABYTE, { unmet })),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
+            _tag: "RequirementNotMet",
+            unmet,
+            message: PAGE,
+          })
+          const status = yield* rb.status("cloud")
+          expect(status?._tag === "Failed" && status.error.message).toBe(
+            `${LACKS} The provider said: ${PAGE}`,
+          )
+          expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
+        }),
+    )
+  })
+
+  it.each([
+    ["no", ""],
+    ["blank", " \n\t"],
+  ])(
+    "keeps no message for a RequirementNotMet whose provider gave %s words, so the status says the engine's sentence alone",
+    async (_, words) => {
+      const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
+      await withCloud(
+        '<CloudLogin id="cloud" scopes={["repo"]} />',
+        {
+          cloud: cloud({
+            detect: () => Effect.fail(credentialError("requirementNotMet", words, { unmet })),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
+              _tag: "RequirementNotMet",
+              unmet,
+            })
+            const status = yield* rb.status("cloud")
+            expect(status?._tag === "Failed" && status.error.message).toBe(LACKS)
+          }),
+      )
+    },
+  )
+
+  it("cuts a refused login's error to a page", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => Effect.fail(credentialError("accessDenied", MEGABYTE)) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError?.message).toBe(PAGE)
+          expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
+        }),
+    )
+  })
+
+  it("cuts an Unavailable's error to a page, in the state and the status", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => Effect.fail(credentialError("toolMissing", MEGABYTE)) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "Unavailable")
+          expect(state._tag === "Unavailable" && state.error.message).toBe(PAGE)
+          const status = yield* rb.status("cloud")
+          expect(status?._tag === "Failed" && status.error.message).toBe(PAGE)
+          expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
+        }),
+    )
+  })
+
+  it("cuts an unavailable method's reason to a page", async () => {
+    const unusable = cloud({
+      info: {
+        ...CLOUD_INFO,
+        methods: CLOUD_INFO.methods.map((method) =>
+          method.name === "keys"
+            ? { ...method, unavailable: credentialError("toolMissing", MEGABYTE) }
+            : method,
+        ),
+      },
+    })
+    await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: unusable }, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "SignedOut")
+        expect(
+          state._tag === "SignedOut" &&
+            state.methods.map((method) => [method.name, method.unavailable?.message]),
+        ).toEqual([
+          ["sso", undefined],
+          ["keys", PAGE],
+        ])
+        expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
+      }),
+    )
+  })
+})
+
+describe("a secret in the provider's words", () => {
+  /** A value of the block's own variable, one of the base environment's, and one main registered. */
+  const OWN = "tok-own-SECRET-0042"
+  const BASE = "key-base-SECRET-0042"
+  const REGISTERED = "tok-registered-SECRET-0042"
+  const processEnvironment = { CLOUD_TOKEN: OWN, DEPLOY_API_KEY: BASE, PATH: "/usr/bin" }
+  const WORDS = `Refused ${OWN}, ${BASE} and ${REGISTERED} on /usr/bin.`
+  const SHOWN = "Refused [REDACTED], [REDACTED] and [REDACTED] on /usr/bin."
+  /** Expects no secret anywhere in `block`'s view, the status and every state the session logged. */
+  const expectNoSecret = (view: unknown) => {
+    const seen = JSON.stringify([view, log])
+    expect([OWN, BASE, REGISTERED].filter((secret) => seen.includes(secret))).toEqual([])
+  }
+
+  const withSecrets = <A>(
+    runbook: string,
+    script: Partial<ScriptedProvider>,
+    use: UseEnvSession<A>,
+  ): Promise<A> => {
+    registerSecret(REGISTERED)
+    return withCloud(runbook, { cloud: cloud(script) }, use, { processEnvironment }).finally(
+      clearRegisteredSecrets,
+    )
+  }
+
+  it("redacts it from a RequirementNotMet's message, in the state and the status", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      { detect: () => Effect.fail(credentialError("requirementNotMet", WORDS)) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "RequirementNotMet")
+          expect(state._tag === "RequirementNotMet" && state.message).toBe(SHOWN)
+          const status = yield* rb.status("cloud")
+          expect(status?._tag === "Failed" && status.error.message).toBe(
+            `${LACKS} The provider said: ${SHOWN}`,
+          )
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it from a refused login's last error", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      { detect: () => Effect.fail(credentialError("accessDenied", WORDS)) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError?.message).toBe(SHOWN)
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it from an Unavailable's error, in the state and the status", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      { detect: () => Effect.fail(credentialError("toolMissing", WORDS)) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "Unavailable")
+          expect(state._tag === "Unavailable" && state.error.message).toBe(SHOWN)
+          const status = yield* rb.status("cloud")
+          expect(status?._tag === "Failed" && status.error.message).toBe(SHOWN)
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it from an unavailable method's reason", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" detect={false} />',
+      {
+        info: {
+          ...CLOUD_INFO,
+          methods: CLOUD_INFO.methods.map((method) =>
+            method.name === "keys"
+              ? { ...method, unavailable: credentialError("toolMissing", WORDS) }
+              : method,
+          ),
+        },
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(
+            state._tag === "SignedOut" &&
+              state.methods.find((method) => method.name === "keys")?.unavailable?.message,
+          ).toBe(SHOWN)
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it from a run's failure, and cuts it there, when the provider can't give the env", async () => {
+    let ended: unknown
+    // The env the block signs in with, then the run's, which fails.
+    let envCalls = 0
+    await withSecrets(
+      runbookOf(pinned, DEPLOY),
+      {
+        detect: () => found(who("111")),
+        env: Effect.suspend(() =>
+          (envCalls += 1) === 1
+            ? Effect.succeed(cloudEnv("tok-SECRET"))
+            : Effect.fail(credentialError("network", `${WORDS} ${"x".repeat(1_048_000)}`)),
+        ),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("deploy")
+          ended = yield* rb.wait("deploy")
+        }),
+    )
+    const message =
+      typeof ended === "object" && ended !== null && "error" in ended
+        ? String((ended.error as { message?: unknown }).message)
+        : ""
+    expect(message.startsWith(`cloud could not give the run its credentials: ${SHOWN} x`)).toBe(
+      true,
+    )
+    expect(message).toMatch(/… cut here: the provider's text is [\d,]+ characters long\.$/)
+    expect(message.length).toBeLessThan(MAX_PROVIDER_WORDS + 100)
+    expectNoSecret(ended)
+  })
+
+  it("redacts it before the cut, so no part of it is left where the page ends", async () => {
+    // A megabyte, the secret's 19 characters [REDACTED]'s 10.
+    const note = "… cut here: the provider's text is 1,047,991 characters long."
+    // The secret starts four units before the cut: cut first, its start would be left.
+    const at = MAX_PROVIDER_WORDS - note.length - 4
+    const words = `${"x".repeat(at)}${OWN}`.padEnd(1_048_000, "x")
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      { detect: () => Effect.fail(credentialError("accessDenied", words)) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          const shown = state._tag === "SignedOut" ? state.lastError?.message : undefined
+          expect(shown).toBe(`${"x".repeat(at)}[RED${note}`)
+          expect(shown).not.toContain(OWN.slice(0, 4))
         }),
     )
   })
@@ -3609,6 +4595,7 @@ describe("a run that names the block in envFrom", () => {
             error: {
               message:
                 "cloud could not give the run its credentials: cloud is no longer signed in.",
+              credential: { block: "cloud", kind: "notSignedIn" },
             },
           })
           expect(rb.inputOf("deploy")).toBeUndefined()
@@ -3730,7 +4717,10 @@ describe("a run that names the block in envFrom", () => {
             yield* rb.start("deploy")
             expect(yield* rb.wait("deploy")).toMatchObject({
               _tag: "Failed",
-              error: { message: "cloud could not give the run its credentials: Sign in first." },
+              error: {
+                message: "cloud could not give the run its credentials: Sign in first.",
+                credential: { block: "cloud", kind: "notSignedIn" },
+              },
             })
             expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
               lastError: { kind: "notSignedIn", message: "Sign in first." },
@@ -3828,10 +4818,13 @@ describe("a run that names the block in envFrom", () => {
           Effect.gen(function* () {
             yield* rb.until("cloud", "Ready")
             yield* rb.start("deploy")
+            // An expired sign-in says so, and where to sign in again.
             expect(yield* rb.wait("deploy")).toMatchObject({
               _tag: "Failed",
               error: {
-                message: "cloud could not give the run its credentials: The session expired.",
+                message:
+                  "The login at cloud has expired or is about to. Sign in again there, then run this block again.",
+                credential: { block: "cloud", kind: "expired" },
               },
             })
             yield* rb.until("cloud", "Expired")
@@ -3880,11 +4873,20 @@ describe("a task that names the block for its git credential", () => {
       env,
     })
 
-  const revealedCredential = (label: string, rb: { inputOf: EnvSession["inputOf"] }) =>
-    Option.map(rb.inputOf(label)?.gitCredential ?? Option.none(), (ref) => ({
-      ...ref,
-      token: Redacted.value(ref.token),
-    }))
+  /**
+   * The git credential the run of the clone of `url` was given, its token
+   * revealed: undefined when its input has no `gitCredential` key, as a run
+   * whose block gave none has. A clone that did not run fails the test.
+   */
+  const revealedCredential = (url: string, rb: { inputOf: EnvSession["inputOf"] }) => {
+    const input = rb.inputOf(url)
+    if (input === undefined) throw new Error(`The clone of ${url} did not run.`)
+    if (!("gitCredential" in input)) return undefined
+    const { gitCredential } = input
+    if (gitCredential === undefined)
+      throw new Error(`The clone of ${url} was given a gitCredential key that holds none.`)
+    return { ...gitCredential, token: Redacted.value(gitCredential.token) }
+  }
 
   it("waits for the block until it is Ready, then gives the run the credential it maps from its provider's values", async () => {
     await withCloud(RUNBOOK_TEXT, { git: git(Effect.succeed(gitEnv("ghp-SECRET"))) }, (rb) =>
@@ -3897,14 +4899,12 @@ describe("a task that names the block for its git credential", () => {
         yield* rb.act("git", SSO)
         yield* rb.until("git", "Ready")
         expect(yield* rb.run("clone")).toEqual(done)
-        expect(revealedCredential(URL, rb)).toEqual(
-          Option.some({
-            block: blockId("git"),
-            provider: "github",
-            host: "github.com",
-            token: "ghp-SECRET",
-          }),
-        )
+        expect(revealedCredential(URL, rb)).toEqual({
+          block: blockId("git"),
+          provider: "github",
+          host: "github.com",
+          token: "ghp-SECRET",
+        })
       }),
     )
     // Once to become Ready, once more as the run starts.
@@ -3930,8 +4930,8 @@ describe("a task that names the block for its git credential", () => {
           yield* rb.until("git", "Ready")
           expect(yield* rb.run("clone")).toEqual(done)
           expect(yield* rb.run("anon")).toEqual(done)
-          expect(revealedCredential(URL, rb)).toEqual(Option.none())
-          expect(revealedCredential("https://example.com/anon.git", rb)).toEqual(Option.none())
+          expect(revealedCredential(URL, rb)).toBeUndefined()
+          expect(revealedCredential("https://example.com/anon.git", rb)).toBeUndefined()
         }),
     )
   })
@@ -3973,23 +4973,19 @@ describe("a task that names the block for its git credential", () => {
             yield* rb.until(id, "Ready")
           }
           for (const id of ["ca", "cb", "cn"]) expect(yield* rb.run(id)).toEqual(done)
-          expect(revealedCredential(A, rb)).toEqual(
-            Option.some({
-              block: blockId("gh"),
-              provider: "github",
-              host: "github.com",
-              token: "ghp-GH",
-            }),
-          )
-          expect(revealedCredential(B, rb)).toEqual(
-            Option.some({
-              block: blockId("gl"),
-              provider: "gitlab",
-              host: "gitlab.com",
-              token: "glpat-GL",
-            }),
-          )
-          expect(revealedCredential(N, rb)).toEqual(Option.none())
+          expect(revealedCredential(A, rb)).toEqual({
+            block: blockId("gh"),
+            provider: "github",
+            host: "github.com",
+            token: "ghp-GH",
+          })
+          expect(revealedCredential(B, rb)).toEqual({
+            block: blockId("gl"),
+            provider: "gitlab",
+            host: "gitlab.com",
+            token: "glpat-GL",
+          })
+          expect(revealedCredential(N, rb)).toBeUndefined()
         }),
     )
   })
@@ -4007,10 +5003,42 @@ describe("a task that names the block for its git credential", () => {
         yield* rb.act("git", SSO)
         yield* rb.until("git", "Ready")
         const status = yield* rb.run("clone")
-        expect(status?._tag === "Failed" ? status.error.message : status?._tag).toBe(
-          "git could not give the run its git credential: the provider is unreachable",
-        )
+        expect(status).toMatchObject({
+          _tag: "Failed",
+          error: {
+            message: "git could not give the run its git credential: the provider is unreachable",
+            credential: { block: "git", kind: "network" },
+          },
+        })
         expect(rb.inputOf(URL)).toBeUndefined()
+      }),
+    )
+  })
+
+  // A clone that fails for its GitAuth's expired sign-in says so, and names
+  // the block to sign in again at.
+  it("fails the run for an expired sign-in in plain words, naming the block, which is Expired", async () => {
+    let envCalls = 0
+    const expiring = Effect.suspend(() =>
+      ++envCalls === 1
+        ? Effect.succeed(gitEnv("ghp-SECRET"))
+        : Effect.fail(credentialError("expired", "The GitHub token has expired.")),
+    )
+    await withCloud(RUNBOOK_TEXT, { git: git(expiring) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "SignedOut")
+        yield* rb.act("git", SSO)
+        yield* rb.until("git", "Ready")
+        expect(yield* rb.run("clone")).toMatchObject({
+          _tag: "Failed",
+          error: {
+            message:
+              "The login at git has expired or is about to. Sign in again there, then run this block again.",
+            credential: { block: "git", kind: "expired" },
+          },
+        })
+        expect(rb.inputOf(URL)).toBeUndefined()
+        yield* rb.until("git", "Expired")
       }),
     )
   })
@@ -4028,11 +5056,11 @@ describe("a task that names the block for its git credential", () => {
           yield* rb.until("git", "Ready")
           const asked = yield* asAgent(rb.submit("clone"))
           expect(asked._tag).toBe("AwaitingApproval")
-          expect((yield* rb.view("clone")).approval).toBeDefined()
+          expect(asTask(yield* rb.view("clone")).approval).toBeDefined()
           // The person picks another role: the run would get another login's token.
           yield* rb.act("git", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
           yield* rb.until("git", "Ready")
-          expect((yield* rb.view("clone")).approval).toBeUndefined()
+          expect(asTask(yield* rb.view("clone")).approval).toBeUndefined()
         }),
       { settings: testSettingsStore({ agentAccess: true }) },
     )
@@ -4142,7 +5170,8 @@ describe("a credential that expires", () => {
             _tag: "Failed",
             error: {
               message:
-                "cloud could not give the run its credentials: cloud's credential expires within 5 minutes, so it was not used.",
+                "The login at cloud has expired or is about to. Sign in again there, then run this block again.",
+              credential: { block: "cloud", kind: "expired" },
             },
           })
           expect(rb.inputOf("deploy")).toBeUndefined()
@@ -4400,8 +5429,8 @@ describe("each block's own credential", () => {
           yield* engine.trustSession({ session, hash: trust.hash })
           const block = (id: string) => ({ session, block: blockId(id) })
           const settled = yield* engine.waitForBlock({ ...block("cloud"), timeoutMillis: 5000 })
-          expect(settled.block.credential?._tag).toBe("SignedOut")
-          expect((yield* engine.getBlock(block("deploy"))).status).toEqual(WAITING_FOR_CLOUD)
+          expect(asCredential(settled.block).credential?._tag).toBe("SignedOut")
+          expect(statusOf(yield* engine.getBlock(block("deploy")))).toEqual(WAITING_FOR_CLOUD)
           expect((yield* engine.getOutputs({ session })).cloud).toBeUndefined()
           expect(yield* rb.run("deploy")).toEqual(done)
           yield* engine.closeSession({ session })
@@ -4522,6 +5551,7 @@ describe("the credential store", () => {
           scope,
           stateFolder: "/state/s1",
           environment: () => new Map(),
+          secrets: [],
           store,
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
           rereadTrust: Effect.void,
@@ -4576,6 +5606,7 @@ describe("the credential store", () => {
           scope,
           stateFolder: "/state/s1",
           environment: () => new Map(),
+          secrets: [],
           store,
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
           rereadTrust: Effect.void,
@@ -4713,7 +5744,7 @@ describe("an agent's credential action awaiting approval", () => {
         Effect.gen(function* () {
           yield* rb.until("cloud", "Found")
           approval = awaiting(yield* asAgent(rb.act("cloud", { _tag: "Confirm" })))
-          const view = yield* rb.view("cloud")
+          const view = asCredential(yield* rb.view("cloud"))
           expect([view.credential?._tag, view.approval, view.actions]).toEqual([
             "Found",
             { approval, block: blockId("cloud"), action: "Confirm" },
@@ -4721,7 +5752,7 @@ describe("an agent's credential action awaiting approval", () => {
           ])
           yield* resolve(approval, true)
           yield* rb.until("cloud", "Ready")
-          expect((yield* rb.view("cloud")).approval).toBeUndefined()
+          expect(asCredential(yield* rb.view("cloud")).approval).toBeUndefined()
         }),
       AGENTS,
     )
@@ -4852,7 +5883,7 @@ describe("an agent's credential action awaiting approval", () => {
             offered: ["Admin", "ReadOnly"],
             message: ONLY_THE_PERSON_TYPES("Role"),
           })
-          expect((yield* rb.view("cloud")).credential).toMatchObject({
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111"),
           })
@@ -4887,7 +5918,7 @@ describe("an agent's credential action awaiting approval", () => {
             yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Custom" })),
           )
           yield* resolve(approval, true)
-          expect((yield* rb.view("cloud")).credential).toMatchObject({
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111"),
           })
@@ -4924,9 +5955,11 @@ describe("an agent's credential action awaiting approval", () => {
           } as const
           asked.push(awaiting(yield* asAgent(rb.act("cloud", keys))))
           expect(asked[1]).not.toBe(asked[0])
-          expect((yield* rb.view("cloud")).approval).toMatchObject({ approval: asked[1] })
+          expect(asCredential(yield* rb.view("cloud")).approval).toMatchObject({
+            approval: asked[1],
+          })
           yield* resolve(asked[1]!, false)
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("SignedOut")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("SignedOut")
           expect((yield* Effect.flip(resolve(asked[0]!, true)))._tag).toBe("UnknownApproval")
         }),
       AGENTS,
@@ -4952,7 +5985,7 @@ describe("an agent's credential action awaiting approval", () => {
           approval = awaiting(yield* asAgent(rb.act("cloud", sso)))
           expect(yield* rb.act("cloud", sso)).toEqual({ _tag: "Accepted" })
           yield* rb.until("cloud", "SigningIn")
-          expect((yield* rb.view("cloud")).approval).toBeUndefined()
+          expect(asCredential(yield* rb.view("cloud")).approval).toBeUndefined()
           expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
         }),
       AGENTS,
@@ -4978,7 +6011,7 @@ describe("an agent's credential action awaiting approval", () => {
           // Another action in its place: the person is asked about the last.
           asked.push(awaiting(yield* asAgent(rb.act("cloud", { _tag: "SignOut" }))))
           yield* resolve(asked[2]!, false)
-          expect((yield* rb.view("cloud")).credential).toMatchObject({
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111", "Admin"),
           })
@@ -5050,11 +6083,11 @@ describe("an agent's credential action awaiting approval", () => {
             approval = asked.approval
             // The person's own work, under another role: the agent asked to run under ReadOnly.
             yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" })
-            expect((yield* rb.view("cloud")).credential).toMatchObject({
+            expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
               _tag: "Ready",
               identity: who("111", "Admin"),
             })
-            expect((yield* rb.view("deploy")).approval).toBeUndefined()
+            expect(asTask(yield* rb.view("deploy")).approval).toBeUndefined()
             expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
           }),
         AGENTS,
@@ -5083,7 +6116,7 @@ describe("an agent's credential action awaiting approval", () => {
               reason: "agentAccessOff",
             }),
           )
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
         }),
       { settings: testSettingsStore({ agentAccess: true, confirmAgentRuns: false }) },
     )

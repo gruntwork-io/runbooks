@@ -51,12 +51,15 @@ const TOKEN = "fake-token-0001-secret"
 const DONE: BlockStatus = { _tag: "Done", outcome: "success" }
 const NONE: Constraints = { pins: {}, requirements: [] }
 
-const config = (environment: Record<string, string> = {}): ProviderConfig => ({
+const config = (
+  environment: Record<string, string> = {},
+  settings: Record<string, string> = {},
+): ProviderConfig => ({
   stateDir: STATE,
   environment: new Map(Object.entries(environment).map(([k, v]) => [k, Redacted.make(v)])),
   caBundleFile: Option.none(),
   proxy: Option.none(),
-  settings: {},
+  settings,
 })
 
 /** Runs `use` on the fake's provider, with the block's state folder made, on the test clock. */
@@ -66,6 +69,7 @@ const withFake = <A, E>(
     readonly script?: FakeScript
     readonly environment?: Record<string, string>
     readonly files?: Record<string, string>
+    readonly settings?: Record<string, string>
   } = {},
 ): Promise<A> => {
   const fs = testFileSystem({ ...options.files }, [])
@@ -74,7 +78,10 @@ const withFake = <A, E>(
     Effect.scoped(
       Effect.gen(function* () {
         const providers = yield* CredentialProviders
-        const provider = yield* providers.open("fake", config(options.environment))
+        const provider = yield* providers.open(
+          "fake",
+          config(options.environment, options.settings),
+        )
         yield* provider.describe
         return yield* use(provider, fs)
       }),
@@ -487,6 +494,51 @@ describe("the fake credential plugin", () => {
       ["CLOUD_SECRET", TOKEN],
       ["CLOUD_ACCOUNT_ID", "222222222222"],
     ])
+  })
+
+  it("takes a setting its script lists, refuses a value it doesn't list without quoting it, and gives a run the value under the setting's name", async () => {
+    const script: FakeScript = { ...FAKE_SCRIPT, settings: { cloud: ["public", "sovereign"] } }
+    const configure = (settings: Record<string, string>) =>
+      Effect.gen(function* () {
+        const plugin = yield* fakeCredentialPlugin(() => script)({})
+        return yield* plugin.answer(
+          "configure",
+          {
+            protocolVersion: "1",
+            caller: "test",
+            callTimeoutsMillis: {},
+            stateDir: STATE,
+            settings,
+          },
+          () => Effect.void,
+        )
+      }).pipe(Effect.provide(makeTestFileSystem()))
+    const refused = await Effect.runPromise(Effect.flip(configure({ cloud: "moon-base-1" })))
+    expect(refused.kind).toBe("invalidParams")
+    expect(refused.message).toContain("settings.cloud")
+    expect(refused.message).not.toContain("moon-base-1")
+    // One the script doesn't list is ignored, as every setting was before scripts listed any.
+    await Effect.runPromise(configure({ region: "anything" }))
+    const run = (settings: Record<string, string>) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const names = (yield* provider.describe).names
+            yield* signIn(provider, "token", { token: TOKEN })
+            const values = yield* revealedEnv(provider)
+            return {
+              names,
+              values: values.map(({ name, value, sensitive }) => [name, value, sensitive]),
+            }
+          }),
+        { script, settings },
+      )
+    const set = await run({ cloud: "sovereign" })
+    expect(set.names).toContain("FAKE_CLOUD")
+    expect(set.values).toContainEqual(["FAKE_CLOUD", "sovereign", false])
+    const unset = await run({})
+    expect(unset.names).toContain("FAKE_CLOUD")
+    expect(unset.values.map(([name]) => name)).not.toContain("FAKE_CLOUD")
   })
 
   it("reads the token from the field of its oneOf group that is filled, when tokenField names the group", async () => {

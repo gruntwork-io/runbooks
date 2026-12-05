@@ -19,7 +19,7 @@ import {
 import os from "node:os"
 import path from "node:path"
 import { Clock, Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
+import { CredentialError, endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
 import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -176,14 +176,13 @@ const script = defineTask({
       }),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 /**
  * A task that makes its repository's folder, `path` in the working folder,
- * anew (`makesRepository`), as GitClone's clone does: with `delete` it
- * deletes one already there first. Its `answer` output is what the run was
- * told to do with a folder there, or `none`.
+ * and asks, as GitClone's clone does, what to do with one already there
+ * (`question`): with `delete` it deletes it first. Its `answer` output is
+ * the answer the run was told, or `none`.
  */
 const fresh = defineTask({
   name: "Fresh",
@@ -193,47 +192,62 @@ const fresh = defineTask({
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
-  provides: ["run", "repository"],
+  provides: ["run"],
   effects: [],
   outputs: () => ({ answer: { sensitive: false } }),
   paths: (p) => ({ target: { root: "working", path: p.path } }),
   repository: "target",
-  makesRepository: () => true,
+  question: {
+    choices: [
+      { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+      { key: "use", label: "Use existing", does: "It uses the folder already there, as it is." },
+    ],
+    ask: (_p, { paths }) =>
+      Effect.gen(function* () {
+        if (!(yield* (yield* FileSystem).exists(paths.target))) return Option.none()
+        return Option.some({
+          subject: paths.target,
+          heading: "The folder is already there",
+          message: "Delete it and clone in its place, or use it as it is.",
+        })
+      }),
+  },
   run: (_p, input) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const fs = yield* FileSystem
         const folder = input.paths.target
-        const answer = Option.getOrElse(input.existingFolder, () => "none")
+        const answer = Option.getOrElse(input.answer, () => "none")
         if (answer === "delete") yield* fs.rm(folder, { recursive: true, force: true })
         yield* fs.mkdir(folder, { recursive: true })
         return Stream.make({ _tag: "Output" as const, key: "answer", value: answer })
       }).pipe(Effect.mapError(() => new TaskFailed({ message: "could not make the folder" }))),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script, Fresh: fresh }
 
 /**
- * The tag of the registry's git credential block, found by its provider, as
- * a test outside the block's folder may not name it.
+ * The tag of the registry's credential block for `provider`, found by it,
+ * as a test outside the block's folder may not name it.
  */
-const GIT_TAG = (() => {
+function credentialTag(provider: string): string {
   const registry: Registry = blocks
   const tag = Object.keys(registry).find((name) => {
     const entry = registry[name]!
     return (
       !isAlias(entry) &&
       blocksOf(registry, name).some(
-        (block) => block.class === "credential" && block.provider === "git",
+        (block) => block.class === "credential" && block.provider === provider,
       )
     )
   })
-  if (tag === undefined) throw new Error("the registry has no git credential block")
+  if (tag === undefined) throw new Error(`the registry has no ${provider} credential block`)
   return tag
-})()
+}
+
+const GIT_TAG = credentialTag("git")
 
 /** GitAuth's testdata: `github` looks only in the APP_ variables. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
@@ -336,7 +350,7 @@ tests:
 // ---------------------------------------------------------------------------
 
 describe("runbooks test", () => {
-  // API audit B7: a not_exists assertion passed wherever stat failed, so a
+  // A not_exists assertion passed wherever stat failed, so a
   // path it can't read passed as gone. A link to itself can't be followed
   // (ELOOP), for root too.
   it("fails each path assertion on a path it can't read, not_exists too, saying why", async () => {
@@ -484,7 +498,7 @@ tests:
     ])
   })
 
-  // Review of rebuild/main at ea085423, finding 19: `i` and `s` passed
+  // `i` and `s` passed
   // every test. (`g` cannot show: each assertion's pattern is its own, used once.)
   it("matches a pattern with no flags: case counts, and `.` is not a line break", async () => {
     runbook(
@@ -515,7 +529,6 @@ tests:
     ])
   })
 
-  // Review of rebuild/main at ea085423, finding 18.
   it("does not read a sensitive output for output_equals or output_matches, and says why", async () => {
     const step = (assertion: string) => `    steps:
       - block: mint
@@ -663,7 +676,7 @@ tests:
     expect(seen.runs).toBe(1)
   })
 
-  it("fails a step whose run meets its folder already there and says nothing, naming existing_folder, and runs it as existing_folder says", async () => {
+  it("fails a step whose run meets its block's question and doesn't answer it, naming the choices, and runs it as its answer says", async () => {
     const mdx = [
       "# Twice",
       '<Fresh id="first" path="repo" />',
@@ -683,10 +696,10 @@ tests:
       - block: first
         assertions: [{ type: output_equals, block: first, output: answer, value: none }]
       - block: again
-        existing_folder: delete
+        answer: delete
         assertions: [{ type: output_equals, block: again, output: answer, value: delete }]
       - block: kept
-        existing_folder: use
+        answer: use
         assertions: [{ type: output_equals, block: kept, output: answer, value: use }]
 `,
     )
@@ -698,7 +711,7 @@ tests:
       ["again", "fail", false],
     ])
     expect(unsaid?.steps[1]?.message).toMatch(
-      /^.*\/repo is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is\.$/,
+      /^Expected success, got fail: The folder is already there: \/.*\/repo\. The step doesn't answer it: give it answer: delete or use\.$/,
     )
     expect(said?.outcome).toBe("passed")
   })
@@ -779,6 +792,24 @@ tests:
     const step = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps[0]!
     expect([step.actual, step.passed]).toEqual(["fail", false])
     expect(step.message).toContain('set_outputs.PATH: "path" is read-only.')
+    expect(code).toBe(1)
+  })
+
+  it("runs a set_outputs on a block with configuration errors, though it names no output the block declares, and fails it with those errors", async () => {
+    runbook(
+      '<Embed id="page" outputs={["region", "zone"]} inputsId="nope" />',
+      "version: 1\ntests:\n  - name: sets\n    steps:\n      - block: page\n        set_outputs: { bogus: x }\n",
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const test = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!
+    // A file refused at its line is reported as a test named "config", with no steps.
+    expect([test.name, test.steps.map(({ block, actual }) => `${block}: ${actual}`)]).toEqual([
+      "sets",
+      ["page: fail"],
+    ])
+    expect(test.steps[0]?.message).toContain(
+      "set_outputs.bogus: The block's configuration has errors, so it holds no values",
+    )
     expect(code).toBe(1)
   })
 
@@ -959,7 +990,6 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
-  // Review of rebuild/main at ea085423, finding 26.
   it("fails a pattern that is not a regular expression as its runbook's config test, at its line, running nothing", async () => {
     runbook(
       BUILD,
@@ -1038,7 +1068,6 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
-  // Review of rebuild/main at ea085423, finding 24.
   it("gives a block the engine finds misconfigured as the parser does: its error, which error_contains reads", async () => {
     const mdx = [
       "# Broken",
@@ -1123,8 +1152,8 @@ tests:
     expect(seen.runs).toBe(1)
   })
 
-  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
-  // block is no longer done, but it keeps that run's outputs for its readers.
+  // A cancelled rerun of a done block is no longer done, but it keeps that
+  // run's outputs for its readers.
   it("reports a block cancelled on Ctrl-C as cancelled when it ran again after a pass, with the outputs it kept, a sensitive one hidden", async () => {
     runbook(
       '# Again\n\n<Script id="again" hangsAfter={1} outputs={["region=us-east-1", "token=t0ken-SECRET"]} sensitive={["token"]} />\n',
@@ -1456,6 +1485,78 @@ tests:
     ])
   })
 
+  // The engine quoted 40 characters
+  // of a prop that still held {{ }}, a secret prop's too.
+  it("prints nothing of a secret prop that still holds {{ }}, as written or from a plain answer, in the four sign-in blocks", async () => {
+    const SECRET = "FAKESECRET1234{{x}}tail"
+    const google = credentialTag("google")
+    const aws = credentialTag("aws")
+    const azure = credentialTag("azure")
+    const git = credentialTag("git")
+    const dir = runbook(
+      [
+        "# Secrets",
+        '<Form id="ask">\n```yaml\n- name: answer\n  type: string\n```\n</Form>',
+        `<${google} id="google" title="Google" oauthClientId="id" oauthClientSecret="${SECRET}" />`,
+        `<${google} id="googleid" title="Google" oauthClientId="${SECRET}" oauthClientSecret="s" />`,
+        `<${google} id="answered" title="Google" inputsId="ask" oauthClientId="id" oauthClientSecret="{{ .inputs.answer }}" />`,
+        `<${aws} id="awsurl" title="AWS" ssoStartUrl="${SECRET}" />`,
+        `<${aws} id="awsaccount" title="AWS" ssoAccountId="${SECRET}" ssoRoleName="Admin" />`,
+        `<${aws} id="awsrole" title="AWS" ssoAccountId="111111111111" ssoRoleName="${SECRET}" />`,
+        `<${azure} id="azure" title="Azure" tenantId="${SECRET}" />`,
+        `<${git} id="git" title="Git" provider="github" oauthClientId="${SECRET}" />`,
+      ].join("\n\n"),
+      [
+        "version: 1",
+        "tests:",
+        "  - name: secrets",
+        "    inputs:",
+        `      ask.answer: "${SECRET}"`,
+        "    steps:",
+        "      - block: ask",
+        "        expect: success",
+        ...[
+          "google",
+          "googleid",
+          "answered",
+          "awsurl",
+          "awsaccount",
+          "awsrole",
+          "azure",
+          "git",
+        ].flatMap((block) => [`      - block: ${block}`, "        expect: fail"]),
+      ].join("\n"),
+    )
+    const four = Object.fromEntries(
+      [google, aws, azure, git].map((tag) => [tag, (blocks as Registry)[tag]!]),
+    )
+    const { stdout, stderr } = await runCliForTest(["test", dir, "--output", "json"], {
+      registry: { ...REGISTRY, ...four },
+      cwd: folder.path,
+    })
+    const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    // The form's step shows its answer, which no form marks sensitive: the sign-in steps quote none of it.
+    expect(`${JSON.stringify(test!.steps.slice(1))}${stderr}`).not.toContain("FAKESECRET")
+    expect(
+      test!.steps.slice(1).map(({ block, actual, message }) => [block, actual, message]),
+    ).toEqual(
+      [
+        ["google", "oauthClientSecret"],
+        ["googleid", "oauthClientId"],
+        ["answered", "oauthClientSecret"],
+        ["awsurl", "ssoStartUrl"],
+        ["awsaccount", "ssoAccountId"],
+        ["awsrole", "ssoRoleName"],
+        ["azure", "tenantId"],
+        ["git", "oauthClientId"],
+      ].map(([block, prop]) => [
+        block,
+        "fail",
+        `\`${prop}\` is refused once filled: it still holds {{ }} at character 15, which nothing fills in.`,
+      ]),
+    )
+  })
+
   it("signs GitAuth in with its provider at face value, as the entry point does, beside the ones it is given", async () => {
     const { stdout } = await runCliForTest(["test", GIT_FIXTURE, "--output", "json"], {
       registry: blocks,
@@ -1466,10 +1567,9 @@ tests:
     expect(unprefixed!.steps[0]).toMatchObject({ block: "github", actual: "skip", passed: true })
   })
 
-  // A sign-in block's step looks for a login, whatever it expects. The
-  // human's ruling of 2026-11-30: so its `expect: skip` passes only when it
-  // finds none. A skip step asserted nothing: it passed whatever the block
-  // found (#942).
+  // A sign-in block's step looks for a login, whatever it expects, so its
+  // `expect: skip` passes only when it finds none. A skip step asserted
+  // nothing: it passed whatever the block found (#942).
   describe("a sign-in step", () => {
     const cloud: FakeScript = {
       ...FAKE_SCRIPT,
@@ -1621,6 +1721,69 @@ tests:
       ])
     })
 
+    // A plugin's line may be a megabyte: the step says the engine's sentence,
+    // then a page of the provider's words, labelled, each invisible character marked.
+    it("fails with a page of the provider's words, labelled and marked, when the login it found lacks what the block requires", async () => {
+      runbook(CLOUD, skipThenBlocked("").replace("expect: skip", "expect: success"))
+      const words = `\x1b[31m${"x".repeat(1_048_000 - 5)}`
+      const note = "… cut here: the provider's text is 1,048,000 characters long."
+      const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: fakeCredentialProviders({
+          cloud: { ...cloud, refuse: { detect: { kind: "requirementNotMet", message: words } } },
+        }),
+      })
+      const [step] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps
+      expect([step?.block, step?.actual, step?.message]).toEqual([
+        "cloud",
+        "fail",
+        `Expected success, got fail: requirementNotMet: The signed-in identity does not hold what the block requires. The provider said: [U+001B][31m${"x".repeat(2_000 - note.length - 5)}${note}`,
+      ])
+    })
+
+    it("marks each invisible character of a refused login's error in the step's message", async () => {
+      runbook(CLOUD, skipThenBlocked("").replace("expect: skip", "expect: success"))
+      const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: fakeCredentialProviders({
+          cloud: {
+            ...cloud,
+            refuse: { detect: { kind: "accessDenied", message: "\x1b[2JNo \u202eesrever." } },
+          },
+        }),
+      })
+      const [step] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps
+      expect(step?.message).toBe(
+        "Expected success, got skip: No login was found to sign in with. accessDenied: [U+001B][2JNo [U+202E]esrever.",
+      )
+    })
+
+    // A login's principal is the provider's words, which the engine keeps
+    // whole: a report cuts it to a page and marks each invisible character.
+    it("names a found login's principal cut to a page, each invisible character marked, in the JSON and the text report", async () => {
+      const principal = `\x1b[2J\u202e${"x".repeat(1_000_000)}`
+      const hostile: FakeScript = { ...cloud, logins: [{ ...cloud.logins[0]!, principal }] }
+      runbook(CLOUD, skipThenBlocked("CLOUD_TOKEN: fake-key-0001"))
+      const options = {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: fakeCredentialProviders({ cloud: hostile }),
+      }
+      const json = await runCliForTest(["test", "rb", "--output", "json"], options)
+      const [step] = decodeReport(JSON.parse(json.stdout)).runbooks[0]!.tests[0]!.steps
+      const note = "… cut here: the provider's text is 1,000,005 characters long."
+      expect(step?.message).toEndWith(
+        `It found a login: [U+001B][2J[U+202E]${"x".repeat(2_000 - note.length - 5)}${note}, from env. Empty the variables it reads in the test's env, or expect success.`,
+      )
+      const text = await runCliForTest(["test", "rb"], options)
+      expect(text.stdout).toContain("It found a login: [U+001B][2J[U+202E]xxx")
+      expect(text.stdout).not.toContain("\x1b")
+      expect(text.stdout).not.toContain("\u202e")
+      expect(text.stdout.length).toBeLessThan(10_000)
+    })
+
     // The credential client takes out only the secrets it was handed: a
     // value the provider read from the environment gets past it.
     describe("whose provider's error quotes a value of the block's environment", () => {
@@ -1722,6 +1885,22 @@ tests:
           message:
             "Expected success, got skip: No login was found to sign in with. accessDenied: The key [REDACTED] is not one the cloud knows.",
         },
+        {
+          // The cloud's provider doesn't run with it: runbooks test gives the engine every secret of the case.
+          ends: "signed out, quoting a value another sign-in block's variable holds",
+          name: "GITHUB_TOKEN, which GitLogin reads and the cloud's provider doesn't get",
+          refuse: {
+            detect: {
+              kind: "accessDenied",
+              message: `The token ${SECRET} is not one the cloud knows.`,
+            },
+          },
+          testEnv: { GITHUB_TOKEN: SECRET },
+          processEnv: {},
+          secret: SECRET,
+          message:
+            "Expected success, got skip: No login was found to sign in with. accessDenied: The token [REDACTED] is not one the cloud knows.",
+        },
       ] satisfies ReadonlyArray<{
         readonly ends: string
         readonly name: string
@@ -1777,6 +1956,131 @@ tests:
         expect(run.message).toBe(
           "Expected success, got skip: No login was found to sign in with. accessDenied: The cloud refused [REDACTED] (session sess-07) for account acct-123456789012 in us-east-1, with /opt/cloud/bin/cloud and /home/runner/.cloud.",
         )
+      })
+    })
+
+    // The engine cut a megabyte to a page before
+    // the test CLI took out GITHUB_TOKEN's value, which the cloud's provider
+    // doesn't run with, so a value the cut fell inside kept its head; and a
+    // run's failure quoted that value whole.
+    describe("whose provider's words quote a secret of the test's environment that its provider doesn't run with", () => {
+      // No other text the run prints starts as it does: the fake login is fake-key@example.com.
+      const OTHER = "zqxw-fake-other-secret-0042"
+      /** Each start of OTHER 4 characters or longer: one in a message is a part of the value left. */
+      const heads = Array.from({ length: OTHER.length - 3 }, (_, at) => OTHER.slice(0, at + 4))
+      const leaksIn = (text: string) => heads.some((head) => text.includes(head))
+      const pad = "b".repeat(1_000_000)
+      /** The cloud's provider, with `change` made to each provider it opens. */
+      const changed = (
+        change: (
+          provider: Effect.Success<ReturnType<CredentialProviders["Service"]["open"]>>,
+          config: Parameters<CredentialProviders["Service"]["open"]>[1],
+        ) => Effect.Success<ReturnType<CredentialProviders["Service"]["open"]>>,
+      ) =>
+        Layer.effect(
+          CredentialProviders,
+          Effect.gen(function* () {
+            const providers = yield* CredentialProviders
+            return CredentialProviders.of({
+              open: (name, config) =>
+                Effect.map(providers.open(name, config), (provider) => change(provider, config)),
+            })
+          }),
+        ).pipe(Layer.provide(fakeCredentialProviders({ cloud })))
+
+      it("prints no part of it in a step's message wherever the page's cut falls in it", async () => {
+        // The cut falls near 1,938: the value starts at each place from 1,900 to 1,960.
+        const places = Array.from({ length: 61 }, (_, at) => 1_900 + at)
+        runbook(
+          CLOUD,
+          [
+            "version: 1",
+            "tests:",
+            ...places.flatMap((at) => [
+              `  - name: at ${at}`,
+              "    env:",
+              `      GITHUB_TOKEN: ${OTHER}`,
+              `      REFUSED_AT: "${at}"`,
+              "    steps:",
+              "      - block: cloud",
+              "        expect: skip",
+            ]),
+          ].join("\n"),
+        )
+        // Each case's provider refuses with the value at the place its REFUSED_AT names.
+        const refusing = changed((provider, config) => {
+          const at = config.environment.get("REFUSED_AT")
+          const words = `${"a".repeat(Number(at === undefined ? 0 : Redacted.value(at)))}${OTHER}${pad}`
+          return {
+            ...provider,
+            detect: () =>
+              Effect.fail(new CredentialError({ kind: "accessDenied", message: words })),
+          }
+        })
+        const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+          registry: REGISTRY,
+          cwd: folder.path,
+          credentialProviders: refusing,
+        })
+        const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+        expect(tests.map((test) => test.name)).toEqual(places.map((at) => `at ${at}`))
+        expect(
+          tests.flatMap((test) => (leaksIn(test.steps[0]?.message ?? "") ? [test.name] : [])),
+        ).toEqual([])
+        // Taken out, not only cut off: placed first, it is redacted whole inside the page.
+        expect(tests[0]!.steps[0]!.message).toContain(`${"a".repeat(1_900)}[REDACTED]b`)
+        expect(leaksIn(stdout)).toBe(false)
+      })
+
+      it("prints no part of it in the message of a run its sign-in block could not give its credentials", async () => {
+        runbook(
+          CLOUD,
+          [
+            "version: 1",
+            "tests:",
+            "  - name: deploys",
+            "    env:",
+            "      CLOUD_TOKEN: fake-key-0001",
+            `      GITHUB_TOKEN: ${OTHER}`,
+            "    steps:",
+            "      - block: cloud",
+            "      - block: deploy",
+          ].join("\n"),
+        )
+        const words = `The cloud refused ${OTHER} ${pad}`
+        // The env the block signs in with, then the run's, which fails.
+        let envCalls = 0
+        const failing = changed((provider) => ({
+          ...provider,
+          env: Effect.suspend(() =>
+            (envCalls += 1) === 1
+              ? provider.env
+              : Effect.fail(new CredentialError({ kind: "network", message: words })),
+          ),
+        }))
+        const run = (args: ReadonlyArray<string>) =>
+          runCliForTest(["test", "rb", ...args], {
+            registry: REGISTRY,
+            cwd: folder.path,
+            credentialProviders: failing,
+          })
+        const json = await run(["--output", "json"])
+        envCalls = 0
+        const text = await run(["--verbose"])
+        const [test] = decodeReport(JSON.parse(json.stdout)).runbooks[0]!.tests
+        expect(test!.steps.map((step) => [step.block, step.actual])).toEqual([
+          ["cloud", "success"],
+          ["deploy", "fail"],
+        ])
+        expect(test!.steps[1]!.message).toStartWith(
+          "Expected success, got fail: cloud could not give the run its credentials: The cloud refused [REDACTED] b",
+        )
+        expect([json.stdout, json.stderr, text.stdout, text.stderr].map(leaksIn)).toEqual([
+          false,
+          false,
+          false,
+          false,
+        ])
       })
     })
 
@@ -2082,7 +2386,7 @@ tests:
     })
   })
 
-  // API audit B7: the test file was looked for with `exists`, false for one
+  // The test file was looked for with `exists`, false for one
   // that can't be read, so under /... its runbook dropped out silently: a
   // false green. A link to itself can't be followed (ELOOP), for root too.
   it.each([["rb/..."], ["rb"]])(

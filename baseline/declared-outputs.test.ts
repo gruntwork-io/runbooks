@@ -1,11 +1,10 @@
 /**
- * Decision 8, ruled as recommended: a Command, a Check or a Finish
- * declares the outputs its script writes (`outputs`), and a template that
- * reads an output its block does not declare is a configuration error, so
- * the block that reads it never runs. The engine keeps only the outputs a
- * block declares. No testdata runbook reads an undeclared output, and each
- * key a testdata Command's, Check's or Finish's script writes, as written
- * in it, is one the block declares.
+ * A Command, a Check or a Finish declares the outputs its script writes
+ * (`outputs`), and a template that reads an output its block does not declare
+ * is a configuration error, so the block that reads it never runs. The engine
+ * keeps only the outputs a block declares. No testdata runbook reads an
+ * undeclared output, and each key a testdata Command's, Check's or Finish's
+ * script writes, as written in it, is one the block declares.
  *
  * The read check is the new tree's own, through the registry: a block it
  * does not have yet is not checked, nor the reads inside it, until it is
@@ -13,15 +12,14 @@
  * the stand-ins for the tags the registry does not have yet (`standIns.ts`).
  */
 import { describe, expect, it } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
 import { configErrors } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
-import { parseRunbook } from "@runbooks/core/document/parse"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
-import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
+import { appVersion } from "@runbooks/cli/appVersion"
 import { BLOCKS } from "./standIns.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -32,7 +30,7 @@ const RUNBOOKS = [...new Bun.Glob("testdata/**/runbook.mdx").scanSync(ROOT)].sor
 
 /** Each read in `runbook` of an output its block does not declare, at its line. */
 const undeclaredReads = (runbook: string) =>
-  loadRunbook(path.join(ROOT, runbook), registry, { appVersion: RUNBOOKS_VERSION }).pipe(
+  loadRunbook(path.join(ROOT, runbook), registry, { appVersion: appVersion() }).pipe(
     Effect.map((result) =>
       configErrors(result)
         .filter((error) => error.code === "undeclaredOutput")
@@ -121,33 +119,36 @@ const SCRIPT_TASKS = new Map([
   [registry.Finish.name, scriptWrites(registry.Finish)],
 ])
 
-/** Each key a Command, Check or Finish in `runbook` writes to `$RUNBOOK_OUTPUT` and does not declare. */
-function undeclaredWrites(runbook: string): string[] {
-  const file = path.join(ROOT, runbook)
-  const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
-    file,
-    appVersion: RUNBOOKS_VERSION,
-  })
-  if (parsed._tag === "Invalid")
-    return [`${runbook}: does not parse: ${configErrors(parsed)[0]?.message ?? ""}`]
-  return parsed.document.blocks.flatMap((node) => {
-    const props = SCRIPT_TASKS.get(node.block)?.(node.props)
-    if (props === undefined) return []
-    // A script file that is not there is a `badFile` error, and writes nothing,
-    // as a Finish with no final check does.
-    const scriptFile =
-      props.path === undefined ? undefined : path.join(path.dirname(file), props.path)
-    const script =
-      props.command ??
-      (scriptFile !== undefined && existsSync(scriptFile) ? readFileSync(scriptFile, "utf8") : "")
-    return writtenKeys(script)
-      .filter((key) => !props.declared.includes(key))
-      .map(
-        (key) =>
-          `${runbook}: <${node.tag} id="${node.idAsWritten ?? ""}"> writes ${key}: add "${key}" to its outputs`,
-      )
-  })
-}
+/**
+ * Each key a Command, Check or Finish in `runbook` writes to `$RUNBOOK_OUTPUT`
+ * and does not declare. The runbook is loaded with the files its blocks name,
+ * as the app loads it: without them a script `path` is a `badFile` error, and
+ * a block with any error has no props to read.
+ */
+const undeclaredWrites = (runbook: string) =>
+  loadRunbook(path.join(ROOT, runbook), BLOCKS, { appVersion: appVersion() }).pipe(
+    Effect.map((parsed) => {
+      if (parsed._tag === "Invalid")
+        return [`${runbook}: does not parse: ${configErrors(parsed)[0]?.message ?? ""}`]
+      return parsed.document.blocks.flatMap((node) => {
+        const props =
+          node._tag === "Configured" ? SCRIPT_TASKS.get(node.block.name)?.(node.props) : undefined
+        if (props === undefined) return []
+        // A Finish with no final check has neither, and writes nothing.
+        const script =
+          props.command ??
+          (props.path === undefined
+            ? ""
+            : readFileSync(path.join(ROOT, path.dirname(runbook), props.path), "utf8"))
+        return writtenKeys(script)
+          .filter((key) => !props.declared.includes(key))
+          .map(
+            (key) =>
+              `${runbook}: <${node.tag} id="${node.idAsWritten ?? ""}"> writes ${key}: add "${key}" to its outputs`,
+          )
+      })
+    }),
+  )
 
 describe("declared outputs, against the testdata runbooks", () => {
   it("finds no runbook that reads an output its block does not declare", async () => {
@@ -158,8 +159,11 @@ describe("declared outputs, against the testdata runbooks", () => {
     expect(reads.flat()).toEqual([])
   })
 
-  it("finds no Command, Check or Finish that writes an output key it does not declare", () => {
-    expect(RUNBOOKS.flatMap(undeclaredWrites)).toEqual([])
+  it("finds no Command, Check or Finish that writes an output key it does not declare", async () => {
+    const writes = await Effect.runPromise(
+      Effect.forEach(RUNBOOKS, undeclaredWrites).pipe(Effect.provide(NodeFileSystemLive)),
+    )
+    expect(writes.flat()).toEqual([])
   })
 })
 

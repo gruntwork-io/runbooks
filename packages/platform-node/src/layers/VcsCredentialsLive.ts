@@ -12,6 +12,7 @@ import type {
   ForgeClientShape,
   ForgeUser,
 } from "@runbooks/core/services/ForgeClient"
+import type { VcsTransportErrorKind } from "@runbooks/core/errors"
 import type {
   DetectionResult,
   GitHubHostsInfo,
@@ -24,6 +25,7 @@ import { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
+import { GitClient } from "@runbooks/core/services/GitClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import {
   detectEnvCredentials as detectGitHubEnvCredentials,
@@ -53,6 +55,7 @@ import {
   probeGitSslBackend,
 } from "@runbooks/core/domain/vcs/cli-status"
 import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
+import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { isGitLabHost, tryNormalizeGitLabBaseUrl } from "@runbooks/core/domain/git/gitlab-host"
 import {
   DEFAULT_GITHUB_HOST,
@@ -68,8 +71,13 @@ const GLAB_KEYRING_ABSENT_HINT =
   "glab is configured to store tokens in the keyring; install glab or paste a token"
 const ENV_DIVERGENCE_HINT =
   "GH_TOKEN is also set and differs; Runbooks used GITHUB_TOKEN — gh would use GH_TOKEN."
+/**
+ * It ends with glab's command, in no quotes of its own, the host quoted as a
+ * shell needs it (`shellWord`): an IPv6 address's brackets. The host is a
+ * parsed URL's, which holds no control or invisible character.
+ */
 const glabOAuthStaleWarning = (host: string) =>
-  `GitLab CLI token for ${host} has expired. Run 'glab auth login --hostname ${host}' to refresh.`
+  `GitLab CLI token for ${host} has expired. To refresh it, run: glab auth login --hostname ${shellWord(host)}`
 const glabInvalidWarning = (host: string) => `glab token for ${host} is invalid or expired`
 
 /** shortened from golang's process-lifetime cache — glab OAuth tokens rot in 2h. */
@@ -80,11 +88,24 @@ interface CacheEntry<T> {
   readonly expiresAt: number
 }
 
-const absent = (extra: Partial<DetectionResult> = {}): DetectionResult => ({
-  outcome: "absent",
-  warnings: [],
-  ...extra,
-})
+/**
+ * DetectionResult's `O` variant. Each result literal in this file
+ * `satisfies` its own, so a field of another outcome fails the typecheck
+ * there, inside an `Effect.gen` too, whose returns no declared type checks.
+ */
+type Detection<O extends DetectionResult["outcome"]> = Extract<
+  DetectionResult,
+  { readonly outcome: O }
+>
+
+/** Nothing found, with the keyring hint to show, if any. */
+const absent = (hint?: string): DetectionResult =>
+  hint === undefined
+    ? ({ outcome: "absent" } satisfies Detection<"absent">)
+    : ({ outcome: "absent", hint } satisfies Detection<"absent">)
+
+/** The token a leg found or was given, and where from, as a valid result names it. */
+type Found = Omit<Detection<"valid">, "outcome" | "user" | "scopes" | "expiresAt">
 
 interface DirectValidation {
   readonly ok: boolean
@@ -92,7 +113,7 @@ interface DirectValidation {
   readonly scopes?: string[] | undefined
   readonly expiresAt?: string | undefined
   readonly status?: number
-  readonly kind?: DetectionResult["errorKind"]
+  readonly kind?: VcsTransportErrorKind | undefined
   readonly message?: string
 }
 
@@ -103,7 +124,7 @@ interface DirectValidation {
  */
 const toDetection = (
   validation: DirectValidation,
-  base: Partial<DetectionResult>,
+  base: Found,
   invalidWarnings: string[],
 ): DetectionResult => {
   if (validation.ok) {
@@ -113,8 +134,7 @@ const toDetection = (
       user: validation.user,
       scopes: validation.scopes,
       expiresAt: validation.expiresAt,
-      warnings: [],
-    }
+    } satisfies Detection<"valid">
   }
   if (validation.kind) {
     return {
@@ -123,8 +143,7 @@ const toDetection = (
       errorKind: validation.kind,
       status: validation.status,
       error: validation.message,
-      warnings: [],
-    }
+    } satisfies Detection<"unreachable">
   }
   // A transport failure (no HTTP response — status 0) whose OpenSSL code
   // classifyTlsError did not recognize is STILL unreachable, never "invalid":
@@ -140,8 +159,7 @@ const toDetection = (
       errorKind: "tls",
       status: 0,
       error: validation.message,
-      warnings: [],
-    }
+    } satisfies Detection<"unreachable">
   }
   return {
     outcome: "invalid",
@@ -149,7 +167,7 @@ const toDetection = (
     status: validation.status,
     error: validation.message,
     warnings: invalidWarnings,
-  }
+  } satisfies Detection<"invalid">
 }
 
 export const VcsCredentialsLive = Layer.effect(
@@ -160,6 +178,7 @@ export const VcsCredentialsLive = Layer.effect(
     const fs = yield* FileSystem
     const githubClient = yield* GitHubClient
     const gitlabClient = yield* GitLabClient
+    const gitClient = yield* GitClient
 
     const domainContext = Context.empty().pipe(
       Context.add(Environment, environment),
@@ -218,7 +237,10 @@ export const VcsCredentialsLive = Layer.effect(
             ? yield* Effect.all(
                 {
                   ...probes,
-                  git: run(probeGitSslBackend()).pipe(Effect.map((sslBackend) => ({ sslBackend }))),
+                  git: probeGitSslBackend().pipe(
+                    Effect.provideService(GitClient, gitClient),
+                    Effect.map((sslBackend) => ({ sslBackend })),
+                  ),
                 },
                 { concurrency: "unbounded" },
               )
@@ -294,7 +316,7 @@ export const VcsCredentialsLive = Layer.effect(
               token = fallback.token
               source = "config"
             } else if (fallback.entryExists) {
-              return absent({ hint: GH_KEYRING_HINT })
+              return absent(GH_KEYRING_HINT)
             }
           }
           if (!token) return absent()
@@ -350,21 +372,21 @@ export const VcsCredentialsLive = Layer.effect(
             break
           case "keyring-blocked":
             // Contract (c): distinct copy, never "install glab".
-            return absent({ hint: GLAB_KEYRING_BLOCKED_HINT })
+            return absent(GLAB_KEYRING_BLOCKED_HINT)
           case "oauth-stale":
             return {
               outcome: "invalid",
               source: "cli",
               warnings: [glabOAuthStaleWarning(host)],
               error: glabOAuthStaleWarning(host),
-            }
+            } satisfies Detection<"invalid">
           case "not-installed": {
             // config.yml is the glab-BINARY-ABSENT-ONLY fallback.
             token = yield* run(detectConfigCredentials(host))
             source = "config"
             if (!token) {
               const meta = yield* run(detectHostMeta(host))
-              if (meta?.useKeyring) return absent({ hint: GLAB_KEYRING_ABSENT_HINT })
+              if (meta?.useKeyring) return absent(GLAB_KEYRING_ABSENT_HINT)
               return absent()
             }
             break

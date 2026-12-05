@@ -11,7 +11,7 @@
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
 import { getCACertificates } from "node:tls"
-import { readFromMain } from "../electron/e2e/main-process.ts"
+import { readFromMain } from "./main-process.ts"
 import { expect, test } from "./fixtures.ts"
 
 test("trusts Node's own roots and the OS trust store from start, and finds certificates in the store where this machine's Node does", async ({

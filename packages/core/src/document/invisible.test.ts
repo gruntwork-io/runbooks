@@ -1,12 +1,20 @@
 import { describe, expect, it } from "bun:test"
-import { INVISIBLE_CHARACTER, invisibleCharactersIn } from "./invisible.ts"
+import { INVISIBLE_CHARACTER as PROTOCOL_INVISIBLE_CHARACTER } from "../engine/protocol.ts"
+import {
+  codePointName,
+  INVISIBLE_CHARACTER,
+  invisibleCharactersIn,
+  MARK_PATTERN,
+  markedInvisible,
+  markedOneLine,
+} from "./invisible.ts"
 
 const invisible = (codePoint: number): boolean =>
   INVISIBLE_CHARACTER.test(String.fromCodePoint(codePoint))
 
-// Each class the rule's two properties hold, and which way it goes (ruled
-// 2026-11-30): every one is invisible, listed where a text is shown, but
-// U+FE0F. A row per class, so a change to one fails its own row.
+// Each class the rule's two properties hold, and which way it goes: every one
+// is invisible, listed where a text is shown, but U+FE0F. A row per class, so
+// a change to one fails its own row.
 describe("which characters are invisible", () => {
   it.each([
     ["the zero-width space and joiner", [0x200b, 0x200d], true],
@@ -25,7 +33,17 @@ describe("which characters are invisible", () => {
     ["the variation selectors a CJK ideograph's variant is picked with", [0xfe00, 0xfe0e], true],
     ["the supplementary variation selectors", [0xe0100, 0xe01ef], true],
     ["the Mongolian free variation selectors", [0x180b, 0x180f], true],
+    [
+      "the control characters, C0, DEL and C1, which Chromium draws as nothing or a blank",
+      [0x00, 0x08, 0x0b, 0x0c, 0x1b, 0x1f, 0x7f, 0x80, 0x85, 0x9f],
+      true,
+    ],
     ["U+FE0F, which asks for an emoji's colour form", [0xfe0f], false],
+    [
+      "the tab, the line feed and the carriage return, which lay a text out",
+      [0x09, 0x0a, 0x0d],
+      false,
+    ],
     [
       "visible characters and blanks that show as space",
       [0x41, 0xe9, 0x20, 0x200a, 0x2029, 0x2800, 0x2764, 0xfefe],
@@ -37,9 +55,74 @@ describe("which characters are invisible", () => {
     )
   })
 
+  it("is the rule the protocol gives a window, which marks a script's with it", () => {
+    expect(PROTOCOL_INVISIBLE_CHARACTER).toBe(INVISIBLE_CHARACTER)
+  })
+
   it("keeps no state between calls, so a scan makes its own global copy", () => {
     expect(INVISIBLE_CHARACTER.flags).toBe("u")
     expect([invisible(0x200b), invisible(0x200b)]).toEqual([true, true])
+  })
+})
+
+describe("a text's invisible characters marked for a reader with no window", () => {
+  it("writes each as a mark naming its code point, as the window's marks read: ESC, BEL, NUL, DEL, C1, U+202E and the bidi isolates", () => {
+    expect(
+      markedInvisible(
+        "\x1b[31mred \x07 \x00 \x7f \x9b \u202eesrever \u2066isolated\u2069 \u{e0041}",
+      ),
+    ).toBe(
+      "[U+001B][31mred [U+0007] [U+0000] [U+007F] [U+009B] [U+202E]esrever [U+2066]isolated[U+2069] [U+E0041]",
+    )
+  })
+
+  it("writes a run of one character as one mark with its count, and keeps what lays a text out and U+FE0F", () => {
+    expect(markedInvisible("a\u200b\u200b\u200bb\u200b\u200cc")).toBe(
+      "a[U+200B ×3]b[U+200B][U+200C]c",
+    )
+    expect(markedInvisible("\u{1f600}\ufe0f\tline\r\nnext")).toBe("\u{1f600}\ufe0f\tline\r\nnext")
+  })
+
+  it("marks one line's tabs and line breaks too, a run of one as one mark, and keeps U+FE0F", () => {
+    expect(markedOneLine("a\u202eb\tc\r\nd\t\te\u26a0\ufe0f")).toBe(
+      "a[U+202E]b[U+0009]c[U+000D][U+000A]d[U+0009 ×2]e\u26a0\ufe0f",
+    )
+  })
+
+  it("has a pattern, compiled with no flags, that finds each mark either writes, and no text in a name a reader sees", () => {
+    const marks = new RegExp(MARK_PATTERN, "g")
+    const marked = markedOneLine(`a\u202eb${"\u200b".repeat(1200)}c\td\u{e0041}e\x00`)
+    expect(marked.match(marks)).toEqual([
+      "[U+202E]",
+      "[U+200B ×1,200]",
+      "[U+0009]",
+      "[U+E0041]",
+      "[U+0000]",
+    ])
+    expect(markedInvisible("\u{e01ef}").match(marks)).toEqual(["[U+E01EF]"])
+    const unmarked = ["[U+202]", "[u+202e]", "[U+202e]", "U+202E", "[U+202E ×]", "[U+1234567]"]
+    expect(unmarked.filter((text) => new RegExp(MARK_PATTERN).test(text))).toEqual([])
+  })
+
+  it("names a code point as Unicode does, in four hex digits at least", () => {
+    expect([0x1b, 0x202e, 0xe0041].map(codePointName)).toEqual(["U+001B", "U+202E", "U+E0041"])
+  })
+})
+
+describe("a text with more invisible characters than are marked", () => {
+  // As many marks as a window draws of one text (app-renderer's ScriptText), then a note in place of the rest.
+  const NOTE = "[The rest isn't shown: it holds more invisible characters than are marked, 1,000.]"
+
+  it("marks 1,000 runs, then cuts the rest and says so, in one line and in several, so a text stays near the size of what it keeps", () => {
+    const text = `${"x\u200B".repeat(1_005)}\u202E end`
+    const kept = `${"x[U+200B]".repeat(1_000)}x${NOTE}`
+    expect([markedOneLine(text), markedInvisible(text)]).toEqual([kept, kept])
+  })
+
+  it("marks a text of 1,000 runs whole, with no note", () => {
+    const text = `${"x\u200B".repeat(1_000)} end`
+    const whole = `${"x[U+200B]".repeat(1_000)} end`
+    expect([markedOneLine(text), markedInvisible(text)]).toEqual([whole, whole])
   })
 })
 
@@ -61,6 +144,18 @@ describe("where a text's invisible characters are", () => {
     ).toEqual([
       [2, 1],
       [2, 2],
+    ])
+  })
+
+  // The scan looked for the next line break from each
+  // character it found, so 1 MiB of them on one line took 16 s. A script
+  // file holds up to LIMITS.maxScriptChars.
+  it("reads a long line of them once, so the last of 1 MiB on one line is found within a test's time", () => {
+    const found = Array.from(invisibleCharactersIn("\u200B".repeat(1_048_576) + "\nx\u200B"))
+    expect(found.length).toBe(1_048_577)
+    expect(found.slice(-2)).toEqual([
+      { line: 1, column: 1_048_576, codePoint: 0x200b },
+      { line: 2, column: 2, codePoint: 0x200b },
     ])
   })
 })

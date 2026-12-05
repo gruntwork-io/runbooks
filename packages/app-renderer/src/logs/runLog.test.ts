@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Queue, Schema } from "effect"
-import { BlockView, LIMITS, LogPage, SessionId } from "@runbooks/core/protocol"
+import { DateTime, Effect, Queue, Schema } from "effect"
+import { BlockId, BlockView, LIMITS, LogPage, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, type FakeMain, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
@@ -20,7 +20,7 @@ import {
 // publishes it.
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
-const SETUP = Schema.decodeSync(BlockView.fields.block)("setup")
+const SETUP = Schema.decodeSync(BlockId)("setup")
 
 /** A block's run as the engine holds it: every line it wrote, and the first it keeps. */
 interface Run {
@@ -34,6 +34,9 @@ interface Engine {
   run?: Run
   failure?: unknown
 }
+
+/** When the lines were taken. */
+const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
 
 const lines = (from: number, to: number, text = (n: number) => `line ${n}`) =>
   Array.from({ length: to - from }, (_, i) => text(from + i))
@@ -53,7 +56,9 @@ const viewOf = (run: Run | undefined, offset: number, limit: number) => {
         run: run.run,
         offset: from,
         total: run.texts.length,
-        lines: run.texts.slice(from, from + limit).map((text) => ({ stream: "stdout", text })),
+        lines: run.texts
+          .slice(from, from + limit)
+          .map((text) => ({ stream: "stdout", text, at: LOGGED_AT })),
       },
     }),
   }
@@ -383,7 +388,7 @@ describe("what a log view shows of a run's whole log", () => {
       run,
       offset,
       total: offset + texts.length,
-      lines: texts.map((text) => ({ stream: "stdout", text })),
+      lines: texts.map((text) => ({ stream: "stdout", text, at: LOGGED_AT })),
     })
   const textsOf = (shown: ReturnType<typeof wholeLog>) => shown?.lines.map((line) => line.text)
 

@@ -10,7 +10,6 @@ import {
   oneScript,
   runScript,
   SCRIPT_FILE_NOUN,
-  scriptFiles,
   scriptInstruction,
   scriptLanguage,
   scriptProps,
@@ -36,7 +35,7 @@ const CommandProps = Schema.Struct({
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the script runs, in place of "Running". Inline markdown.',
+        'What the status line says while the script runs, in place of "Running...". Inline markdown.',
     }),
   ),
 }).check(oneScript)
@@ -51,7 +50,8 @@ export const command = defineTask({
   props: CommandProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  runbookFiles: scriptFiles,
+  // Nothing besides its script file, which the engine reads through `scripts`.
+  runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: CommandProps): ReadonlyArray<ScriptSource<CommandProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
@@ -59,12 +59,12 @@ export const command = defineTask({
   exclusive: (p) => p.exclusive === true,
   provides: ["run", "env"],
   effects: ["process"],
+  icon: "square-terminal",
   outputs: declaredOutputs,
   run: runScript,
   // The old app's wording: "Run this command:" for an inline one, "Run this script:" for a file.
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
-  plugins: [],
   shown: {
     props: ["successMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "failMessage", "runningMessage"],

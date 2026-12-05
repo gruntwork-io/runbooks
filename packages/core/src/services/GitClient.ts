@@ -1,5 +1,6 @@
-import { Context, Effect } from "effect"
+import { Context, Effect, type Scope } from "effect"
 import type { GitError, SpawnError } from "../errors/index.ts"
+import type { SpawnedProcess } from "./ProcessSpawner.ts"
 
 export interface CloneOptions {
   /** Branch, tag or commit SHA to check out. Defaults to the remote's default branch. */
@@ -52,6 +53,48 @@ export const CLONE_MAX_BYTES = 2 * 1024 ** 3
  * one folder, .git included, takes about 0.73 s.
  */
 export const CLONE_MAX_FILES = 100_000
+
+/**
+ * The most of a remote's branch and tag listing listRemoteRefs reads: 10,000,000
+ * characters of `git ls-remote` stdout. A remote chooses what it lists, so
+ * a bound keeps one from filling memory. A listed ref costs about 70
+ * characters (an id, a tab, `refs/heads/` and the name), so this is about
+ * 140,000 branches and tags, far past any repository a runbook lives in.
+ */
+export const REF_LIST_MAX_CHARS = 10_000_000
+
+/**
+ * How long listRemoteRefs waits on `git ls-remote` before giving up: 60
+ * seconds. The stall bound (gitSpawnEnv) ends only an http remote that
+ * stops sending; an ssh remote that connects and sends nothing, or a
+ * remote that sends slowly, would hold the listing for good. A remote lists
+ * its refs in seconds: REF_LIST_MAX_CHARS at the slow link
+ * CLONE_DEADLINE_MS allows (about 3.6 MB/s) takes about 3, and a minute
+ * leaves room for an ssh handshake and a slow host.
+ */
+export const REF_LIST_DEADLINE_MS = 60_000
+
+/** The token a git sends a remote, over https to its host only, and as whom (see gitCredentialUsername). */
+export type RemoteAuth = Pick<CloneOptions, "token" | "username">
+
+declare const builtByGitClient: unique symbol
+
+/**
+ * The environment a git runs with, as GitClient built it (`environment`,
+ * `environmentIn`): gitSpawnEnv's guards, and in a checkout the overrides
+ * of the commands its config names. `start` takes no other.
+ */
+export type GitEnvironment = Readonly<Record<string, string | undefined>> & {
+  readonly [builtByGitClient]: true
+}
+
+/** What `environment` adds for a git that runs in no checkout. */
+export interface GitEnvironmentOptions {
+  /** The folder the user's core.sshCommand is read in, includeIf rules and all (resolveSshCommand). */
+  readonly sshCommandFrom?: string
+  /** A token git sends `url`'s host, over https only (withGitHttpAuth). */
+  readonly auth?: { readonly url: string } & RemoteAuth
+}
 
 export interface PushOptions {
   readonly token?: string
@@ -115,7 +158,8 @@ export interface GitClientShape {
   /**
    * Clones `url` into `dest`, for a remote runbook. Fails with a GitError
    * when it runs past CLONE_DEADLINE_MS or `dest` holds more than
-   * CLONE_MAX_BYTES or CLONE_MAX_FILES, having stopped git; git's error text is the first and
+   * CLONE_MAX_BYTES or CLONE_MAX_FILES, or a path too long to measure under,
+   * having stopped git; git's error text is the first and
    * last lines ERROR_TEXT_BOUNDS keeps.
    */
   readonly cloneSimple: (
@@ -123,6 +167,52 @@ export interface GitClientShape {
     dest: string,
     options?: CloneOptions,
   ) => Effect.Effect<void, GitError | SpawnError>
+  /**
+   * The value git reads for `key` where Runbooks runs (`git config --get`),
+   * in no repository of its own; undefined when the key isn't set. Fails
+   * with a GitError when git fails, and with a GitError Runbooks stopped
+   * (`stoppedByRunbooks`) past COLLECTED_OUTPUT_BOUNDS or
+   * CONFIG_READ_TIMEOUT_MS.
+   */
+  readonly configValue: (key: string) => Effect.Effect<string | undefined, GitError | SpawnError>
+  /**
+   * The environment for a git that runs in no checkout, from `inherited`:
+   * gitSpawnEnv, with what `options` adds.
+   */
+  readonly environment: (
+    inherited: Readonly<Record<string, string | undefined>>,
+    options?: GitEnvironmentOptions,
+  ) => Effect.Effect<GitEnvironment>
+  /**
+   * The environment for a git that runs in `checkout`, from `inherited`:
+   * gitSpawnEnvIn, its config and each populated gitlink's read first.
+   * Fails as gitSpawnEnvIn does, since which commands they name is then
+   * unknown.
+   */
+  readonly environmentIn: (
+    checkout: string,
+    inherited: Readonly<Record<string, string | undefined>>,
+  ) => Effect.Effect<GitEnvironment, GitError | SpawnError>
+  /**
+   * git with `args`, run with `env`, for a caller that reads it as it runs
+   * (GitClone's steps and queries). Closing the scope stops it.
+   */
+  readonly start: (
+    args: ReadonlyArray<string>,
+    env: GitEnvironment,
+  ) => Effect.Effect<SpawnedProcess, SpawnError, Scope.Scope>
+  /**
+   * The names of the branches and tags `url`'s remote lists (`git
+   * ls-remote --refs --heads --tags`), without `refs/heads/` or
+   * `refs/tags/`, with `auth` sent as a clone sends it. Fails with a
+   * GitError, git's stderr redacted, when git fails, and with a GitError
+   * Runbooks stopped (`stoppedByRunbooks`) past REF_LIST_MAX_CHARS or
+   * REF_LIST_DEADLINE_MS.
+   */
+  readonly listRemoteRefs: (
+    url: string,
+    auth?: RemoteAuth,
+  ) => Effect.Effect<ReadonlyArray<string>, GitError | SpawnError>
   readonly push: (
     repoPath: string,
     remote: string,
@@ -137,15 +227,6 @@ export interface GitClientShape {
   /** Absolute path of the repository root containing `repoPath` (`git rev-parse --show-toplevel`). */
   readonly getRepoRoot: (repoPath: string) => Effect.Effect<string, GitError | SpawnError>
   readonly getRemoteUrl: (repoPath: string) => Effect.Effect<string, GitError | SpawnError>
-  /**
-   * origin's default branch as the clone recorded it, without `origin/`
-   * (`git symbolic-ref --quiet --short refs/remotes/origin/HEAD`), or
-   * undefined when the repository records none. Fails when the repository
-   * can't be queried.
-   */
-  readonly getOriginDefaultBranch: (
-    repoPath: string,
-  ) => Effect.Effect<string | undefined, GitError | SpawnError>
   /**
    * Whether the repository has a local branch named `branch`
    * (`git rev-parse --verify --quiet refs/heads/<branch>`). Fails when the
@@ -199,6 +280,11 @@ export interface GitClientShape {
     repoPath: string,
     remote: string,
   ) => Effect.Effect<boolean, GitError | SpawnError>
+  /**
+   * Which of `paths` git ignores in the repository at `repoPath`. Fails
+   * with a GitError, giving no part of an answer, when git runs past its
+   * deadline or answers with more than it was asked.
+   */
   readonly checkIgnored: (
     repoPath: string,
     paths: string[],

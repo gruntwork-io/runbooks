@@ -23,7 +23,13 @@ It ignores every other flag, and reads each flag whole: `--watch=true` doesn't t
 - With `--runbook=<source>`, the app finds no source and shows the welcome screen.
 - With `--log-level debug <source>`, the app reads `debug` as the source. `--runbook <source>` works only because the source is then the first such word.
 
-The rebuilt app isn't packaged yet. From a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install`, `just fetch-boilerplate`, `just _electron-binary` and `just app-build` once, then start it with Electron, the app's entry first, from the checkout:
+Start a packaged app's executable with the source. In a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install`, then `just app-package` writes one to `out/`, such as this on an Apple silicon Mac:
+
+```bash
+out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks --watch /path/to/runbook
+```
+
+Or run `bun install`, `just fetch-boilerplate`, `just _electron-binary` and `just app-build` once, then start the unpackaged app with Electron, the app's entry first, from the checkout:
 
 ```bash
 mise x node -- npx electron app-out/main/index.js --watch /path/to/runbook
@@ -149,7 +155,7 @@ These tokens are used only for HTTPS sources. SSH sources (`git@...` or `ssh://.
 
 If the app is already running, a second launch hands the runbook to it, which opens it in its window, in the first launch's watch mode.
 
-If the runbook can't be opened, for example because a private repo has no token, the app writes why to its standard error, one line each, and its window shows the welcome screen. A source's credentials and tokens are left out of that line.
+If the runbook can't be opened, for example because a private repo has no token, the app writes why to its standard error, one line each, and its window shows the welcome screen. A source's credentials and tokens are left out of that line. When the app is already running, as for a second launch, **File > Open Runbook…** or a runbook dropped onto the window, its window keeps the runbook it shows, and a box on it says why too, with the first 10 errors Runbooks found in the runbook, each cut to its first 300 characters. The window shows one such box at a time: once it closes, one more box says how many runbooks failed to open while it was up.
 
 ## Troubleshooting
 
@@ -163,4 +169,4 @@ Check that the path points to a `runbook.mdx` file or a directory containing one
 
 ### Authentication errors for remote runbooks
 
-If you see "authentication required", set the token for the git host as described in [Authentication for private repos](#authentication-for-private-repos).
+If you see "authentication required", set the token for the git host as described in [Authentication for private repos](#authentication-for-private-repos). For GitHub and GitLab, the message names the variables to set and ends with the command that stores a token, after "run:", such as `glab auth login --hostname gitlab.example.com`. A host a shell would read as more than a name is quoted, and one that can't be pasted at all, such as one over 4,096 characters, gets no command.

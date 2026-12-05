@@ -2,6 +2,7 @@ import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
+  BlockId,
   BlockView,
   DocumentBlock,
   DocumentView,
@@ -39,7 +40,7 @@ const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
 const V1 = Schema.decodeSync(NextFilesVersion)("1".repeat(32))
 const V2 = Schema.decodeSync(NextFilesVersion)("2".repeat(32))
-const VPC = Schema.decodeSync(BlockView.fields.block)("vpc")
+const VPC = Schema.decodeSync(BlockId)("vpc")
 const FOLDER = "/work/s1/generated"
 
 /** The next files the engine keeps, at `version`, of `files`, of `total` in all. */
@@ -146,8 +147,10 @@ const following = (
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
+    forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
 }
 

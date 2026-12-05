@@ -164,7 +164,7 @@ export const NO_GIT_CONFIG: SpawnExpectation = {
  */
 export const NO_GITLINKS: SpawnExpectation = {
   command: "git",
-  args: ["ls-files", "--stage", "-z", "--", ":/"],
+  args: ["ls-files", "--stage", "--", ":/"],
   outputLines: [],
   exitCode: 0,
 }

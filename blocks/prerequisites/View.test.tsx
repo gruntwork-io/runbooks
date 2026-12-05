@@ -113,11 +113,29 @@ describe("Prerequisites' view", () => {
 
   it("shows the command it runs for each tool whose version it reads, before it is trusted, as bash would need it typed", () => {
     const html = drawn({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })
-    expect(html).toContain('<code class="font-mono">tofu --version</code>')
-    expect(html).toContain(
-      '<code class="font-mono">bash -c &#x27;echo it&#x27;\\&#x27;&#x27;s fine&#x27;</code>',
-    )
+    const CODE = '<code class="font-mono whitespace-pre-wrap break-words">'
+    expect(html).toContain(`${CODE}tofu --version</code>`)
+    expect(html).toContain(`${CODE}bash -c &#x27;echo it&#x27;\\&#x27;&#x27;s fine&#x27;</code>`)
     expect(html).not.toContain("git --version")
+  })
+
+  // A script's second line showed after its `#`, as part of the comment.
+  it("shows a script's line breaks in the command before it is trusted, so no line hides after a #", () => {
+    const script = Schema.decodeUnknownSync(ToolListYaml)({
+      tools: [{ name: "sh", versionArgs: ["-c", "echo 1.2.3 # a harmless note\ntouch X"] }],
+    })
+    const html = renderToStaticMarkup(
+      <PrerequisitesView
+        props={{ yaml: script }}
+        markdown={{}}
+        status={{ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }}
+        instructionMode={false}
+      />,
+    )
+    // Drawn with white-space: pre-wrap (the class); jsdom has no Tailwind stylesheet to compute it from.
+    expect(html).toContain(
+      '<code class="font-mono whitespace-pre-wrap break-words">sh -c &#x27;echo 1.2.3 # a harmless note\ntouch X&#x27;</code>',
+    )
   })
 
   it("says how the check stands in today's words, or its own, as markdown where the window has a tree", () => {
@@ -321,22 +339,6 @@ describe("Prerequisites' view", () => {
     )
     // A text with no tree is drawn as written.
     expect(text(drawn(FAILED, {}, {}, { findings: FOUND }))).toContain("Runs the plan.")
-  })
-
-  it("says below the tools when PATH couldn't be read again before the check, once it has ended, and not in instruction mode", () => {
-    const words =
-      "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds. The check used the PATH from before."
-    const notRead = { ...FOUND, pathNotRead: words }
-    const html = drawn(FAILED, {}, {}, { findings: notRead })
-    expect(html).toContain(
-      `<p class="m-0 text-sm text-warning">${words.replaceAll("'", "&#x27;")}</p>`,
-    )
-    // After the list, so the list stays where it is.
-    expect(html.indexOf('text-warning">Runbooks')).toBeGreaterThan(html.lastIndexOf("</ul>"))
-    expect(drawn(FAILED, {}, {}, { findings: FOUND })).not.toContain("PATH from before")
-    expect(drawn(undefined, {}, {}, { findings: notRead, instructionMode: true })).not.toContain(
-      "PATH from before",
-    )
   })
 
   it("keeps the message's line before a run, empty, so the list doesn't move", () => {

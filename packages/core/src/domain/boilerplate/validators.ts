@@ -1,30 +1,18 @@
 /**
  * Boilerplate variable validation.
  *
- * Enforces the `validations:` rules that parseBoilerplateConfig produces. Both
- * the Inputs form (web/) and the `runbooks test` CLI use this module, so a value
- * the form rejects also fails a runbook test. The renderer bundles it directly,
- * so it must stay free of Node and Electron imports.
+ * Enforces a field's validation rules, as readBoilerplateForm reads them or
+ * a block gives them. The engine's form checks each value with this module,
+ * so a value the window refuses also fails a runbook test.
  */
 
-import { optionMembershipError, type OptionFields } from "./options.ts"
-
-/**
- * A validation rule in the shape parseBoilerplateConfig emits. Typed
- * structurally so the renderer's enum-typed ValidationRule fits as well.
- */
-export interface ValidationRuleLike {
-  type: string
-  message?: string
-  args?: readonly unknown[]
-}
+import type { Validation } from "@runbooks/blocks-core/form"
 
 /** The parts of a boilerplate variable that validateVariableValue reads. */
-export interface ValidatableVariable extends OptionFields {
+export interface ValidatableVariable {
   name: string
-  type?: string
   required?: boolean
-  validations?: readonly ValidationRuleLike[]
+  validations?: readonly Validation[]
 }
 
 /**
@@ -102,106 +90,55 @@ export const isCountryCode2 = (value: string): boolean => {
 }
 
 /**
- * Applies a single validation rule to a value
+ * Applies a single validation rule to a value. A rule's kind carries the
+ * arguments it needs, so none is skipped for lack of them: a length has its
+ * two bounds, and a regex its compiled pattern, matched anywhere in the
+ * value unless it is anchored.
  * @param value - The string value to validate
  * @param rule - The validation rule to apply
  * @returns Error message if validation fails, undefined if passes
  */
-export const applyValidationRule = (
-  value: string,
-  rule: ValidationRuleLike,
-): string | undefined => {
+export const applyValidationRule = (value: string, rule: Validation): string | undefined => {
   // Skip validation for empty values (required check handles that separately)
-  if (value === "" || value === undefined || value === null) {
-    return undefined
-  }
+  if (value === "") return undefined
+  const failed = (fallback: string) => rule.message || fallback
 
-  const stringValue = String(value)
-
-  switch (rule.type) {
+  switch (rule.kind) {
     case "email":
-      if (!isValidEmail(stringValue)) {
-        return rule.message || "Must be a valid email address"
-      }
-      break
-
+      return isValidEmail(value) ? undefined : failed("Must be a valid email address")
     case "url":
-      if (!isValidUrl(stringValue)) {
-        return rule.message || "Must be a valid URL"
-      }
-      break
-
+      return isValidUrl(value) ? undefined : failed("Must be a valid URL")
     case "alpha":
-      if (!isAlpha(stringValue)) {
-        return rule.message || "Must contain only letters"
-      }
-      break
-
+      return isAlpha(value) ? undefined : failed("Must contain only letters")
     case "digit":
-      if (!isDigit(stringValue)) {
-        return rule.message || "Must contain only numbers"
-      }
-      break
-
+      return isDigit(value) ? undefined : failed("Must contain only numbers")
     case "alphanumeric":
-      if (!isAlphanumeric(stringValue)) {
-        return rule.message || "Must contain only letters and numbers"
-      }
-      break
-
+      return isAlphanumeric(value) ? undefined : failed("Must contain only letters and numbers")
     case "semver":
-      if (!isSemver(stringValue)) {
-        return rule.message || "Must be a valid semantic version (e.g., 1.2.3)"
-      }
-      break
-
-    case "length":
-      if (rule.args && rule.args.length >= 2) {
-        const min = Number(rule.args[0])
-        const max = Number(rule.args[1])
-        if (!isValidLength(stringValue, min, max)) {
-          return rule.message || `Must be between ${min} and ${max} characters`
-        }
-      }
-      break
-
+      return isSemver(value) ? undefined : failed("Must be a valid semantic version (e.g., 1.2.3)")
     case "countrycode2":
-      if (!isCountryCode2(stringValue)) {
-        return rule.message || "Must be a valid two-letter country code"
-      }
-      break
-
+      return isCountryCode2(value) ? undefined : failed("Must be a valid two-letter country code")
+    case "length":
+      return isValidLength(value, rule.min, rule.max)
+        ? undefined
+        : failed(`Must be between ${rule.min} and ${rule.max} characters`)
     case "regex":
-      if (rule.args && rule.args.length >= 1) {
-        const pattern = String(rule.args[0])
-        try {
-          const regex = new RegExp(pattern)
-          if (!regex.test(stringValue)) {
-            return rule.message || `Must match pattern: ${pattern}`
-          }
-        } catch {
-          // Invalid regex pattern — skip validation
-        }
-      }
-      break
-
+      return value.search(rule.regexp) === -1
+        ? failed(`Must match pattern: ${rule.pattern}`)
+        : undefined
+    // Required is checked before the rules; a custom rule is never checked.
     case "required":
-      // Required is handled separately in validateVariableValue
-      break
-
     case "custom":
-      // Custom validations would need special handling
-      // For now, we just skip them
-      break
+      return undefined
   }
-
-  return undefined
 }
+
+/** The error for a required value left empty, naming it by `label`. */
+const requiredMessage = (label: string): string => `${label} is required`
 
 /**
  * Validates a value against a variable's definition: the required check
- * first, then, for options that come from a block's output, that the value is
- * one of them, then each validation rule against the value's string form.
+ * first, then each validation rule against the value's string form.
  * @param variable - The variable definition (required flag and rules)
  * @param value - The value to validate
  * @param label - How the required message names the variable (defaults to its name)
@@ -230,13 +167,9 @@ export const validateVariableValue = (
         !Array.isArray(value) &&
         Object.keys(value).length === 0)
     if (isEmpty) {
-      return `${label} is required`
+      return requiredMessage(label)
     }
   }
-
-  // Options that come from a block's output, once read (see optionMembershipError)
-  const membershipError = optionMembershipError(variable, value)
-  if (membershipError) return membershipError
 
   const stringValue = stringForm(value)
 

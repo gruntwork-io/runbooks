@@ -46,9 +46,14 @@ test.describe("GitClone in the window", () => {
     )
     await trust(page)
 
-    // The form: the source and the URL, then the folded settings.
-    await expect(clone.locator(".form-label")).toHaveText(["Source*", "Git URL*"])
-    await expect(clone.getByRole("combobox", { name: "Source" })).toHaveValue("clone")
+    // The form: the source as today's tabs, the URL, then the folded settings.
+    const source = clone.getByRole("tablist", { name: "Repository source" })
+    await expect(source.getByRole("tab")).toHaveText(["Clone from remote", "Use local checkout"])
+    await expect(source.getByRole("tab", { name: "Clone from remote" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    )
+    await expect(clone.locator(".form-label")).toHaveText(["Git URL*"])
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(
       "https://git.example.com/acme/infra.git",
     )
@@ -64,23 +69,26 @@ test.describe("GitClone in the window", () => {
     await expect(origin).toHaveAttribute("data-outcome", "success")
 
     // The button says what the form's source picks, as the person switches it.
-    const source = clone.getByRole("combobox", { name: "Source" })
-    await source.selectOption("local")
+    await source.getByRole("tab", { name: "Use local checkout" }).click()
     await clone.getByRole("textbox", { name: "Local Checkout" }).fill("infra")
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toBeVisible()
-    await source.selectOption("clone")
+    await source.getByRole("tab", { name: "Clone from remote" }).click()
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toHaveCount(0)
 
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
-    await expect(clone.getByLabel("Log")).toContainText("Cloning into")
-    await expect(clone.getByLabel("Log")).toContainText("Clone complete: 3 files.")
+    await expect(clone.getByLabel("Log output", { exact: true })).toContainText("Cloning into")
+    await expect(clone.getByLabel("Log output", { exact: true })).toContainText(
+      "Clone complete: 3 files.",
+    )
     // After a run: the run button again, and Reset, in place of today's Clone again.
     await expect(clone.getByRole("button", { name: "Clone", exact: true })).toBeVisible()
     await expect(clone.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
-    await expect(clone.getByLabel("Outputs").locator("dt")).toHaveText(OUTPUT_NAMES)
-    await expect(clone.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(clone.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(
+      OUTPUT_NAMES,
+    )
+    await expect(clone.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       /\/infra$/,
       "acme",
       "infra",
@@ -95,7 +103,6 @@ test.describe("GitClone in the window", () => {
     // The folded settings, opened.
     await clone.getByRole("button", { name: "Additional Settings" }).click()
     await expect(clone.locator(".form-label")).toHaveText([
-      "Source*",
       "Git URL*",
       "Ref",
       "Repo Path",
@@ -103,7 +110,11 @@ test.describe("GitClone in the window", () => {
       "Adopt Checkout",
     ])
 
-    await vpc.getByRole("button", { name: "Additional Settings" }).click()
+    // Its prefilled settings start open, as today's do.
+    await expect(vpc.getByRole("button", { name: "Additional Settings" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
     await expect(vpc.getByRole("textbox", { name: "Repo Path" })).toHaveValue("modules/vpc")
     await expect(vpc.getByRole("textbox", { name: "Local Path" })).toHaveValue("infra-vpc")
     await vpc.getByRole("button", { name: "Clone", exact: true }).click()
@@ -114,17 +125,17 @@ test.describe("GitClone in the window", () => {
     await expect(sparse).toHaveAttribute("data-outcome", "success")
 
     // The local source asks for the checkout only.
-    await expect(checkout.locator(".form-label")).toHaveText(["Source*", "Local Checkout*"])
+    await expect(checkout.locator(".form-label")).toHaveText(["Local Checkout*"])
     await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
     // Its button says so: today's Use This Repo.
     await expect(checkout.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
     await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(checkout).toHaveAttribute("data-status", "Done")
     await expect(checkout).toHaveAttribute("data-outcome", "success")
-    await expect(checkout.getByLabel("Log")).toContainText(
+    await expect(checkout.getByLabel("Log output", { exact: true })).toContainText(
       "from https://git.example.com/acme/infra.git.",
     )
-    await expect(checkout.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(checkout.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       /\/infra$/,
       "acme",
       "infra",
@@ -136,7 +147,7 @@ test.describe("GitClone in the window", () => {
     await expect(missing.locator(".block-status")).toContainText(
       "Failed: git could not clone https://git.example.com/acme/missing.git (exit 128)",
     )
-    await expect(missing.getByLabel("Outputs")).toHaveCount(0)
+    await expect(missing.getByLabel("Outputs", { exact: true })).toHaveCount(0)
   })
 
   test("runs existing-folder: a clone into its folder already there asks first; Cancel leaves the folder, Use existing keeps its marker file and gives the outputs, and Delete & Clone clones fresh", async ({
@@ -159,16 +170,24 @@ test.describe("GitClone in the window", () => {
       await expect(block).toHaveAttribute("data-status", "Done")
       await expect(block).toHaveAttribute("data-outcome", "success")
     }
-    const folder = (await clone.getByLabel("Outputs").locator("dd").first().textContent()) ?? ""
+    const folder =
+      (await clone.getByLabel("Outputs", { exact: true }).locator("dd").first().textContent()) ?? ""
     expect(folder).toMatch(/\/infra$/)
     const marker = path.join(folder, "marker.txt")
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
 
     // A second clone into the same folder: the block asks first, and runs nothing.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
-    const question = again.getByRole("region", { name: "A folder already there" })
-    await expect(question.locator("strong")).toHaveText("The folder is already there")
-    await expect(question.locator("code")).toHaveText(folder)
+    const question = again.getByRole("region", { name: "Local path already exists" })
+    await expect(question.locator("strong")).toHaveText("Local path already exists")
+    // The block's heading, the folder in the working folder on a line of its own, then its message.
+    await expect(question.locator("p")).toHaveText([
+      "Local path already exists",
+      "session/infra",
+      "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
+    ])
+    await expect(question.locator("code")).toHaveText("session/infra")
+    await expect(question.locator("code")).toHaveAttribute("title", folder)
     await expect(question.getByRole("button")).toHaveText([
       "Delete & Clone",
       "Use existing",
@@ -188,10 +207,10 @@ test.describe("GitClone in the window", () => {
     await question.getByRole("button", { name: "Use existing", exact: true }).click()
     await expect(again).toHaveAttribute("data-status", "Done")
     await expect(again).toHaveAttribute("data-outcome", "success")
-    await expect(again.getByLabel("Log")).toContainText(
+    await expect(again.getByLabel("Log output", { exact: true })).toContainText(
       "from https://git.example.com/acme/infra.git, as it is: nothing is fetched or checked out.",
     )
-    await expect(again.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(again.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       folder,
       "acme",
       "infra",
@@ -203,7 +222,9 @@ test.describe("GitClone in the window", () => {
     // Delete & Clone: asked again, as the folder is still there, then a fresh clone, with no marker.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
     await question.getByRole("button", { name: "Delete & Clone", exact: true }).click()
-    await expect(again.getByLabel("Log")).toContainText("Clone complete: 1 file.")
+    await expect(again.getByLabel("Log output", { exact: true })).toContainText(
+      "Clone complete: 1 file.",
+    )
     await expect(again).toHaveAttribute("data-status", "Done")
     await expect(again).toHaveAttribute("data-outcome", "success")
     expect(fs.existsSync(marker)).toBe(false)
@@ -228,7 +249,9 @@ test.describe("GitClone in the window", () => {
     await planted.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(planted).toHaveAttribute("data-status", "Done")
     await expect(planted).toHaveAttribute("data-outcome", "success")
-    await expect(planted.getByLabel("Log")).toContainText(": 1 file, which has no remote.")
+    await expect(planted.getByLabel("Log output", { exact: true })).toContainText(
+      ": 1 file, which has no remote.",
+    )
     const ran = fs
       .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
       .filter((file) => path.basename(file) === "fsmonitor-ran")
@@ -301,7 +324,6 @@ test.describe("GitClone in the window", () => {
       // The field is the last of the folded settings, empty, and the person types the path.
       await adopt.getByRole("button", { name: "Additional Settings" }).click()
       await expect(adopt.locator(".form-label")).toHaveText([
-        "Source*",
         "Git URL*",
         "Ref",
         "Repo Path",
@@ -315,7 +337,7 @@ test.describe("GitClone in the window", () => {
       await expect(adopt).toHaveAttribute("data-status", "Done")
       await expect(adopt).toHaveAttribute("data-outcome", "success")
 
-      const log = adopt.getByLabel("Log")
+      const log = adopt.getByLabel("Log output", { exact: true })
       await expect(log).toContainText(
         `Adopting the checkout at ${mine}, a checkout of https://git.example.com/acme/infra.git: cloning its commits into `,
       )
@@ -323,20 +345,22 @@ test.describe("GitClone in the window", () => {
         "with no network. 2 files changed or not tracked there aren't cloned: they stay there.",
       )
       await expect(log).toContainText(
-        "Pointing the clone's origin at https://git.example.com/acme/infra.git, as the checkout's.",
+        "Pointing the clone's origin at https://git.example.com/acme/infra.git, the checkout's remote origin.",
       )
       await expect(log).toContainText("Clone complete: 2 files.")
-      await expect(adopt.getByLabel("Outputs").locator("dd")).toHaveText([
+      await expect(adopt.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
         /\/infra$/,
         "acme",
         "infra",
         "",
         "",
       ])
-      const clone = (await adopt.getByLabel("Outputs").locator("dd").first().textContent()) ?? ""
+      const clone =
+        (await adopt.getByLabel("Outputs", { exact: true }).locator("dd").first().textContent()) ??
+        ""
       expect(path.relative(made, clone).startsWith("..")).toBe(true)
 
-      // The checkout's last commit, its origin, its objects hard-linked, and not its changes.
+      // The checkout's last commit, its origin, its objects packed by git (--no-local), none linked, and not its changes.
       expect(fs.readFileSync(path.join(clone, "main.tf"), "utf8")).toBe("resource {}\n")
       expect(fs.existsSync(path.join(clone, "notes.txt"))).toBe(false)
       expect(fs.readFileSync(path.join(clone, ".git", "config"), "utf8")).toContain(
@@ -346,7 +370,8 @@ test.describe("GitClone in the window", () => {
         .readdirSync(path.join(clone, ".git", "objects"), { recursive: true, encoding: "utf8" })
         .map((file) => path.join(clone, ".git", "objects", file))
         .filter((file) => fs.statSync(file).isFile())
-      expect(objects.filter((file) => fs.statSync(file).nlink > 1).length).toBeGreaterThan(0)
+      expect(objects.length).toBeGreaterThan(0)
+      expect(objects.filter((file) => fs.statSync(file).nlink > 1)).toEqual([])
 
       // Nothing the checkout's config names ran, and its changes are still there.
       expect(fs.readdirSync(marks)).toEqual([])

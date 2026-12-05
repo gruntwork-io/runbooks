@@ -1,5 +1,5 @@
 /**
- * What GitHub's and GitLab's clients have in common (API audit B6): the
+ * What GitHub's and GitLab's clients have in common: the
  * calls both make, in one shape, and the types they answer with. A caller
  * that serves either forge holds the client its provider names as a
  * `ForgeClientShape<ForgeApiError>` and makes the same call: opening a merge
@@ -7,7 +7,7 @@
  * call only one forge has (GitHub's device flow, GitLab's namespaces) is on
  * that client's own shape.
  */
-import type { Effect } from "effect"
+import type { Effect, Option } from "effect"
 import type { GitHubApiError, GitLabApiError } from "../errors/index.ts"
 
 /** Either client's failure. Both carry a status, a message and a kind. */
@@ -60,6 +60,15 @@ export interface PullRequestParams {
   readonly labels?: ReadonlyArray<string> | undefined
 }
 
+/**
+ * Which open pull request to look for, on GitLab which open merge request:
+ * the one from `headBranch` of `owner`/`repo` into its `baseBranch`.
+ */
+export type OpenPullRequestQuery = Pick<
+  PullRequestParams,
+  "owner" | "repo" | "baseBranch" | "headBranch"
+>
+
 /** A pull request a forge opened: on GitLab, a merge request. */
 export interface PullRequestResult {
   readonly url: string
@@ -110,4 +119,16 @@ export interface ForgeClientShape<E> {
     params: PullRequestParams,
     host?: string,
   ) => Effect.Effect<PullRequestResult, E>
+  /**
+   * The pull request, on GitLab the merge request, open from `headBranch`
+   * of owner/repo into its `baseBranch`, or none. A request whose head is
+   * a branch of the same name in another repository, such as a fork's, is
+   * none, as is one closed, merged, or into another base. Its result has
+   * no `labelsRefused`: nothing labels it.
+   */
+  readonly findOpenPullRequest: (
+    token: string,
+    query: OpenPullRequestQuery,
+    host?: string,
+  ) => Effect.Effect<Option.Option<PullRequestResult>, E>
 }

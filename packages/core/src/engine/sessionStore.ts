@@ -19,16 +19,27 @@
  * - A session a run finished (`SessionSaver.finish`) is never resumed: the
  *   runbook's next open, while it is the most recently used, starts a new
  *   session, which is told when it finished (`LatestSession`).
- * - Nothing here fails a session: a save or read the database refuses is
- *   logged, and the session goes on as if nothing were saved.
+ * - Nothing here fails a session. A read the database refuses is logged,
+ *   and the session goes on as if nothing were saved. A save it refuses
+ *   fails the saver's call (`SessionSaver`), and the session saves that
+ *   state again on its next update.
  */
-import { Clock, Context, DateTime, Effect, Layer, Option, Redacted, Schema } from "effect"
+import {
+  Clock,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+  Semaphore,
+} from "effect"
 import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
-import { type Registry, resolveNode } from "@runbooks/blocks-core/registry"
 import { Outcome } from "@runbooks/blocks-core/status"
 import { Target } from "../credential/provider.ts"
-import type { RunbookDocument } from "../document/document.ts"
+import { DocumentHash, type RunbookDocument } from "../document/document.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import { SessionCipher } from "../services/SessionCipher.ts"
@@ -39,6 +50,7 @@ import {
   GeneratedHash,
   LIMITS,
   LogLine,
+  type NotSaved,
   type ResumeProblem,
   type Resumed,
   SessionId,
@@ -47,9 +59,11 @@ import {
 
 /**
  * The schema version of what this Runbooks saves. A later version adds to
- * the schemas and raises it; it reads what an older one saved as its own.
+ * the schemas and raises it; it reads what an older one saved as its own,
+ * but a run or a submit (`resumeOf`). 2: each line of a run's log has the
+ * time it was logged (`LogLine.at`).
  */
-export const SAVED_SESSION_VERSION = 1
+export const SAVED_SESSION_VERSION = 2
 /** The longest payload saved or read, in characters of JSON, as today's app allows. */
 export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
 /** A run's log is saved as its last lines, at most this many... */
@@ -83,6 +97,16 @@ export const SEQUENCE_RESERVE = 2 ** 32
 export const MAX_SESSION_AGE_MILLIS = 90 * 24 * 60 * 60 * 1000
 /** The most sessions kept: beyond them, the least recently used go at the next start. */
 export const MAX_KEPT_SESSIONS = 100
+/**
+ * The runbooks whose trust the store remembers (`rememberTrust`): the one
+ * chosen longest ago is forgotten past it.
+ */
+export const MAX_REMEMBERED_RUNBOOKS = 100
+/**
+ * The most characters of JSON a runbook's remembered hashes may come to: more
+ * is not remembered, and a row that holds more is not read.
+ */
+export const MAX_REMEMBERED_HASHES_CHARS = 1_048_576
 /** The most sessions that go at one start, so a start does bounded work; the rest go at the next. */
 export const MAX_EXPIRED_PER_START = 50
 
@@ -93,6 +117,14 @@ export const MAX_EXPIRED_PER_START = 50
 export const SavedValues = Schema.Struct({
   /** By field name: null for a field left empty. */
   values: Schema.Record(Schema.String, Schema.NullOr(FieldValue)),
+  /**
+   * The values entered in place of parts of fields' templates
+   * (`FieldView.parts`), by field name, then by the part's `key`. Absent
+   * when none is, as a session saved before parts were kept has it.
+   */
+  parts: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
+  ),
 })
 export type SavedValues = typeof SavedValues.Type
 
@@ -227,11 +259,18 @@ export const SavedRun = Schema.Union([
   Schema.TaggedStruct("Running", {}),
   Schema.TaggedStruct("Done", {
     outcome: Outcome,
+    /** The exit code that made it a warning (`BlockStatus` Done's `exitCode`); absent: none. */
+    exitCode: Schema.optionalKey(Schema.Int),
     outputs: SavedOutputs,
     /** What the script wrote to `$RUNBOOK_ENV`. */
     env: Schema.Record(Schema.String, Schema.String),
     repository: Schema.NullOr(
-      Schema.Struct({ path: Schema.String, remoteUrl: Schema.NullOr(Schema.String) }),
+      Schema.Struct({
+        path: Schema.String,
+        remoteUrl: Schema.NullOr(Schema.String),
+        /** The branch the run said it is on (`RepositoryRef.branch`); absent: none. */
+        branch: Schema.optionalKey(Schema.String),
+      }),
     ),
     log: SavedLog,
     /** What the run found (`BlockView.findings`), which a resumed session's view shows again. */
@@ -414,16 +453,14 @@ export interface Resume {
  */
 export function fileHashesOf(
   document: RunbookDocument,
-  registry: Registry,
 ): ReadonlyMap<BlockId, Readonly<Record<string, string>>> {
   const seen = new Set<BlockId>()
   return new Map(
     document.blocks.flatMap((node) => {
       if (node.id === undefined || seen.has(node.id)) return []
       seen.add(node.id)
-      const block = node.errors.length > 0 ? undefined : resolveNode(registry, node)?.block
       // Each the parser named, further ones too (`runbookFilesFrom`), as the document hashed them.
-      const files = block === undefined ? [] : node.files
+      const files = node._tag === "Misconfigured" ? [] : node.files
       const hashes = files.flatMap((file) => {
         const hash = document.hash.files[file]
         return hash === undefined ? [] : [[file, hash] as const]
@@ -446,8 +483,7 @@ export const sameRecord = (
 }
 
 /**
- * What a resumed session of `document` takes back from `saved`, by open
- * decision 6's recommendation:
+ * What a resumed session of `document` takes back from `saved`:
  * - Form values and credentials, saved by this version or an older one.
  * - A run or submit only if this version saved it, for the runbook as it
  *   is now and the files its block names as they are now.
@@ -458,12 +494,8 @@ export const sameRecord = (
  * with against its own (`Session.trust`). A trusted session whose content
  * changed is `RunbookChanged`, so a client can say why it asks again.
  */
-export function resumeOf(
-  document: RunbookDocument,
-  registry: Registry,
-  saved: SavedSession,
-): Resume {
-  const files = fileHashesOf(document, registry)
+export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume {
+  const files = fileHashesOf(document)
   const ids = new Map<string, BlockId>(
     document.blocks.flatMap((node) => (node.id === undefined ? [] : [[node.id, node.id] as const])),
   )
@@ -480,6 +512,11 @@ export function resumeOf(
   for (const event of saved.events) {
     const block = ids.get(event.block)
     if (block === undefined) continue
+    // Not taken back, so it needn't read: a run of version 1 has log lines without a time.
+    if (event.kind === "run" && event.version < SAVED_SESSION_VERSION) {
+      add(older, event.version, block)
+      continue
+    }
     const { content } = event
     if (content._tag === "Newer") {
       add(newer, event.version, block)
@@ -498,8 +535,7 @@ export function resumeOf(
         credentials.set(block, state.payload)
         break
       case "run":
-        if (event.version < SAVED_SESSION_VERSION) add(older, event.version, block)
-        else if (
+        if (
           event.runbookHash !== document.hash.runbook ||
           !sameRecord(event.fileHashes, files.get(block) ?? {})
         )
@@ -554,20 +590,38 @@ export function resumeOf(
 // The store
 // ---------------------------------------------------------------------------
 
-/** Where one session saves what it holds. No call fails: one the database refuses is logged. */
+/**
+ * Where one session saves what it holds. A call the database refuses fails
+ * with its `SessionDatabaseError` and saves nothing of it, so the caller
+ * knows to make it again.
+ */
 export interface SessionSaver {
-  /** Saves `saved` as the block's latest of its kind, with the hash of each file the block names. */
+  /**
+   * Saves the session's row if the database has not taken it yet: `put`
+   * and `review` need it, as a state needs its session's. Nothing once it
+   * has.
+   */
+  readonly saveRow: Effect.Effect<void, SessionDatabaseError>
+  /**
+   * Saves `saved` as the block's latest of its kind, with the hash of each
+   * file the block names. The session's row must be saved (`saveRow`).
+   */
   readonly put: (
     block: BlockId,
     saved: Saved,
     files: Readonly<Record<string, string>>,
-  ) => Effect.Effect<void>
+  ) => Effect.Effect<void, SessionDatabaseError>
   /** Deletes the block's saved state of `kind`. */
-  readonly drop: (block: BlockId, kind: SavedKind) => Effect.Effect<void>
+  readonly drop: (block: BlockId, kind: SavedKind) => Effect.Effect<void, SessionDatabaseError>
   /** Saves which generated files the person reviewed, the session's own, in place of the last. */
-  readonly review: (saved: SavedReview) => Effect.Effect<void>
+  readonly review: (saved: SavedReview) => Effect.Effect<void, SessionDatabaseError>
   /** Saves that the person trusted the session for `hash`. */
-  readonly trust: (hash: ContentHash) => Effect.Effect<void>
+  readonly trust: (hash: ContentHash) => Effect.Effect<void, SessionDatabaseError>
+  /**
+   * Saves that the session holds no trust. Each save of its row from now on
+   * holds none, though the database refuse this one.
+   */
+  readonly untrust: Effect.Effect<void, SessionDatabaseError>
   /**
    * The session reloaded its runbook, whose content hash is now `hash`:
    * each state saved from now on records it.
@@ -575,16 +629,18 @@ export interface SessionSaver {
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
   /**
    * Saves that a run finished the session at `at`, epoch milliseconds
-   * (`TaskBlock.finishesSession`): once, as a later call changes nothing.
+   * (`TaskBlock.finishesSession`): once saved, a later call changes nothing.
    */
-  readonly finish: (at: number) => Effect.Effect<void>
+  readonly finish: (at: number) => Effect.Effect<void, SessionDatabaseError>
   /** Marks the session used now, as it closes, and saves the sequence a later session of it starts from. */
-  readonly close: (nextSequence: number) => Effect.Effect<void>
+  readonly close: (nextSequence: number) => Effect.Effect<void, SessionDatabaseError>
   /**
    * Saves the session's new name. The caller checked that no other session
-   * has it (`namesTaken`); one the database refuses all the same is not saved.
+   * has it (`namesTaken`); one the database refuses all the same, as one
+   * another Runbooks took at that moment, fails, and the row keeps the name
+   * it saved, so its later saves still go in.
    */
-  readonly rename: (name: string) => Effect.Effect<void>
+  readonly rename: (name: string) => Effect.Effect<void, SessionDatabaseError>
 }
 
 export interface SessionStoreShape {
@@ -599,7 +655,8 @@ export interface SessionStoreShape {
   /**
    * Saves the session's row, used now, trusted for nothing until the session
    * saves that it is, and reserving `SEQUENCE_RESERVE` sequences from
-   * `firstSequence`; and gives what saves its blocks.
+   * `firstSequence`; and gives what saves its blocks. A row the database
+   * refuses is not saved: the saver's `saveRow` tries it again.
    */
   readonly keep: (session: {
     readonly id: SessionId
@@ -658,6 +715,27 @@ export interface SessionStoreShape {
   readonly saved: (
     id: SessionId,
   ) => Effect.Effect<Option.Option<SavedSession>, SessionDatabaseError>
+  /**
+   * The hashes of what `runbook` held when the person chose to trust it
+   * until it changes. None when they chose nothing, or it was forgotten; and
+   * when the database can't say, or holds hashes it can't read, each logged:
+   * what it can't read trusts nothing.
+   */
+  readonly rememberedTrust: (runbook: string) => Effect.Effect<Option.Option<DocumentHash>>
+  /**
+   * Remembers that the person trusts `runbook` while it holds `hash`, in
+   * place of what was remembered of it, and forgets the runbooks chosen
+   * longest ago past `MAX_REMEMBERED_RUNBOOKS`. Whether it remembered: a
+   * refusal, or hashes over `MAX_REMEMBERED_HASHES_CHARS`, is logged and
+   * remembers nothing.
+   */
+  readonly rememberTrust: (runbook: string, hash: DocumentHash) => Effect.Effect<boolean>
+  /**
+   * Forgets the runbook's remembered trust and the trust each of its saved
+   * sessions holds, so the next session that opens on it asks. Fails when
+   * the database refuses, and forgets neither.
+   */
+  readonly forgetTrust: (runbook: string) => Effect.Effect<void, SessionDatabaseError>
 }
 
 /** A session id the engine made: a UUID, so it names a folder and nothing outside it. */
@@ -666,12 +744,25 @@ const decodeSessionId = Schema.decodeUnknownOption(SessionId)
 const sessionIdOf = (id: string): Option.Option<SessionId> =>
   SAVED_ID.test(id) ? decodeSessionId(id) : Option.none()
 const decodeContentHash = Schema.decodeUnknownOption(ContentHash)
+const hashesJson = jsonOf(DocumentHash)
+const encodeHashes = Schema.encodeSync(hashesJson)
+const decodeHashes = Schema.decodeUnknownOption(hashesJson)
 
 /** What the store could not do, and why, as a sentence. */
-const problemOf = (error: SessionDatabaseError): string =>
+export const problemOf = (error: SessionDatabaseError): string =>
   `The session store could not ${error.action}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
 
-const warn = (error: SessionDatabaseError) => Effect.logWarning(problemOf(error))
+/** Logs what the store could not do, and why, as a warning: where each refused save or read ends. */
+export const logStoreError = (error: SessionDatabaseError) => Effect.logWarning(problemOf(error))
+
+/**
+ * What the session says while the database refuses its saves
+ * (`SessionView.notSaved`): that it is not being saved, what the store
+ * could not do and why, and what that means for the person.
+ */
+export const notSavedOf = (error: SessionDatabaseError): NotSaved => ({
+  message: `This session is not being saved. ${problemOf(error)}. Runbooks tries again at the session's next change; until then, opening this runbook again brings it back as it was last saved.`,
+})
 
 /**
  * The database's failure to answer `list`, `find` or `saved`, as the
@@ -753,7 +844,7 @@ const make = Effect.gen(function* () {
         at: row.value.finishedAt.value,
         name: row.value.name,
       } satisfies LatestSession
-    }).pipe(Effect.catch((error) => Effect.as(warn(error), NONE)))
+    }).pipe(Effect.catch((error) => Effect.as(logStoreError(error), NONE)))
 
   const keep: SessionStoreShape["keep"] = ({
     id,
@@ -766,6 +857,7 @@ const make = Effect.gen(function* () {
     launchedFrom = Option.none(),
   }) =>
     Effect.gen(function* () {
+      /** The row as the database last took it; until it takes one, the row to save first. */
       let row: SessionRow = {
         id,
         name,
@@ -777,17 +869,30 @@ const make = Effect.gen(function* () {
         finishedAt,
         launchedFrom,
       }
-      const saveRow = (next: SessionRow) =>
-        Effect.suspend(() => {
-          row = next
-          return db.putSession(row)
-        }).pipe(Effect.catch(warn))
-      yield* saveRow(row)
+      /** Whether the database holds the session's row, which each saved state needs. */
+      let rowSaved = false
+      const rowWrites = yield* Semaphore.make(1)
+      /**
+       * Saves the row `change` makes of the row saved, and takes it as the
+       * row once the database has. One at a time, so no change is made of a
+       * row another is replacing.
+       */
+      const changeRow = (change: (saved: SessionRow) => SessionRow) =>
+        rowWrites.withPermit(
+          Effect.suspend(() => {
+            const next = change(row)
+            return Effect.map(db.putSession(next), () => {
+              row = next
+              rowSaved = true
+            })
+          }),
+        )
+      // The session opens all the same. Its first save tries the row again, and says why it fails.
+      yield* Effect.ignore(changeRow((first) => first))
       let currentHash = runbookHash
 
       // A block's, or the session's own under `SESSION_STATES`.
-      const drop = (block: string, kind: SavedKind) =>
-        db.deleteEvent(id, block, kind).pipe(Effect.catch(warn))
+      const drop = (block: string, kind: SavedKind) => db.deleteEvent(id, block, kind)
 
       const put = (block: string, saved: Saved, files: Readonly<Record<string, string>>) =>
         Effect.gen(function* () {
@@ -810,56 +915,53 @@ const make = Effect.gen(function* () {
             }
             return yield* drop(block, saved.kind)
           }
-          yield* db
-            .putEvent({
-              session: id,
-              block,
-              kind: saved.kind,
-              version: SAVED_SESSION_VERSION,
-              at: yield* Clock.currentTimeMillis,
-              runbookHash: currentHash,
-              fileHashes: files,
-              payload: payload.value,
-            })
-            .pipe(Effect.catch(warn))
+          yield* db.putEvent({
+            session: id,
+            block,
+            kind: saved.kind,
+            version: SAVED_SESSION_VERSION,
+            at: yield* Clock.currentTimeMillis,
+            runbookHash: currentHash,
+            fileHashes: files,
+            payload: payload.value,
+          })
         })
 
       return {
+        saveRow: Effect.suspend(() => (rowSaved ? Effect.void : changeRow((unsaved) => unsaved))),
         put,
         drop,
         review: (saved) => put(SESSION_STATES, { kind: "review", payload: saved }, {}),
-        trust: (hash) => saveRow({ ...row, trusted: Option.some(hash) }),
+        trust: (hash) => changeRow((saved) => ({ ...saved, trusted: Option.some(hash) })),
+        untrust: rowWrites.withPermit(
+          Effect.suspend(() => {
+            row = { ...row, trusted: Option.none() }
+            // A row not saved yet goes in as it is now, untrusted, with the session's next save.
+            return rowSaved ? db.putSession(row) : Effect.void
+          }),
+        ),
         runbookChanged: (hash) =>
           Effect.sync(() => {
             currentHash = hash
           }),
         finish: (at) =>
           Effect.suspend(() =>
-            Option.isSome(row.finishedAt)
+            rowSaved && Option.isSome(row.finishedAt)
               ? Effect.void
-              : saveRow({ ...row, finishedAt: Option.some(at) }),
+              : changeRow((saved) => ({
+                  ...saved,
+                  finishedAt: Option.orElse(saved.finishedAt, () => Option.some(at)),
+                })),
           ),
         close: (nextSequence) =>
           Effect.flatMap(Clock.currentTimeMillis, (usedAt) =>
-            saveRow({ ...row, usedAt, nextSequence }),
+            changeRow((saved) => ({ ...saved, usedAt, nextSequence })),
           ),
-        // A name the database refuses, as one another Runbooks took at that
-        // moment, is this run's only: the row keeps the name it saved, so its
-        // later saves still go in.
-        rename: (next) =>
-          Effect.suspend(() => {
-            const renamed = { ...row, name: next }
-            return Effect.andThen(
-              db.putSession(renamed),
-              Effect.sync(() => {
-                row = renamed
-              }),
-            )
-          }).pipe(Effect.catch(warn)),
+        rename: (next) => changeRow((saved) => ({ ...saved, name: next })),
       } satisfies SessionSaver
     })
 
-  const forget = (id: string) => db.deleteSession(id).pipe(Effect.catch(warn))
+  const forget = (id: string) => db.deleteSession(id).pipe(Effect.catch(logStoreError))
 
   const expired = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis
@@ -874,10 +976,10 @@ const make = Effect.gen(function* () {
         onNone: () => Effect.as(forget(id), []),
       }),
     ).pipe(Effect.map((found) => found.flat()))
-  }).pipe(Effect.catch((error) => Effect.as(warn(error), [])))
+  }).pipe(Effect.catch((error) => Effect.as(logStoreError(error), [])))
 
   const namesTaken = (names: ReadonlyArray<string>) =>
-    db.namesTaken(names).pipe(Effect.catch((error) => Effect.as(warn(error), [])))
+    db.namesTaken(names).pipe(Effect.catch((error) => Effect.as(logStoreError(error), [])))
 
   const rowOf = (row: SessionRow): Option.Option<SavedRow> =>
     Option.map(sessionIdOf(row.id), (id) => ({
@@ -920,6 +1022,39 @@ const make = Effect.gen(function* () {
         ),
       )
 
+  const rememberedTrust: SessionStoreShape["rememberedTrust"] = (runbook) =>
+    db.rememberedTrust(runbook).pipe(
+      Effect.flatMap((row): Effect.Effect<Option.Option<DocumentHash>> => {
+        if (Option.isNone(row)) return Effect.succeedNone
+        const { hashes } = row.value
+        const hash =
+          hashes.length <= MAX_REMEMBERED_HASHES_CHARS ? decodeHashes(hashes) : Option.none()
+        return Option.isSome(hash)
+          ? Effect.succeed(hash)
+          : Effect.as(
+              Effect.logWarning(
+                `The trust remembered for ${runbook} could not be read, so it trusts nothing: opening the runbook asks again.`,
+              ),
+              Option.none(),
+            )
+      }),
+      Effect.catch((error) => Effect.as(logStoreError(error), Option.none())),
+    )
+
+  const rememberTrust: SessionStoreShape["rememberTrust"] = (runbook, hash) =>
+    Effect.gen(function* () {
+      const hashes = encodeHashes(hash)
+      if (hashes.length > MAX_REMEMBERED_HASHES_CHARS) {
+        yield* Effect.logWarning(
+          `The trust in ${runbook} was not remembered: its hashes' ${hashes.length} characters are over the ${MAX_REMEMBERED_HASHES_CHARS} remembered trust may hold.`,
+        )
+        return false
+      }
+      const at = yield* Clock.currentTimeMillis
+      yield* db.putRememberedTrust({ runbook, hashes, at }, MAX_REMEMBERED_RUNBOOKS)
+      return true
+    }).pipe(Effect.catch((error) => Effect.as(logStoreError(error), false)))
+
   return SessionStore.of({
     latest,
     keep,
@@ -930,6 +1065,9 @@ const make = Effect.gen(function* () {
     find,
     lastLaunched,
     saved,
+    rememberedTrust,
+    rememberTrust,
+    forgetTrust: db.forgetTrust,
   })
 })
 
@@ -949,10 +1087,12 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
   latest: () => Effect.succeed({ _tag: "None" }),
   keep: () =>
     Effect.succeed({
+      saveRow: Effect.void,
       put: () => Effect.void,
       drop: () => Effect.void,
       review: () => Effect.void,
       trust: () => Effect.void,
+      untrust: Effect.void,
       runbookChanged: () => Effect.void,
       finish: () => Effect.void,
       close: () => Effect.void,
@@ -965,4 +1105,8 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
   find: () => Effect.succeedNone,
   lastLaunched: () => Effect.succeedNone,
   saved: () => Effect.succeedNone,
+  rememberedTrust: () => Effect.succeedNone,
+  // Nothing outlives the engine: trust is the session's alone.
+  rememberTrust: () => Effect.succeed(false),
+  forgetTrust: () => Effect.void,
 })

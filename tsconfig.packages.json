@@ -23,6 +23,7 @@
       "@runbooks/blocks": ["./blocks/index.ts"],
       "@runbooks/blocks/viewMap": ["./blocks/viewMap.ts"],
       "@runbooks/blocks/fakes": ["./blocks/fakes.ts"],
+      "@runbooks/blocks/inProcess": ["./blocks/inProcess.ts"],
 
       // core: packages/core
       "@runbooks/core/credential/*": ["./packages/core/src/credential/*.ts"],
@@ -36,7 +37,6 @@
       "@runbooks/core/path-validation": ["./packages/core/src/path-validation.ts"],
       "@runbooks/core/plugin/*": ["./packages/core/src/plugin/*.ts"],
       "@runbooks/core/relative-path": ["./packages/core/src/relative-path.ts"],
-      "@runbooks/core/preview": ["./packages/core/src/engine/preview.ts"],
       "@runbooks/core/protocol": ["./packages/core/src/engine/protocol.ts"],
       "@runbooks/core/remote-source": ["./packages/core/src/remote-source.ts"],
       "@runbooks/core/settings": ["./packages/core/src/engine/settings.ts"],

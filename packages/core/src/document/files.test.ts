@@ -43,7 +43,7 @@ runbookFilesContract("in memory", {
         )
       }
       for (const [relative] of entries) {
-        for (const dir of ancestors(at(relative))) yield* fileSystem.mkdir(dir)
+        for (const dir of ancestors(at(relative))) yield* fileSystem.mkdir(dir, { recursive: true })
       }
       return { folder: FOLDER, fileSystem }
     })

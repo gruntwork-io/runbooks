@@ -7,10 +7,11 @@
  * every tracked text file itself.
  */
 import { describe, expect, it } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { invisibleCharactersIn } from "@runbooks/core/document/invisible"
+import { trackedText, unreadText } from "./tracked-text.ts"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 
@@ -26,23 +27,6 @@ const invisibleIn = (text: string): string[] =>
     const code = codePoint.toString(16).toUpperCase().padStart(4, "0")
     return `${line}:${column} U+${code}`
   })
-
-/** Whether `bytes` are a binary file's: a NUL in its first 8000 bytes, as git tells. */
-const isBinary = (bytes: Buffer): boolean => bytes.subarray(0, 8000).includes(0)
-
-/** Each text file git tracks in `root`, by its path there, with its text. A binary file is left out. */
-function trackedText(root: string, env?: Record<string, string>): Array<[string, string]> {
-  const listed = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root, ...(env && { env }) })
-  if (listed.exitCode !== 0) throw new Error(`git ls-files failed in ${root}`)
-  return listed.stdout
-    .toString()
-    .split("\0")
-    .filter((file) => file !== "" && statSync(path.join(root, file)).isFile())
-    .flatMap((file): Array<[string, string]> => {
-      const bytes = readFileSync(path.join(root, file))
-      return isBinary(bytes) ? [] : [[file, bytes.toString("utf8")]]
-    })
-}
 
 /** Each invisible character written literally in `files`, as `file:line:column U+XXXX`. */
 const invisibleInFiles = (files: ReadonlyArray<[string, string]>): string[] =>
@@ -76,7 +60,7 @@ describe("invisible format characters in source", () => {
     expect(invisibleIn("\u200a\u2010\u2029\u2030\ufefe\uff00 \u00e9 \u2764\ufe0f")).toEqual([])
   })
 
-  // Review of #1126 at 2adbfdfe: a U+202E in
+  // A U+202E in
   // .github/scripts/release/merge-mac-latest.mjs or e2e/start-gate.mjs
   // passed, as the scan read only .ts, .tsx, .mdx, .json and .yml files.
   it("are found in every tracked text file, a script's or a page's too, and not in a binary or an untracked file", () => {
@@ -118,7 +102,8 @@ describe("invisible format characters in source", () => {
 
   it("are in no tracked text file: write each as an escape, such as \\u200b", () => {
     const files = trackedText(REPO)
-    expect(files.length).toBeGreaterThan(2000)
+    // The whole repo: every tracked file git calls text.
+    expect(unreadText(REPO, files)).toEqual([])
     expect(invisibleInFiles(files)).toEqual([])
   })
 })

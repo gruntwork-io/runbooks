@@ -1,12 +1,16 @@
 import { describe, expect, it } from "bun:test"
+import { DateTime } from "effect"
 import type { LogLine } from "@runbooks/core/protocol"
 import { logFile, logFileName, structuredLog } from "./download.ts"
 
 // The files a run's log downloads as. Today's tests (web/src/lib/logs.test.ts)
 // are their specification; logView.test.tsx saves them from the view.
 
+/** When the lines were taken: no test reads it. */
+const AT = DateTime.makeUnsafe(0)
+
 const lines = (...texts: string[]): ReadonlyArray<LogLine> =>
-  texts.map((text) => ({ stream: "stdout", text }))
+  texts.map((text) => ({ stream: "stdout", text, at: AT }))
 
 describe("structuredLog", () => {
   const BLOCK = "test-block"
@@ -96,6 +100,16 @@ describe("logFile", () => {
   it("writes the structured log as its entries in JSON", () => {
     expect(JSON.parse(logFile(lines("[WARN] careful"), "b", "json"))).toEqual([
       { level: "WARN", message: "careful", block_id: "b" },
+    ])
+  })
+
+  it("keeps a link's text, in either format, as the log view shows it", () => {
+    const linked = lines(
+      "[INFO] see \x1b]8;;http://a\x1b\\docs\x1b]8;;\x1b\\ and \x1b]8;;http://b\x1b\\more\x1b]8;;\x1b\\ end",
+    )
+    expect(logFile(linked, "b", "raw")).toBe("[INFO] see docs and more end")
+    expect(JSON.parse(logFile(linked, "b", "json"))).toEqual([
+      { level: "INFO", message: "see docs and more end", block_id: "b" },
     ])
   })
 })

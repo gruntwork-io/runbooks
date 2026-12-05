@@ -7,7 +7,8 @@
  * (`scriptFiles.ts`), what each task whose view shows its next files would
  * write on Update (`nextFiles.ts`), and a way to ask the engine to act on a block, enter a
  * form's values, answer what an agent asked of a block, trust the session,
- * reload a block's files, or keep a key hidden in a runbook (`hidden.ts`).
+ * reload a block's files, keep a key hidden in a runbook (`hidden.ts`), or
+ * keep the runbook's width.
  * The app provides it (`app.tsx`).
  * With none, as a page rendered on its own, no block has a view, no trust
  * or setting is read, and nothing is asked.
@@ -19,9 +20,11 @@ import type {
   ActResult,
   ApprovalId,
   BlockView,
+  CancelResult,
   DocumentView,
   EngineClient,
   NextFilesState,
+  NotSaved,
   Refusal,
   ReloadHeld,
   RunResult,
@@ -32,7 +35,7 @@ import type {
   TrustState,
   Unwatched,
 } from "@runbooks/core/protocol"
-import { fieldLabel } from "@runbooks/core/protocol"
+import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
@@ -50,12 +53,14 @@ import {
   type ScriptFilesStore,
 } from "./scriptFiles.ts"
 import {
+  askToChange,
   followSettings,
   instructionModeOf,
   makeSettingsStore,
   type SettingsStore,
 } from "./settings.ts"
 import {
+  askToForgetTrust,
   askToTrust,
   changeOver,
   makeTrustingStore,
@@ -96,10 +101,15 @@ export interface Following {
     block: BlockView["block"],
     request: ViewRequest,
   ) => Effect.Effect<string | undefined>
-  /** Asks the engine to enter `values` in `block`'s form, in turn with `act`'s requests. */
+  /**
+   * Asks the engine to enter `values` in `block`'s form, then `parts` in
+   * place of parts of its fields' templates (`SetValues.parts`), in turn
+   * with `act`'s requests.
+   */
   readonly enter: (
     block: BlockView["block"],
     values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
+    parts?: Extract<ViewRequest, { readonly _tag: "SetValues" }>["parts"],
   ) => Effect.Effect<Entered>
   /**
    * Answers, as the person, `approval`: what an agent asked of `block`,
@@ -117,10 +127,13 @@ export interface Following {
    * Asks the engine to trust the session for the hash of what the prompt
    * shows: the runbook the page draws (`DocumentView.hash`), or what the
    * engine said the runbook holds now, after it said it changed since the
-   * page drew it (`changeOver`). It keeps what came of it in `trusting`.
-   * Nothing is asked before the session is read.
+   * page drew it (`changeOver`); with `remember`, until the runbook
+   * changes. It keeps what came of it in `trusting`. Nothing is asked
+   * before the session is read.
    */
-  readonly trust: () => Effect.Effect<void>
+  readonly trust: (remember: boolean) => Effect.Effect<void>
+  /** Asks the engine to forget that the person trusts the runbook until it changes (`askToForgetTrust`). */
+  readonly forgetTrust: () => Effect.Effect<void>
   /**
    * Asks the engine, as the person, to reload `block`'s files at `hash`,
    * the hash of the files its notice shows (`FilesOnDisk.hash`). It keeps
@@ -134,6 +147,13 @@ export interface Following {
    * the last one kept.
    */
   readonly hide: (runbook: string, key: string) => Effect.Effect<void>
+  /**
+   * Asks the engine to keep `width` as the runbook's width (null: the
+   * layout's own), each ask once the one before was answered, so the
+   * engine keeps the width asked for last. It keeps the settings the engine
+   * answers with in `settings`, and is done once the engine answered.
+   */
+  readonly keepWidth: (width: Settings["runbookWidth"]) => Effect.Effect<void>
 }
 
 export const FollowingContext = createContext<Following>({
@@ -147,8 +167,10 @@ export const FollowingContext = createContext<Following>({
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
   resolve: () => Effect.succeed(undefined),
   trust: () => Effect.void,
+  forgetTrust: () => Effect.void,
   reload: () => Effect.void,
   hide: () => Effect.void,
+  keepWidth: () => Effect.void,
 })
 
 /** The view of `block` the engine sent last, if it sent one. */
@@ -215,6 +237,13 @@ export function useReloadHeld(): ReloadHeld | undefined {
 export function useUnwatched(): Unwatched | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().unwatched
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
+/** Why the session is not saved, while it isn't. */
+export function useNotSaved(): NotSaved | undefined {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().notSaved
   return useSyncExternalStore(live.subscribe, select, select)
 }
 
@@ -307,6 +336,7 @@ export function followingOf(
   // A semaphore lets its waiters in in the order they came.
   const inTurn = Semaphore.makeUnsafe(1)
   const hidesInTurn = Semaphore.makeUnsafe(1)
+  const widthsInTurn = Semaphore.makeUnsafe(1)
   return {
     live,
     settings: settingsNow,
@@ -315,7 +345,8 @@ export function followingOf(
     scriptFiles,
     nextFiles,
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
-    enter: (block, values) => inTurn.withPermit(enterValues(engine, session, block, values)),
+    enter: (block, values, parts) =>
+      inTurn.withPermit(enterValues(engine, session, block, values, parts)),
     resolve: (block, approval, approve) =>
       inTurn.withPermit(
         answered(
@@ -324,18 +355,20 @@ export function followingOf(
           (said) => said,
         ),
       ),
-    trust: () => {
+    trust: (remember) => {
       const { document } = live.get()
       if (document === undefined) return Effect.void
       const before = trusting.get()
       const asked = {
         shown: document.hash,
         hash: changeOver(before, document)?.hash ?? document.hash,
+        remember,
       }
       return Effect.flatMap(askToTrust(engine, session, asked, before), (next) =>
         Effect.sync(() => trusting.set(next)),
       )
     },
+    forgetTrust: () => askToForgetTrust(engine, session),
     reload: (block, hash) =>
       Effect.suspend(() => {
         const drawn = live.get().document
@@ -345,6 +378,8 @@ export function followingOf(
         )
       }),
     hide: (runbook, key) => hidesInTurn.withPermit(askToHide(engine, settingsNow, runbook, key)),
+    keepWidth: (width) =>
+      widthsInTurn.withPermit(askToChange(engine, settingsNow, { runbookWidth: width })),
     start: () => {
       const stopReading = scriptFiles.start()
       const fiber = Effect.runFork(
@@ -379,21 +414,50 @@ const ask = (
 ): Effect.Effect<string | undefined> => {
   const asked = (() => {
     switch (request._tag) {
-      // With what the person chose: the next files' version Update names, and what to do with a folder already there.
+      // With the version of the next run the frame drew, which the engine runs only while it is the block's.
       case "RunBlock": {
-        const { _tag, ...chosen } = request
-        return Effect.map(engine.RunBlock({ ...chosen, session, block }), (result) =>
-          ran(result, request.existingFolder?.path !== undefined),
+        // A reply to the question the window shows, never sent ahead: its two keys only, so a
+        // view that sent no subject, or `ahead`, sends nothing the engine takes.
+        const reply = request.answer
+        return Effect.map(
+          engine.RunBlock({
+            session,
+            block,
+            ...(reply === undefined
+              ? {}
+              : { answer: { choice: reply.choice, subject: reply.subject } }),
+            ...(request.nextRunVersion === undefined
+              ? {}
+              : { nextRunVersion: request.nextRunVersion }),
+            // The next files' version an Update names, which the engine writes only while it is theirs.
+            ...(request.nextFilesVersion === undefined
+              ? {}
+              : { nextFilesVersion: request.nextFilesVersion }),
+          }),
+          (result) => ran(result, reply !== undefined),
         )
       }
       case "CancelBlock":
-        return Effect.map(engine.CancelBlock({ session, block }), (answer) =>
-          answer === "notRunning" ? "It wasn't running, so nothing was cancelled." : undefined,
+        return Effect.map(
+          engine.CancelBlock({
+            session,
+            block,
+            ...(request.subject === undefined ? {} : { subject: request.subject }),
+          }),
+          cancelled,
         )
       case "ResetBlock":
         return Effect.as(engine.ResetBlock({ session, block }), undefined)
       case "SetValues":
-        return Effect.map(engine.SetValues({ session, block, values: request.values }), entered)
+        return Effect.map(
+          engine.SetValues({
+            session,
+            block,
+            values: request.values,
+            ...(request.parts === undefined ? {} : { parts: request.parts }),
+          }),
+          entered,
+        )
       case "ActOnCredential":
         return Effect.map(engine.ActOnCredential({ session, block, action: request.action }), acted)
       default: {
@@ -405,18 +469,25 @@ const ask = (
   return answered(asked, block, (said) => said)
 }
 
-/** Enters `values` in `block`'s form, and gives what to tell the person and the answer's sequence. */
+/**
+ * Enters `values` in `block`'s form, then `parts`, and gives what to tell
+ * the person and the answer's sequence.
+ */
 const enterValues = (
   engine: EngineClient,
   session: SessionId,
   block: BlockId,
   values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
+  parts: Extract<ViewRequest, { readonly _tag: "SetValues" }>["parts"],
 ): Effect.Effect<Entered> =>
   answered(
-    Effect.map(engine.SetValues({ session, block, values }), (result) => ({
-      said: entered(result),
-      sequence: result.sequence,
-    })),
+    Effect.map(
+      engine.SetValues({ session, block, values, ...(parts === undefined ? {} : { parts }) }),
+      (result) => ({
+        said: entered(result),
+        sequence: result.sequence,
+      }),
+    ),
     block,
     (said) => ({ said, sequence: undefined }),
   )
@@ -454,7 +525,7 @@ const answered = <A>(
 
 /**
  * What a run's answer says, when the run did not start. `naming` says the
- * run answered a question about a folder, naming it: asked again, the
+ * run answered its block's question, naming its subject: asked again, the
  * person is told why.
  */
 function ran(result: RunResult, naming: boolean): string | undefined {
@@ -466,8 +537,8 @@ function ran(result: RunResult, naming: boolean): string | undefined {
       return "It runs once you approve it."
     case "Refused":
       return refused(result.reason)
-    // The block asks what to do with the folder, in place of its buttons.
-    case "ExistingFolder":
+    // The block asks its question, in place of its buttons.
+    case "Asked":
       return naming
         ? "It didn't run: the question you answered had changed or gone by then, so it asks again."
         : undefined
@@ -478,15 +549,21 @@ function ran(result: RunResult, naming: boolean): string | undefined {
   }
 }
 
+/**
+ * A field as a said line names it: by its label, as the form shows it, its
+ * invisible characters marked (`markedOneLine`), so none reorders the line.
+ */
+const named = (field: string): string => markedOneLine(fieldLabel(field))
+
 /** Why the engine didn't run a block, each field by its label, as the form shows it. */
 function refused(reason: Refusal): string {
   switch (reason._tag) {
     case "Blocked":
       return "It didn't run: it is waiting, as it says above."
     case "NeedsInput":
-      return `It didn't run: it needs ${reason.fields.map(fieldLabel).join(", ")}.`
+      return `It didn't run: it needs ${reason.fields.map(named).join(", ")}.`
     case "NeedsReview":
-      return `It didn't run: ${reason.unreviewed.map(fieldLabel).join(", ")} in ${reason.form} are not reviewed.`
+      return `It didn't run: ${reason.unreviewed.map(named).join(", ")} in ${reason.form} are not reviewed.`
     case "AlreadyRunning":
       return "It is already running."
     case "AlreadyDone":
@@ -495,10 +572,17 @@ function refused(reason: Refusal): string {
       return "Its configuration has errors, so it doesn't run."
     case "Hidden":
       return "It didn't run: it was hidden by then."
+    // The engine renews a next run when a value is typed in a form it reads, the same value or one the
+    // form's starting values still hide, and when it or a block it reads runs: true words for each.
     case "NextRunChanged":
-      return "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again."
-    case "ExistingFolderGone":
-      return "It didn't run: the folder it asked about isn't in its way any more. Run it again."
+      return "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again."
+    case "QuestionGone":
+      return "It didn't run: the question it asked doesn't hold any more. Run it again."
+    case "QuestionUnchecked":
+      return "It didn't run: Runbooks couldn't tell in time whether its question still holds. Answer again."
+    // The window sends only a choice the question it shows offers: the block changed since.
+    case "NotOffered":
+      return "It didn't run: its question doesn't offer that answer any more. Run it again."
     case "NextFilesChanged":
       return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them as they are now, then update again."
     // Only an agent's Update is refused so, and the window is a person.
@@ -511,12 +595,29 @@ function refused(reason: Refusal): string {
   }
 }
 
+/** What a cancel's answer says, when it cancelled nothing. */
+function cancelled(result: CancelResult): string | undefined {
+  switch (result) {
+    case "cancelled":
+      return undefined
+    case "notRunning":
+      return "It wasn't running, so nothing was cancelled."
+    // Another answer took the question first: the block shows what came of it.
+    case "notAsked":
+      return "It no longer asked that question, so nothing was cancelled."
+    default: {
+      const unhandled: never = result
+      throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
 /** What entering values says: each value not entered. A field's error shows on the field. */
 function entered(result: SetValuesResult): string | undefined {
   const rejected = Object.entries(result.rejected)
   return rejected.length === 0
     ? undefined
-    : rejected.map(([field, why]) => `${field}: ${why}`).join(" ")
+    : rejected.map(([field, why]) => `${markedOneLine(field)}: ${why}`).join(" ")
 }
 
 /** What a credential action's answer says, when it was not taken. */

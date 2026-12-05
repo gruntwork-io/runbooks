@@ -4,7 +4,7 @@ import type { View } from "@runbooks/blocks/viewMap"
 import {
   BlockView,
   DocumentView,
-  PreviewView,
+  ViewDataView,
   SessionSummary,
   type ShownView,
 } from "@runbooks/core/protocol"
@@ -26,6 +26,7 @@ const { userEvent } = await import("@testing-library/user-event")
 const { FollowingContext } = await import("./following.ts")
 const { ViewsContext } = await import("./frame.tsx")
 const { Runbook } = await import("./runbook.tsx")
+const { BlockLink } = await import("./blockLink.tsx")
 afterEach(cleanup)
 
 type TreeNode = DocumentView["tree"]
@@ -138,18 +139,17 @@ const IDLE: Live["blocks"] = new Map(
 )
 
 /** A part draws its content as a region named by its title, as Chapter's view does. */
-const PartView: View<Schema.Json, Schema.Json> = ({ props, children }) => (
+const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) => (
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 
-/** What a preview that waits for `block` to run waits for, as the engine sends it. */
+/** What view data that waits for `block` to run waits for, as the engine sends it. */
 const waitingFor = (block: string) => {
-  const preview = Schema.decodeUnknownSync(PreviewView)({
+  const viewData = Schema.decodeUnknownSync(ViewDataView)({
     _tag: "Waiting",
-    file: "a.txt",
     by: [{ _tag: "WaitingFor", block, capability: "run" }],
   })
-  return preview._tag === "Waiting" ? preview.by : []
+  return viewData._tag === "Waiting" ? viewData.by : []
 }
 
 /** The runbook page over `document`, the engine holding `blocks` and `shown`. */
@@ -157,7 +157,7 @@ function page(
   document: DocumentView = THREE,
   blocks: Live["blocks"] = IDLE,
   shown: ReadonlyMap<number, ShownView> = new Map(),
-  views: Readonly<Record<string, View<Schema.Json, Schema.Json>>> = {},
+  views: Readonly<Record<string, View<Schema.Json, Schema.Json, Schema.Json>>> = {},
   /** The element it is drawn in, as the window's `.app-main`: the body's own by default. */
   into?: HTMLElement,
 ) {
@@ -174,8 +174,10 @@ function page(
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
+    forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   render(
     <FollowingContext value={following}>
@@ -451,15 +453,17 @@ describe("a runbook's pages", () => {
     }
   })
 
-  it("shows the page a fragment link goes to, then scrolls to its target", async () => {
+  it("shows the page a fragment link goes to, then scrolls to its target, and leaves focus on the link", async () => {
     const user = userEvent.setup()
     page()
-    const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "To third" })))
+    const link = screen.getByRole("link", { name: "To third" })
+    const asked = await scrolls(() => user.click(link))
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(asked).toEqual([["runbook-block-third", { behavior: "smooth", block: "start" }]])
+    expect(globalThis.document.activeElement).toBe(link)
   })
 
-  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle", async () => {
+  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle, and moves no focus to it", async () => {
     const user = userEvent.setup()
     const waiting = {
       status: { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "fourth", capability: "run" }] },
@@ -468,12 +472,34 @@ describe("a runbook's pages", () => {
     const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "fourth" })))
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
+    // The link's own page is hidden now: jsdom, as a browser does, takes the focus from it
+    // at its next rendering update (focus fixup), so where the focus is depends on time.
+    expect(globalThis.document.activeElement?.id).not.toBe("runbook-block-fourth")
+  })
+
+  it("shows the page a link that focuses its block goes to, as a waiting chip's does, then scrolls the frame to the middle and focuses it", async () => {
+    const user = userEvent.setup()
+    // A task's own view that draws a link that focuses the block it names.
+    const Chip: View<Schema.Json, Schema.Json, Schema.Json> = ({ props }) =>
+      (props as { readonly chip?: boolean }).chip === true ? (
+        <BlockLink block="fourth" onPage={new Set(["fourth"])} focus label="Waits for fourth" />
+      ) : null
+    const blocks = BLOCKS.map((block) =>
+      block.index === 1 ? { ...block, props: { chip: true } } : block,
+    )
+    page(documentOf(THREE_CHILDREN, blocks), IDLE, new Map(), { Example: Chip })
+    const asked = await scrolls(() =>
+      user.click(screen.getByRole("link", { name: "Waits for fourth" })),
+    )
+    expect(position()).toBe("Part 3 of 3 · Three")
+    expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
+    expect(globalThis.document.activeElement?.id).toBe("runbook-block-fourth")
   })
 
   it("shows the page of a block a view's blockers link to, then scrolls its frame to the middle", async () => {
     const user = userEvent.setup()
     // A task's own view that says what something of its own waits for.
-    const Waits: View<Schema.Json, Schema.Json> = ({ props, blockers }) => {
+    const Waits: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, blockers }) => {
       const { waitsFor } = props as { readonly waitsFor?: string }
       return waitsFor === undefined ? null : blockers?.(waitingFor(waitsFor))
     }
@@ -511,5 +537,44 @@ describe("a runbook's pages", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))
     act(() => live.set({ ...live.get(), blocks: new Map(asking) }))
     expect(position()).toBe("Part 1 of 3 · One")
+  })
+
+  it("shows the page of a block whose agent's run asks its question, as its answer approves that run; the person's own question moves nothing", async () => {
+    const live = page()
+    const question = (origin: "person" | "agent") =>
+      new Map([
+        ...IDLE,
+        [
+          "second",
+          viewOf("second", {
+            question: {
+              subject: "/work/s/infra",
+              subjectLabel: "session/infra",
+              heading: "The folder is already there",
+              message: "Delete it, or use it as it is.",
+              choices: [{ key: "use", label: "Use existing", does: "It uses it as it is." }],
+              origin,
+            },
+          }),
+        ],
+      ])
+    const back = () =>
+      userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))
+    expect(
+      await scrolls(() => act(() => live.set({ ...live.get(), blocks: question("person") }))),
+    ).toEqual([])
+    expect(position()).toBe("Part 1 of 3 · One")
+    const asked = await scrolls(() =>
+      act(() => live.set({ ...live.get(), blocks: question("agent") })),
+    )
+    expect(position()).toBe("Part 2 of 3 · Part 2")
+    expect(asked).toEqual([["runbook-block-second", { behavior: "smooth", block: "center" }]])
+    // The same question again moves nothing; once it went, the agent's asked again does.
+    await back()
+    act(() => live.set({ ...live.get(), blocks: question("agent") }))
+    expect(position()).toBe("Part 1 of 3 · One")
+    act(() => live.set({ ...live.get(), blocks: IDLE }))
+    act(() => live.set({ ...live.get(), blocks: question("agent") }))
+    expect(position()).toBe("Part 2 of 3 · Part 2")
   })
 })

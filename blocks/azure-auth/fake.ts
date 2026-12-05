@@ -23,11 +23,16 @@
  *   Fake Contoso and its Management subscription, with Reader only, so a
  *   block that requires Owner goes past it.
  *
+ * It takes the plugin's `cloud` setting, `public` or `usgovernment`, and
+ * gives a run that cloud in ARM_ENVIRONMENT.
+ *
  * Unlike the plugin, it runs no `az`, reads no certificate, takes no tenant
  * by its domain or subscription by its name, checks a role at any scope,
  * gives a run a federated token in ARM_CLIENT_SECRET (the plugin gives
- * ARM_USE_CLI and no token), and gives a run none of the other Azure
- * names: no AZURE_CONFIG_DIR, ARM_USE_CLI or AZURE_AUTH_TYPE.
+ * ARM_USE_CLI and no token), gives ARM_ENVIRONMENT only for a block that
+ * names a cloud (the plugin gives the cloud `az` is in), and gives a run
+ * none of the other Azure names: no AZURE_CONFIG_DIR, ARM_USE_CLI or
+ * AZURE_AUTH_TYPE.
  */
 import type { FakeScript } from "@runbooks/core/credential/fake"
 
@@ -56,7 +61,9 @@ export const AZURE_FAKE: FakeScript = {
     token: "ARM_CLIENT_SECRET",
     tenant: "AZURE_TENANT_ID",
     subscription: "AZURE_SUBSCRIPTION_ID",
+    cloud: "ARM_ENVIRONMENT",
   },
+  settings: { cloud: ["public", "usgovernment"] },
   methods: [
     {
       name: "cli",

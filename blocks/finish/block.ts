@@ -17,7 +17,6 @@ import {
   declaredOutputs,
   runScript,
   SCRIPT_FILE_NOUN,
-  scriptFiles,
   scriptInstruction,
   scriptLanguage,
   scriptProps,
@@ -62,7 +61,7 @@ const FinishProps = Schema.Struct({
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the final check runs, in place of "Running the final check". Inline markdown.',
+        'What the status line says while the final check runs, in place of "Running the final check...". Inline markdown.',
     }),
   ),
 }).check(atMostOneScript)
@@ -78,7 +77,8 @@ export const finish = defineTask({
   props: FinishProps,
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
-  runbookFiles: scriptFiles,
+  // Nothing besides its script file, which the engine reads through `scripts`.
+  runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: FinishProps): ReadonlyArray<ScriptSource<FinishProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
@@ -86,6 +86,7 @@ export const finish = defineTask({
   exclusive: (p) => p.exclusive === true,
   provides: ["run", "env"],
   effects: ["process"],
+  icon: "flag",
   outputs: declaredOutputs,
   run: (p, input) => (hasFinalCheck(p) ? runScript(p, input) : Stream.empty),
   // The old app's wording; a Finish with no final check has nothing to say to run.
@@ -107,6 +108,5 @@ export const finish = defineTask({
   },
   // Not its successMessage, which its view draws with its next steps.
   messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
-  plugins: [],
   cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

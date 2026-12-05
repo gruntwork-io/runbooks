@@ -12,7 +12,12 @@ import { cutText } from "@runbooks/core/cut-text"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { loadWasm, RenderRequest, type RenderReply, type WorkerStarted } from "./wasmLoad.ts"
 
-const Folder = Schema.Struct({ folder: Schema.String, whenMissing: Schema.String })
+const Folder = Schema.Struct({
+  folder: Schema.String,
+  whenMissing: Schema.String,
+  /** The most the WASM's memory may grow to (`withMemoryCap`). */
+  maxMemoryBytes: Schema.Number,
+})
 
 /** What a render's call gives when Go's program stopped during it: no text, and none after. */
 const STOPPED =
@@ -22,7 +27,8 @@ const port = parentPort
 if (port === null) throw new Error("wasmWorker runs only as a worker thread.")
 const say = (message: WorkerStarted | RenderReply) => port.postMessage(message)
 
-loadWasm(Schema.decodeUnknownSync(Folder)(workerData)).then(
+const { maxMemoryBytes, ...wasmFolder } = Schema.decodeUnknownSync(Folder)(workerData)
+loadWasm(wasmFolder, maxMemoryBytes).then(
   (wasm) => {
     port.on("message", (message: unknown) => {
       const { template, varsJSON, maxChars } = Schema.decodeUnknownSync(RenderRequest)(message)

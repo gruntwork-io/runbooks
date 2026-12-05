@@ -16,6 +16,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
   type ApprovalId,
@@ -100,7 +101,6 @@ const writer = defineTask({
       }),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY = { ...TOY_REGISTRY, Writer: writer }
@@ -236,11 +236,11 @@ const commandsFor = (
         }),
       wait: Effect.map(
         engine.waitForBlock({ ...target("gen"), timeoutMillis: 5_000 }),
-        ({ block }) => block,
+        ({ block }) => asTask(block),
       ),
       reset: engine.resetBlock(target("gen")),
       /** The approval `gen` awaits, if any. */
-      approval: Effect.map(engine.getBlock(target("gen")), (view) => view.approval),
+      approval: Effect.map(engine.getBlock(target("gen")), (view) => asTask(view).approval),
       resolve: (approval: ApprovalId, approve: boolean) =>
         engine.resolveApproval({ session, approval, approve }),
       /** Each approval answered or withdrawn, and whether it was approved. */

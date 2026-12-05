@@ -7,7 +7,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 A runbook test runs the runbook's blocks from the command line and checks their results. You describe the test cases in a `runbook_test.yml` file next to `runbook.mdx`, then run `runbooks test /path/to/runbook`, or `runbooks test ./...` for every runbook under the current directory. Tests run locally or in CI.
 
-`runbooks test` runs each test case on the engine the app runs, in its own process. From a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install` and `just fetch-boilerplate` once, then run it from source with `bun packages/cli/src/main.ts test`. This page writes it as `runbooks test`. A `runbooks-test` name for it is planned, once a build compiles it: today nothing compiles `packages/cli`, and `just compile-test-cli` builds the earlier version's test runner into `resources/bin/runbooks-test`, not this one. The [command line reference](/commands/cli-reference/#runbooks-test) lists its flags and variables.
+`runbooks test` runs each test case on the engine the app runs, in its own process. From a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install`, `just fetch-boilerplate` and `just fetch-plugins` once, then run it from source with `bun packages/cli/src/main.ts test`. This page writes it as `runbooks test`. `just cli-build` compiles it into `resources/bin/runbooks-test`, which runs without Bun. A packaged app holds that file in its `bin` folder, such as `Runbooks.app/Contents/Resources/bin/runbooks-test` on macOS, and `runbooks-test test` there is `runbooks test`. The [command line reference](/commands/cli-reference/#runbooks-test) lists its flags and variables.
 
 ## Quick start
 
@@ -156,7 +156,7 @@ steps:
     error_contains: "..."       # string, optional
     assertions: [ ... ]         # array of Assertion objects, optional
     set_outputs: { ... }        # map of strings, optional (form blocks with outputs)
-    existing_folder: use        # delete or use, optional (a task that makes its folder anew)
+    answer: use                 # a choice's key, optional (a task that asks a question)
 ```
 
 | Field | Type | Required | Description |
@@ -167,8 +167,8 @@ steps:
 | `missing_outputs` | array | No | Expected missing outputs (used with `blocked` status to verify why a block is blocked). Write each one as templates reference it, with hyphens in the block ID turned into underscores: `outputs.create_account.account_id` for block `create-account`. The step fails if any of them is set. |
 | `error_contains` | string | No | Expected error message substring (used with `config_error` status). |
 | `assertions` | array | No | Assertions to run immediately after this step completes. |
-| `set_outputs` | map | No | For a form block that declares outputs, such as an `<Iframe>` with `outputs` or a `<DirPicker>`, the outputs to give it, as if the person had entered them. Each name must be an output the block declares, and each value a string. See [Testing Iframe blocks](#testing-iframe-blocks). |
-| `existing_folder` | string | No | For a task that makes its folder anew, what to do if the folder is already there, as the person chooses in the app: `delete` deletes it and runs the block, and `use` uses it as it is. Without it, a step whose run meets the folder fails, saying so, and nothing is deleted. A step for a block that never makes a folder anew can't have it. |
+| `set_outputs` | map | No | For a form block that declares outputs, such as an `<Iframe>` with `outputs` or a `<DirPicker>`, the outputs to give it, as if the person had entered them. Each name must be an output the block declares, unless parsing the runbook finds errors in the block's configuration, and each value a string. See [Testing Iframe blocks](#testing-iframe-blocks). |
+| `answer` | string | No | For a block that asks a question before its run, such as a `<GitClone>` whose folder is already there, the step's answer: the key of one of the choices the question offers, as the person chooses in the app. A GitClone's `delete` deletes the folder and clones, and `use` uses it as it is. It is sent ahead, for whatever the run meets. Without it, a step whose run meets the question fails, naming the question and the keys to give, and nothing is done. A step for a block that asks no question can't have it, and a key the question doesn't offer is an error at its line. |
 
 #### Expected status values
 
@@ -278,11 +278,9 @@ A test only needs to set the variables it cares about. Every other variable of a
 - Otherwise, the value its field shows before anyone touches it: `false` for a `bool` (an unchecked checkbox), and for a `list` with an `x-schema` (a fixed row of fields), one element per schema key, `false` for a `bool` element and `""` for any other.
 - Any other variable without a default stays unset, as it does in the form, so set it in the test if a block uses it.
 
-The form is the app's: a value `prefilledVariables` gives, and a `default` built from other variables, such as `"{{ .ProjectName }}-state"`, start a field as they do in the app. A test's inputs reach the blocks that read them without a Submit.
+The form is the app's: a value `prefilledVariables` gives, and a `default` built from other variables, such as `"{{ .ProjectName }}-state"`, start a field as they do in the app. A test's input with `{{ }}` in it renders as a value typed in the app does, and stays as written when it can't render. A test's inputs reach the blocks that read them without a Submit.
 
 When a `<Template>` imports a block with `inputsId` and both define a variable, the app shows that variable read-only with the imported block's value, so the test gives it that value too. For example, setting `config.Environment` also sets `vpc.Environment` for `<Template id="vpc" inputsId="config" />`. With several `inputsId`s, the last one that has a value wins.
-
-{/* The human's ruling of 2026-12-02 (2d): "Today's: the other block's value wins, read-only. Note: This is specifically to give the author of the runbook an ability to hard-wire values without an ability to overload by the operator." */}
 
 A value the test sets wins over one a `default` or `prefilledVariables` fills in. A variable a `<Template>` imports is the exception: it is read-only there, as in the app, so a test that sets it on the `<Template>`, such as `vpc.Environment`, fails, saying it is read-only. Set it on the imported block instead.
 
@@ -441,7 +439,7 @@ The runner opens the runbook on the app's engine and runs each block through it,
 
 A sign-in block's step waits up to 30 seconds for the block to settle. If it finds a login, the step confirms it, as a person would, then waits up to 30 seconds more while the block checks it, and succeeds once it is signed in, naming the login it found. A block still looking or checking at the end of a wait gets the status `running`, which no `expect` value matches, so the step fails, saying which it was doing. If the provider refuses the login once the step has confirmed it, the block is signed out and the step's status is `fail`, naming the provider's error, such as "accessDenied: The key was revoked." If it finds none, or only logins it passes over, such as one in another tenant than an `<AzureAuth>`'s `tenantId` or one its provider rejects as the block looks, such as a key that isn't valid, the step's status is `skip`, with "No login was found to sign in with." and why it passed one over, and a block that names it in `envFrom` is `blocked`. A login it finds that lacks what the block requires, such as a role in an `<AzureAuth>`'s `requiredRoles`, ends the step with `fail`. So a step that expects `skip` checks that the block finds no login it can use, and a rejected login counts as none. It fails when the block finds one, naming the login, never its secret, and what to change, and when the block can't look, such as when its plugin is missing.
 
-A step's message that quotes a sign-in block's error does not print a secret's value from the test's environment: the one `runbooks test` started in, with the test's `env` on top. A variable is a secret when one of its name's words is one of these: `APIKEY`, `AUTH`, `BEARER`, `CERTIFICATE`, `COOKIE`, `CRED`, `CREDENTIAL`, `CREDENTIALS`, `CREDS`, `JWT`, `KEY`, `KEYS`, `PASS`, `PASSPHRASE`, `PASSWD`, `PASSWORDS`, `PAT`, `PRIVATE`, `PWD`, `SAS`, `SECRETS`, `SESSION`, `SIGNATURE` or `TOKENS`, or ends in one of these: `PASSWORD`, `SECRET` or `TOKEN`. A name's words are its runs of letters, in any case. A listed word counts only whole, and an ending also at the end of a longer word: `DB_PASSWORD`, `PGPASSWORD`, `github-token` and `TOKEN2` name secrets, and `PATH`, `KEYCHAIN_DIR`, `GIT_AUTHOR_NAME` and `SSL_CERT_FILE` don't. Nor does `PWD`, the shell's working folder. Where the provider's error quotes a secret's value 8 characters or longer, such as a token it found, the message shows `[REDACTED]` in its place, in every report format and in `--output-file`. Other values print as they are, such as `HOME`, `PATH`, or a sign-in block's tenant, region, project or host.
+A step's message that quotes a sign-in block's error does not print a secret's value from the test's environment: the one `runbooks test` started in, with the test's `env` on top, other sign-in blocks' variables included. That holds for a run that fails because a sign-in block could not give it its credentials, as in "cloud could not give the run its credentials: …", too. The window and an agent redact the narrower set the block's provider runs with. A variable is a secret when one of its name's words is one of these: `APIKEY`, `AUTH`, `BEARER`, `CERTIFICATE`, `COOKIE`, `CRED`, `CREDENTIAL`, `CREDENTIALS`, `CREDS`, `JWT`, `KEY`, `KEYS`, `PASS`, `PASSPHRASE`, `PASSWD`, `PASSWORDS`, `PAT`, `PRIVATE`, `PWD`, `SAS`, `SECRETS`, `SESSION`, `SIGNATURE` or `TOKENS`, or ends in one of these: `PASSWORD`, `SECRET` or `TOKEN`. A name's words are its runs of letters, in any case. A listed word counts only whole, and an ending also at the end of a longer word: `DB_PASSWORD`, `PGPASSWORD`, `github-token` and `TOKEN2` name secrets, and `PATH`, `KEYCHAIN_DIR`, `GIT_AUTHOR_NAME` and `SSL_CERT_FILE` don't. Nor does `PWD`, the shell's working folder. Where the provider's error quotes a secret's value 8 characters or longer, such as a token it found, the message shows `[REDACTED]` in its place, in every report format and in `--output-file`. It is taken out before the provider's words are cut, so no part of it is left where they end. Other values print as they are, such as `HOME`, `PATH`, or a sign-in block's tenant, region, project or host. The provider's words are at most 2,000 UTF-16 code units, ending with a note of how many characters they had where they were longer, and each invisible or control character in them, such as ESC or U+202E, prints as its code point, `[U+202E]`. A login that lacks what the block requires says "The signed-in identity does not hold what the block requires." and then "The provider said:" and the provider's words, if it gave any.
 
 - **`<GitAuth>`** looks for a token where the app looks, by its `detectCredentials` sources and its provider and host props: see [GitAuth](/authoring/blocks/gitauth/). Under test it takes the token at face value. It sends it nowhere, runs neither `gh` nor `glab`, and opens no browser, so a fake token is enough, and a test shows that the block is wired up, not that the token works. A block that names it in `envFrom` gets its variables, such as `GITHUB_TOKEN`.
 - **`<AwsAuth>`, `<GoogleAuth>` and `<AzureAuth>`** sign in through their credential plugins, as the app does. Each looks for credentials as its page's Credential detection says, in the environment `runbooks test` starts in, with a test's `env` on top, so a step that finds working credentials reaches AWS, Google Cloud or Azure. Where none are set, as in most CI jobs, write `expect: skip` for their steps, and `expect: blocked` for the blocks that name them in `envFrom`. A compiled `runbooks` runs the plugins from its own folder, and from source it runs the ones `just fetch-plugins` puts in the repository's `resources/bin`. Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, it signs them in against fakes that never contact a cloud, as each block's page says. A compiled `runbooks`, whatever its file is named, never does.
@@ -490,13 +488,13 @@ tests:
 
 git takes the longest URL that matches, so `https://github.com/acme/infra` and `https://github.com/acme/infra-live` can each have a bundle of their own.
 
-A clone into a folder that is already there, such as one an earlier step cloned, fails its step unless the step says what to do with the folder, as the person chooses in the app: `existing_folder: delete` deletes it and clones, and `existing_folder: use` uses it as it is, when it is a checkout of the same repository. See [Where the clone goes](/authoring/blocks/gitclone/#where-the-clone-goes).
+A clone into a folder that is already there, such as one an earlier step cloned, fails its step unless the step says what to do with the folder, as the person chooses in the app: `answer: delete` deletes it and clones, and `answer: use` uses it as it is, when it is a checkout of the same repository. See [Where the clone goes](/authoring/blocks/gitclone/#where-the-clone-goes).
 
 ```yaml
 steps:
   - block: clone-infra
   - block: clone-infra-again    # the same Local Path
-    existing_folder: use
+    answer: use
 ```
 
 A clone sends a token only when it has one: from the sign-in block its `gitAuthId` or `envFrom` names. Without one it clones anonymously, whatever token the environment holds. See [Private repositories](/authoring/blocks/gitclone/#private-repositories).
@@ -580,7 +578,7 @@ tests:
         expect: success
 ```
 
-A `set_outputs` that names an output the block's `outputs` prop doesn't list is an error at its line in `runbook_test.yml`. Without `set_outputs`, the step fails with `Needs input`, naming the outputs. A test with no `steps` leaves an `<Iframe>` with `outputs` that its `inputs` don't name as it is, and skips its step, so blocks that read its outputs stay blocked. An `<Iframe>` without `outputs` sets nothing, and its step succeeds.
+A `set_outputs` that names an output the block's `outputs` prop doesn't list is an error at its line in `runbook_test.yml`, unless parsing the runbook finds errors in the block's configuration: then its outputs can't be read, so the test runs and the step fails with those errors. Without `set_outputs`, the step fails with `Needs input`, naming the outputs. A test with no `steps` leaves an `<Iframe>` with `outputs` that its `inputs` don't name as it is, and skips its step, so blocks that read its outputs stay blocked. An `<Iframe>` without `outputs` sets nothing, and its step succeeds.
 
 ## Testing DirPicker blocks
 
@@ -642,6 +640,32 @@ runbooks test ./runbooks/...
 ```
 
 Runbooks are tested one at a time. `--max-parallel N`, or `RUNBOOKS_MAX_PARALLEL`, tests up to N at once, but for those whose test file sets `parallelizable: false`, which are tested alone, after the others. Each runbook's tests still run in order. A `/...` walk doesn't enter `node_modules` or a folder whose name starts with `.`.
+
+### Logs
+
+With `-v`, the runner prints each block's log to stderr as the block writes it, each line after the runbook's path and the block's ID:
+
+```text
+rb/runbook.mdx deploy | deploying
+```
+
+Each line is the script's output as the script printed it: Runbooks hides secrets in its own messages, not in a script's output, so a script that echoes a sensitive input or a credential's token shows it here, as it does in the window and to an agent. See [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs).
+
+A block's log keeps its latest run's newest lines: at most 10,000 lines, and at most 2,097,152 characters (2 MiB of ASCII text), whichever it reaches first. So it keeps about 2,100 lines of 1,000 characters. If a script writes more than that in a quarter of a second, or faster than the runner prints, the runner can miss lines, and reads them from the block. Where the block no longer has them, it prints one line in their place that says how many:
+
+```text
+rb/runbook.mdx deploy | [Runbooks dropped 1200 lines here: the block's log kept only its newest]
+```
+
+If the block ran again before the runner caught up, the runner can't count what the earlier run lost, and prints `[Runbooks may have dropped lines here: the block's log kept only its newest run]` after the last line it printed of that run. If it can't read the block's log, the line says so: `[runbooks test could not read 3 lines here from the block's log]`.
+
+As a test case ends, the runner waits up to 5 seconds in all for the log to print what's left, including what closing the case's session logs. If stderr is read too slowly for that, it stops waiting, and for each block whose lines it hasn't printed it prints one line saying how many:
+
+```text
+rb/runbook.mdx deploy | [Runbooks stopped waiting: 120 lines of the log may be missing]
+```
+
+A block that was still running, or ran again, may have logged more than the runner knows of, so its line has no count: `[Runbooks stopped waiting: lines of the log may be missing]`.
 
 ### Warnings
 

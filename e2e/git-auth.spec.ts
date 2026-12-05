@@ -40,7 +40,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { runInMain } from "../electron/e2e/main-process.ts"
+import { runInMain } from "./main-process.ts"
 import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"
@@ -225,9 +225,20 @@ test.describe("GitAuth in the window", () => {
     await trust(page)
 
     // A block without a title shows the configuration error in its place.
-    await expect(blockOf(page, "untitled").getByLabel("Configuration errors")).toContainText(
-      "<GitAuth> needs the `title` prop.",
+    await expect(
+      blockOf(page, "untitled").getByLabel("Configuration errors", { exact: true }),
+    ).toContainText("<GitAuth> needs the `title` prop.")
+    // A GitLab instance over plain http:// gets the token unencrypted, so it needs allowPlainHttp.
+    await expect(
+      blockOf(page, "plain_http").getByLabel("Configuration errors", { exact: true }),
+    ).toContainText(
+      "it names http://gitlab.corp.example, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true}",
     )
+    // The block that sets it is drawn, with no error.
+    const allowed = blockOf(page, "plain_http_allowed")
+    await expect(allowed.locator(".block-title")).toHaveText("Sign in to the lab's GitLab")
+    await expect(allowed.locator(".block-title")).toBeVisible()
+    await expect(allowed.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
 
     const off = blockOf(page, "off")
     await expect(off.getByRole("tab")).toHaveText(["Sign in with GitHub", "Personal Access Token"])
@@ -240,7 +251,7 @@ test.describe("GitAuth in the window", () => {
     const field = off.getByRole("textbox", { name: /^Personal Access Token/ })
     await expect(field).toHaveAttribute("type", "password")
     await field.fill(TYPED)
-    await off.getByRole("button", { name: "Sign in" }).click()
+    await off.getByRole("button", { name: "Authenticate" }).click()
 
     // Then the provider, then the host: gitlab.com, GitLab's only host here,
     // and Other instance…, which the list offers below it.
@@ -351,7 +362,7 @@ test.describe("GitAuth in the window", () => {
       const git = blockOf(page, "git")
       await git.getByRole("tab", { name: "Personal Access Token" }).click()
       await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
-      await git.getByRole("button", { name: "Sign in" }).click()
+      await git.getByRole("button", { name: "Authenticate" }).click()
 
       // The hosts it knows, github.com first, then Other instance…, reached from the keyboard.
       const hosts = git.getByRole("group", { name: "Choose the Host" })
@@ -412,6 +423,76 @@ test.describe("GitAuth in the window", () => {
     }
   })
 
+  test("expiry: a sign-in whose token GitHub says expires says the login has expired or is about to, five minutes before, and the block that names it waits for it again", async ({
+    launch,
+  }, testInfo) => {
+    // The token expires 5 minutes and 15 seconds after its first check, as
+    // every check says: the block holds it for 15 seconds.
+    let expiry: string | undefined
+    const forge = await forgeStandIn(({ method, url }) =>
+      method === "GET" && url === "/api/v3/user"
+        ? [
+            200,
+            { login: "octo-e2e", name: "Octo E2E" },
+            { "github-authentication-token-expiration": (expiry ??= githubExpiry(5 * 60 + 15)) },
+          ]
+        : [404, { message: "Not Found" }],
+    )
+    try {
+      const cliConfig = testInfo.outputPath("cli-config")
+      fs.mkdirSync(cliConfig, { recursive: true })
+      const { page } = await launch({
+        args: [testdata("other-instance")],
+        env: {
+          FORGE: forge.host,
+          NODE_EXTRA_CA_CERTS: forge.ca,
+          GH_CONFIG_DIR: cliConfig,
+          GLAB_CONFIG_DIR: cliConfig,
+        },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+
+      const git = blockOf(page, "git")
+      await git.getByRole("tab", { name: "Personal Access Token" }).click()
+      await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+      await git.getByRole("button", { name: "Authenticate" }).click()
+      const hosts = git.getByRole("group", { name: "Choose the Host" })
+      await hosts.getByRole("button", { name: "Other instance…" }).click()
+      await hosts.getByRole("textbox", { name: "Host" }).fill(forge.host)
+      await hosts.getByRole("button", { name: "Use" }).click()
+      await expect(git.getByText("Signed in.")).toBeVisible()
+      await expect(cardOf(page, "git")).toHaveText([
+        "signed in as",
+        "octo-e2e",
+        "provider",
+        "GitHub (github)",
+        "host",
+        forge.host,
+        "expires",
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/,
+      ])
+      const deploy = blockOf(page, "deploy")
+      await expect(deploy.getByText("Waiting for:")).toHaveCount(0)
+
+      // Five minutes before the expiry, 15 seconds on: the block says so, and
+      // deploy waits for it again, its link scrolling to it. The engine's
+      // watch wakes then (credentials.ts), so the wait is the 15 seconds and
+      // the slack of a slow runner.
+      await expect(git.getByRole("alert")).toHaveText(
+        "The login has expired or is about to. Sign out, then sign in again.",
+        { timeout: 45_000 },
+      )
+      await expect(deploy.getByText("Waiting for:")).toBeVisible()
+      await expect(deploy.getByRole("link", { name: "git", exact: true })).toHaveAttribute(
+        "href",
+        "#runbook-block-git",
+      )
+    } finally {
+      await forge.close()
+    }
+  })
+
   test("glab: a self-hosted GitLab glab is logged into is found, with where it was found, and signing in another way lists glab's hosts after gitlab.com", async ({
     launch,
   }, testInfo) => {
@@ -446,7 +527,7 @@ test.describe("GitAuth in the window", () => {
       await gitlab.getByRole("button", { name: "Sign in another way" }).click()
       await gitlab.getByRole("tab", { name: "Personal Access Token" }).click()
       await gitlab.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
-      await gitlab.getByRole("button", { name: "Sign in" }).click()
+      await gitlab.getByRole("button", { name: "Authenticate" }).click()
       await gitlab
         .getByRole("group", { name: "Choose the Provider" })
         .getByRole("button", { name: "GitLab (gitlab)" })
@@ -543,3 +624,8 @@ test.describe("GitAuth in the window", () => {
     }
   })
 })
+
+/** GitHub's token expiry header, `seconds` from now: "2026-11-30 21:04:01 UTC". */
+function githubExpiry(seconds: number): string {
+  return `${new Date(Date.now() + seconds * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`
+}

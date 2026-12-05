@@ -13,8 +13,8 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Layer } from "effect"
-import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
+import { Effect, Layer, Result } from "effect"
+import { gitSpawnEnvIn } from "@runbooks/core/domain/git/gitCliClient"
 import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
@@ -224,7 +224,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("user-filter")).toBe(true)
   })
 
-  // Review of #860: git runs status, diff and add again inside each
+  // git runs status, diff and add again inside each
   // initialized submodule, and that git reads the submodule's own config.
   it("runs no filter an initialized submodule's own config names, a nested one's too", async () => {
     /** A bare repository whose one commit holds f.txt, its filter `name` named for every file. */
@@ -300,32 +300,76 @@ describe("a checkout's own git config and hooks (real git)", () => {
     plain(repo, ["commit", "-q", "-m", name])
   }
 
-  // Review of #922: git enters a populated gitlink whether or not
+  // git enters a populated gitlink whether or not
   // .gitmodules names it, so its own config is read as a submodule's is.
-  it("runs no filter the config of a populated gitlink .gitmodules does not name names", async () => {
-    const stray = path.join(repo, "stray")
-    strayGitlink(stray, "stray")
-    plain(stray, ["config", "filter.stray.clean", marker("stray-filter", "cat")])
-    fs.writeFileSync(path.join(stray, "f.txt"), "two\n")
+  // Its path is the repository's to choose, line breaks and all, and so is
+  // how its config has git print one.
+  it.each([
+    ["a plain name", "stray", {}],
+    ["a line feed", "stray\nlf", {}],
+    ["a carriage return", "stray\rcr", {}],
+    ["a carriage return and a line feed", "stray\r\ncrlf", {}],
+    ["UTF-8 that isn't ASCII", "stray-caf\u00e9", {}],
+    [
+      "UTF-8 that isn't ASCII, with the checkout's core.quotePath off",
+      "stray-caf\u00e9",
+      { quotePath: "false" },
+    ],
+  ])(
+    "runs no filter the config of a populated gitlink .gitmodules does not name names, at %s",
+    async (_at, at, { quotePath }: { quotePath?: string }) => {
+      if (quotePath !== undefined) plain(repo, ["config", "core.quotePath", quotePath])
+      const stray = path.join(repo, at)
+      strayGitlink(stray, "stray")
+      plain(stray, ["config", "filter.stray.clean", marker("stray-filter", "cat")])
+      fs.writeFileSync(path.join(stray, "f.txt"), "two\n")
 
-    plain(repo, ["status", "--porcelain"])
-    expect(fs.readdirSync(marks)).toEqual(["stray-filter"])
-    clearMarks()
+      plain(repo, ["status", "--porcelain"])
+      expect(fs.readdirSync(marks)).toEqual(["stray-filter"])
+      clearMarks()
 
-    for (const op of [
-      (git: GitClientShape) => git.status(repo),
-      (git: GitClientShape) => git.diff(repo),
-      (git: GitClientShape) => git.stageAll(repo),
-    ]) {
-      expect(await run(op)).toMatchObject({
-        _tag: "Failure",
-        failure: { stderr: expect.stringContaining("clean filter 'stray' failed") },
-      })
-    }
-    expect(fs.readdirSync(marks)).toEqual([])
+      for (const op of [
+        (git: GitClientShape) => git.status(repo),
+        (git: GitClientShape) => git.diff(repo),
+        (git: GitClientShape) => git.stageAll(repo),
+      ]) {
+        expect(await run(op)).toMatchObject({
+          _tag: "Failure",
+          failure: { stderr: expect.stringContaining("clean filter 'stray' failed") },
+        })
+      }
+      expect(fs.readdirSync(marks)).toEqual([])
+    },
+  )
+
+  // A path that isn't UTF-8 has no exact name in a string, so Runbooks
+  // can't look in the folder git would enter for it.
+  it("runs no git where the index lists a gitlink whose path isn't UTF-8, and names it as git prints it", async () => {
+    const commit = plain(repo, ["rev-parse", "HEAD"]).trim()
+    execFileSync("git", ["update-index", "--index-info"], {
+      cwd: repo,
+      env: process.env,
+      input: Buffer.concat([
+        Buffer.from(`160000 ${commit} 0\tstray`),
+        Buffer.from([0xff]),
+        Buffer.from("name\n"),
+      ]),
+    })
+    // The failure alone: an environment, on success, holds the test process's.
+    const failureOf = (result: Result.Result<unknown, unknown>) =>
+      Result.isFailure(result) ? result.failure : "succeeded"
+    const unreadable = { _tag: "GitError", stderr: expect.stringContaining("stray\\377name") }
+    const env = await Effect.runPromise(
+      gitSpawnEnvIn(repo, process.env).pipe(
+        Effect.provide(Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)),
+        Effect.result,
+      ),
+    )
+    expect(failureOf(env)).toMatchObject(unreadable)
+    expect(failureOf(await run((git) => git.status(repo)))).toMatchObject(unreadable)
   })
 
-  // Review of #922 (runbooks-reviewer): a fresh clone of a repository that
+  // A fresh clone of a repository that
   // committed a nested one holds an empty folder at its gitlink, which git
   // never enters; `git submodule foreach` refused it, and every git with it.
   it("runs status, diff and add in a clone whose gitlink .gitmodules does not name is empty, or gone", async () => {
@@ -350,7 +394,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(gone.map((result) => result._tag)).toEqual(["Success", "Success"])
   })
 
-  // Review of #930: a git for each gitlink, populated or not, before
+  // A git for each gitlink, populated or not, before
   // every git Runbooks runs.
   it("runs no git for a gitlink with no .git, and git's own test for a .git that names no repository", async () => {
     strayGitlink(path.join(repo, "vendored"), "vendored")
@@ -456,7 +500,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
     ])
   })
 
-  // Review of #860: git runs a local remote's receive-pack, and its hooks,
+  // git runs a local remote's receive-pack, and its hooks,
   // on this machine, and clears command-scope config for it.
   it("pushes to no repository on this machine, whose hooks would run: a path, a file:// URL, or one pushInsteadOf names", async () => {
     const dest = path.join(repo, ".git", "dest.git")
@@ -535,7 +579,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
       })
     })
 
-    // Review of #860: push.recurseSubmodules=on-demand pushes a submodule's
+    // push.recurseSubmodules=on-demand pushes a submodule's
     // new commits first, to the remote the submodule's own config names.
     it("pushes no submodule, whatever the checkout's push.recurseSubmodules says", async () => {
       const subOrigin = path.join(tmp, "sub.git")
@@ -601,7 +645,7 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("user-ssh")).toBe(true)
   })
 
-  // Review of #860: git ranks core.sshCommand above GIT_SSH, so a GIT_SSH
+  // git ranks core.sshCommand above GIT_SSH, so a GIT_SSH
   // that is not ssh or plink fell back to the checkout's own.
   it("reaches an ssh remote with GIT_SSH, a wrapper, not the checkout's core.sshCommand", async () => {
     plain(repo, ["remote", "add", "origin", "ssh://git@example.invalid/o/r.git"])

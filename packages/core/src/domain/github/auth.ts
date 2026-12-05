@@ -4,7 +4,6 @@
 import { Effect } from "effect"
 import YAML from "yaml"
 import { join } from "node:path"
-import { GitHubClient } from "../../services/GitHubClient.ts"
 import type { GitHubTokenType } from "../../services/GitHubClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -13,6 +12,7 @@ import { detectCliToken, buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
 import { DEFAULT_GITHUB_HOST, githubHostKind, tryNormalizeGitHubHost } from "../git/github-host.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
+import { shellWord, unsafeShellWord } from "../exec/blockEnv.ts"
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -51,20 +51,6 @@ export const GH_ENV_OVERRIDES: CliEnvOverrides = {
 export { ENV_PREFIX_PATTERN }
 
 // ---------------------------------------------------------------------------
-// Token Validation
-// ---------------------------------------------------------------------------
-
-/**
- * Validate a GitHub token by calling the host's API (GET /user). `host`
- * defaults to github.com.
- */
-export const validateToken = (token: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.validateToken(token, host)
-  })
-
-// ---------------------------------------------------------------------------
 // Token Type Detection
 // ---------------------------------------------------------------------------
 
@@ -90,26 +76,6 @@ export const detectTokenType = (token: string): GitHubTokenType => {
 // ---------------------------------------------------------------------------
 
 /**
- * Start an OAuth device flow. Returns the device code, user code, and
- * verification URI that should be presented to the user.
- */
-export const startOAuthDeviceFlow = (clientId: string, scopes: string[], host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.startOAuthDeviceFlow(clientId, scopes, host)
-  })
-
-/**
- * Poll for the OAuth token after the user has completed browser-based
- * device authorization.
- */
-export const pollOAuthToken = (clientId: string, deviceCode: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.pollOAuthToken(clientId, deviceCode, host)
-  })
-
-/**
  * Pick the OAuth app client ID for a device flow against `host`, or
  * undefined when none may be used. github.com falls back to the Gruntwork
  * app; an enterprise host (GHES or ghe.com) needs an OAuth app registered on
@@ -122,10 +88,20 @@ export const resolveOAuthClientId = (host: string, configured?: string): string 
   return githubHostKind(host) === "dotcom" ? (clientId ?? DEFAULT_GITHUB_OAUTH_CLIENT_ID) : clientId
 }
 
-/** User-facing copy for an enterprise host with no OAuth app configured. */
+/**
+ * User-facing copy for an enterprise host with no OAuth app configured. It
+ * holds whether the block has no `oauthClientId`, one for another host (a
+ * string is for the host it pins, or github.com), or a map without `host`.
+ * It ends with gh's command, in no quotes of its own, its host quoted by
+ * the owner (`shellWord`), as a person pastes it; a host that can't be
+ * pasted (`unsafeShellWord`) gets no command.
+ */
 export const oauthUnavailableMessage = (host: string): string =>
-  `Sign-in with GitHub isn't set up for ${host}: it needs an OAuth app registered on that instance ` +
-  `(the block's oauthClientId). Use a personal access token or 'gh auth login --hostname ${host}' instead.`
+  `Sign-in with GitHub isn't set up for ${host}: it needs the client ID of an OAuth app registered on that instance, ` +
+  `and the block's oauthClientId gives none for ${host}. Use a personal access token instead` +
+  (unsafeShellWord(host) === undefined
+    ? `, or run: gh auth login --hostname ${shellWord(host)}`
+    : ".")
 
 // ---------------------------------------------------------------------------
 // Credential Detection
@@ -395,8 +371,8 @@ export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
         const proc = yield* spawner.spawn("gh", ["auth", "status", "--hostname", host], {
           env: childEnv,
         })
-        const { lines } = yield* collectOutput(proc, GH_STATUS_TIMEOUT_MS)
-        return parseGhCliScopes(lines.map((line) => line.line).join("\n"))
+        const { stdout, stderr } = yield* collectOutput(proc, GH_STATUS_TIMEOUT_MS)
+        return parseGhCliScopes([...stdout, ...stderr].join("\n"))
       }).pipe(Effect.scoped),
     )
 
@@ -529,58 +505,3 @@ export const detectHostsYmlCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
  */
 export const detectGhConfigHosts = () =>
   readGhHostsYml().pipe(Effect.map((content) => (content ? parseGhHosts(content) : [])))
-
-// ---------------------------------------------------------------------------
-// GitHub API Queries
-// ---------------------------------------------------------------------------
-
-/**
- * List organizations the authenticated user belongs to.
- */
-export const listOrgs = (token: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.listOrgs(token, host)
-  })
-
-/**
- * List repositories for an organization, with optional name filter.
- */
-export const listRepos = (token: string, org: string, query?: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.listRepos(token, org, query, host)
-  })
-
-/**
- * Fetch a single repository by owner/name, including immutable numeric IDs.
- */
-export const getRepo = (token: string, owner: string, repo: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.getRepo(token, owner, repo, host)
-  })
-
-/**
- * List refs (branches and tags) for a repository, with optional filter.
- */
-export const listRefs = (
-  token: string,
-  owner: string,
-  repo: string,
-  query?: string,
-  host?: string,
-) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.listRefs(token, owner, repo, query, host)
-  })
-
-/**
- * List labels defined on a repository.
- */
-export const listLabels = (token: string, owner: string, repo: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.listLabels(token, owner, repo, host)
-  })

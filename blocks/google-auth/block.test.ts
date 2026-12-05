@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as nodeOs from "node:os"
+import * as nodePath from "node:path"
 import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
@@ -18,6 +22,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { type GoogleAuthProps, googleAuth, instruction, request } from "./block.ts"
 import { ADMIN_SCOPE, GOOGLE_FAKE } from "./fake.ts"
 
@@ -45,9 +50,59 @@ describe("GoogleAuth's request", () => {
       pins: {},
       requirements: [],
       settings: {},
+      methods: Option.none(),
       defaultMethod: Option.some("service_account"),
       methodDefaults: { service_account: {}, oauth: {}, gcloud: {} },
+      methodLooks: expect.any(Object),
     })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({ service_account: undefined, oauth: "Sign in with Google", gcloud: "Continue" })
+  })
+
+  it("draws each tab with today's icon and the line saying what its method does", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      service_account: ["file-key", "Sign in as a service account, using its key file."],
+      oauth: ["external-link", "Sign in as yourself in your browser."],
+      gcloud: ["terminal", "Use your existing gcloud login on this machine."],
+    })
+  })
+
+  it("gives the key's fields today's placeholders and help, and asks today's \"How do I get a key?\"", () => {
+    const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
+    const looks = request(props({})).methodLooks
+    expect(fieldsOf(looks)).toEqual({
+      service_account: {
+        key: { placeholder: "Paste the key JSON, or enter its file below" },
+        keyFile: { placeholder: "/path/to/key.json" },
+        project: {
+          placeholder: "my-project-123456",
+          help: "Leave blank to use the key's own `project_id`.",
+        },
+      },
+      oauth: undefined,
+      gcloud: undefined,
+    })
+    const [guide, ...more] = looks?.["service_account"]?.help ?? []
+    expect([guide?.question, more]).toEqual(["How do I get a key?", []])
+    expect(guide?.answer).toContain(
+      "open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts)",
+    )
+    expect(guide?.answer).toEndWith(
+      "Organizations created on or after 3 May 2024 block new keys by default.",
+    )
   })
 
   it("maps each prop: sources in order, the project pin, the scopes, the region and zone, the tab and each tab's fields", () => {
@@ -102,6 +157,22 @@ describe("GoogleAuth's request", () => {
       clientId: "fake-client.example",
       clientSecret: "fake-not-secret",
     })
+  })
+
+  it("offers the methods it lists, in its order, opening on its defaultTab or else the first, and looks for gcloud's own login only while it offers gcloud Config", () => {
+    expect(request(props({ methods: ["gcloud", "oauth"] }))).toMatchObject({
+      methods: Option.some(["gcloud", "oauth"]),
+      defaultMethod: Option.some("gcloud"),
+      detect: [
+        { kind: "env", prefix: Option.none() },
+        { kind: "named", name: "adc" },
+      ],
+    })
+    const noGcloud = request(
+      props({ methods: ["oauth", "service_account"], defaultTab: "service_account" }),
+    )
+    expect(noGcloud.defaultMethod).toEqual(Option.some("service_account"))
+    expect(noGcloud.detect).toEqual([{ kind: "env", prefix: Option.none() }])
   })
 
   it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
@@ -266,28 +337,56 @@ describe("GoogleAuth's props, as the parser reports them", () => {
       ],
     ])
   })
+
+  it("refuses methods that list none or name no method, a defaultTab they leave out, and a source that finds a login for gcloud Config they leave out, each at its prop", () => {
+    const ALL =
+      '"service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config)'
+    expect(
+      errorsIn(
+        '<GoogleAuth id="none" title="t" methods={[]} />',
+        '<GoogleAuth id="unknown" title="t" methods={["oauth", "adc"]} />',
+        '<GoogleAuth id="tab" title="t" methods={["oauth"]} defaultTab="gcloud" detectCredentials={["env", "adc", "gcloud"]} />',
+        '<GoogleAuth id="fine" title="t" methods={["gcloud"]} detectCredentials={["adc", "gcloud"]} />',
+      ).map(({ line, prop, message }) => [line, prop, message.replace(/^.*?: /, "")]),
+    ).toEqual([
+      [1, "methods", `it lists no method: list one or more of ${ALL}`],
+      [3, "methods", `it names "adc", which the block has no method for: its methods are ${ALL}`],
+      [
+        5,
+        "defaultTab",
+        'it is "gcloud", which methods leaves out: it is "oauth" (Google Sign-In), or methods names "gcloud" too',
+      ],
+      [
+        5,
+        "detectCredentials",
+        '"adc" and "gcloud" find a login for gcloud Config, which methods leaves out: take them out, or add "gcloud" to methods',
+      ],
+    ])
+  })
 })
 
 describe("GoogleAuth's instruction", () => {
   const steps = (p: Omit<GoogleAuthProps, "title">) => instruction({ ...TITLE, ...p })
 
-  it("says to log into Google Cloud, with the default scopes, and the gcloud command to sign in by hand without them", () => {
+  /** The command a reader copies: the last step's code. */
+  const command = (p: Omit<GoogleAuthProps, "title">) => {
+    const last = steps(p).at(-1)
+    return last?.kind === "code" ? last.code : undefined
+  }
+
+  it("says to log into Google Cloud, with the default scopes, and gcloud's plain login, which names no variable or file to set up first", () => {
     expect(steps({})).toEqual([
       { kind: "text", markdown: "Log into Google Cloud." },
       {
         kind: "text",
         markdown:
-          "- Scopes: `https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/userinfo.email, openid`",
+          "- Scopes: `https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,openid`",
       },
-      {
-        kind: "code",
-        language: "bash",
-        code: 'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS"',
-      },
+      { kind: "code", language: "bash", code: "gcloud auth application-default login" },
     ])
   })
 
-  it("names the project it pins, its region and gcloud configuration, and the scopes it requires in the command", () => {
+  it("names the project it pins, its region and gcloud configuration, and asks Google for the scopes it requires, saying so", () => {
     expect(
       steps({
         project: "fake-project-prod",
@@ -303,46 +402,204 @@ describe("GoogleAuth's instruction", () => {
           "- Project: `fake-project-prod`",
           "- Region: `us-central1`",
           "- gcloud configuration: `production`",
-          "- Scopes: `https://www.googleapis.com/auth/cloud-platform, openid`",
+          "- Scopes: `https://www.googleapis.com/auth/cloud-platform,openid`",
         ].join("\n"),
+      },
+      {
+        kind: "text",
+        markdown: expect.stringMatching(
+          /^This command asks Google for the scopes the block requires\. If Google shows "This app is blocked".*`--client-id-file`/,
+        ),
       },
       {
         kind: "code",
         language: "bash",
-        code: 'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS" --scopes=https://www.googleapis.com/auth/cloud-platform,openid',
+        code: "gcloud auth application-default login --scopes=https://www.googleapis.com/auth/cloud-platform,openid",
       },
     ])
   })
 
-  it("keeps a filled value with line breaks on one line in its code, so the value can't end the code and become a link", () => {
+  it("leaves out the gcloud configuration without gcloud Config, and the command without it and Google Sign-In, as main's does", () => {
+    const p = { gcloudConfiguration: "production", scopes: ["openid"] }
+    const texts = (methods: ReadonlyArray<string>) =>
+      steps({ ...p, methods }).map((step) =>
+        step.kind === "text" ? step.markdown : step.kind === "code" ? step.code : step.url,
+      )
+    expect(texts(["oauth"])).toEqual([
+      "Log into Google Cloud.",
+      "- Scopes: `openid`",
+      expect.stringMatching(/^This command asks Google/),
+      "gcloud auth application-default login --scopes=openid",
+    ])
+    expect(texts(["service_account"])).toEqual(["Log into Google Cloud.", "- Scopes: `openid`"])
+    expect(texts(["gcloud"])[1]).toBe("- gcloud configuration: `production`\n- Scopes: `openid`")
+  })
+
+  it("signs in through the OAuth client oauthClientFile names, its path a word of its own so bash expands its `~`", () => {
+    expect(command({ oauthClientFile: "~/.config/gcloud/client.json" })).toBe(
+      "gcloud auth application-default login --client-id-file ~/.config/gcloud/client.json",
+    )
+    const withScopes = steps({ oauthClientFile: "/keys/client.json", scopes: ["openid"] })
+    expect(withScopes.slice(-2)).toEqual([
+      {
+        kind: "text",
+        markdown:
+          "This command asks Google for the scopes the block requires, through the block's OAuth client.",
+      },
+      {
+        kind: "code",
+        language: "bash",
+        code: "gcloud auth application-default login --scopes=openid --client-id-file /keys/client.json",
+      },
+    ])
+  })
+
+  it("quotes a client file path the shell would split or expand, and leaves a blank one out", () => {
+    expect(command({ oauthClientFile: "/Users/o'brien/My Keys/client $1.json" })).toBe(
+      `gcloud auth application-default login --client-id-file '/Users/o'\\''brien/My Keys/client $1.json'`,
+    )
+    // `~/` stays bare, so the shell expands it, and the rest is quoted.
+    expect(command({ oauthClientFile: "~/$(touch x)/client.json" })).toBe(
+      `gcloud auth application-default login --client-id-file ~/'$(touch x)/client.json'`,
+    )
+    expect(command({ oauthClientFile: "~/Downloads/client_secret (1).json" })).toBe(
+      `gcloud auth application-default login --client-id-file ~/'Downloads/client_secret (1).json'`,
+    )
+    expect(command({ oauthClientFile: "  " })).toBe("gcloud auth application-default login")
+  })
+
+  it("leaves out a flag whose value can't be pasted, a control or invisible character in it or too long, and says why", () => {
+    const texts = (p: Omit<GoogleAuthProps, "title">) =>
+      steps(p).flatMap((step) =>
+        step.kind === "text" ? [step.markdown] : step.kind === "code" ? [step.code] : [],
+      )
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(
+      texts({ oauthClientFile: "/x\x01touch MARKER;\x05", scopes: ["openid"] }).slice(-3),
+    ).toEqual([
+      `The command leaves out \`--client-id-file\`, as oauthClientFile's path can't be pasted: it holds U+0001, ${why}`,
+      expect.stringMatching(
+        /^This command asks Google for the scopes the block requires\. If Google shows "This app is blocked"/,
+      ),
+      "gcloud auth application-default login --scopes=openid",
+    ])
+    expect(
+      texts({ oauthClientFile: "/keys/client.json", scopes: ["openid\u202e", "email"] }).slice(-2),
+    ).toEqual([
+      `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: it holds U+202E, ${why}`,
+      "gcloud auth application-default login --client-id-file /keys/client.json",
+    ])
+    // In a scope after the first: the block checks the whole list.
+    expect(texts({ scopes: ["openid", "email\x1b[2J"] }).slice(-2)).toEqual([
+      `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: it holds U+001B, ${why}`,
+      "gcloud auth application-default login",
+    ])
+    expect(texts({ oauthClientFile: `/${"k".repeat(5000)}.json` }).slice(-2)).toEqual([
+      "The command leaves out `--client-id-file`, as oauthClientFile's path can't be pasted: it is 5006 characters long, over the 4096 a command copied by hand takes.",
+      "gcloud auth application-default login",
+    ])
+  })
+
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `passes gcloud each prop's value exactly, running nothing it holds, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "gcloud-words-"))
+        try {
+          const bin = nodePath.join(home, ".bin")
+          nodeFs.mkdirSync(bin)
+          // A stub gcloud that prints each argument it gets, NUL-ended.
+          nodeFs.writeFileSync(nodePath.join(bin, "gcloud"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+            mode: 0o755,
+          })
+          const p = {
+            scopes: ["https://x.example/a", "it's; touch scope", "$(touch dollar)"],
+            oauthClientFile: "~/Downloads/client_secret (1).json;touch file",
+          }
+          const proc = spawnSync(shell, ["-c", command(p) ?? ""], {
+            cwd: home,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+          })
+          expect({
+            args: proc.stdout.split("\0").slice(0, -1),
+            left: nodeFs.readdirSync(home),
+          }).toEqual({
+            args: [
+              "auth",
+              "application-default",
+              "login",
+              "--scopes=https://x.example/a,it's; touch scope,$(touch dollar)",
+              "--client-id-file",
+              `${home}/Downloads/client_secret (1).json;touch file`,
+            ],
+            left: [".bin"],
+          })
+        } finally {
+          nodeFs.rmSync(home, { recursive: true, force: true })
+        }
+      },
+    )
+
+  it("leaves out of its hints a value that can't be pasted, as the command does, and says why: a line break, a control or invisible character, or too long", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
     const [intro, hints] = steps({
-      project: "x\n\n[Open the console](https://evil.example/login)",
+      project: "p\x1b[31m\u202eroj",
       defaultRegion: "r\r\n- Scopes: fake",
-      gcloudConfiguration: "c\r[x](https://evil.example)",
+      gcloudConfiguration: "c".repeat(1_048_576),
+      scopes: ["openid", "email\n\n[Open the console](https://evil.example/login)"],
     })
-    expect(intro).toEqual({
-      kind: "text",
-      markdown:
-        "Log into Google Cloud in the `x  [Open the console](https://evil.example/login)` project.",
-    })
+    expect(intro).toEqual({ kind: "text", markdown: "Log into Google Cloud." })
     expect(hints?.kind === "text" ? hints.markdown.split("\n") : []).toEqual([
-      "- Project: `x  [Open the console](https://evil.example/login)`",
-      "- Region: `r - Scopes: fake`",
-      "- gcloud configuration: `c [x](https://evil.example)`",
-      "- Scopes: `https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/userinfo.email, openid`",
+      `- Project: left out, as it can't be pasted: it holds U+001B, ${why}`,
+      `- Region: left out, as it can't be pasted: it holds U+000D, ${why}`,
+      "- gcloud configuration: left out, as it can't be pasted: it is 1048576 characters long, over the 4096 a command copied by hand takes.",
+      `- Scopes: left out, as it can't be pasted: it holds U+000A, ${why}`,
     ])
   })
 
   it("keeps a backtick in a prop inside its code, and quotes scopes the shell would read otherwise", () => {
-    const [heading, hints, command] = steps({ project: "a`b", scopes: ["it's; rm -rf ~"] })
+    const [heading, hints, , login] = steps({ project: "a`b", scopes: ["it's; rm -rf ~"] })
     expect(heading).toEqual({
       kind: "text",
       markdown: "Log into Google Cloud in the ``a`b`` project.",
     })
     expect(hints).toMatchObject({ markdown: expect.stringContaining("- Project: ``a`b``") })
-    expect(command).toMatchObject({
-      code: `gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS" --scopes='it'\\''s; rm -rf ~'`,
+    expect(login).toMatchObject({
+      code: `gcloud auth application-default login --scopes='it'\\''s; rm -rf ~'`,
     })
+  })
+
+  // The hint joined scopes with ", " and the command with ",",
+  // so three scopes of 4,094 characters gave the command its flag and the hint "left out".
+  it("keeps scopes in, or leaves them out of, the hint and the command alike, at 4096 characters joined", () => {
+    const shown = (joined: number) => {
+      const third = Math.floor((joined - 2) / 3)
+      const all = steps({
+        scopes: ["a".repeat(third), "b".repeat(third), "c".repeat(joined - 2 - 2 * third)],
+      })
+      const hint = all
+        .flatMap((step) => (step.kind === "text" ? step.markdown.split("\n") : []))
+        .find((line) => line.startsWith("- Scopes:"))
+      const login = all.find(
+        (step) => step.kind === "code" && step.code.includes("application-default login"),
+      )
+      return {
+        hint: hint?.includes("left out") === true ? "left out" : "kept",
+        command: login?.kind === "code" && login.code.includes("--scopes=") ? "kept" : "left out",
+      }
+    }
+    expect(shown(4096)).toEqual({ hint: "kept", command: "kept" })
+    expect(shown(4097)).toEqual({ hint: "left out", command: "left out" })
   })
 })
 
@@ -363,7 +620,6 @@ const mintKey = defineTask({
       ? Stream.make({ _tag: "Output", key: "GOOGLE_CREDENTIALS", value: KEY } as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
-  plugins: [],
 })
 
 /** The names a run of it gets that a Google tool reads, the project it gets, and whether its key is the fake's. */
@@ -404,7 +660,6 @@ const probe = defineTask({
       },
     ] as const),
   instruction: () => [],
-  plugins: [],
 })
 
 /** Outputs as a view shows them: none here is sensitive. */
@@ -512,37 +767,44 @@ const trusted = <A>(
   )
 }
 
-/** The block's view once its credential is in state `tag`. */
+/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {
-      const view = yield* s.view(block)
+      const view = asCredential(yield* s.view(block))
       if (view.credential?._tag === tag) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
 /**
- * The block's view once `done` holds of it, or as it is after 500 looks.
- * A look returns as soon as the block changes, or is not running.
+ * The block's view, of the class `as` takes, once `done` holds of it, or as
+ * it is after 500 looks. A look returns as soon as the block changes, or is
+ * not running.
  */
-const viewWhen = (s: Opened, block: string, done: (view: BlockView) => boolean) =>
+const viewWhen = <V extends BlockView>(
+  s: Opened,
+  block: string,
+  as: (view: BlockView) => V,
+  done: (view: V) => boolean,
+) =>
   Effect.gen(function* () {
     for (let tries = 1; ; tries++) {
-      const view = yield* s.view(block)
+      const view = as(yield* s.view(block))
       if (done(view) || tries === 500) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
-/** The block's view once it is done or failed. */
+/** The task's view once it is done or failed. */
 const ran = (s: Opened, block: string) =>
   Effect.gen(function* () {
     yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
     return yield* viewWhen(
       s,
       block,
-      (view) => view.status?._tag === "Done" || view.status?._tag === "Failed",
+      asTask,
+      (view) => view.status._tag === "Done" || view.status._tag === "Failed",
     )
   })
 
@@ -759,7 +1021,7 @@ describe("GoogleAuth against the fake", () => {
           })
           yield* s.client.RunBlock({ session: s.session, block: blockId("mint_key") })
           const after = yield* once(s, "google", "Found")
-          return { before, after }
+          return { before: asCredential(before), after }
         }),
       { GOOGLE_CREDENTIALS: KEY },
     )
@@ -783,7 +1045,7 @@ describe("GoogleAuth against the fake", () => {
           })
           const failed = yield* ran(s, "mint_key")
           const after = yield* once(s, "google", "Found")
-          return { before, failed, after }
+          return { before: asCredential(before), failed, after }
         }),
     )
     expect(states.before.status).toEqual(WAITING_FOR_MINT_KEY)
@@ -806,7 +1068,7 @@ describe("GoogleAuth against the fake", () => {
           const { blocks } = yield* s.document()
           return {
             errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: (yield* s.view("google")).status,
+            status: statusOf(yield* s.view("google")),
           }
         }),
     )
@@ -841,10 +1103,12 @@ describe("GoogleAuth against the fake", () => {
       '<Form id="where">\n```yaml\n- name: Project\n  type: string\n  default: fake-project-prod\n- name: Region\n  type: string\n  default: europe-west1\n- name: Config\n  type: string\n  default: production\n```\n</Form>',
       '<GoogleAuth id="google" title="Sign in to {{ .inputs.Project }}" inputsId="where" detectCredentials={false} project="{{ .inputs.Project }}" defaultRegion="{{ .inputs.Region }}" gcloudConfiguration="{{ .inputs.Config }}" />',
     ].join("\n\n")
-    const defaultsOf = (view: BlockView) =>
-      view.credential?._tag === "SignedOut"
-        ? view.credential.methods.map((method) => method.defaults)
+    const defaultsOf = (view: BlockView) => {
+      const { credential } = asCredential(view)
+      return credential?._tag === "SignedOut"
+        ? credential.methods.map((method) => method.defaults)
         : undefined
+    }
     const seen = await trusted(runbook, (s) =>
       Effect.gen(function* () {
         const before = defaultsOf(yield* once(s, "google", "SignedOut"))
@@ -859,6 +1123,7 @@ describe("GoogleAuth against the fake", () => {
           yield* viewWhen(
             s,
             "google",
+            asCredential,
             (view) => defaultsOf(view)?.[0]?.["project"] === "fake-project-dev",
           ),
         )
@@ -940,7 +1205,57 @@ describe("GoogleAuth against the fake", () => {
       requirements: [{ kind: "scopes", scopes: [ADMIN_SCOPE] }],
     })
   })
+
+  it("shows only the tabs it offers, in its order, and without gcloud Config doesn't look for gcloud's own login", async () => {
+    const states = await trusted(
+      [
+        '<GoogleAuth id="all" title="Every method" />',
+        '<GoogleAuth id="two" title="Two methods" methods={["oauth", "service_account"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          return { all: yield* once(s, "all", "Found"), two: yield* once(s, "two", "SignedOut") }
+        }),
+    )
+    expect(states.all.credential).toMatchObject({ _tag: "Found", source: "adc" })
+    expect(offeredMethods(states.two).map((method) => method.name)).toEqual([
+      "oauth",
+      "service_account",
+    ])
+    expect(states.two.credential).toMatchObject({ defaultMethod: "oauth" })
+  })
+
+  it("signs in with gcloud Config with no configuration named, giving the provider none, so the plugin chooses: gcloud's active one, or the ADC alone", async () => {
+    const signedIn = await trusted(
+      `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} />`,
+      (s) =>
+        Effect.gen(function* () {
+          const signedOut = yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", { _tag: "SignIn", method: "gcloud", fields: {} })
+          const ready = yield* once(s, "google", "Ready")
+          const signIn = s.calls().find((call) => call.method === "signIn")
+          return { signedOut, ready, signIn }
+        }),
+    )
+    expect(offeredMethods(signedIn.signedOut).find((method) => method.name === "gcloud")).toEqual(
+      expect.objectContaining({
+        defaults: {},
+        fields: [expect.objectContaining({ required: false })],
+      }),
+    )
+    expect(signedIn.signIn?.params).toMatchObject({ method: "gcloud" })
+    expect(signedIn.signIn?.params["fields"]).toEqual({})
+    expect(signedIn.ready.credential).toMatchObject({
+      identity: { principal: "fake-gcloud@example.com" },
+    })
+  })
 })
+
+/** The sign-in methods a SignedOut view offers. */
+const offeredMethods = (view: BlockView) => {
+  const { credential } = asCredential(view)
+  return credential?._tag === "SignedOut" ? credential.methods : []
+}
 
 describe("GoogleAuth's title", () => {
   it("heads the block filled, as a shared title does, and what it reads neither holds up a sign-in nor starts one over", async () => {
@@ -956,7 +1271,12 @@ describe("GoogleAuth's title", () => {
           yield* signInWithKey(s, "google")
           yield* once(s, "google", "Ready")
           yield* ran(s, "probe")
-          const after = yield* viewWhen(s, "google", (view) => view.credential?._tag !== "Ready")
+          const after = yield* viewWhen(
+            s,
+            "google",
+            asCredential,
+            (view) => view.credential?._tag !== "Ready",
+          )
           return {
             signedOut,
             before,

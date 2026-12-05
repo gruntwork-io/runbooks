@@ -26,25 +26,31 @@ const MAX_NESTING = 100
 const quoted = (quotes: number, text: string) => `${"> ".repeat(quotes)}${text}\n`
 
 test.describe("a runbook given on the command line", () => {
-  test("shows its title, headings, a list, a code block, a link and a block's frame", async ({
+  test("shows its name in the title bar, headings, a list, a code block, a link and a block's frame", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
     await expectCleanRunbook(page)
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+    await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
     await expect(runbookHeading(page, "Set up the network")).toBeVisible()
     // The body's list: the trust prompt above it lists the Command.
     await expect(page.locator(".runbook-body").getByRole("listitem")).toHaveText([
       "Create the VPC",
       "Add the subnets",
     ])
-    await expect(page.locator("pre code")).toHaveText("tofu apply -auto-approve")
+    // The markdown's code block, not setup's script above its Run.
+    await expect(page.locator("pre:not([aria-label='Script']) code")).toHaveText(
+      "tofu apply -auto-approve",
+    )
     await expect(page.getByRole("link", { name: "the OpenTofu docs" })).toHaveAttribute(
       "href",
       "https://opentofu.org/docs/",
     )
     const block = page.getByRole("region", { name: "<Command> block" })
-    await expect(block.locator(".block-id")).toHaveText("setup")
+    await expect(block.getByRole("button", { name: "Copy block ID" })).toHaveAttribute(
+      "aria-description",
+      "setup",
+    )
     await expect(block.getByText("The setup step's own markdown.")).toBeVisible()
   })
 
@@ -145,7 +151,7 @@ test.describe("a runbook given on the command line", () => {
     expect(headerHit).toBe("header")
   })
 
-  // Review of rebuild/main at ea085423, finding 8, and its follow-up: a closed <details>.
+  // The folded block is in a closed <details>.
   test("keeps an author's element from covering a block, and a block's wrapper from hiding it", async ({
     launch,
   }) => {
@@ -173,14 +179,14 @@ test.describe("a runbook given on the command line", () => {
     await expect(page.locator("#runbook-block-folded")).toBeHidden()
   })
 
-  // Review of #1071 at 2d9104e8: a table cell beside a block, sized by the
+  // A table cell beside a block, sized by the
   // author, put it 100,000 pixels right. 60 quotes around a block, or around
   // a table that holds one, put it past the body's right edge, where the
   // body's clip hid it and nothing scrolled to it.
-  // Review of #1141 at 48d90d29: 6 headings in superscripts raised a mark
+  // 6 headings in superscripts raised a mark
   // over the block before it, 12 drew a block 2,906px above the body's top,
   // and a titled span put its tooltip over a block's Run.
-  // Review of #1154 at a56c1c6b: a <sup> of 600px in an Admonition's own
+  // A <sup> of 600px in an Admonition's own
   // markdown covered the Run of the Command before it, and the unwrapped
   // text of an Admonition ran over a Command in a cell two rows tall.
   test("lets the person reach every block, its Run button under the pointer, whatever the author's markup does around it or in another block", async ({
@@ -308,7 +314,7 @@ test.describe("a runbook given on the command line", () => {
   test("refuses a runbook nested deeper, saying where, and serves the window", async ({
     launch,
   }, testInfo) => {
-    // runbooks-reviewer's runbook: Electron main ran out of stack opening it.
+    // Electron main ran out of stack opening a runbook this deep.
     const file = testInfo.outputPath("too-deep.mdx")
     fs.writeFileSync(file, `# Too deep\n\n${quoted(2000, "The bottom.")}`)
     const { page, output } = await launch({ args: [file] })

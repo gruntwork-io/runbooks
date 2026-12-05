@@ -6,18 +6,18 @@
  * This file imports `effect` only. Status, blockers and the form live beside
  * it in `status.ts` and `form.ts`.
  */
-import type { Array as Arr, Effect, Option, Redacted } from "effect"
+import type { Array as Arr, Effect, Option, Redacted, SchemaAST } from "effect"
 import { Predicate, Schema, SchemaGetter, Stream } from "effect"
-import type { FieldValue, FormSpec } from "./form.ts"
+import type { FieldValue, FormSpec, IconName } from "./form.ts"
 
 // ---------------------------------------------------------------------------
 // Closed sets
 // ---------------------------------------------------------------------------
 
 /**
- * How a block gets to done. A closed set: every client switches on it
- * exhaustively, so a fifth class fails the build until the app, the CLI and
- * MCP all handle it.
+ * How a block gets to done. A closed set: where a choice by class is a
+ * `switch` naming every class, a fifth class fails the typecheck
+ * (scripts/fifth-class.test.ts).
  */
 export const BlockClass = Schema.Literals(["display", "form", "task", "credential"])
 export type BlockClass = typeof BlockClass.Type
@@ -52,16 +52,24 @@ export const TaskLabels = Schema.Struct({
 export type TaskLabels = typeof TaskLabels.Type
 
 /**
- * What is gone of a task's done run, in its block's words, as the block's
- * check finds once a resumed session takes the run back
- * (`TaskBlock.checkResumed`): a GitClone's repository, gone from disk since
- * the session closed. The window draws `heading` over `message`.
+ * A warning under a block's description (the protocol's
+ * `BlockView.notices`). The window draws `heading` over `message`. Only
+ * the engine posts one, for any block:
+ *
+ * - in the block's words, when a resumed run's check finds what the run
+ *   left gone (`TaskBlock.checkResumed`), which also starts the block over:
+ *   a GitClone's repository, gone from disk since the session closed;
+ * - in the engine's, when a `freshPath` run's PATH is the one from before
+ *   (`TaskBlock.freshPath`), as the run starts.
+ *
+ * It goes when the block's next run starts, it is reset, or a reload
+ * starts it over. A session saves none.
  */
-export const Gone = Schema.Struct({
+export const Notice = Schema.Struct({
   heading: Schema.String,
   message: Schema.String,
 })
-export type Gone = typeof Gone.Type
+export type Notice = typeof Notice.Type
 
 /**
  * A task's words for its run (`TaskBlock.labels`): the same for every
@@ -112,10 +120,6 @@ export type TaskMessagesOf<P, S extends keyof P & string> = {
   readonly [K in keyof TaskMessages]?: StringPropOf<P> & S
 }
 
-/** The levels a block may use a driver plugin at. Anything beyond `read` makes a task external. */
-export const PluginLevel = Schema.Literals(["read", "create", "update", "delete"])
-export type PluginLevel = typeof PluginLevel.Type
-
 // ---------------------------------------------------------------------------
 // Identifiers and references
 // ---------------------------------------------------------------------------
@@ -156,7 +160,7 @@ export type BlockId = typeof BlockId.Type
  * none, or a blank one, the block is a configuration error, and `hint` says
  * what to write, such as `name the chapter, such as title="Deploy"`. Chapter
  * names a page with it, and each block that gives a default title in today's
- * app requires one in its place (the human's ruling, 2026-11-29).
+ * app requires one in its place, as no block can default a shared prop.
  */
 export const requiredTitle = (hint: string) =>
   Schema.String.check(
@@ -173,10 +177,10 @@ export const RunbookPath = Schema.NonEmptyString.pipe(Schema.brand("RunbookPath"
 export type RunbookPath = typeof RunbookPath.Type
 
 /**
- * The text of each file a block names in `runbookFiles`, as the engine read
- * and hashed it when the runbook opened. A file is keyed by the path as the
- * block named it; each file in a named folder, by its path joined to the
- * folder's.
+ * The text of each file a block names, in `runbookFiles` or as a script
+ * (`TaskBlock.scripts`), as the engine read and hashed it when the runbook
+ * opened. A file is keyed by the path as the block named it; each file in
+ * a named folder, by its path joined to the folder's.
  */
 export type RunbookTexts = ReadonlyMap<string, string>
 
@@ -205,8 +209,12 @@ export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
  * such as AwsAuth's `detectCredentials={["env", { block: "assume_role" }]}`.
  */
 export interface NestedReference<V> {
-  /** What each block the prop names must provide. */
-  readonly capability: Capability
+  /**
+   * What each block the prop names must provide. Not a capability a run
+   * gets the block of (`ReferencedBy`): that is one block, which a prop
+   * names alone.
+   */
+  readonly capability: Exclude<Capability, ResolvedCapability>
   /**
    * The blocks `value`, the prop's decoded value, names, in order. The
    * parser calls it while it parses, so it must not throw.
@@ -215,28 +223,65 @@ export interface NestedReference<V> {
 }
 
 /**
- * A block's own reference props. A prop whose decoded value is a
- * `ReferenceValue` may give the capability alone; any prop may give a
- * `NestedReference`. Each block a reference prop names is an edge, as a
- * `{{ .outputs.<id>.<key> }}` is, and an id no block has is a
- * configuration error. The block waits for it, unless it is a credential
- * block and its request's `detect` names that block in an `outputs`
- * source: detection walks those sources in order and waits at that one
- * only if the sources before it hold no login. The props every block of a
- * class shares (`dependsOn`, `envFrom`, `inputsId`) are the host's and are
- * not listed here.
+ * The props of `P` whose decoded value is a `ReferenceValue`, absent or not.
+ * An index signature, as the registry's `any` props have, names none.
  */
-export type References<P> = {
+type ReferenceValueProps<P> = {
+  readonly [K in keyof P & string]-?: string extends K
+    ? never
+    : NonNullable<P[K]> extends ReferenceValue
+      ? K
+      : never
+}[keyof P & string]
+
+/**
+ * The capability alone a reference prop whose decoded value is `V` may
+ * give: any for one block, but a capability a run gets the block of
+ * (`ReferencedBy`) only there, as the run gets one.
+ */
+type CapabilityFor<V extends ReferenceValue> = V extends BlockId
+  ? Capability
+  : Exclude<Capability, ResolvedCapability>
+
+/**
+ * A block's own reference props, none of them required, as a display block
+ * declares them. A prop whose decoded value is a `ReferenceValue` may give
+ * the capability alone; any prop may give a `NestedReference`.
+ */
+type OptionalReferences<P> = {
   readonly [K in keyof P & string]?:
-    | (NonNullable<P[K]> extends ReferenceValue ? Capability : never)
+    | (NonNullable<P[K]> extends ReferenceValue ? CapabilityFor<NonNullable<P[K]>> : never)
     | NestedReference<NonNullable<P[K]>>
 }
 
 /**
- * Where a task's script is: a prop that holds its text, or a file it names
- * in `runbookFiles`. A script runs as written and reads values only from its
- * environment, so the parser reads no `{{ }}` in it as a reference: it makes
- * no edge, and the text is another tool's, such as docker's `{{.Names}}`.
+ * A form, task or credential block's own reference props. Each prop whose
+ * decoded value is a `ReferenceValue` is listed, with the capability alone
+ * or a `NestedReference`: one left out names a block the parser never
+ * checks, with no edge, no wait and nothing in the run's input for it. Any
+ * other prop may give a `NestedReference`. Each block a reference prop
+ * names is an edge, as a `{{ .outputs.<id>.<key> }}` is, and an id no
+ * block has is a configuration error. The block waits for it, unless it is
+ * a credential block and its request's `detect` names that block in an
+ * `outputs` source: detection walks those sources in order and waits at
+ * that one only if the sources before it hold no login. The props every
+ * block of a class shares (`dependsOn`, `envFrom`, `inputsId`) are the
+ * host's and are not listed here.
+ */
+export type References<P> = {
+  readonly [K in ReferenceValueProps<P>]:
+    | CapabilityFor<NonNullable<P[K]> & ReferenceValue>
+    | NestedReference<NonNullable<P[K]>>
+} & OptionalReferences<P>
+
+/**
+ * Where a task's script is: a prop that holds its text, or a file in the
+ * runbook's folder, which the engine reads, hashes and watches as one of
+ * the block's files, as it does each one `runbookFiles` names. A block need
+ * not name it there too. A script runs as written and reads values only
+ * from its environment, so the parser reads no `{{ }}` in it as a
+ * reference: it makes no edge, and the text is another tool's, such as
+ * docker's `{{.Names}}`.
  */
 export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
@@ -339,14 +384,6 @@ export type ChildrenSpec<P> =
   | { readonly kind: "yaml"; readonly prop: keyof P & string }
   | { readonly kind: "fence"; readonly prop: StringPropOf<P> }
 
-/** A driver plugin a form or task uses, and the credential scope it runs under. */
-export interface PluginUse<L extends PluginLevel = PluginLevel> {
-  /** The plugin's registry name. A runbook cannot name a binary of its own. */
-  readonly plugin: string
-  readonly levels: ReadonlyArray<L>
-  readonly credentialScope: string
-}
-
 /** What instruction mode shows instead of running the block. */
 export type InstructionStep =
   | { readonly kind: "text"; readonly markdown: string }
@@ -377,14 +414,27 @@ interface BlockBase<P> {
   readonly since: string
   /** The block's own props. Decoded once, at parse time; a failure is a configuration error with its line. */
   readonly props: Schema.Codec<P, unknown>
+  /**
+   * Checks of the props as the author wrote them, values unfilled. The
+   * loader runs them with `props`' own, and reports their errors the same
+   * way, at the prop's line. The fill never runs them: there, a value the
+   * author left to the person stands where the template was. A check that
+   * refuses what no value could change, but would refuse what a value fills
+   * in, belongs here, not in `props`. An example is GitAuth's
+   * `allowPlainHttp` beside a literal https:// instance, which allows
+   * nothing; beside `{{ .inputs.Url }}` it allows a value that fills to
+   * http://, and must not refuse one that fills to https://. Absent: none.
+   */
+  readonly writtenChecks?: readonly [SchemaAST.Check<P>, ...Array<SchemaAST.Check<P>>]
   readonly children: ChildrenSpec<P>
   readonly references: References<P>
   /**
-   * Files and folders the block reads from the runbook's folder: its script,
-   * its template. The document hashes each, and trust is keyed by the hashes.
-   * The parser calls it while it parses, so it must not throw: a prop that
-   * names a file decodes as `RunbookPath` in `props`, and a bad one is a
-   * `badProp` error at its line.
+   * Files and folders the block reads from the runbook's folder, such as its
+   * template, besides its script files, which the engine takes from
+   * `TaskBlock.scripts`. The document hashes each, and trust is keyed by the
+   * hashes. The parser calls it while it parses, so it must not throw: a
+   * prop that names a file decodes as `RunbookPath` in `props`, and a bad
+   * one is a `badProp` error at its line.
    */
   readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
   /**
@@ -400,10 +450,20 @@ interface BlockBase<P> {
    */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   /**
-   * What the files `runbookFiles` names are, in the words of the error that
-   * says one doesn't exist: "script file", "template directory". Today's app
-   * said "Script file not found", and a runbook test's `error_contains` may
-   * hold those words. Absent: the error says the path doesn't exist.
+   * Each setting in its YAML, or in a file it names, that does nothing
+   * where it is written, so the block reads its props without it, as a
+   * boilerplate.yml's `x-schema` on a string. The parser warns of each
+   * (`ignoredSetting`), as of a prop the block doesn't take, once the
+   * props decode and the files they name are read, with their texts. Like
+   * `runbookFiles`, it must not throw. Absent: none.
+   */
+  readonly ignoredSettings?: (p: P, texts: RunbookTexts) => ReadonlyArray<IgnoredSetting>
+  /**
+   * What the files it names are, in `runbookFiles` or as scripts, in the
+   * words of the error that says one doesn't exist: "script file",
+   * "template directory". Today's app said "Script file not found", and a
+   * runbook test's `error_contains` may hold those words. Absent: the error
+   * says the path doesn't exist.
    */
   readonly runbookFileNoun?: string
 }
@@ -432,6 +492,27 @@ export class PropError extends Schema.TaggedError<PropError>()("PropError", {
 }) {}
 
 /**
+ * A setting a block ignores (`BlockBase.ignoredSettings`), and where it is:
+ * - `InChildren`: in the YAML inside the block, at `path` in its data.
+ *   `message` is a clause, which the parser words as it does an error
+ *   there: "The YAML in <Inputs> has a setting that does nothing: ...".
+ * - `InFile`: in a file `prop` names, at its line and column there, as a
+ *   `PropError`'s `at`. `message` is whole, and names the file.
+ */
+export type IgnoredSetting =
+  | {
+      readonly _tag: "InChildren"
+      readonly path: ReadonlyArray<PropertyKey>
+      readonly message: string
+    }
+  | {
+      readonly _tag: "InFile"
+      readonly prop: string
+      readonly at: NonNullable<PropError["at"]>
+      readonly message: string
+    }
+
+/**
  * Why a form's fields cannot be read: every problem found, each its own
  * PropError, so each is an error at its own place.
  */
@@ -441,11 +522,54 @@ export class TaskBlocked extends Schema.TaggedError<TaskBlocked>()("TaskBlocked"
   by: Schema.Array(BlockId),
 }) {}
 
+/**
+ * Why a credential is not ready. `kind` is a closed set: the provider's
+ * kinds (`plugin/credential.schema.json`, `errorKind`), plus
+ * `providerFailed` when the provider could not run at all (not installed, a
+ * hash mismatch, it exited or broke the protocol) and `unknown` for a kind
+ * newer than this app. A client branches on `kind`, never on `message`.
+ */
+export const CredentialErrorKind = Schema.Literals([
+  "notConfigured",
+  "unsupportedProtocolVersion",
+  "invalidParams",
+  "notSignedIn",
+  "expired",
+  "pinMismatch",
+  "requirementNotMet",
+  "accessDenied",
+  "cancelled",
+  "timedOut",
+  "network",
+  "tlsError",
+  "toolMissing",
+  "internal",
+  "providerFailed",
+  "unknown",
+])
+export type CredentialErrorKind = typeof CredentialErrorKind.Type
+
+/**
+ * The block a run failed for the credential of, and why: a credential
+ * block the task names in `envFrom` or with a `git-credential` prop, such
+ * as a GitAuth, that gave the run nothing; or the block that gave the run a
+ * token its host refused. A client names the block, and links to it.
+ * `kind` is the CredentialError's: `expired` for a sign-in within the
+ * engine's five minutes before its expiry, or past it; `notSignedIn` for one
+ * no longer signed in when the run read it; `accessDenied` for a token the
+ * host refused; `pinMismatch` for a sign-in at another host or provider
+ * than the run needs.
+ */
+export const CredentialFailure = Schema.Struct({ block: BlockId, kind: CredentialErrorKind })
+export type CredentialFailure = typeof CredentialFailure.Type
+
 export class TaskFailed extends Schema.TaggedError<TaskFailed>()("TaskFailed", {
   /** Why, for a person to read: it says the exit code, when there is one. */
   message: Schema.String,
   /** The script's exit code, when a process ran. */
   exitCode: Schema.optionalKey(Schema.Int),
+  /** For a run that failed for a block's credential: that block, and why. */
+  credential: Schema.optionalKey(CredentialFailure),
 }) {}
 
 export class TaskCancelled extends Schema.TaggedError<TaskCancelled>()("TaskCancelled", {}) {}
@@ -501,6 +625,13 @@ export interface RepositoryRef {
   readonly block: BlockId
   readonly path: string
   readonly remoteUrl: Option.Option<string>
+  /**
+   * The branch the repository was on when the run that made or took it
+   * ended, as that run said (`TaskEvent` `CheckedOut`): the branch a clone
+   * checked out, or a local checkout's. None when the run said none, as on
+   * a detached HEAD: a clone of a tag or a commit.
+   */
+  readonly branch: Option.Option<string>
 }
 
 /**
@@ -552,14 +683,12 @@ export type TaskValues = ReadonlyMap<string, Redacted.Redacted<FieldValue>>
 export interface TaskReads {
   readonly values: TaskValues
   readonly outputs: BlockOutputs
-  /** The files it names in `runbookFiles`, as the engine read and hashed them when the runbook opened. */
+  /** The files it names, in `runbookFiles` or as scripts, as the engine read and hashed them when the runbook opened. */
   readonly files: RunbookTexts
   /**
    * The same files, as bytes with their executable bit: what a run that
    * copies them copies, so a binary file and a script's bit come out as
-   * they went in. Template's copy of its template (the human's ruling of
-   * 2026-12-02, 2e: "Keep the executable bit and copy binary files as they
-   * are").
+   * they went in: Template's copy of its template.
    */
   readonly fileBytes: RunbookFiles
 }
@@ -571,35 +700,93 @@ export interface TaskReads {
  */
 export interface InstructionView {
   /**
-   * Whether the window draws the block's preview (`ShownView.preview`)
-   * above the instruction, as the frame does in instruction mode. It is
-   * true exactly when the engine renders that preview: the session is
-   * trusted, and the block declares `preview` and has no configuration
-   * errors (which a block with an instruction never has).
+   * Whether the window draws the task's own view, with its view data
+   * (`ViewData`), above the instruction, as the frame does in instruction
+   * mode. It is true exactly when the engine reads that view data: the
+   * session is trusted, and the block declares `viewData` and has no
+   * configuration errors (which a block with an instruction never has).
    */
-  readonly previewed: boolean
+  readonly viewDrawn: boolean
 }
 
+/** The characters of a choice's `key`, at most (`registryProblems`): an answer names it. */
+export const MAX_CHOICE_KEY_CHARS = 64
+
 /**
- * Why a run's PATH is the one from before: its block asked for PATH to be
- * read again (`TaskBlock.freshPath`), and the entry point's read failed or
- * didn't finish within its time limit. `message` says what wasn't read and
- * why, in the entry point's words, as a sentence, such as "Runbooks couldn't
- * read PATH again from your login shell: /bin/zsh didn't finish within 10
- * seconds.". The block says what that meant for its run.
+ * One answer a task's question offers (`TaskQuestion.choices`): a button,
+ * in the order given, `destructive` ones drawn red. `key` is what an
+ * answer names (the protocol's `Answer.choice`, a test step's `answer:`)
+ * and what the run is told (`TaskInput.answer`). Each is one of two kinds:
+ *
+ * - `personOnly`: only a person gives it. An agent's answer that names it
+ *   is Forbidden (`personOnlyChoice`), a reply or sent ahead. Only this
+ *   kind may be `destructive`.
+ * - Any other says what it does (`does`), in words that hold before any
+ *   question is asked: the person approves an agent's run that names it,
+ *   sent ahead or in reply, with these words (the protocol's
+ *   `Approval.answer`). It is never `destructive`: a choice that destroys
+ *   something is the person's alone.
  */
-export interface PathNotRead {
+export type Choice<C extends string> =
+  | {
+      readonly key: C
+      readonly label: string
+      readonly personOnly: true
+      readonly does?: never
+      readonly destructive?: true
+    }
+  | {
+      readonly key: C
+      readonly label: string
+      readonly personOnly?: never
+      readonly does: string
+      readonly destructive?: never
+    }
+
+/**
+ * What a task asks before its run starts, in its words (`TaskQuestion.ask`):
+ * GitClone's "The folder is already there".
+ */
+export interface Question {
+  /**
+   * What it is about, such as a folder's absolute path. A reply names it
+   * (the protocol's `Answer.subject`), and holds only while the block asks
+   * about it. The engine redacts it and marks each invisible character,
+   * tab and line break in it, and a reply names it so. At most the
+   * protocol's `LIMITS.maxQuestionChars` characters so marked, and never
+   * cut: a longer one fails the run that met it, naming the limit, before
+   * anything of the block's runs, and no answer is taken for it.
+   */
+  readonly subject: string
+  /**
+   * A shorter name for `subject`, which the window shows in its place, the
+   * whole `subject` on hover: GitClone's folder in the session's working
+   * folder, `session/infra-live`. Cut as `heading` is, and marked as
+   * `subject` is. Absent: the window shows `subject`.
+   */
+  readonly subjectLabel?: string
+  /**
+   * The engine cuts one longer than the protocol's
+   * `LIMITS.maxQuestionChars`, and redacts and marks it as `subject`.
+   */
+  readonly heading: string
+  /**
+   * Plain text. The window shows `subject` above it. Cut as `heading` is,
+   * and marked as it is, but its tabs and line breaks kept.
+   */
   readonly message: string
 }
 
 /**
- * What the person chose to do with the folder a run makes when it is
- * already there (`TaskBlock.makesRepository`): `delete` it, then run as if
- * it never was; or `use` it as it is, as the run's result. Cancel starts no
- * run, so no run is told it.
+ * What a question's check reads (`TaskQuestion.ask`): the run's values, its
+ * own form's, each path the task names, resolved as the run gets them
+ * (`TaskInput.paths`), and the session's roots (`TaskInput.roots`).
  */
-export const ExistingFolderChoice = Schema.Literals(["delete", "use"])
-export type ExistingFolderChoice = typeof ExistingFolderChoice.Type
+export interface QuestionInput<N extends string> {
+  readonly values: TaskValues
+  readonly paths: { readonly [Name in N]: string }
+  readonly roots: Roots
+}
 
 /**
  * What a run of a task that renders its output (`TaskBlock.renderOutput`)
@@ -621,32 +808,150 @@ export interface RenderedOutput {
   readonly removed: ReadonlyArray<string>
 }
 
-/** What the engine resolves before a task runs. `N` names the task's `paths`. */
-export interface TaskInput<N extends string = never> extends TaskReads {
+/**
+ * A question a task's run may need answered before it starts: GitClone's,
+ * when the folder a clone makes is already there.
+ *
+ * - When a run is asked for, the engine asks `ask` whether a run with
+ *   these values meets the question now. Some: nothing starts, and the
+ *   block asks it (the protocol's `BlockSummary.question`) until it is
+ *   answered with one of `choices`, cancelled, or no longer holds. The
+ *   run an answer starts is told it (`TaskInput.answer`).
+ * - A run may send its answer ahead, for whatever it meets, with no
+ *   question asked: the test CLI's `answer:`. The run is told it, and does
+ *   what it says only if it meets what the question is about.
+ */
+export interface TaskQuestion<P, N extends string, C extends string, R> {
+  /** Its answers, in the order the window draws them, each `key` once and none empty (`registryProblems`). */
+  readonly choices: readonly [Choice<C>, ...Array<Choice<C>>]
+  /**
+   * Whether a run with this input meets the question now: Some with the
+   * question, or None when it doesn't or can't tell. The engine calls it
+   * in a trusted session only, with the block's services, inside the
+   * session's lock, and stops it after 2 seconds. A run asked for with no
+   * answer then starts, so the run must look again itself; a reply is
+   * refused (the protocol's `QuestionUnchecked`), and the question stays.
+   */
+  readonly ask: (p: P, input: QuestionInput<N>) => Effect.Effect<Option.Option<Question>, never, R>
+}
+
+/**
+ * What a run gets of the block a reference prop names, for each capability
+ * the engine resolves for it: the key it is under in `TaskInput`, and what
+ * it holds.
+ */
+interface Resolved {
+  readonly repository: { readonly key: "repository"; readonly value: RepositoryRef }
+  readonly "git-credential": { readonly key: "gitCredential"; readonly value: GitCredentialRef }
+}
+
+/** The capabilities the engine resolves for a run (`Resolved`). */
+type ResolvedCapability = keyof Resolved
+
+/** The props `X`, a block's references, names a block of capability `Cap` in. */
+type PropsNaming<X, Cap extends Capability> = {
+  readonly [K in keyof X]-?: X[K] extends Cap ? K : never
+}[keyof X]
+
+/** Whether a prop of `P` its references `X` name a block of capability `Cap` in is required. */
+type RequiredNaming<P, X, Cap extends Capability> = [PropsNaming<X, Cap>] extends [never]
+  ? false
+  : {} extends Pick<P, PropsNaming<X, Cap> & keyof P>
+    ? false
+    : true
+
+/** What a run gets for capability `Cap`: the value, under its key, optional or not. */
+type Given<Cap extends ResolvedCapability, Required extends boolean> = Required extends true
+  ? { readonly [Key in Resolved[Cap]["key"]]: Resolved[Cap]["value"] }
+  : { readonly [Key in Resolved[Cap]["key"]]?: Resolved[Cap]["value"] }
+
+/**
+ * What a task's run gets of the blocks its reference props `X` name, for
+ * props `P`. A task with no prop of a capability has no key for it.
+ *
+ * - `repository`: the repository a `repository` prop names, once its block
+ *   made it. A task waits for the block it names, so a written prop gives
+ *   it, or the run fails: the value when the prop is required, as the
+ *   parser refuses a block without it, and while it is written when the
+ *   prop is optional.
+ * - `gitCredential`: the git credential a `git-credential` prop names,
+ *   while the prop is written and its block's values hold one. Always
+ *   optional: a credential block's values may hold none, and the run then
+ *   uses the environment's tokens. `defineTask` refuses a required prop
+ *   that names one (`RequiredGitCredential`).
+ */
+export type ReferencedBy<P, X> = ([PropsNaming<X, "repository">] extends [never]
+  ? {}
+  : Given<"repository", RequiredNaming<P, X, "repository">>) &
+  ([PropsNaming<X, "git-credential">] extends [never] ? {} : Given<"git-credential", false>)
+
+/**
+ * Why `defineTask` refuses a task whose required prop names a git
+ * credential block: the block's values may hold no credential, and a run
+ * then uses the environment's tokens, so a required prop couldn't give its
+ * run a credential each time. No block needs one; a block that does needs
+ * the engine to fail its run when the values hold none.
+ */
+interface RequiredGitCredential {
+  readonly "A required prop can't name a git credential block: when its values hold none, a run uses the environment's tokens. Make the prop optional.": never
+}
+
+/** `RequiredGitCredential` when a required prop of `P` names a git credential block. */
+type Refused<P, X> =
+  RequiredNaming<P, X, "git-credential"> extends true ? RequiredGitCredential : {}
+
+/** Why `defineTask` refuses a key of a task's references that is none of its props. */
+interface NotAPropOfTheTask {
+  readonly "A task's references name its props by their names, and the block has no prop of this name.": never
+}
+
+/**
+ * `NotAPropOfTheTask` at each key of `X`, a task's references, that
+ * `References<P>` doesn't have. `defineTask` infers `X` from the literal,
+ * which so holds every key written, so the compiler's check of a literal's
+ * excess keys would find none: this one does.
+ */
+type NotPropsOfTheTask<P, X> = {
+  readonly [K in Exclude<keyof X, keyof References<P>>]: NotAPropOfTheTask
+}
+
+/**
+ * What the engine resolves before a task runs. `N` names the task's
+ * `paths`, `C` its question's choices (`TaskBlock.question`), and `G` what
+ * it gets of the blocks its reference props name (`ReferencedBy`).
+ */
+export type TaskInput<N extends string = never, C extends string = string, G = {}> = TaskInputOwn<
+  N,
+  C
+> &
+  G
+
+/** All a task's run gets but what it gets of the blocks it names (`TaskInput`). */
+interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
   readonly env: RunEnv
   /** Where the run starts: the repository the task names, or else the working folder. */
   readonly cwd: string
   readonly roots: Roots
   /** Each path the task names in `paths`, resolved inside its root, as an absolute path. */
   readonly paths: { readonly [Name in N]: string }
-  readonly repository: Option.Option<RepositoryRef>
-  readonly gitCredential: Option.Option<GitCredentialRef>
   /**
-   * Why `env`'s PATH is the one from before, when the block asks for PATH
-   * to be read again (`TaskBlock.freshPath`) and the read failed or didn't
-   * finish in time. None when the read ended well, when the entry point
-   * reads no PATH again, and for a block that doesn't ask.
+   * The block that gave each variable of `env` a block gave, by name: a
+   * block `envFrom` names, a run's `$RUNBOOK_ENV` or a sign-in's. A
+   * variable of the base environment, or of the block's own `env`, has
+   * none. A run that fails for a token it read from `env` names the block
+   * it came from (`TaskFailed.credential`).
    */
-  readonly pathNotRead: Option.Option<PathNotRead>
+  readonly envSources: ReadonlyMap<string, BlockId>
   /**
-   * For a task that makes its repository's folder (`TaskBlock.makesRepository`):
-   * what to do with that folder if it is there as the run starts, as the
-   * person or the run's request chose it. None when nobody chose: the
-   * folder was not there when the run was asked for. The run does it only
-   * if the folder is there; one that is there with None fails the run, as
-   * it came after the engine looked.
+   * For a task that asks a question (`TaskBlock.question`): the choice the
+   * person or the run's request made, a reply or sent ahead. None when
+   * nobody chose: the question did not apply when the run was asked for.
+   * The run does what it says only if the question applies as the run
+   * starts; one that applies with None fails the run, as it came after
+   * the engine looked. Always None for a task that asks none: the engine
+   * refuses an answer to it (`NotOffered`).
    */
-  readonly existingFolder: Option.Option<ExistingFolderChoice>
+  readonly answer: Option.Option<C>
   /**
    * For a task that renders its output (`TaskBlock.renderOutput`), what its
    * run writes there and removes. Absent for every other task.
@@ -695,22 +1000,39 @@ export type TaskEvent<K extends string, F = never> =
       readonly path: string
       readonly change: "created" | "modified" | "deleted"
     }
-  /** The run ends as a warning (exit 2): outputs are still published and later blocks still run. */
+  /**
+   * The run ends as a warning: outputs are still published and later
+   * blocks still run. `message` says why, which the engine adds to the log.
+   */
   | { readonly _tag: "Warning"; readonly message: string }
+  /**
+   * The run ends as a warning by its script's exit code (2), as `Warning`
+   * does. The engine keeps the code on the block's status (`Done.exitCode`),
+   * whose status line says what it means, and adds nothing to the log, which
+   * holds only what the script printed.
+   */
+  | { readonly _tag: "ExitWarning"; readonly exitCode: number }
   /**
    * What the run found, for its block's view (`TaskBlock.findings`). A
    * later one replaces it. The engine holds the latest until the run ends,
    * then sends it with the block's view, however the run ended.
    */
   | { readonly _tag: "Findings"; readonly findings: F }
+  /**
+   * The branch the repository the run makes or takes is on, for a task
+   * that names its folder with `repository`; a later one replaces it. The
+   * engine gives it with the repository to the tasks that name this one
+   * (`RepositoryRef.branch`). A run on a detached HEAD gives none.
+   */
+  | { readonly _tag: "CheckedOut"; readonly branch: string }
 
 /** The exit code that makes a run a warning. */
 const WARNING_EXIT_CODE = 2
 
 /**
- * The exit-code table, the one for every task that runs a process (ruled
- * 2026-11-23). A process task ends its run's stream with this, given the
- * process's exit code; the engine then publishes or withdraws.
+ * The exit-code table, the one for every task that runs a process. A
+ * process task ends its run's stream with this, given the process's exit
+ * code; the engine then publishes or withdraws.
  *
  * | Exit  | Status  | Outputs and env | Satisfies `dependsOn` and `envFrom` |
  * | 0     | success | published       | yes |
@@ -725,10 +1047,7 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
     case 0:
       return Stream.empty
     case WARNING_EXIT_CODE:
-      return Stream.make({
-        _tag: "Warning",
-        message: `The script exited with code ${WARNING_EXIT_CODE}, a warning: its outputs are kept, and the blocks after it can run.`,
-      })
+      return Stream.make({ _tag: "ExitWarning", exitCode: WARNING_EXIT_CODE })
     default:
       return Stream.fail(
         new TaskFailed({ message: `The script exited with code ${exitCode}.`, exitCode }),
@@ -756,24 +1075,31 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
 //   List or a Map field's value is its JSON.
 // - `{{ if C }}`, `{{ else if C }}`, `{{ else }}` and `{{ end }}`, nested,
-//   where C is a reference, true when its value is not empty, or `eq` or
-//   `ne` of two operands, each a reference or a double-quoted string. A
+//   where C is a reference, true as Go's `if` decides (`isTemplateTrue`:
+//   false, 0 and an empty text, list or map are false), or `eq` or `ne` of
+//   two operands' text, each a reference or a double-quoted string. A
 //   reference with no value is empty in C.
 // - And, as the value grammar does (packages/core/src/document/
 //   valueTemplate.ts), comments, string constants and the `{{-` and `-}}`
 //   trims, which today's app leaves as written.
 //
-// A sensitive value, a field's or an output's, is `<redacted>`, in C too,
-// as `maskOutput` shows a sensitive output: an empty one is empty. So no
-// secret reaches the window through what a block shows or a credential
-// request makes (its instruction, its sign-in fields' defaults), and no
-// block has to tell a secret. Anything else in `{{ }}` stays as written:
+// A sensitive value, a field's or an output's, is `<redacted>` where it
+// is shown and in `eq` and `ne`, as `maskOutput` shows a sensitive output:
+// an empty one is empty. A bare reference in C decides on the value itself,
+// as the template a block renders does, so the branch shown tells whether
+// a sensitive value is false, 0 or empty: that one bit, never the value.
+// So no secret's value reaches the window through what a block shows or a
+// credential request makes (its instruction, its sign-in fields' defaults). Anything else in `{{ }}` stays as written:
 // a pipe, a function, another tool's `{{.Names}}`. A text with an
 // `{{ if }}` whose condition is none of these, or whose `{{ if }}` and
 // `{{ end }}` do not pair, keeps every `{{ if }}`, `{{ else }}` and
 // `{{ end }}` in it as written, and its references still fill. A
 // reference with no value stays as written in text a block shows; in a
-// credential block's own props it fails the block (`CredentialBlock`).
+// credential block's own props it fails the block (`CredentialBlock`). So
+// does a credential block's own prop that still holds `{{ }}` once every
+// reference in it has filled: an action left as written, a constant's
+// `{{`, or a value that holds one, which the fill puts in as text and
+// never fills. The block would read it as a value still to come.
 //
 // Markdown. A display block's markdown props (`DisplayBlock.markdown`)
 // reach the window as trees, which the core parses as it parses a field's
@@ -792,37 +1118,95 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // written, so the tree has one shape with the value and without.
 
 // ---------------------------------------------------------------------------
-// Previews
+// View data
 // ---------------------------------------------------------------------------
 
 /**
- * A file a display or task block shows rendered before any run, as
- * TemplateInline shows the file it writes: `template`, a Go template as
- * boilerplate renders it, under the name `file`, each as its props give it.
- * The block only names them; the engine renders, and sends the result with
- * what the block shows:
- *
- * - only in a trusted session: a render runs the template's own code,
- *   though it writes no file, starts no process and runs no shell;
- * - with the values the block reads (`{{ .inputs }}`, from the forms it
- *   reads, in the order a run reads them) and the outputs `template`
- *   names, each as data, never as a template, a sensitive one as
- *   `<redacted>`;
- * - waiting, not rendered, while a field `file` or `template` reads is
- *   empty or an output either reads is not published;
- * - again when one of those changes, at most four times a second, and a
- *   newer render stops one still going;
- * - with `file` filled as the text a block shows is (Filling, above);
- * - within bounds: a template over 256 KB is not rendered, a text over
- *   256 KB is cut where it says so, and a render that takes over two
- *   seconds is stopped, as one that took too long.
- *
- * What a preview reads holds up nothing but the preview: a display block's
- * reads hold nothing, and a task's are its props' reads anyway.
+ * What a read of a block's view data gets (`ViewData.read`): what the block
+ * reads, each value as every client may see it, and where it may look. The
+ * read's result goes to every client, so it gets no secret.
  */
-export interface Preview {
-  readonly file: string
-  readonly template: string
+export interface ViewInput {
+  /**
+   * The values of the forms the block reads, by field name, as a run's
+   * (`TaskReads.values`): its `inputsId` forms' in order, then its own
+   * form's, a later one winning. A sensitive value is `<redacted>`, empty
+   * when empty, as the text a block shows is (Filling, above). A field
+   * that holds no value is left out.
+   */
+  readonly values: ReadonlyMap<string, FieldValue>
+  /**
+   * The outputs its `templates` read, by block then key, as each block
+   * last published them, a sensitive one `<redacted>`. Only those: a read
+   * whose templates read none gets none.
+   */
+  readonly outputs: ReadonlyMap<BlockId, ReadonlyMap<string, string>>
+  /** The session's folders, as a run's (`TaskInput.roots`). */
+  readonly roots: Roots
+  /**
+   * The repository a reference of the block's names with the `repository`
+   * capability, once that block made it: None before then, and for a
+   * block with no such reference.
+   */
+  readonly repository: Option.Option<RepositoryRef>
+}
+
+/**
+ * Data a display, form or task block reads for its view that only a read
+ * of the machine gives, not its props or values: the folders DirPicker's
+ * dropdowns pick from, or the file TemplateInline shows rendered. The
+ * engine reads it with `read` and sends the latest result with what the
+ * block shows (the protocol's `ShownView.viewData`, and for a block with
+ * an id `BlockView.viewData`):
+ *
+ * - only in a trusted session, with the block's services, as a task's run
+ *   gets them: a read may run code the runbook holds, as a template's,
+ *   though it writes nothing;
+ * - waiting, not read, while a field its `templates` read is empty, or a
+ *   block whose outputs they read is not done;
+ * - again when what it gets (`ViewInput`) or its props change, at most
+ *   four times a second (the protocol's `LIMITS.viewDataEveryMillis`). A
+ *   newer read stops one still going, and the engine takes a result only
+ *   from the read it started last: one from older values is dropped;
+ * - within bounds: a read that takes over `LIMITS.viewDataTimeLimitMillis`
+ *   is stopped, and the engine keeps no result over
+ *   `LIMITS.maxViewDataChars` characters as JSON, none that would take
+ *   the session's blocks together past `LIMITS.maxSessionViewDataChars`
+ *   (`SessionFull`, which drops the block's earlier data too, until it
+ *   reads again), none `schema` cannot encode, none whose encoding is not
+ *   JSON after all, and none of a read that dies or throws, whose message
+ *   the session's log gives, redacted, once. A block bounds its own
+ *   work tighter where it can, as a listing's size or a render's time, and
+ *   says so in its data. A read that can't be interrupted runs to its end
+ *   past the time limit, beside the read after it: make none.
+ *
+ * A reset of the block drops its view data, and the engine reads it
+ * again. A reload keeps what the block's last read gave, by its id, until
+ * the read after it ends. What a read reads holds up nothing but the read.
+ * Every client is sent its result as the block gave it, as a run's
+ * findings are: the engine redacts nothing in it, as a block is compiled
+ * in and trusted, so a block gives no secret. Its read gets each
+ * sensitive value `<redacted>`. Not saved: a resumed session reads it
+ * again.
+ */
+export interface ViewData<P, V, R> {
+  /** The schema of what `read` gives: JSON, which its view decodes. */
+  readonly schema: Schema.Codec<V, Schema.Json>
+  /**
+   * What a read may do, in the trust prompt's words after "may", such as
+   * "list the folders under its root folder": the prompt lists it beside the
+   * block's machine effects, as trusting the session lets the engine read.
+   */
+  readonly does: string
+  /**
+   * The texts whose `{{ }}` references a read reads, as written, such as
+   * a template it renders: it waits while one reads an empty field or an
+   * output not published, and gets those outputs (`ViewInput.outputs`).
+   * Its props' alone, so callable before trust. Absent: none.
+   */
+  readonly templates?: (p: P) => ReadonlyArray<string>
+  /** Reads it, with the block's services, in a trusted session only. */
+  readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
 
 // ---------------------------------------------------------------------------
@@ -835,35 +1219,43 @@ export interface Preview {
  * It has no status, so nothing it reads is waited for: a reference with no
  * value yet shows as written until it has one.
  */
-export type DisplayBlock<P> = DisplayBase<P> & DisplayPreview<P>
+export type DisplayBlock<P, V = never, R = never> = DisplayBase<P> & DisplayViewData<P, V, R>
 
 /**
- * A display block's preview and the props it keeps as written. One that
- * previews names those props, `[]` if none: a prop that holds the template
- * it renders, filled first, would be half rendered, so the choice is the
- * block's to make, not a default's. A prop kept as written is not one of
- * its `markdown`, which are drawn filled (`registryProblems`).
+ * A display block's view data and the props it keeps as written. One with
+ * view data names those props, `[]` if none: a prop that holds a template
+ * its read renders, filled first, would be half rendered, so the choice is
+ * the block's to make, not a default's. A prop kept as written is not one
+ * of its `markdown`, which are drawn filled (`registryProblems`).
  */
-type DisplayPreview<P> =
+type DisplayViewData<P, V, R> =
   | {
-      readonly preview?: never
+      readonly viewData?: never
       /** The props the engine sends its view as written, never filled, each a string prop. Absent: none. */
       readonly asWritten?: ReadonlyArray<StringPropOf<P>>
     }
   | {
-      /** The file it shows rendered (`Preview`). Its props' alone, so callable before trust. */
-      readonly preview: (p: P) => Preview
+      /** What it reads for its view (`ViewData`). */
+      readonly viewData: ViewData<P, V, R>
       /**
        * The props the engine sends its view as written, never filled, each a
-       * string prop: a template the block renders itself, which a fill would
-       * half render, before trust too.
+       * string prop: a template its read renders, which a fill would half
+       * render, before trust too.
        */
       readonly asWritten: ReadonlyArray<StringPropOf<P>>
     }
 
-/** All a display block declares but its preview (`DisplayBlock`). */
-interface DisplayBase<P> extends BlockBase<P> {
+/** All a display block declares but its view data (`DisplayBlock`). */
+interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly class: "display"
+  /**
+   * Its reference props, none required. A display block waits for nothing,
+   * and the block its show condition names, as a prop that holds only its
+   * id may, is checked from the condition (`showWhen`). As a reference, a
+   * capability would refuse a block whose output the condition reads, such
+   * as a form's.
+   */
+  readonly references: OptionalReferences<P>
   readonly provides: readonly []
   readonly effects: readonly []
   /**
@@ -981,17 +1373,22 @@ type CosmeticProps<P> = ReadonlyArray<StringPropOf<P>>
 
 /**
  * Gives the runbook values. Edited by the person; done when submitted and
- * valid. It may not declare a machine effect, and may read a driver plugin
- * only at `read`.
+ * valid. It may not declare a machine effect.
  *
  * Every value it holds is a field, and every output is one of its fields
  * (`FormOutputDecl`), published while it is done. A value that comes from
  * elsewhere, such as an Iframe page's, still goes in a field: a client sets
  * it with `SetValues` on the page's behalf.
  */
-export interface FormBlock<P, S extends keyof P & string = never> extends BlockBase<P> {
+export interface FormBlock<
+  P,
+  S extends keyof P & string = never,
+  V = never,
+  R = never,
+> extends BlockBase<P> {
   readonly class: "form"
   readonly provides: readonly ["values"]
+  /** None: a read of its view data (`viewData`) is no machine effect, as it changes nothing. */
   readonly effects: readonly []
   readonly outputs: (p: P) => FormOutputDecls
   /**
@@ -1000,58 +1397,34 @@ export interface FormBlock<P, S extends keyof P & string = never> extends BlockB
    * configuration error of the block's.
    */
   readonly fields: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
-  readonly plugins: ReadonlyArray<PluginUse<"read">>
-  /** Whether it is a progress step, for a block whose props decide. Absent means yes. */
-  readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
   readonly cosmetic?: CosmeticProps<P>
-  /**
-   * The folders its view picks one from (`FolderPicker`): its props' alone,
-   * so callable before trust, though the engine lists them only after.
-   */
-  readonly folders?: (p: P) => FolderPicker
-  /**
-   * Whether its view is sent the values of the forms its `inputsId`
-   * names (`ShownView.values`), for a view that hands them on, as an
-   * Iframe's local page gets them: by field name, a later form's field
-   * winning, a sensitive value as `<redacted>`, and a field that holds
-   * none left out. The engine sends them again as they change. Its props'
-   * alone, so callable before trust. Absent: never sent.
-   */
+  /** What it reads for its view (`ViewData`), as the folders DirPicker's dropdowns pick from. Absent: none. */
+  readonly viewData?: ViewData<P, V, R>
+  /** As a display block's: whether its view is sent the values of the forms its `inputsId` names. */
   readonly viewValues?: (p: P) => boolean
 }
 
 /**
- * The folders a form's view picks its path from, as DirPicker's dropdowns
- * do: the folders in `root`, then those in the folder its field's path
- * names in it, and so on down the path. The engine lists them into the
- * view (`BlockView.folders`), and the view sets the field.
- *
- * Listing is a read, so it is no `MachineEffect`: a form still declares
- * none, and the trust prompt lists nothing for it. The engine lists only in
- * a trusted session, as it runs a task only then, and only inside `root`'s
- * root folder: a level whose real path leaves it, through a symbolic link,
- * is refused, not listed. It lists no folder whose name starts with `.`,
- * bounds the folders it sends of each level and how many levels deep it
- * goes, and drops a listing for a path the field no longer holds. A
- * sensitive field's path is never listed, as its levels would tell it.
+ * The capabilities a task may add to `run`. It does not list `repository`:
+ * a task that names the path it makes one in (`TaskBlock.repository`)
+ * provides it (`providesOf` in registry.ts).
  */
-export interface FolderPicker {
-  /** The folder the levels start in. A `repository` root is the repository the form waits for. */
-  readonly root: RootedPath
-  /** The field whose value, a path relative to `root` with `/` between folders, the levels follow. */
-  readonly field: string
-  /** How many levels at most, `root`'s the first. Undefined: as deep as the engine lists. */
-  readonly depth: number | undefined
-}
-
-/** The capabilities a task may add to `run`. */
-export type TaskCapability = Exclude<Capability, "run" | "git-credential">
+export type TaskCapability = Exclude<Capability, "run" | "git-credential" | "repository">
 
 /**
  * Runs on a click and gives outputs, files, and a pass or fail. May carry a
  * form for its own parameters. `F` is what its runs find for its view
- * (`findings`).
+ * (`findings`), `C` the choices its question offers (`question`), `V`
+ * what it reads for its view (`viewData`), and `G` what its run gets of
+ * the blocks its reference props name (`ReferencedBy`, which `defineTask`
+ * works out from its `references`). `C` is any string for a task that asks
+ * none, whose runs are always told None. Not never: the registry's
+ * `TaskBlock<any, ...>` (`AnyBlock`) takes a run of an `Option<string>`
+ * answer but not one of `Option<never>`, as `any` is no `never`. `G` is a
+ * type of its own, not worked out here from the references: a conditional
+ * type in a member would leave `AnyBlock` no way to take a block but
+ * comparing them member by member, and `any`'s paths are no block's.
  */
 export interface TaskBlock<
   P,
@@ -1060,10 +1433,20 @@ export interface TaskBlock<
   N extends string = never,
   S extends keyof P & string = never,
   F = never,
+  C extends string = string,
+  V = never,
+  G = {},
 > extends BlockBase<P> {
   readonly class: "task"
   readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
   readonly effects: ReadonlyArray<MachineEffect>
+  /**
+   * The picture the window draws in the task's left column while it hasn't
+   * run; a spinner, a tick, a warning or a cross takes its place once it
+   * has. An alias has its block's. Absent: the task has no such column, as
+   * a block that only writes files has none.
+   */
+  readonly icon?: IconName
   readonly outputs: (p: P) => OutputDecls<K>
   /** As a form block's: read when the runbook opens, before trust. */
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
@@ -1073,10 +1456,10 @@ export interface TaskBlock<
    * read-only (the protocol's `FieldView.readOnly` `inherited`), that form
    * shows its error and what it waits for, and neither a person nor an
    * agent may set it here.
-   * Template's, as today's app has its variables: "the other block's value
-   * wins, read-only", which lets a runbook's author fix a value the person
-   * can't change (the human's ruling of 2026-12-02, 2d). Absent: its own
-   * form's value wins, as `TaskValues` merges them.
+   * Template's, as today's app has its variables: the other block's value
+   * wins, read-only, which lets a runbook's author fix a value the person
+   * can't change. Absent: its own form's value wins, as `TaskValues`
+   * merges them.
    */
   readonly inheritsFields?: true
   /**
@@ -1087,24 +1470,20 @@ export interface TaskBlock<
    */
   readonly paths?: (p: P, values: TaskValues) => { readonly [Name in N]: RootedPath }
   /**
-   * For a task that provides `repository`, the one of its `paths` it makes
-   * the repository in. That path must be a folder inside the working folder,
-   * not the working folder itself, since the task may delete what is there.
+   * The one of its `paths` it makes a repository in, which makes the task
+   * provide `repository` (`providesOf` in registry.ts). That path must be a
+   * folder inside the working folder, not the working folder itself, since
+   * the task may delete what is there.
    */
   readonly repository?: N
   /**
-   * For a task that names a `repository` path: whether a run with these
-   * values makes that folder anew, as GitClone's clone does, rather than
-   * take a folder already there, as its local checkout does. When such a
-   * run is asked for and the folder is there, the engine starts nothing and
-   * the block asks the person what to do with it (the protocol's
-   * `BlockSummary.existingFolder`): delete it and run, use it as the run's
-   * result, or cancel. The run is told what they chose
-   * (`TaskInput.existingFolder`), and does it. Pure, as `paths` is, and
-   * called before trust. Absent: a run takes what is there.
+   * What its run may need answered before it starts (`TaskQuestion`), as
+   * GitClone asks what to do with a folder its clone would make that is
+   * already there. Absent: it asks nothing, and the engine refuses an
+   * answer (the protocol's `NotOffered`).
    */
-  readonly makesRepository?: (p: P, values: TaskValues) => boolean
-  /** Its scripts, which run as written (`ScriptSource`). Each `File` source is one of its `runbookFiles`. */
+  readonly question?: TaskQuestion<P, N, C, R>
+  /** Its scripts, which run as written (`ScriptSource`). */
   readonly scripts?: (p: P) => ReadonlyArray<ScriptSource<P>>
   /**
    * What one of its scripts is written in, given its text: the `language`
@@ -1141,9 +1520,11 @@ export interface TaskBlock<
    * - The run's environment is then built from what that read found, so
    *   the folders it added to PATH are on the run's.
    * - A read that fails, or doesn't finish within the entry point's time
-   *   limit, leaves PATH as it was. The run goes on with that PATH, and its
-   *   input says why (`TaskInput.pathNotRead`), so the block can tell the
-   *   person what wasn't read and that the run used the PATH from before.
+   *   limit, leaves PATH as it was. The run goes on with that PATH, and the
+   *   engine says so, in its own words, as the run starts: a notice under
+   *   the block (`Notice`) and a line in the run's log, each saying what
+   *   wasn't read, why, and that the run used the PATH from before. The
+   *   block's run is told nothing of it.
    * - An entry point that reads no PATH again (the CLI and its MCP server,
    *   whose PATH is the terminal's) gives the run the PATH it has, at once.
    *
@@ -1152,10 +1533,10 @@ export interface TaskBlock<
   readonly freshPath?: true
   /**
    * The run itself, which gets its block's services, as `checkResumed`
-   * does and no other function does. The engine calls each only in a
-   * trusted session.
+   * and its question's `ask` do, and no other function does. The engine
+   * calls each only in a trusted session.
    */
-  readonly run: (p: P, input: TaskInput<N>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
+  readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   /**
    * For a task that writes files into its `output` path, as Template's
    * Generate does: renders the files a run would write there now into
@@ -1249,9 +1630,9 @@ export interface TaskBlock<
    * asks as a resumed session takes the run back, once the session is
    * trusted: a GitClone's repository may have gone from disk while the
    * session was closed. Only a run that ended Done is asked about. Some
-   * says what is gone: the engine starts the block over, as a reset does
-   * (its outputs and repository withdrawn, and the blocks that wait for it
-   * waiting again), and its view says so (the protocol's `BlockView.gone`)
+   * says what is gone, as a notice: the engine starts the block over, as a
+   * reset does (its outputs and repository withdrawn, and the blocks that
+   * wait for it waiting again), and posts the notice under it (`Notice`)
    * until it runs again or is reset. None keeps the run, and so does a
    * check that fails, or answers once the block ran or was reset since.
    * It gets its block's services, as `run` does, so it says None when it
@@ -1261,15 +1642,16 @@ export interface TaskBlock<
   readonly checkResumed?: (
     p: P,
     resumed: ResumedRun,
-  ) => Effect.Effect<Option.Option<Gone>, never, R>
-  readonly plugins: ReadonlyArray<PluginUse>
-  readonly step?: (p: P) => boolean
+  ) => Effect.Effect<Option.Option<Notice>, never, R>
   readonly shown?: ShownProps<P, S>
   /** Which of the props it shows are its messages (`TaskMessages`). Absent: none, so the window says its own words. */
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>
   readonly cosmetic?: CosmeticProps<P>
-  /** As a display block's: the file it shows rendered before a run (`Preview`). Absent: none. */
-  readonly preview?: (p: P) => Preview
+  /**
+   * As a display block's: what it reads for its view (`ViewData`), as the
+   * file TemplateInline shows rendered before a run. Absent: none.
+   */
+  readonly viewData?: ViewData<P, V, R>
 }
 
 /** The settings, pins and sources a credential block's props turn into. The provider answers it. */
@@ -1282,9 +1664,47 @@ export interface CredentialRequest {
   readonly requirements: ReadonlyArray<Requirement>
   /** Neither secret nor identity: region, zone. */
   readonly settings: { readonly [name: string]: string }
+  /**
+   * The sign-in methods the block offers, by name, in the order its tabs
+   * show them, each once however often it is named. None offers every one
+   * its provider describes, in the provider's order. The engine offers
+   * only these: the view lists no other, a SignIn with another is
+   * NotOffered, and a login it held is taken back only by a way it still
+   * takes (a method it offers, or a source it detects from). A name the
+   * provider does not describe leaves the block Unavailable: the block was
+   * written for another version of the provider.
+   */
+  readonly methods: Option.Option<Arr.NonEmptyReadonlyArray<string>>
+  /** The method the view opens on, when the block offers it and it is available. */
   readonly defaultMethod: Option.Option<string>
   /** Field defaults per sign-in method: sso: { startUrl, region }. */
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
+  /**
+   * How the auth view draws each sign-in method, by method name: the
+   * block's words, which the provider's `describe` doesn't give. Never
+   * sent to the provider. Absent, or a method it doesn't name: the
+   * provider's labels alone.
+   */
+  readonly methodLooks?: { readonly [method: string]: MethodLook }
+}
+
+/**
+ * How the auth view draws one sign-in method, as today's sign-in blocks
+ * did. Markdown is the block's own, drawn as a runbook's is.
+ */
+export interface MethodLook {
+  /** Its tab's icon. */
+  readonly icon?: IconName
+  /** Markdown under the tabs, saying what the method does. */
+  readonly description?: string
+  /** The sign-in button's words. Absent: "Authenticate". */
+  readonly submit?: string
+  /** Disclosures under the button: the question each opens on, and its answer, in markdown. */
+  readonly help?: ReadonlyArray<{ readonly question: string; readonly answer: string }>
+  /** By the provider's field name: an example of what to type, and markdown under the field. */
+  readonly fields?: {
+    readonly [field: string]: { readonly placeholder?: string; readonly help?: string }
+  }
 }
 
 export type DetectSource =
@@ -1311,33 +1731,6 @@ export const Requirement = Schema.Union([
 export type Requirement = typeof Requirement.Type
 
 /**
- * Why a credential is not ready. `kind` is a closed set: the provider's
- * kinds (`plugin/credential.schema.json`, `errorKind`), plus
- * `providerFailed` when the provider could not run at all (not installed, a
- * hash mismatch, it exited or broke the protocol) and `unknown` for a kind
- * newer than this app. A client branches on `kind`, never on `message`.
- */
-export const CredentialErrorKind = Schema.Literals([
-  "notConfigured",
-  "unsupportedProtocolVersion",
-  "invalidParams",
-  "notSignedIn",
-  "expired",
-  "pinMismatch",
-  "requirementNotMet",
-  "accessDenied",
-  "cancelled",
-  "timedOut",
-  "network",
-  "tlsError",
-  "toolMissing",
-  "internal",
-  "providerFailed",
-  "unknown",
-])
-export type CredentialErrorKind = typeof CredentialErrorKind.Type
-
-/**
  * The most targets each of a CredentialError's `checked` lists names. Ten
  * keep the error a few lines long, and hold every host one GitAuth source
  * checks for both its providers, five each. The targets past it are
@@ -1350,14 +1743,19 @@ export const MAX_CHECKED_TARGETS = 10
  */
 export const MAX_TARGET_CHARS = 253
 const CheckedTarget = Schema.String.check(Schema.isMaxLength(MAX_TARGET_CHARS))
-/** How many targets a list left out, present only when it left some. */
-const MoreTargets = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+/** How many a list left out, present only when it left some: targets in `checked`, names in `unmet`. */
+export const LeftOut = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 export class CredentialError extends Schema.TaggedError<CredentialError>()("CredentialError", {
   kind: CredentialErrorKind,
   message: Schema.String,
   /** For `requirementNotMet`: what the identity lacks. */
   unmet: Schema.optionalKey(Schema.Array(Requirement)),
+  /**
+   * How many scopes and roles the identity lacks that `unmet` leaves out,
+   * where the engine kept only the first (packages/core's `shownUnmet`).
+   */
+  unmetMore: Schema.optionalKey(LeftOut),
   /** For `toolMissing`: the tool and where to get it. */
   tool: Schema.optionalKey(Schema.Struct({ name: Schema.String, installUrl: Schema.String })),
   /**
@@ -1372,11 +1770,11 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   checked: Schema.optionalKey(
     Schema.Struct({
       refused: Schema.Array(CheckedTarget).check(Schema.isMaxLength(MAX_CHECKED_TARGETS)),
-      refusedMore: Schema.optionalKey(MoreTargets),
+      refusedMore: Schema.optionalKey(LeftOut),
       unchecked: Schema.Array(
         Schema.Struct({ target: CheckedTarget, limit: Schema.Literals(["count", "time"]) }),
       ).check(Schema.isMaxLength(MAX_CHECKED_TARGETS)),
-      uncheckedMore: Schema.optionalKey(MoreTargets),
+      uncheckedMore: Schema.optionalKey(LeftOut),
     }),
   ),
 }) {}
@@ -1400,9 +1798,10 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  *   task's own, or any under the test runner's live form values) is read
  *   as it is. Its title and description read each change, as any block's.
  * - A reference that has no value once nothing blocks it (a field no form
- *   it reads has, an output its block did not give), or props its schema
- *   refuses once filled, fail it with `PropError`, until what it reads
- *   changes.
+ *   it reads has, an output its block did not give), props its schema
+ *   refuses once filled, or a prop that still holds `{{ }}` once filled
+ *   (Filling, above), fail it with `PropError`, until what it reads
+ *   changes. What its title and its description read fails nothing.
  * - When the request its props make changes, or something blocks it
  *   again, its lifecycle starts over as a reloaded block's does: its call
  *   stops, its login is withdrawn, and its first detection tries that
@@ -1412,9 +1811,14 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  *   as an agent's run of a task is: the request was made from the form's
  *   starting values.
  */
-export interface CredentialBlock<P, S extends keyof P & string = never> extends BlockBase<P> {
+export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
-  readonly provides: readonly ["env", ...ReadonlyArray<"git-credential">]
+  /**
+   * It gives `env`. It does not list `git-credential`: a block that maps
+   * its values to one (`gitCredential`) provides it (`providesOf` in
+   * registry.ts).
+   */
+  readonly provides: readonly ["env"]
   /** What signing in may do: open a browser, reach the network, write its state directory. */
   readonly effects: ReadonlyArray<MachineEffect>
   /** The environment scope it fills: "aws". */
@@ -1435,13 +1839,14 @@ export interface CredentialBlock<P, S extends keyof P & string = never> extends 
   readonly request: (p: P) => CredentialRequest
   /** Its props filled, as `request` gets them. */
   readonly instruction: (p: P) => Instruction
-  readonly shown?: ShownProps<P, S>
   readonly cosmetic?: CosmeticProps<P>
   /**
    * The git credential a task that names this block in a `git-credential`
    * prop gets (`TaskInput.gitCredential`), from the values its provider
-   * gives a run's environment, by name. None when they hold none. The engine calls it as each such run starts, while the
-   * block is Ready. A block that provides `git-credential` declares it.
+   * gives a run's environment, by name. None when they hold none. The
+   * engine calls it as each such run starts, while the block is Ready.
+   * Declaring it makes the block provide `git-credential` (`providesOf` in
+   * registry.ts).
    */
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
@@ -1457,11 +1862,17 @@ interface AskedServices {
   readonly askedServices: "the services a block asks for"
 }
 
-/** A block of each class, asking for `AskedServices`, and naming paths. */
+/**
+ * A block of each class, asking for `AskedServices`, and naming paths; a
+ * task's question, whose `ask` is a block's function too; and view data,
+ * whose `templates` and `read` are too.
+ */
 type EachClass =
   | DisplayBlock<unknown>
   | FormBlock<unknown>
   | TaskBlock<unknown, string, AskedServices, string>
+  | TaskQuestion<unknown, string, string, AskedServices>
+  | ViewData<unknown, unknown, AskedServices>
   | CredentialBlock<unknown>
 
 /** Whether `A` is a function. `never`, which extends every type, is not one. */
@@ -1511,21 +1922,21 @@ type GetsNoServices<F extends BlockFunction> = [AskedServices] extends [Services
 export const BEFORE_TRUST = {
   runbookFiles: true,
   runbookFilesFrom: true,
+  ignoredSettings: true,
   outputs: true,
   fields: true,
   paths: true,
-  makesRepository: true,
   scripts: true,
   scriptLanguage: true,
   timeLimit: true,
   exclusive: true,
   staysDone: true,
   checkResumed: false,
-  step: true,
-  folders: true,
+  ask: false,
+  templates: true,
+  read: false,
   viewValues: true,
   showWhen: true,
-  preview: true,
   instruction: true,
   request: true,
   gitCredential: true,
@@ -1548,12 +1959,16 @@ export const BEFORE_TRUST = {
 /**
  * Each `define*` is the identity function. It exists so the compiler infers
  * a block's props, output keys and services from the literal, and checks the
- * literal against its class.
+ * literal against its class. It infers them from the literal alone, not
+ * from where the block goes (`NoInfer`): a registry's `Entry`, whose blocks
+ * take `any`, would make a block that reads no view data read `any`.
  */
-export const defineDisplay = <P>(block: DisplayBlock<P>): DisplayBlock<P> => block
-export const defineForm = <P, S extends keyof P & string = never>(
-  block: FormBlock<P, S>,
-): FormBlock<P, S> => block
+export const defineDisplay = <P, V = never, R = never>(
+  block: DisplayBlock<P, V, R>,
+): NoInfer<DisplayBlock<P, V, R>> => block
+export const defineForm = <P, S extends keyof P & string = never, V = never, R = never>(
+  block: FormBlock<P, S, V, R>,
+): NoInfer<FormBlock<P, S, V, R>> => block
 export const defineTask = <
   P,
   K extends string,
@@ -1561,23 +1976,31 @@ export const defineTask = <
   N extends string = never,
   S extends keyof P & string = never,
   F = never,
+  C extends string = string,
+  V = never,
+  const X extends References<P> = References<P>,
 >(
-  block: TaskBlock<P, K, R, N, S, F>,
-): TaskBlock<P, K, R, N, S, F> => block
-export const defineCredential = <P, S extends keyof P & string = never>(
-  block: CredentialBlock<P, S>,
-): CredentialBlock<P, S> => block
+  block: TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>> & {
+    readonly references: X & NotPropsOfTheTask<P, X>
+  } & Refused<P, X>,
+): NoInfer<TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>>> => block
+export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
 
 /**
  * A second MDX tag for a block, with some props locked: GitHubAuth is GitAuth
- * with `provider="github"`. One registry line each.
+ * with `provider="github"`. One registry line each. `S` is the block's props
+ * schema.
  */
-export interface Alias<P> {
+export interface Alias<S extends Schema.Top> {
   readonly name: string
   readonly since: string
   readonly of: string
-  /** Props the alias sets. An author who sets one of them gets a configuration error. */
-  readonly locked: Partial<P>
+  /**
+   * Props the alias sets, as an author would write them: the parser adds
+   * them to the props as written and decodes them with the block's schema.
+   * An author who sets one of them gets a configuration error.
+   */
+  readonly locked: Partial<S["Encoded"]>
 }
 
 /** A block as a chooser names its variants: its name and class. */

@@ -8,12 +8,22 @@ import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Readable, Writable } from "node:stream"
-import { Clock, Console, Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+import {
+  Clock,
+  Console,
+  Effect,
+  FileSystem,
+  Layer,
+  Path,
+  Record as Rec,
+  Stdio,
+  Terminal,
+} from "effect"
 import { ChildProcessSpawner } from "effect/process"
+import * as inProcessProviders from "@runbooks/blocks/inProcess"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
-import { faceValueGitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"
 import { FileSystem as RunbooksFileSystem } from "@runbooks/core/services/FileSystem"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -59,9 +69,10 @@ export interface RunOptions {
   /** Completes when the test presses Ctrl-C. Never, by default. */
   readonly interrupted?: Effect.Effect<void>
   /**
-   * What credential blocks sign in with: under `runbooks test`, GitAuth's
-   * provider at face value, as the entry point serves it, beside these;
-   * under `runbooks mcp`, only these. None can be opened, by default.
+   * What credential blocks sign in with: under `runbooks test`, the
+   * in-process providers at face value, as the entry point serves them,
+   * beside these; under `runbooks mcp`, only these. None can be opened, by
+   * default.
    */
   readonly credentialProviders?: Layer.Layer<CredentialProviders, never, RunbooksFileSystem>
   /** The clock the command and its engine read. Effect's own, by default. */
@@ -91,7 +102,7 @@ export async function runCliForTest(
     interrupted: options.interrupted ?? Effect.never,
     credentialProviders: {
       test: withInProcess(
-        { git: faceValueGitCredentialProvider },
+        Rec.map(inProcessProviders, ({ faceValue }) => faceValue),
         options.credentialProviders ?? NoCredentialProviders,
       ),
       mcp: options.credentialProviders ?? NoCredentialProviders,
