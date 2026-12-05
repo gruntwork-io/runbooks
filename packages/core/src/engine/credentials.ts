@@ -493,6 +493,7 @@ const TAKEN_IN: {
   SignIn: ["SignedOut", "RequirementNotMet", "Expired"],
   Cancel: ["Confirming", "SigningIn", "ChoosingTarget"],
   ChooseTarget: ["ChoosingTarget", "Ready"],
+  ChangeTarget: [],
   CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
@@ -1650,6 +1651,7 @@ export function makeCredentials(
       case "Confirm":
       case "Decline":
       case "Cancel":
+      case "ChangeTarget":
       case "CheckAgain":
       case "SignOut":
         return undefined

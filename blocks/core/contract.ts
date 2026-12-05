@@ -1596,6 +1596,13 @@ export interface CredentialRequest {
    * provider's labels alone.
    */
   readonly methodLooks?: { readonly [method: string]: MethodLook }
+  /**
+   * The view offers a Ready block's person a button to change its first
+   * level after sign-in that the block does not pin (`Ready.change`). The
+   * engine takes a ChangeTarget at any such level whether it is set or not.
+   * False when absent.
+   */
+  readonly offersChange?: boolean
 }
 
 /**

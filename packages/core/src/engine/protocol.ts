@@ -749,7 +749,8 @@ export type LogPage = typeof LogPage.Type
 
 /**
  * The credential actions that wait, when an agent takes them, for approval:
- * those that use or forget a login. ChooseTarget waits only while the block
+ * those that use or forget a login. ChangeTarget takes the block out of
+ * Ready to list a level's targets with it. ChooseTarget waits only while the block
  * holds an identity (a target chosen after sign-in): before sign-in, as
  * GitAuth's provider and host, it chooses where to sign in and uses nothing.
  * An agent chooses only a target the level lists at a level that takes a
@@ -760,6 +761,7 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
   "Confirm",
   "SignIn",
   "ChooseTarget",
+  "ChangeTarget",
   "SignOut",
 ] as const satisfies ReadonlyArray<CredentialAction["_tag"]>
 
@@ -2460,6 +2462,14 @@ export const ActResult = Schema.Union([
      */
     message: Schema.optionalKey(Schema.String),
   }),
+  /**
+   * A ChangeTarget, or a ChooseTarget on a Ready block, while a run that
+   * uses the block's login is running (`by`, the runs in the runbook's
+   * order): the target the login selects is not changed under a run. Asked
+   * once the block's state takes the action and offers what it names,
+   * before an approval. Nothing changed; take it again once they end.
+   */
+  Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
   /**
    * An agent's SignIn or Confirm while a form the block's `inputsId` names
    * is not yet Submitted: its request was made from the form's starting
