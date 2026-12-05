@@ -390,24 +390,27 @@ describe("the trust prompt", () => {
     // jsdom lays nothing out: each row of the list is `rowHeight` tall, the box stops at 12rem, and
     // the boxes a ResizeObserver watches say so when `resize` is called, as a window's resize would.
     let rowHeight = 20
+    // What the rows' content is taller than their sum by, as a path's chip is taller than its line.
+    let taller = 0
     let observed: Array<() => void> = []
     const resize = () => act(() => observed.forEach((callback) => callback()))
     const rowsOf = (list: HTMLElement) => list.children.length * rowHeight
     let restore = () => {}
     beforeEach(() => {
       rowHeight = 20
+      taller = 0
       observed = []
       const proto = HTMLElement.prototype
       Object.defineProperty(proto, "scrollHeight", {
         configurable: true,
         get(this: HTMLElement) {
-          return this.matches(CHANGED) ? rowsOf(this) : 0
+          return this.matches(CHANGED) ? rowsOf(this) + taller : 0
         },
       })
       Object.defineProperty(proto, "clientHeight", {
         configurable: true,
         get(this: HTMLElement) {
-          return this.matches(CHANGED) ? Math.min(rowsOf(this), BOX) : 0
+          return this.matches(CHANGED) ? Math.min(rowsOf(this) + taller, BOX) : 0
         },
       })
       const before = Reflect.get(globalThis, "ResizeObserver")
@@ -466,6 +469,19 @@ describe("the trust prompt", () => {
         expect(listOf().getAttribute("tabindex")).toBe("0")
         cleanup()
       }
+    })
+
+    // Chromium shows a box's scrollbar exactly when its scrollHeight, rounded to a pixel, is more than
+    // its clientHeight: a content as tall as the box scrolls nothing. A tab stop on a list that fits
+    // would be one for every list but a long one.
+    it("is none for a list as tall as its box, and one for a list a pixel taller", () => {
+      rowHeight = 24
+      render(pageOf([COMMAND], changedOf(8)))
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+      cleanup()
+      taller = 1
+      render(pageOf([COMMAND], changedOf(8)))
+      expect(listOf().getAttribute("tabindex")).toBe("0")
     })
 
     it("follows the window: one once its width wraps the paths past the box, none when they fit again", () => {
