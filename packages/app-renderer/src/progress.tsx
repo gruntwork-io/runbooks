@@ -5,7 +5,9 @@
  * along the header's bottom edge, filled in proportion. Which blocks are
  * steps, and when one is done, is `step.ts`'s, as Contents counts them per
  * page. A runbook with no steps shows neither. While a step is left, the
- * count is a button that goes to the next one not done.
+ * count is a button that goes to the next one not done. After a jump in the
+ * runbook (`jumps.ts`), the title bar tells a screen reader where the
+ * person is among the steps (`StepPlace`).
  */
 import {
   Tooltip,
@@ -15,13 +17,16 @@ import {
   TooltipTrigger,
 } from "@radix-ui/react-tooltip"
 import { CircleCheck } from "lucide-react"
-import { useContext, useState } from "react"
+import { useContext, useEffect, useState } from "react"
 import type { DocumentView } from "@runbooks/core/protocol"
-import { goToBlock } from "./blockLink.tsx"
+import { type Said, StatusRegion } from "./announced.tsx"
+import { frameId, goToBlock } from "./blockLink.tsx"
 import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
+import { onJumped } from "./jumps.ts"
 import { framedBlocksIn } from "./markdown.tsx"
 import { WindowCommandsContext } from "./palette/windowCommands.ts"
 import {
+  countedAmong,
   nextStepAfter,
   type Progress,
   progressOf,
@@ -34,6 +39,8 @@ import {
 export interface RunbookProgress extends Progress {
   /** Every step, in the runbook's order. */
   readonly steps: ReadonlyArray<Step>
+  /** The steps counted now, in that order (`countedAmong`): those `total` counts. */
+  readonly counted: ReadonlyArray<Step>
   /** The steps counted that are not done, in that order (`stepsLeft`). */
   readonly left: ReadonlyArray<Step>
 }
@@ -51,6 +58,7 @@ export function useProgress(opened: DocumentView): RunbookProgress {
   return {
     ...progressOf(steps, views, shown, instructionMode),
     steps,
+    counted: countedAmong(steps, shown, instructionMode),
     left: stepsLeft(steps, views, shown, instructionMode),
   }
 }
@@ -93,7 +101,7 @@ export function ProgressCount({ progress }: { readonly progress: RunbookProgress
                 commands?.published.get().navigation?.showHidden ?? (() => false),
                 event.currentTarget.ownerDocument,
                 next.id,
-                false,
+                "never",
               )
             }}
           >
@@ -108,6 +116,45 @@ export function ProgressCount({ progress }: { readonly progress: RunbookProgress
       </Tooltip>
     </TooltipProvider>
   )
+}
+
+/**
+ * Where `landed` is among the frames of the steps `counted` names, in the
+ * page's order: at a step when it is the step's frame or in it, before the
+ * first step after it, or after the last.
+ */
+export function stepPlaceOf(landed: Element, counted: ReadonlyArray<string>): string {
+  const total = counted.length
+  for (const [number, id] of counted.entries()) {
+    const frame = landed.ownerDocument.getElementById(frameId(id))
+    if (frame === null) continue
+    if (frame.contains(landed)) return `At step ${number + 1} of ${total}`
+    if (landed.compareDocumentPosition(frame) & landed.DOCUMENT_POSITION_FOLLOWING)
+      return `Before step ${number + 1} of ${total}`
+  }
+  return `After step ${total} of ${total}`
+}
+
+/**
+ * What the title bar says to a screen reader after a jump (`onJumped`):
+ * where it landed among the steps counted (`stepPlaceOf`), in its one
+ * status region (`StatusRegion`), which a jump to the same place empties
+ * and fills again, so it says it again. A jump when no step counts says
+ * nothing. The region is drawn beside the count, not in it, as the count
+ * shows only from 1250px up and a hidden region says nothing.
+ */
+export function StepPlace({ progress }: { readonly progress: RunbookProgress }) {
+  const [said, setSaid] = useState<Said>()
+  // A jump is placed among the steps as they are counted when it lands.
+  const counted = progress.counted.map(({ id }) => id).join("\n")
+  useEffect(
+    () =>
+      onJumped((landed) => {
+        if (counted !== "") setSaid({ words: stepPlaceOf(landed, counted.split("\n")) })
+      }),
+    [counted],
+  )
+  return <StatusRegion said={said} />
 }
 
 /** The bar along the bottom edge of the title bar, which places it. */

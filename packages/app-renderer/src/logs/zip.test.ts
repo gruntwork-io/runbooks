@@ -121,7 +121,12 @@ describe("every block's log as one zip", () => {
       logsZip(store, blocksWithLogs(live), "json"),
     )
     expect(JSON.parse((await filesOf(zip))["setup.json"]!)).toEqual([
-      { level: "INFO", message: "installing\ndone", block_id: "setup" },
+      {
+        timestamp: "2026-12-03T22:00:14.000Z",
+        level: "INFO",
+        message: "installing\ndone",
+        block_id: "setup",
+      },
     ])
   })
 

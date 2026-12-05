@@ -49,6 +49,8 @@ import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
 import { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
+import { FirstLaunch } from "@runbooks/core/domain/system/firstLaunch"
+import { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
 import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
@@ -145,6 +147,17 @@ export interface AppEngineOptions {
    * the app, `cliActions`' installer. Absent, the engine installs none.
    */
   readonly cliInstaller?: CliInstaller["Service"]
+  /**
+   * What shows the OS's dialog for the window to pick a path (`PickPath`):
+   * in the app, `dialogPathPicker`. Absent, the engine shows none.
+   */
+  readonly pathPicker?: PathPicker["Service"]
+  /**
+   * Why the app's own launch did not open, for the window to take once
+   * (`TakeLaunchNotice`): in the app, `firstLaunchNotice`'s service.
+   * Absent, the engine gives none.
+   */
+  readonly firstLaunch?: FirstLaunch["Service"]
 }
 
 /** The variable that asks an app that is not packaged for the fake credential providers. */
@@ -252,5 +265,13 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
       options.cliInstaller === undefined
         ? engine
         : Layer.provide(engine, Layer.succeed(CliInstaller, options.cliInstaller)),
+    (engine) =>
+      options.pathPicker === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(PathPicker, options.pathPicker)),
+    (engine) =>
+      options.firstLaunch === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(FirstLaunch, options.firstLaunch)),
     Layer.provide(Layer.succeed(SystemTrust, options.systemTrust)),
   )
