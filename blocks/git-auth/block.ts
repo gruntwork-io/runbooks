@@ -24,6 +24,11 @@
  *   http:// `instanceUrl` or GitLab `host` is a configuration error. A
  *   detection source's http:// instance gives no token unless it is the
  *   one the block pins (the provider's `overPlainHttp`).
+ *   A block that pins its provider and not its host asks the host in its
+ *   sign-in form, above the tabs, as today's host picker (`levelLooks`):
+ *   the hosts the provider knows, each badged where it was found, a Reload
+ *   that looks again, and on GitLab today's Instance URL field, whose host
+ *   is refused over http:// as any typed host is.
  * - Its sign-in methods: "Sign in with GitHub" (GitHub's device flow, with
  *   the OAuth app `oauthClientId` names for an enterprise host, asking for
  *   `oauthScopes`, `repo` by default) and Personal Access Token. GitLab has
@@ -55,6 +60,7 @@ import {
   type GitCredentialRef,
   inlineCode,
   type InstructionStep,
+  type LevelLook,
   type MethodLook,
   type OutputDecls,
   requiredTitle,
@@ -94,6 +100,7 @@ import {
   type GitProvider,
   IDENTITY_OUTPUTS,
   isGitProvider,
+  LEVELS,
   METHODS,
   normalizeHost,
   NOT_A_HOST,
@@ -185,20 +192,78 @@ const tokenVariables = (provider: GitProvider, host: string | undefined): string
   return `Set \`${variable}\` to your access token there, and \`GH_HOST\` to \`${own}\`.`
 }
 
-/** Today's "How can I authenticate to GitLab automatically?", for `provider` at `host`. */
-const autoQuestion = (provider: GitProvider, host: string | undefined) => {
-  const label = PROVIDER_LABELS[provider]
+/** The CLI's sign-in for `provider` at `host`, naming a host that isn't its public one, as gh and glab take it. */
+const loginCommand = (provider: GitProvider, host: string | undefined): string => {
   const own = ownHost(provider, host)
-  const login = `${provider === "github" ? "gh" : "glab"} auth login${own === undefined ? "" : ` --hostname ${own}`}`
+  return `${provider === "github" ? "gh" : "glab"} auth login${own === undefined ? "" : ` --hostname ${own}`}`
+}
+
+/**
+ * Today's "How can I authenticate to GitLab automatically?", for `provider`
+ * at `host`. `reload`: the block asks its host above its tabs, whose
+ * Reload looks again, as today's GitLab block said; else Check again does.
+ */
+const autoQuestion = (provider: GitProvider, host: string | undefined, reload = false) => {
+  const label = PROVIDER_LABELS[provider]
   return {
     question: `How can I authenticate to ${label} automatically?`,
     answer: `Runbooks can detect your ${label} credentials so you don't have to sign in each time.
 
-**Option 1: ${provider === "github" ? "GitHub CLI" : "glab CLI"}.** Run \`${login}\` in your terminal.
+**Option 1: ${provider === "github" ? "GitHub CLI" : "glab CLI"}.** Run \`${loginCommand(provider, host)}\` in your terminal.
 
 **Option 2: Environment variable.** ${tokenVariables(provider, host)}
 
-Then click **Check again**, and Runbooks finds them: no need to reload the runbook.`,
+Then click **${reload ? "Reload" : "Check again"}**, and Runbooks finds them: no need to reload the runbook.`,
+  }
+}
+
+/** The variable today's hint names for each provider's token. */
+const TOKEN_VARIABLES: Record<GitProvider, string> = {
+  github: "GITHUB_TOKEN",
+  gitlab: "GITLAB_TOKEN",
+}
+
+/**
+ * Today's hint when detection found nothing, after "No existing
+ * credentials found.": each provider's token variable and CLI sign-in,
+ * at the host the block pins.
+ */
+const nothingFoundHintOf = (p: GitAuthProps): string => {
+  const offered = providersOf(p)
+  const host = offered.length === 1 ? pinnedHost(p) : undefined
+  const logins = offered.map((provider) => `'${loginCommand(provider, host)}'`)
+  return `Sign in below, set ${eitherOf(offered.map((provider) => TOKEN_VARIABLES[provider]))}, or run ${eitherOf(logins)}.`
+}
+
+/** Today's GitLab Instance URL field, in the token's form under the host picker. */
+const INSTANCE_URL_FIELD: NonNullable<LevelLook["typed"]> = {
+  label: "GitLab Instance URL",
+  placeholder: "https://gitlab.com",
+  help: "Leave blank for the GitLab host above. Set this to validate a token for a self-hosted instance (e.g. `https://gitlab.example.com`).",
+}
+
+/**
+ * Whether the sign-in form asks the host, as today's host picker above the
+ * tabs: on a block that pins its provider and not its host. One that pins
+ * neither asks the provider first, then the host, once the person signs in.
+ */
+const asksHost = (p: Written): boolean =>
+  pinnedProvider(p) !== undefined && writtenHost(p) === undefined
+
+/**
+ * The host picker's words, on a block that asks the host in its form:
+ * "GitLab host", with GitLab's Instance URL field always shown. GitHub's
+ * picker has none, and its Other instance… opens one, as the engine's
+ * typed host does.
+ */
+const levelLooksOf = (p: GitAuthProps): { readonly [level: string]: LevelLook } | undefined => {
+  const provider = pinnedProvider(p)
+  if (provider === undefined || !asksHost(p)) return undefined
+  return {
+    [LEVELS.host]: {
+      label: `${PROVIDER_LABELS[provider]} host`,
+      ...(provider === "gitlab" ? { typed: INSTANCE_URL_FIELD } : {}),
+    },
   }
 }
 
@@ -228,7 +293,13 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
           answer: createSteps(provider, pinned === undefined ? undefined : host),
         })),
         ...(detects && offered.includes("gitlab")
-          ? [autoQuestion("gitlab", pinned === "gitlab" ? host : undefined)]
+          ? [
+              autoQuestion(
+                "gitlab",
+                pinned === "gitlab" ? host : undefined,
+                pinned === "gitlab" && asksHost(p),
+              ),
+            ]
           : []),
       ],
       fields: {
@@ -737,6 +808,7 @@ const scopesOf = (p: GitAuthProps): ReadonlyArray<string> =>
 export const request = (p: GitAuthProps): CredentialRequest => {
   const provider = pinnedProvider(p)
   const host = pinnedHost(p)
+  const levelLooks = levelLooksOf(p)
   return {
     detect:
       p.detectCredentials === false ? [] : (p.detectCredentials ?? DEFAULT_SOURCES).map(sourceOf),
@@ -755,6 +827,8 @@ export const request = (p: GitAuthProps): CredentialRequest => {
     defaultMethod: Option.some(startingMethod(p)),
     methodDefaults: {},
     methodLooks: looksOf(p),
+    ...(levelLooks === undefined ? {} : { levelLooks }),
+    ...(p.detectCredentials === false ? {} : { nothingFoundHint: nothingFoundHintOf(p) }),
   }
 }
 
