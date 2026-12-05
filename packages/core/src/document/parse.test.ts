@@ -1607,6 +1607,26 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]?.suggestion).toBe("command")
     })
 
+    // A location is what a client reads to find the block, in every warning
+    // and error the block has: a 100,000-character id a warning's location
+    // held whole would be held again in each of them.
+    it("holds at most 60 characters of a block's id in the location of its warnings and errors, as its message quotes it", () => {
+      const longId = "i".repeat(100_000)
+      const warned = parsed(`<Run id="${longId}" command="ls" comand="pwd" />`).warnings
+      expect(warned.map(({ code }) => code)).toEqual(["unknownProp"])
+      expect(warned[0]?.location.block).toEqual({ tag: "Run", id: `${"i".repeat(60)}…` })
+      const refused = errors(`<Run id="${longId}" command={5} />`)
+      expect(refused.map(({ code }) => code)).toEqual(["badProp"])
+      expect(refused[0]?.location.block).toEqual({ tag: "Run", id: `${"i".repeat(60)}…` })
+    })
+
+    it("holds at most 60 characters of the tag of a block the runbook has none of in the location of its error", () => {
+      const tag = "U".repeat(100_000)
+      const refused = errors(`<${tag} id="x" />`)
+      expect(refused.map(({ code }) => code)).toEqual(["unknownBlock"])
+      expect(refused[0]?.location.block?.tag).toBe(`${"U".repeat(60)}…`)
+    })
+
     it("ignores a front matter title that isn't text, with a warning at its line", () => {
       for (const [value, kind] of [
         ["2024", "a number"],
