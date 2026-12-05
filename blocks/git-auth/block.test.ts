@@ -125,19 +125,26 @@ describe("GitAuth's request", () => {
     expect(hint({ provider: "gitlab", detectCredentials: false })).toBeUndefined()
   })
 
-  it("tells a GitLab block that asks its host to click Reload by it, as today's did, and any other to click Check again", () => {
-    const last = (written: Partial<GitAuthProps>) =>
+  it("tells a block that asks its host to click Reload by it, as today's GitLab block did, and any other to click Check again", () => {
+    const last = (written: Partial<GitAuthProps>, method = "pat") =>
       request(props(written))
-        .methodLooks?.["pat"]?.help?.find(({ question }) => question.includes("automatically"))
+        .methodLooks?.[method]?.help?.find(({ question }) => question.includes("automatically"))
         ?.answer.split("\n")
         .at(-1)
-    expect(last({ provider: "gitlab", hideProviderSelect: true })).toBe(
-      "Then click **Reload**, and Runbooks finds them: no need to reload the runbook.",
-    )
-    for (const written of [{ instanceUrl: "https://gitlab.example.com" }, { provider: "gitlab" }])
-      expect(last(written)).toBe(
-        "Then click **Check again**, and Runbooks finds them: no need to reload the runbook.",
-      )
+    const RELOAD = "Then click **Reload**, and Runbooks finds them: no need to reload the runbook."
+    const CHECK =
+      "Then click **Check again**, and Runbooks finds them: no need to reload the runbook."
+    // GitHub's picker shows with one host too: its Other instance… is a choice.
+    expect([
+      last({ provider: "gitlab", hideProviderSelect: true }),
+      last({ hideProviderSelect: true }, "oauth"),
+    ]).toEqual([RELOAD, RELOAD])
+    expect([
+      last({ instanceUrl: "https://gitlab.example.com" }),
+      last({ provider: "gitlab" }),
+      last({ host: "github.example.com" }, "oauth"),
+      last({}, "oauth"),
+    ]).toEqual([CHECK, CHECK, CHECK, CHECK])
   })
 
   it("names each method's button in today's words, Authenticate where it gives none", () => {
