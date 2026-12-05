@@ -16,9 +16,15 @@
  */
 import { Check, CheckCircle, Copy, FolderOpen } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
+import type { Schema } from "effect"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { markedOneLine } from "@runbooks/core/protocol"
+import { type FieldView, markedOneLine } from "@runbooks/core/protocol"
 import type { CloneFindings } from "./findings.ts"
+
+/** What a lookup came to (`ViewProps.lookup`'s `done`). */
+type Looked =
+  | { readonly _tag: "Replied"; readonly reply: Schema.Json }
+  | { readonly _tag: "Failed"; readonly said: string }
 
 /** How long the copy button shows its check mark, as today's. */
 const COPIED_FOR_MS = 2000
@@ -34,6 +40,22 @@ export function GitCloneView({
   readonly findings?: CloneFindings
   /** The frame's drawing of one line of text (`ViewProps.oneLine`). */
   readonly oneLine: (text: string) => ReactNode
+  /** Whether the window is in instruction mode: `ViewProps.instructionMode`. */
+  readonly instructionMode: boolean
+  /** Sets the form's Git URL and Ref (`ViewProps.act`). */
+  readonly act: (request: {
+    readonly _tag: "SetValues"
+    readonly values: Readonly<Record<string, string>>
+  }) => void
+  /** Asks the block's lookup (`ViewProps.lookup`). */
+  readonly lookup: (request: Schema.Json, done: (outcome: Looked) => void) => () => void
+  /** Draws in the block's own form (`ViewProps.slot`). */
+  readonly slot: (
+    field: string,
+    content: { readonly node?: ReactNode; readonly placeholder?: string },
+  ) => ReactNode
+  /** The form's fields, as the engine has them (`ViewProps.fields`). */
+  readonly fields?: ReadonlyArray<FieldView>
   readonly children?: ReactNode
 }) {
   const done = status?._tag === "Done" && status.outcome === "success"

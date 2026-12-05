@@ -195,4 +195,12 @@ describe("a block's own view, drawing in its block's form", () => {
       "https://gitlab.acme.dev/group/project.git",
     )
   })
+
+  it("gives the view the fields of its task's own form, as it gets a form block's", () => {
+    const Naming: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
+      <p>{(fields ?? []).map((each) => each.name).join(",")}</p>
+    )
+    drawn(Naming)
+    expect(screen.getByText("gitUrl")).not.toBeNull()
+  })
 })

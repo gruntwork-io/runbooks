@@ -1380,6 +1380,8 @@ function Body({
   // A form's view gets its fields, and a task's what its latest run found.
   const form = view?.class === "form" ? view : undefined
   const task = view?.class === "task" ? view : undefined
+  // The fields of the block's own form, which a form block's and a task's both have.
+  const ownFields = form?.fields ?? task?.fields
   // A form's or a task's own view takes the place of its markdown children,
   // which it gets to draw where it chooses, and its class's default draws
   // below it. One that writes none of the props it shows gets none
@@ -1402,7 +1404,7 @@ function Body({
         instructionMode={instructionMode}
         {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
-        {...(form?.fields === undefined ? {} : { fields: form.fields })}
+        {...(ownFields === undefined ? {} : { fields: ownFields })}
         {...(task?.findings === undefined ? {} : { findings: task.findings })}
       >
         {children}

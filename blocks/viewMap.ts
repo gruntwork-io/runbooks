@@ -147,10 +147,10 @@ export interface ViewProps<P, F = never, V = never> {
   ) => ReactNode
   readonly hidden: Hidden
   /**
-   * A form's fields, as the engine has them (`BlockView.fields`), which the
-   * frame draws below the view too: a form's view sets them with
-   * `SetValues`. Absent for a block of another class, and until they are
-   * read.
+   * A form's fields, or a task's own form's, as the engine has them
+   * (`BlockView.fields`), which the frame draws below the view too: the
+   * view sets them with `SetValues`. Absent for a block with no form, and
+   * until they are read.
    */
   readonly fields?: ReadonlyArray<FieldView>
   /**

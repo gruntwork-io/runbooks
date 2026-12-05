@@ -23,6 +23,10 @@ const drawn = (shown: BlockStatus | undefined, findings: CloneFindings | undefin
     <GitCloneView
       status={shown}
       oneLine={oneLine}
+      instructionMode={false}
+      act={() => {}}
+      lookup={() => () => {}}
+      slot={() => null}
       {...(findings === undefined ? {} : { findings })}
     >
       <p>Clone the repository.</p>
