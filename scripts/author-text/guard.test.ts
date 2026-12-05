@@ -1,0 +1,229 @@
+import { afterAll, describe, expect, it } from "bun:test"
+import { Effect, Layer } from "effect"
+import * as registry from "@runbooks/blocks"
+import * as fakeScripts from "@runbooks/blocks/fakes"
+import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import type { EngineClient } from "@runbooks/core/protocol"
+import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import {
+  makeTestBoilerplate,
+  makeTestGitClient,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
+import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { installDom } from "@runbooks/ui/test-dom"
+import { type HostileDocument, hostileDocuments, INVISIBLE, RUNBOOK } from "./hostile.ts"
+
+// Every block of the registry, opened in the window with a runbook that
+// hides characters in each text the block takes (hostile.ts), through the
+// real engine and the real window. A text that reaches the page with a
+// character a reader doesn't see as it is, in a text, an attribute or a
+// field's value, fails the block that drew it, by the text's label.
+
+const uninstall = installDom()
+afterAll(uninstall)
+const { App } = await import("@runbooks/app-renderer/app")
+const { makeWindowCommands } = await import("@runbooks/app-renderer/windowCommands")
+const { render, cleanup } = await import("@testing-library/react")
+const { createElement } = await import("react")
+
+const documents = await hostileDocuments(registry)
+
+/** How long the page may take to settle, and how long it must hold still to have. */
+const SETTLE_MILLIS = 8_000
+const STILL_MILLIS = 400
+
+/** Each place in `box` that holds a character a reader doesn't see: its kind, where, and the label before it. */
+function rawIn(box: Element, labels: ReadonlyArray<string>): ReadonlyArray<string> {
+  const found = new Set<string>()
+  const scan = (kind: string, where: string, text: string) => {
+    const characters = new RegExp(INVISIBLE_CHARACTER.source, "gu")
+    for (const match of text.matchAll(characters)) {
+      const before = text.slice(0, match.index)
+      const label = labels.find((each) => before.endsWith(each))
+      found.add(`${kind} in ${where}: ${label ?? JSON.stringify(before.slice(-30))}`)
+      break
+    }
+  }
+  const walker = globalThis.document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+    scan("text", `<${node.parentElement?.tagName.toLowerCase()}>`, node.textContent ?? "")
+  for (const element of box.querySelectorAll("*")) {
+    const name = element.tagName.toLowerCase()
+    for (const attribute of Array.from(element.attributes))
+      scan(`attribute ${attribute.name}`, `<${name}>`, attribute.value)
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
+      scan("value", `<${name}>`, element.value)
+  }
+  return [...found]
+}
+
+/** Everything `box` shows a reader of the labels: its text, attributes and values. */
+function shownIn(box: Element): string {
+  const parts = [box.textContent ?? ""]
+  for (const element of box.querySelectorAll("*")) {
+    for (const attribute of Array.from(element.attributes)) parts.push(attribute.value)
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
+      parts.push(element.value)
+  }
+  return parts.join("\n")
+}
+
+/** What the window draws of `document`, once it has opened, trusted and settled: the page's element. */
+function drawn(
+  document: HostileDocument,
+  instructionMode: boolean,
+): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
+  const served = serveEngine({
+    registry,
+    appVersion: "0.31.0",
+    workingFolders: "/rb",
+    stateFolders: "/state",
+    processEnvironment: {},
+  }).pipe(
+    Layer.provideMerge(testSettingsStore({ agentAccess: false, instructionMode })),
+    Layer.provideMerge(makeTestBoilerplate()),
+    Layer.provideMerge(makeTestGitClient()),
+    Layer.provideMerge(makeTestGitHubClient()),
+    Layer.provideMerge(makeTestGitLabClient()),
+    Layer.provideMerge(makeTestSpawner()),
+    Layer.provide(fakeCredentialProviders(fakeScripts)),
+    Layer.provide(testSessionStore({ database: memorySessionDatabase() })),
+    Layer.provide(
+      Layer.succeed(
+        FileSystem,
+        testFileSystem({ ...document.files }, ["/rb", ...document.folders]),
+      ),
+    ),
+  )
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const client: EngineClient = yield* makeInProcessClient("person")
+      const opened = yield* client.OpenSession({ path: RUNBOOK })
+      if (opened._tag !== "Opened") return { raw: [`not opened: ${opened._tag}`], shown: "" }
+      yield* client.TrustSession({
+        session: opened.session.session,
+        hash: opened.session.trust.hash,
+      })
+      const view = render(
+        createElement(App, {
+          engine: client,
+          commands: makeWindowCommands(client, []),
+          version: "0.0.0",
+        }),
+      )
+      // Settled: the page has held the same text for a moment.
+      let seen = ""
+      let still = 0
+      for (let waited = 0; waited < SETTLE_MILLIS && still < STILL_MILLIS; waited += 50) {
+        yield* Effect.sleep(50)
+        const now = view.container.textContent ?? ""
+        still = now === seen ? still + 50 : 0
+        seen = now
+      }
+      const result = { raw: rawIn(view.container, document.labels), shown: shownIn(view.container) }
+      cleanup()
+      return result
+    }).pipe(Effect.scoped, Effect.provide(served)),
+  )
+}
+
+/** What the window draws of `document` in each mode: the page, and instruction mode, which says each block's condition and shows its script. */
+async function drawnInBothModes(document: HostileDocument) {
+  const page = await drawn(document, false)
+  const instructions = await drawn(document, true)
+  return {
+    raw: [
+      ...page.raw.map((place) => `the page: ${place}`),
+      ...instructions.raw.map((place) => `instruction mode: ${place}`),
+    ],
+    shown: `${page.shown}\n${instructions.shown}`,
+  }
+}
+
+/** The runbook's own prose, each part with a label that names it. */
+const PROSE_LABELS = [
+  "prose.heading",
+  "prose.paragraph",
+  "prose.link",
+  "prose.footnote",
+  "prose.code",
+  "prose.item",
+  "prose.table",
+  "prose.quote",
+  "prose.summary",
+]
+const h = (label: string) => `${label}${INVISIBLE}`
+const PROSE = `---
+title: ${h("prose.title")}
+---
+
+# ${h("prose.heading")}
+
+A paragraph ${h("prose.paragraph")}, a [link](https://example.com/${h("prose.link")} "${h("prose.link")}") and a note[^${h("prose.footnote")}].
+
+[^${h("prose.footnote")}]: The note ${h("prose.footnote")}
+
+\`code ${h("prose.code")}\`
+
+- item ${h("prose.item")}
+
+| a${h("prose.table")} | b |
+|---|---|
+| ${h("prose.table")} | c |
+
+> quote ${h("prose.quote")}
+
+<details><summary>summary ${h("prose.summary")}</summary>body</details>
+`
+
+describe("a runbook that hides characters in its own prose", () => {
+  it("draws none of them as it is", async () => {
+    const { raw, shown } = await drawnInBothModes({
+      block: registry.Command,
+      fixture: "prose",
+      files: { [RUNBOOK]: PROSE },
+      folders: [],
+      labels: PROSE_LABELS,
+    })
+    expect(raw).toEqual([])
+    expect(PROSE_LABELS.filter((label) => shown.includes(label))).toEqual(PROSE_LABELS)
+  })
+})
+
+describe("a runbook that hides characters in every text a block takes", () => {
+  it("has a block to open for each block in the registry that has a fixture", () => {
+    expect(documents.map(({ block }) => block.name).length).toBeGreaterThan(15)
+    for (const { block, labels } of documents)
+      expect({ block: block.name, hostile: labels.length > 0 }).toEqual({
+        block: block.name,
+        hostile: true,
+      })
+  })
+
+  it.each(documents.map((document) => ({ ...document, name: document.block.name })))(
+    "draws none of $name's texts with a character a reader doesn't see as it is",
+    async (document) => {
+      const { raw, shown } = await drawnInBothModes(document)
+      expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
+        block: document.block.name,
+        fixture: document.fixture,
+        raw: [],
+      })
+      // One that reaches a page is found by its label, or the guard looked at nothing.
+      expect({
+        block: document.block.name,
+        drawn: document.labels.filter((label) => shown.includes(label)).length > 0,
+      }).toEqual({ block: document.block.name, drawn: true })
+    },
+    60_000,
+  )
+})

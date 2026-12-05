@@ -12,6 +12,13 @@
     "types": ["bun-types"],
     "erasableSyntaxOnly": true,
     "paths": {
+      // app-renderer: packages/app-renderer. The window's own tests and its build import it
+      // by relative path; these two are for scripts/author-text/, which opens it beside the registry.
+      "@runbooks/app-renderer/app": ["./packages/app-renderer/src/app.tsx"],
+      "@runbooks/app-renderer/windowCommands": [
+        "./packages/app-renderer/src/palette/windowCommands.ts"
+      ],
+
       // blocks-core: blocks/core
       "@runbooks/blocks-core/contract": ["./blocks/core/contract.ts"],
       "@runbooks/blocks-core/form": ["./blocks/core/form.ts"],
