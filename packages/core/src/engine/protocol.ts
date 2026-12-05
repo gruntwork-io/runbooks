@@ -399,11 +399,28 @@ export const LIMITS = {
    */
   maxNextFileBytes: 524_288,
   /**
-   * The characters of diff lines one `GetNextFiles` gives, every file's
-   * together, as a repository's changes. Each file after the lines reach
-   * it comes without them (`NextFileDiff`'s `Skipped`).
+   * The lines of one file's diff `GetNextFiles` gives (`NextFileDiff`'s
+   * `Lines`): the file's first; `more` counts the rest. A diff lists every
+   * line of the file, so a file of empty lines would otherwise give as many
+   * lines as `maxNextFileBytes` has bytes. A line is about 30 bytes of JSON
+   * and a row of the window's table, so the first 5,000 are a page a person
+   * reads.
    */
-  maxNextFilesChars: 4_194_304,
+  maxNextFileLines: 5_000,
+  /**
+   * The lines of diffs one `GetNextFiles` gives, every file's together,
+   * 20,000: about a megabyte of JSON for lines of a typical length. Each
+   * file after the lines reach it comes without them (`NextFileDiff`'s
+   * `Skipped`), as for `maxNextFilesChars`.
+   */
+  maxNextFilesLines: 20_000,
+  /**
+   * The characters of diff lines one `GetNextFiles` gives, every file's
+   * together, 1 MiB: each line's text and its ending, so the text a reply
+   * holds is bounded as its lines are. Each file after the lines reach it
+   * comes without them (`NextFileDiff`'s `Skipped`).
+   */
+  maxNextFilesChars: 1_048_576,
   /** The saved sessions `ListSavedSessions` gives at most: those used last. */
   maxSavedSessions: 200,
   /**
@@ -3848,7 +3865,15 @@ export const NextFileDiff = Schema.Union([
    * only on disk, `addition` only in what the run writes. Every line is
    * `context` when only line endings or a final newline differ.
    */
-  Schema.TaggedStruct("Lines", { lines: Schema.Array(DiffLine) }),
+  Schema.TaggedStruct("Lines", {
+    lines: Schema.Array(DiffLine).check(Schema.isMaxLength(LIMITS.maxNextFileLines)),
+    /**
+     * How many lines of the file's diff come after those listed, for a
+     * diff of more than `LIMITS.maxNextFileLines` lines: absent when it
+     * lists them all. The file's `additions` and `deletions` count them.
+     */
+    more: Schema.optionalKey(LineCount),
+  }),
   /**
    * A NUL character in either, or bytes that are not UTF-8: compared by its
    * hash, it differs, and Update writes it byte for byte.
@@ -3856,7 +3881,7 @@ export const NextFileDiff = Schema.Union([
   Schema.TaggedStruct("Binary", {}),
   /** Either is over `LIMITS.maxNextFileBytes`: compared by its hash, it differs. */
   Schema.TaggedStruct("TooLarge", {}),
-  /** Its lines would take the answer's past `LIMITS.maxNextFilesChars`. */
+  /** Its lines would take the answer's past `LIMITS.maxNextFilesLines` or `LIMITS.maxNextFilesChars`. */
   Schema.TaggedStruct("Skipped", {}),
   /** The file on disk could not be read: `reason` says why. */
   Schema.TaggedStruct("Unreadable", { reason: Schema.String }),
@@ -3889,6 +3914,10 @@ const nextFilesChars = (files: ReadonlyArray<NextFile>): number =>
     0,
   )
 
+/** What `LIMITS.maxNextFilesLines` counts. */
+const nextFilesLines = (files: ReadonlyArray<NextFile>): number =>
+  files.reduce((total, { diff }) => (diff._tag === "Lines" ? total + diff.lines.length : total), 0)
+
 /**
  * What a task's next run would write into its output folder, and remove
  * there, against what the engine last read there: the person reads it
@@ -3911,9 +3940,11 @@ export const NextFiles = Schema.Struct({
   Schema.makeFilter((next: { readonly files: ReadonlyArray<NextFile>; readonly total: number }) =>
     next.total < next.files.length
       ? `Expected a total of at least the ${next.files.length} files listed.`
-      : nextFilesChars(next.files) <= LIMITS.maxNextFilesChars
-        ? undefined
-        : `Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines.`,
+      : nextFilesLines(next.files) > LIMITS.maxNextFilesLines
+        ? `Expected at most ${LIMITS.maxNextFilesLines} diff lines.`
+        : nextFilesChars(next.files) > LIMITS.maxNextFilesChars
+          ? `Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines.`
+          : undefined,
   ),
 )
 export type NextFiles = typeof NextFiles.Type

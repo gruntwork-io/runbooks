@@ -3487,7 +3487,7 @@ describe("a task's next files, which a window draws before Update", () => {
       )
   })
 
-  it("is bounded: the first `maxNextFiles` files, a total of at least those, and `maxNextFilesChars` of lines", () => {
+  it("is bounded: the first `maxNextFiles` files, a total of at least those, `maxNextFileLines` of one file's lines, and `maxNextFilesLines` and `maxNextFilesChars` of all", () => {
     const skipped = (i: number) => ({
       path: `f${i}`,
       change: "created",
@@ -3520,7 +3520,47 @@ describe("a task's next files, which a window draws before Update", () => {
         files: [lines(LIMITS.maxNextFilesChars + 1)],
         total: 1,
       }),
-    ).toThrow(/Expected at most 4194304 characters of diff lines/)
+    ).toThrow(new RegExp(`Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines`))
+    // A file's lines, and all the files' together: empty lines cost a row each, never a character.
+    const empty = (count: number, more?: number) => ({
+      ...changed,
+      diff: {
+        _tag: "Lines",
+        lines: Array.from({ length: count }, () => line("context", "")),
+        ...(more === undefined ? {} : { more }),
+      },
+    })
+    const ofFile = decode({
+      version: drawn,
+      folder: "/o",
+      files: [empty(LIMITS.maxNextFileLines, 7)],
+      total: 1,
+    }).files[0]?.diff
+    expect(ofFile?._tag === "Lines" && [ofFile.lines.length, ofFile.more]).toEqual([
+      LIMITS.maxNextFileLines,
+      7,
+    ])
+    expect(() =>
+      decode({
+        version: drawn,
+        folder: "/o",
+        files: [empty(LIMITS.maxNextFileLines + 1)],
+        total: 1,
+      }),
+    ).toThrow(/at \["files"\]\[0\]\["diff"\]/)
+    // Five files, each within a file's limit, that together come to the total's or one line more.
+    const each = LIMITS.maxNextFilesLines / 5
+    const together = (lastFile: number) =>
+      Array.from({ length: 5 }, (_, i) => ({
+        ...empty(i < 4 ? each : lastFile),
+        path: `f${i}`,
+      }))
+    expect(
+      decode({ version: drawn, folder: "/o", files: together(each), total: 5 }).files,
+    ).toHaveLength(5)
+    expect(() =>
+      decode({ version: drawn, folder: "/o", files: together(each + 1), total: 5 }),
+    ).toThrow(new RegExp(`Expected at most ${LIMITS.maxNextFilesLines} diff lines`))
   })
 
   it("updates only with the next files a client showed: RunBlock sends their version, and a run past a change is refused, through JSON", () => {
