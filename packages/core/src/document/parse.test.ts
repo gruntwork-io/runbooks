@@ -1284,6 +1284,16 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toEqual([])
     })
 
+    // A field of another value, not the values whole: the name goes on past `inputs` or `outputs`.
+    it("gives no warning for a name that only starts with inputs or outputs, and warns at the two themselves", () => {
+      const named = withScripts(
+        "<Sh id=\"b\" command='echo {{ .inputsfoo }} {{ .outputsDir }} {{ .inputs_x }} {{ .outputs2.k }}' />",
+      )
+      expect(warningsOf(named)).toEqual([])
+      const whole = withScripts("<Sh id=\"b\" command='echo {{ .inputs }} {{ .outputs }}' />")
+      expect(warningsOf(whole)).toHaveLength(2)
+    })
+
     it("warns at a reference a function or an `if` takes", () => {
       const result = withScripts(
         "<Sh id=\"b\" command='{{ if .inputs.x }}on{{ end }} {{ upper .inputs.y }}' />",
