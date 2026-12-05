@@ -1107,6 +1107,28 @@ describe("Inputs regex rules compile within the document's budget", () => {
     )
   })
 
+  it("charges a form written in the runbook before one in a file, whichever comes first in the document", async () => {
+    // Nine of about 8,000 instructions between them, one over the budget.
+    const patterns = Array.from({ length: 9 }, (_, i) =>
+      `${String.fromCharCode(97 + i)}{1000}`.repeat(8),
+    )
+    const runbook = [
+      '<Inputs id="filed" path="vars.yml" />',
+      fenced('<Inputs id="inline">', [
+        "variables:",
+        ...patterns.slice(0, 8).flatMap((pattern, i) => field(`I${i}`, pattern)),
+      ]),
+    ].join("\n\n")
+    const file = ["variables:", ...field("F", patterns[8]!)].join("\n")
+    const blocks = await withSession(runbook, (s) => Effect.succeed(s.blocks), { "vars.yml": file })
+    const errorsOf = (id: string) =>
+      blocks.flatMap((block) =>
+        block._tag === "Misconfigured" && block.id === id ? block.errors.map((e) => e.message) : [],
+      )
+    expect(errorsOf("inline")).toEqual([])
+    expect(errorsOf("filed")).toEqual([expect.stringContaining(`${MAX_DOCUMENT_PROGRAM}`)])
+  })
+
   it("refuses a pattern that would take a document over its budget, naming the field and the budget, and compiles none after it", async () => {
     // Each of these is about 8,000 instructions: eight fit in 65,536, the ninth doesn't.
     const patterns = Array.from({ length: 11 }, (_, i) =>

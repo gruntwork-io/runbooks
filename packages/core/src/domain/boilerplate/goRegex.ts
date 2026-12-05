@@ -34,7 +34,9 @@ export const MAX_PROGRAM_SIZE = 2 * MAX_PATTERN_CHARS
 
 /**
  * The most instructions the patterns of one document may compile to
- * together, eight of the largest a pattern may be. Compiling costs time and
+ * together, eight of the largest a pattern may be, charged in the order the
+ * parse reads them: a form written in the runbook as it decodes the block's
+ * props, then a form in a file as it reads the block's files. Compiling costs time and
  * memory in proportion to the size: 70 to 200 ms and up to about 200 MB for
  * the largest RE2 takes, which a document of a hundred such patterns would
  * pay a hundred times. The patterns of this repository's runbooks and docs
@@ -113,7 +115,7 @@ function compile(pattern: string, scope: PatternScope | undefined): Result.Resul
   const result =
     scope !== undefined && scope.spent >= MAX_DOCUMENT_PROGRAM
       ? Result.fail(
-          `it isn't compiled: the patterns before it came to the ${MAX_DOCUMENT_PROGRAM} instructions a runbook may compile`,
+          `it isn't compiled: the patterns read before it came to the ${MAX_DOCUMENT_PROGRAM} instructions a runbook may compile`,
         )
       : bound > MAX_DOCUMENT_PROGRAM
         ? // What compiling it would cost is the budget of a whole document, and more: not charged, as not done.
@@ -145,7 +147,7 @@ function compileCharging(
     )
   if (scope !== undefined && before + size > MAX_DOCUMENT_PROGRAM)
     return Result.fail(
-      `it takes the runbook's patterns over the ${MAX_DOCUMENT_PROGRAM} instructions it may compile: it is ${size}, after the ${before} of those before it`,
+      `it takes the runbook's patterns over the ${MAX_DOCUMENT_PROGRAM} instructions it may compile: it is ${size}, after the ${before} of those read before it`,
     )
   return Result.succeed(compiled)
 }
