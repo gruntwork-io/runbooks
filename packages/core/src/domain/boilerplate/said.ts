@@ -16,3 +16,13 @@ export const SAID_CHARS = 60
  * terminal `runbooks validate` prints to.
  */
 export const said = (text: string): string => namedWord(text, SAID_CHARS)
+
+/** The most characters of a path a message quotes: a path on macOS holds at most 1,024 (PATH_MAX). */
+export const SAID_PATH_CHARS = 1_024
+
+/**
+ * A path a runbook names, or a file in a folder it names, as a message
+ * quotes it: as `said` quotes a name, but cut at `SAID_PATH_CHARS`, so a
+ * folder nested deep is quoted whole and a 200,000-character prop isn't.
+ */
+export const saidPath = (path: string): string => namedWord(path, SAID_PATH_CHARS)

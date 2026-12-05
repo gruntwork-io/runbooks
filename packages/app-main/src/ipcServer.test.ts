@@ -9,10 +9,13 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineClient,
   EngineProtocol,
+  type LaunchNotice,
   RunbookUnreadable,
   type WatchMode,
 } from "@runbooks/core/protocol"
+import type { GitClient } from "@runbooks/core/services/GitClient"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
+import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
@@ -30,9 +33,9 @@ import {
   serveEngineToPage,
 } from "./ipcServer.ts"
 import {
+  firstLaunchNotice,
   followDropped,
   type Launch,
-  type LaunchNotice,
   type Launches,
   makeLaterLaunches,
   MAX_WAITING_LAUNCHES,
@@ -98,11 +101,14 @@ let contents: FakeContents
 let logged: string[]
 /** What main told the window of the launches it served (`Launches.tell`). */
 let told: LaunchNotice[]
+/** What main kept for the window of the app's own launch (`Launches.keepFirst`). */
+let kept: LaunchNotice[]
 beforeEach(() => {
   folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-ipc-server-")))
   contents = new FakeContents()
   logged = []
   told = []
+  kept = []
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
@@ -578,7 +584,7 @@ describe("the engine over IPC", () => {
 
 /** Credentials for no host. A source the parser refuses gets no further than the hosts. */
 const unused = (name: string) => () => Effect.die(`${name} is not used by a refused source`)
-const noCredentials = Layer.succeed(VcsCredentials, {
+const NO_CREDENTIALS = {
   enumerateGitHubHosts: () => Effect.succeed({ configHosts: [], defaultHost: "github.com" }),
   detectProvider: unused("detectProvider"),
   tokenForHost: unused("tokenForHost"),
@@ -590,16 +596,31 @@ const noCredentials = Layer.succeed(VcsCredentials, {
   enumerateGitLabHosts: unused("enumerateGitLabHosts"),
   cliStatus: unused("cliStatus"),
   invalidateCache: unused("invalidateCache"),
-})
+}
+const noCredentials = Layer.succeed(VcsCredentials, NO_CREDENTIALS)
 
 /**
  * The engine a launch's runbook opens on, over the test's user data folder,
  * with what cloning takes. `launchRunbook`, given last, takes the place of
  * the engine's own handler.
  */
-const launchEngine = (launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>) => {
+const launchEngine = (
+  launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
+  {
+    firstLaunch,
+    cloning = Layer.merge(
+      GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
+      noCredentials,
+    ),
+  }: {
+    readonly firstLaunch?: ReturnType<typeof firstLaunchNotice>["service"]
+    /** What a remote source is cloned with: git itself, and no credentials, unless a test fakes them. */
+    readonly cloning?: Layer.Layer<GitClient | VcsCredentials>
+  } = {},
+) => {
   const engine = Layer.mergeAll(
     appEngine({
+      ...(firstLaunch === undefined ? {} : { firstLaunch }),
       systemTrust: unchangedSystemTrust,
       boilerplate: {
         path: "/app/resources/bin/boilerplate",
@@ -623,10 +644,9 @@ const launchEngine = (launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>)
       processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
     }),
     NodeFileSystemLive,
-    GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
+    cloning,
     ChildProcessSpawnerLive,
     ProcessEnvironmentLive,
-    noCredentials,
   )
   return launchRunbook === undefined ? engine : Layer.merge(engine, launchRunbook)
 }
@@ -655,6 +675,7 @@ const launchesOf = (
   log: (line) => logged.push(line),
   show: () => shown.push("shown"),
   tell: (notice) => told.push(notice),
+  keepFirst: (notice) => kept.push(notice),
 })
 
 describe("a runbook the launch names", () => {
@@ -667,6 +688,8 @@ describe("a runbook the launch names", () => {
     launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>,
     watch?: WatchMode,
     launchedFrom?: string,
+    remote?: true,
+    cloning?: Layer.Layer<GitClient | VcsCredentials>,
   ) =>
     Effect.runPromise(
       Effect.scoped(
@@ -688,12 +711,16 @@ describe("a runbook the launch names", () => {
                 argument,
                 startedIn: folder,
                 ...(launchedFrom === undefined ? {} : { launchedFrom }),
+                ...(remote === undefined ? {} : { remote }),
               },
               later,
               [],
               watch,
             ),
-          ).pipe(Effect.provide(launchEngine(launchRunbook)), Effect.forkScoped)
+          ).pipe(
+            Effect.provide(launchEngine(launchRunbook, cloning === undefined ? {} : { cloning })),
+            Effect.forkScoped,
+          )
           return yield* Fiber.join(listed)
         }),
       ),
@@ -703,6 +730,7 @@ describe("a runbook the launch names", () => {
     const sessions = await listFirst(FIXTURE)
     expect(sessions.map(({ path: file }) => file)).toEqual([path.join(FIXTURE, "runbook.mdx")])
     expect(logged).toEqual([])
+    expect(kept).toEqual([])
   })
 
   it.each(["notice", "runbook", "runbookAndFiles"] as const)(
@@ -720,6 +748,51 @@ describe("a runbook the launch names", () => {
     expect(asked).toEqual([
       { path: path.join(FIXTURE, "runbook.mdx"), launchedFrom: "/work/infra", watch: "notice" },
     ])
+  })
+
+  it("asks the engine to open a remote source's clone as remote, and a runbook on the disk as no such thing", async () => {
+    const asked: unknown[] = []
+    await listFirst(FIXTURE, recordingLaunches(asked), "notice", undefined, true)
+    await listFirst(FIXTURE, recordingLaunches(asked), "notice")
+    expect(asked).toEqual([
+      { path: path.join(FIXTURE, "runbook.mdx"), remote: true, watch: "notice" },
+      { path: path.join(FIXTURE, "runbook.mdx"), watch: "notice" },
+    ])
+  })
+
+  it("asks the engine to open the clone a launch that names a remote source makes as remote", async () => {
+    const asked: unknown[] = []
+    // A clone that writes `rb/runbook.mdx` in its folder, over ssh, which takes no token.
+    const cloning = Layer.merge(
+      makeTestGitClient({
+        cloneSimple: (_url, dest) =>
+          Effect.sync(() => {
+            mkdirSync(path.join(dest, "rb"), { recursive: true })
+            writeFileSync(path.join(dest, "rb", "runbook.mdx"), "# Remote\n")
+          }),
+      }),
+      Layer.succeed(VcsCredentials, {
+        ...NO_CREDENTIALS,
+        detectProvider: () => Effect.succeed(undefined),
+      }),
+    )
+    await listFirst(
+      "git::ssh://git@git.example.com/org/repo.git//rb",
+      recordingLaunches(asked),
+      "notice",
+      undefined,
+      undefined,
+      cloning,
+    )
+    const clones = path.join(folder, "user data", "v1", "clones")
+    expect(asked).toEqual([
+      {
+        path: expect.stringMatching(/\/repo\/rb\/runbook\.mdx$/),
+        remote: true,
+        watch: "notice",
+      },
+    ])
+    expect((asked[0] as { readonly path: string }).path.startsWith(clones)).toBe(true)
   })
 
   it("is not open when the engine refuses it, and main logs each error with its line", async () => {
@@ -767,12 +840,64 @@ describe("a runbook the launch names", () => {
     ])
   })
 
-  it("is not open when nothing is at its path, and main says so", async () => {
+  it("is not open when nothing is at its path, and main says so, and keeps it for the window as a later launch's box says it", async () => {
     const sessions = await listFirst("missing")
     expect(sessions).toEqual([])
     expect(logged).toEqual([
       `Runbooks could not open ${path.join(folder, "missing")}: there is no file or folder there.`,
     ])
+    expect(kept).toEqual([
+      {
+        type: "error",
+        message: `Runbooks could not open ${path.join(folder, "missing")}`,
+        detail: "There is no file or folder there.",
+      },
+    ])
+    expect(told).toEqual([])
+  })
+
+  it("gives the page why it did not open once, through the engine main serves it", async () => {
+    const first = firstLaunchNotice()
+    const taken = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* makeIpcServerProtocol({
+            contents,
+            page: PAGE,
+            log: (line) => logged.push(line),
+          })
+          contents.navigate()
+          const client = yield* pageClient()
+          const later = yield* makeLaterLaunches()
+          yield* serveLaunch(protocol, {
+            ...launchesOf({ argument: "missing", startedIn: folder }, later),
+            keepFirst: first.keep,
+          }).pipe(
+            Effect.provide(launchEngine(undefined, { firstLaunch: first.service })),
+            Effect.forkScoped,
+          )
+          return [yield* client.TakeLaunchNotice(), yield* client.TakeLaunchNotice()]
+        }),
+      ),
+    )
+    expect(taken).toEqual([
+      {
+        type: "error",
+        message: `Runbooks could not open ${path.join(folder, "missing")}`,
+        detail: "There is no file or folder there.",
+      },
+      null,
+    ])
+  })
+
+  it("keeps the engine's errors for the window, as a later launch's box says them", async () => {
+    const runbook = path.join(folder, "refused.mdx")
+    writeFileSync(runbook, "# Refused\n\n[click](javascript:alert(1))\n")
+    await listFirst(runbook)
+    expect(kept.map(({ type, message }) => ({ type, message }))).toEqual([
+      { type: "error", message: `Runbooks could not open ${runbook}` },
+    ])
+    expect(kept[0]?.detail).toStartWith(`${runbook}:3:1: `)
   })
 
   it("is not open when its path can't be read, and main says why", async () => {

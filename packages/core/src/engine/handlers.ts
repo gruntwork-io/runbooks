@@ -6,7 +6,9 @@
  * `RemoteRunbooks` in context, or else by its default, which opens
  * nothing (`remoteRunbooks.ts`), `InstallCli` by the `CliInstaller` in
  * context, or else by its default, which installs nothing
- * (`cliInstaller.ts`), and the custom CA by the
+ * (`cliInstaller.ts`), `TakeLaunchNotice` by the `FirstLaunch` in
+ * context, or else by its default, which gives none (`firstLaunch.ts`),
+ * and the custom CA by the
  * `TrustedCustomCa` in context, or else by its default, which reads the
  * file through the `FileSystem` (`customCa.ts`), behind the agent access check
  * (`AgentAccessMiddleware`), which tells that store of each agent command
@@ -19,6 +21,7 @@ import type { Registry } from "@runbooks/blocks-core/registry"
 import { actionOf, AgentListener, NEVER_LISTENING } from "../domain/agentAccess/listener.ts"
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { TrustedCustomCa, trustedCustomCaView } from "../domain/system/customCa.ts"
+import { FirstLaunch } from "../domain/system/firstLaunch.ts"
 import { RemoteRunbooks } from "../domain/system/remoteRunbooks.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
 import { Engine, type EngineOptions } from "./engine.ts"
@@ -87,6 +90,11 @@ const handlers = EngineProtocol.toLayer(
       yield* Effect.serviceOption(CliInstaller),
       () => CliInstaller.none,
     )
+    // Only the app's main opens a runbook its launch names, and keeps why one didn't.
+    const firstLaunch = Option.getOrElse(
+      yield* Effect.serviceOption(FirstLaunch),
+      () => FirstLaunch.none,
+    )
     // Only the app's main trusts a custom CA, and provides what it trusts.
     // Every other engine reads the file the settings name, as asked.
     const trusted = yield* Option.match(yield* Effect.serviceOption(TrustedCustomCa), {
@@ -112,6 +120,7 @@ const handlers = EngineProtocol.toLayer(
       GetSession: engine.getSession,
       GetDocument: engine.getDocument,
       TrustSession: engine.trustSession,
+      ForgetTrust: engine.forgetTrust,
       RenameSession: engine.renameSession,
       ListSavedSessions: engine.listSavedSessions,
       LaunchRunbook: engine.launchRunbook,
@@ -177,6 +186,17 @@ const handlers = EngineProtocol.toLayer(
           return yield* cliInstaller.install
         }),
       GetCustomCa: () => getCustomCa,
+      TakeLaunchNotice: () =>
+        Effect.gen(function* () {
+          const { origin } = yield* Caller
+          if (origin !== "person")
+            return yield* new Forbidden({
+              command: "TakeLaunchNotice",
+              origin,
+              reason: "personOnly",
+            })
+          return yield* firstLaunch.takeNotice
+        }),
     })
   }),
 )

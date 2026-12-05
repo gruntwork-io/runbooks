@@ -24,7 +24,7 @@ import type { FileFact } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import * as nearestModule from "./nearest.ts"
 import { MAX_CANDIDATES } from "./nearest.ts"
-import { parseRunbook, writtenProps } from "./parse.ts"
+import { fileProblem, parseRunbook, writtenProps } from "./parse.ts"
 import * as templateReferencesModule from "./templateReferences.ts"
 
 const id = Schema.decodeSync(BlockId)
@@ -2596,5 +2596,45 @@ describe("writtenProps", () => {
       ).toEqual(["unknownProp"])
     }
     expect(checked).toBeGreaterThan(50)
+  })
+})
+
+// A path inside a folder a block names is the runbook's own text, so each
+// message that says one quotes it through `saidPath`: marked, and cut.
+describe("what is wrong with a file in a folder a block names", () => {
+  const folder = toPath("scripts")
+  const inside = `scripts/x\u202E.sh`
+  const marked = "scripts/x<U+202E>.sh"
+
+  it.each([
+    [
+      "can't be read",
+      { _tag: "Unreadable", path: inside },
+      `, and ${marked} in it can't be read. Check its permissions.`,
+    ],
+    [
+      "is over a limit",
+      { _tag: "OverLimit", limit: "fileBytes", path: inside },
+      `, and ${marked} in it is over 1 MiB. A file a block names may hold at most 1 MiB.`,
+    ],
+    [
+      "is not text",
+      { _tag: "NotText", notText: "nul", path: inside },
+      `, and ${marked} in it holds a NUL byte. A script file must be text, with no NUL, so a run runs what Runbooks shows.`,
+    ],
+    [
+      "is neither a file nor a folder",
+      { _tag: "NotAFile", path: inside },
+      `, and ${marked} in it is neither a file nor a folder: a symbolic link, say. A folder a block names may hold only files and folders.`,
+    ],
+  ] as const)("quotes the path of a file that %s, marked", (_, fact, said) => {
+    expect(fileProblem(folder, fact)).toBe(said)
+  })
+
+  it("cuts a path of 200,000 characters at 1,024", () => {
+    const long = `scripts/${"x".repeat(200_000)}`
+    expect(fileProblem(folder, { _tag: "NotAFile", path: long })).toStartWith(
+      `, and scripts/${"x".repeat(1_016)}… in it is neither`,
+    )
   })
 })

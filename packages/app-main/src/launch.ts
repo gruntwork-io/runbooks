@@ -29,8 +29,9 @@
  *   passes.
  * - What keeps it from opening goes to `log`, one line each: main's standard
  *   error. A line shows a remote source without its credentials, and no
- *   token (`redactSecrets`). The page cannot learn of an open it did not make
- *   that failed: it finds no session, and shows the welcome screen.
+ *   token (`redactSecrets`). Main keeps it for the window too
+ *   (`Launches.keepFirst`), which takes it once (`TakeLaunchNotice`) and
+ *   says it over the welcome screen, as the page finds no session.
  * - A later launch on the same user data folder hands its runbook to this
  *   app, which opens them one at a time once the first is open. Each that
  *   opens is shown (`Launches.show`): main reloads the page, and the page
@@ -53,7 +54,7 @@
  *   Of several dropped together the first opens, and the window is told so.
  */
 import path from "node:path"
-import { Cause, Effect, Layer, Queue } from "effect"
+import { Cause, Effect, Layer, Queue, Ref } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
 import { cutText } from "@runbooks/core/cut-text"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
@@ -63,11 +64,13 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineServed,
   type Forbidden,
+  type LaunchNotice,
   markedOneLine,
   type RunbookUnreadable,
   shownSession,
   type WatchMode,
 } from "@runbooks/core/protocol"
+import type { FirstLaunch } from "@runbooks/core/domain/system/firstLaunch"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { isRemoteSource, redactSourceCredentials } from "@runbooks/core/remote-source"
 import type { Environment } from "@runbooks/core/services/Environment"
@@ -200,6 +203,12 @@ export interface Launch {
    * dropped with it.
    */
   readonly dropped?: { readonly files: number }
+  /**
+   * `argument` is a clone File > Open from URL… made of a remote source,
+   * which opens as remote (`LaunchRunbook`'s `remote`), as a launch that
+   * names a remote source does.
+   */
+  readonly remote?: true
 }
 
 /** What main knows of where a launch starts. */
@@ -394,18 +403,14 @@ const noticeLine = (line: string): string => {
   return `${kept}… (${COUNT.format(marked.length - kept.length)} characters cut)`
 }
 
-/** What main tells the window of a later launch: why it did not open, or that it was the first of several files dropped. */
-export interface LaunchNotice {
-  /** As a message box's: an error, or for information. */
-  readonly type: "error" | "info"
-  readonly message: string
-  readonly detail: string
-}
-
 /** `text` with its first letter a capital, as a sentence of its own starts. */
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 
-/** What main tells the window of `launch`, which came to `outcome`: nothing for one that opened alone. */
+/**
+ * What main tells the window of `launch`, which came to `outcome`
+ * (`LaunchNotice`), as a box's `type`, `message` and `detail`: nothing for
+ * one that opened alone.
+ */
 const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined => {
   const files = launch.dropped?.files ?? 1
   switch (outcome._tag) {
@@ -500,6 +505,25 @@ export interface Launches {
   readonly show: () => void
   /** Tells the window why a later launch did not open, or that it was the first of several files dropped (`LaunchNotice`). */
   readonly tell: (notice: LaunchNotice) => void
+  /** Keeps why the first launch did not open, for the window to take (`firstLaunchNotice`). */
+  readonly keepFirst: (notice: LaunchNotice) => void
+}
+
+/**
+ * Why the app's own launch did not open, kept for the window: `keep`, for
+ * `Launches.keepFirst`, and `service`, which main gives its engine as
+ * `FirstLaunch`, for `TakeLaunchNotice`. The first ask takes it; each
+ * after gets `null`.
+ */
+export function firstLaunchNotice(): {
+  readonly keep: (notice: LaunchNotice) => void
+  readonly service: FirstLaunch["Service"]
+} {
+  const kept = Effect.runSync(Ref.make<LaunchNotice | null>(null))
+  return {
+    keep: (notice) => Effect.runSync(Ref.set(kept, notice)),
+    service: { takeNotice: Ref.getAndSet(kept, null) },
+  }
 }
 
 /** Where File > Open from URL… clones, and has the runbook open. */
@@ -525,7 +549,11 @@ export const openFromUrl = (
 ): Effect.Effect<void, RemoteSourceError, RemoteServices | FileSystem> =>
   Effect.flatMap(resolveRemoteRunbook(source, clones), (runbook) =>
     Effect.sync(() =>
-      waitToOpen(later, { argument: runbook, startedIn: undefined, inPlace: true }, log),
+      waitToOpen(
+        later,
+        { argument: runbook, startedIn: undefined, inPlace: true, remote: true },
+        log,
+      ),
     ),
   )
 
@@ -632,8 +660,11 @@ const openLaunch = (
     const client = yield* makeInProcessClient("person")
     const listed = yield* client.ListSessions()
     const replaced = launch.inPlace === true ? shownSession(listed) : undefined
+    // A clone Open from URL… made, or one this launch made of the source it names.
+    const remote = launch.remote === true || (argument !== undefined && isRemoteSource(argument))
     const result = yield* client.LaunchRunbook({
       ...(runbook === undefined ? {} : { path: runbook }),
+      ...(runbook !== undefined && remote ? { remote } : {}),
       ...(launchedFrom === undefined ? {} : { launchedFrom }),
       watch,
     })
@@ -673,7 +704,8 @@ const openLaunch = (
 }
 
 /**
- * Opens the runbook the first launch names, if any, then serves the page
+ * Opens the runbook the first launch names, if any, and keeps why it did
+ * not open for the window (`Launches.keepFirst`), then serves the page
  * over `protocol` until interrupted. The page's commands wait in the
  * protocol's queue until that open is done. Meanwhile it opens the runbooks
  * later launches name, one at a time, shows each that opens, and tells the
@@ -685,7 +717,11 @@ export const serveLaunch = (
   launches: Launches,
 ): Effect.Effect<never, never, EngineServed | FileSystem | RemoteServices> =>
   Effect.gen(function* () {
-    if (launches.first !== undefined) yield* openLaunch(launches.first, launches)
+    const { first } = launches
+    if (first !== undefined) {
+      const notice = noticeOf(first, yield* openLaunch(first, launches))
+      if (notice !== undefined) launches.keepFirst(notice)
+    }
     yield* Queue.take(launches.later).pipe(
       Effect.flatMap((launch) =>
         Effect.flatMap(openLaunch(launch, launches), (outcome) =>

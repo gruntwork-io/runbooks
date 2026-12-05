@@ -385,6 +385,17 @@ export const LIMITS = {
    * go-getter source, as long as a launch folder may be.
    */
   maxRemoteSourceLength: 4096,
+  /**
+   * The files a session's trust names as changed since the person chose to
+   * trust its runbook until it changed (`TrustChanges`): the first, in the
+   * order it lists them. It counts the rest.
+   */
+  maxTrustChanges: 20,
+  /**
+   * A path a session's trust names as changed (`TrustChange.path`), once
+   * marked: the engine cuts a longer one to fit, with an ellipsis.
+   */
+  maxTrustChangePathChars: 1_024,
 } as const
 
 /**
@@ -1747,19 +1758,81 @@ export const ShownView = Schema.Struct({
 )
 export type ShownView = typeof ShownView.Type
 
-export const TrustState = Schema.Struct({
-  trusted: Schema.Boolean,
+/**
+ * A file of a runbook the person chose to trust until it changed, which
+ * changed since: by its path relative to the runbook's folder, the
+ * runbook itself by its file name. A non-empty list names its element
+ * twice, so it carries an identifier: a JSON Schema of a session's trust
+ * holds it once, in its `$defs`.
+ */
+export const TrustChange = Schema.Struct({
   /**
-   * The hash trust is, or would be, granted for: that of the document the
-   * session holds now (`DocumentView.hash`). A reload keeps the session's
-   * trust, granted now for the new hash, which `TrustChanged` carries.
-   * Only a hash a person trusted (`TrustSession`), or chose with
-   * `ReloadFiles` over a document they trusted or chose, is saved as
-   * trusted: opening the runbook again after the watcher reloaded it asks
-   * again, even once a block's files were taken since.
+   * The path as one line: each invisible character, tab and line break in
+   * it written as its mark (`markedOneLine`), so none reorders the line or
+   * hides in it, then cut to `LIMITS.maxTrustChangePathChars` with an
+   * ellipsis, never inside a mark.
    */
-  hash: ContentHash,
-})
+  path: Schema.NonEmptyString.check(Schema.isMaxLength(LIMITS.maxTrustChangePathChars)),
+  /** Named by a block now and not then, changed, or named then and not now. */
+  change: Schema.Literals(["added", "changed", "removed"]),
+}).annotate({ identifier: "TrustChange" })
+export type TrustChange = typeof TrustChange.Type
+
+/** What changed in a runbook since the person chose to trust it until it changed. */
+export const TrustChanges = Schema.Union([
+  /**
+   * `files`, the runbook first if it changed, then the files its blocks
+   * name in path order, at most `LIMITS.maxTrustChanges`; `more` counts
+   * the rest.
+   */
+  Schema.TaggedStruct("Named", {
+    files: Schema.NonEmptyArray(TrustChange).check(Schema.isMaxLength(LIMITS.maxTrustChanges)),
+    more: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+  /**
+   * The runbook's hash changed and no file's did, as when another version
+   * of Runbooks hashed it: Runbooks can't say which file changed.
+   */
+  Schema.TaggedStruct("Unnamed", {}),
+])
+export type TrustChanges = typeof TrustChanges.Type
+
+/**
+ * `hash` is the one trust is, or would be, granted for: that of the
+ * document the session holds now (`DocumentView.hash`). A reload keeps the
+ * session's trust, granted now for the new hash, which `TrustChanged`
+ * carries. Only a hash a person trusted (`TrustSession`), or chose with
+ * `ReloadFiles` over a document they trusted or chose, is saved as
+ * trusted: opening the runbook again after the watcher reloaded it asks
+ * again, even once a block's files were taken since.
+ *
+ * A person may also trust a runbook until it changes (`TrustSession`'s
+ * `remember`): Runbooks remembers its path and hash, and a session that
+ * opens on that path holding that hash is trusted at once, a new one or
+ * one an agent opens too.
+ */
+export const TrustState = Schema.Union([
+  Schema.Struct({
+    trusted: Schema.Literal(true),
+    hash: ContentHash,
+    /**
+     * Present when the person chose to trust the runbook, as the session
+     * holds it, until it changes: the session opened trusted for that
+     * choice, or the person trusted it with `remember`.
+     */
+    remembered: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    trusted: Schema.Literal(false),
+    hash: ContentHash,
+    /**
+     * Present when the person chose to trust this runbook until it
+     * changed, and it has: what changed since, which the person reads
+     * before they trust it again.
+     */
+    changed: Schema.optionalKey(TrustChanges),
+  }),
+])
 export type TrustState = typeof TrustState.Type
 
 export const SessionSummary = Schema.Struct({
@@ -1776,6 +1849,13 @@ export const SessionSummary = Schema.Struct({
   blocks: Schema.Int,
   /** Who sent the `OpenSession` that opened it, as its transport says (`Caller`). */
   openedBy: Origin,
+  /**
+   * Its runbook is a remote source's clone (`LaunchRunbook`'s `remote`),
+   * which the next open of that source clones into another folder: its
+   * trust can't be kept until it changes, so the window doesn't offer to,
+   * and the engine keeps none (`TrustSession`'s `remember`).
+   */
+  remote: Schema.optionalKey(Schema.Literal(true)),
 })
 export type SessionSummary = typeof SessionSummary.Type
 
@@ -1904,8 +1984,8 @@ export const NotSaved = Schema.Struct({ message: Schema.String })
 export type NotSaved = typeof NotSaved.Type
 
 export const SessionView = Schema.Struct({
-  // Who opened it is the list's to say, not the view's.
-  ...Struct.omit(SessionSummary.fields, ["openedBy"]),
+  // Who opened it, and whether its runbook is remote, are the list's to say, not the view's.
+  ...Struct.omit(SessionSummary.fields, ["openedBy", "remote"]),
   /**
    * The last event this view reflects, for a client to pass `Events` as
    * `after`: it then gets every change after the view and none it holds.
@@ -3042,11 +3122,43 @@ export class GetDocument extends Rpc.make("GetDocument", {
   error: SessionError,
 }) {}
 
-/** Person only. `hash` is the one the person was shown: the `DocumentView.hash` of what the window draws. */
+/**
+ * Person only. `hash` is the one the person was shown: the `DocumentView.hash`
+ * of what the window draws. With `remember`, Runbooks also trusts the
+ * runbook until it changes: each session that opens on its path while it
+ * holds `hash` is trusted at once (`TrustState`'s `remembered`). Without
+ * it, only this session is trusted. A database that refuses to remember
+ * leaves the session trusted, its trust not `remembered`, and so does a
+ * session on a remote runbook (`SessionSummary`'s `remote`), as its next
+ * open is of another clone.
+ */
 export class TrustSession extends Rpc.make("TrustSession", {
-  payload: { ...session, hash: ContentHash },
+  payload: { ...session, hash: ContentHash, remember: Schema.optionalKey(Schema.Boolean) },
   success: TrustResult,
   error: Schema.Union([UnknownSession, Forbidden]),
+}) {}
+
+/**
+ * The engine's sessions database could not forget the runbook's trust:
+ * `message` says what it could not do, and why. Nothing was forgotten, and
+ * the next session that opens on the runbook as the person trusted it is
+ * trusted still.
+ */
+export class TrustNotForgotten extends Schema.TaggedError<TrustNotForgotten>()(
+  "TrustNotForgotten",
+  { message: Schema.String },
+) {}
+
+/**
+ * Person only. Forgets that the person trusts the open session's runbook
+ * until it changes (`TrustSession`'s `remember`), and the trust each of its
+ * saved sessions holds, so the next session that opens on it asks. Its open
+ * sessions stay trusted while they are open, no longer `remembered`.
+ * `TrustNotForgotten` when the database refuses, and nothing is forgotten.
+ */
+export class ForgetTrust extends Rpc.make("ForgetTrust", {
+  payload: session,
+  error: Schema.Union([UnknownSession, Forbidden, TrustNotForgotten]),
 }) {}
 
 /**
@@ -3144,10 +3256,16 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   runbook opens as `OpenSession` opens it, in another session.
  *   `NothingToResume` when there is none to resume.
  * - `launchedFrom` is at most `LIMITS.maxLaunchFolderLength` characters.
+ * - `remote`: `path` is in a clone main made of a remote source (File >
+ *   Open from URL…, or a launch that names a URL), in a folder of its own
+ *   that main removes as it starts and quits. Each session the engine
+ *   opens on that runbook while it runs is remote (`SessionSummary`'s
+ *   `remote`). Without `path`, it is ignored.
  */
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   payload: {
     path: Schema.optionalKey(AbsolutePath),
+    remote: Schema.optionalKey(Schema.Literal(true)),
     launchedFrom: Schema.optionalKey(
       AbsolutePath.check(Schema.isMaxLength(LIMITS.maxLaunchFolderLength)),
     ),
@@ -4201,6 +4319,35 @@ export class InstallCli extends Rpc.make("InstallCli", {
 }) {}
 
 /**
+ * What main tells the window of a launch: why the runbook it named did
+ * not open, or that a drop opened the first of several files. `type` is
+ * its kind, `message` its heading and `detail` its lines, one to each
+ * line break. Main says a later launch's in a box on the window, and
+ * keeps the app's own launch's for the window to take
+ * (`TakeLaunchNotice`). Main writes each line without a secret, cut to
+ * a few hundred characters (packages/app-main/src/launch.ts `noticeOf`).
+ */
+export const LaunchNotice = Schema.Struct({
+  type: Schema.Literals(["error", "info"]),
+  message: Schema.String,
+  detail: Schema.String,
+})
+export type LaunchNotice = typeof LaunchNotice.Type
+
+/**
+ * Person only. Why the runbook the app's own command line named did not
+ * open (`LaunchNotice`), which main finds before it serves the window:
+ * the first ask takes it, and each ask after gets `null`, so a page main
+ * reloads, as for a later launch's runbook, doesn't show it again. `null`
+ * when it opened or the command line named none, and from an engine with
+ * no app's main, as the CLI's (`FirstLaunch`).
+ */
+export class TakeLaunchNotice extends Rpc.make("TakeLaunchNotice", {
+  success: Schema.NullOr(LaunchNotice),
+  error: Forbidden,
+}) {}
+
+/**
  * While agent access is off (`Settings.agentAccess`), every command an
  * agent sends is `Forbidden`, whatever the command: reads, streams and
  * settings too. Agent access is read as each command arrives, so a command
@@ -4220,6 +4367,7 @@ export const EngineProtocol = RpcGroup.make(
   GetSession,
   GetDocument,
   TrustSession,
+  ForgetTrust,
   RenameSession,
   ListSavedSessions,
   ResumeSession,
@@ -4260,6 +4408,7 @@ export const EngineProtocol = RpcGroup.make(
   OpenFromUrl,
   InstallCli,
   GetCustomCa,
+  TakeLaunchNotice,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
   .middleware(AgentAccessMiddleware)
@@ -4281,13 +4430,15 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
  * `runbooks` command, reading the custom CA file's certificates, whether
- * main reads PATH again, and the Files panel's: the generated files and a
+ * main reads PATH again, taking why the app's own launch did not open,
+ * and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
  * files the person reviewed.
  */
 export const PERSON_ONLY = [
   "TrustSession",
+  "ForgetTrust",
   "RenameSession",
   "ListSavedSessions",
   "ResumeSession",
@@ -4313,6 +4464,7 @@ export const PERSON_ONLY = [
   "InstallCli",
   "GetCustomCa",
   "WatchLoginPath",
+  "TakeLaunchNotice",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]
 

@@ -95,6 +95,7 @@ const barOf = async (
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: () => Effect.void,
+    forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
@@ -524,7 +525,7 @@ describe("the copy buttons", () => {
     await user.click(button("Copy session directory"))
     await says(
       "Copy session directory",
-      "This runbook's session closed, so the session directory was not copied.",
+      "The session directory was not copied: This runbook's session closed.",
     )
     expect(written).toEqual([])
   })

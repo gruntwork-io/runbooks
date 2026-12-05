@@ -88,7 +88,7 @@ const RUNS: ToolHints = {
 
 /** What an agent chooses at a level the person may type a target at (`Level.typed`). */
 const TYPED_TARGET =
-  "At a ChoosingTarget `level` with `typed`, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's is NotOffered."
+  "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's SignIn `typed` is NotOffered."
 
 const RUNS_FOR_REAL =
   "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
@@ -124,7 +124,7 @@ const WORDS: {
 } = {
   window: {
     trust:
-      ", in the window: one you open is untrusted, unless they trusted this runbook, unchanged since, in a session saved before.",
+      ", in the window: one you open is untrusted, unless they chose to trust this runbook until it changes and it hasn't (its `trust` says `remembered`), or trusted it, unchanged since, in a session saved before. When it changed since they chose, its `trust` names what `changed`.",
     credentialWaits: ", so an agent's may await the person's approval.",
     awaitingApproval:
       "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",

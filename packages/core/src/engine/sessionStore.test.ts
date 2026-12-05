@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { DateTime, Deferred, Effect, Fiber, Logger, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, RunbookPath, TaskFailed } from "@runbooks/blocks-core/contract"
-import type { RunbookDocument } from "../document/document.ts"
+import type { DocumentHash, RunbookDocument } from "../document/document.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { type FileFact, fileHash } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
@@ -23,6 +23,8 @@ import { GeneratedHash, LIMITS, SessionId, SessionsUnreadable } from "./protocol
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
+  MAX_REMEMBERED_HASHES_CHARS,
+  MAX_REMEMBERED_RUNBOOKS,
   MAX_SAVED_FILES_CHARS,
   MAX_SAVED_LOG_CHARS,
   MAX_SAVED_LOG_LINES,
@@ -383,6 +385,160 @@ describe("saving a session", () => {
       { database },
     )
     expect(database.sessions().map(({ finishedAt }) => finishedAt)).toEqual([Option.some(1_500)])
+  })
+})
+
+describe("a runbook's remembered trust", () => {
+  const runbookPath = Schema.decodeSync(RunbookPath)
+  const HASHES: DocumentHash = {
+    runbook: hashOf("a"),
+    files: { [runbookPath("deploy.sh")]: hashOf("b") },
+    combined: hashOf("c"),
+  }
+  const remembered = (runbook: string) =>
+    Effect.flatMap(SessionStore, (store) => store.rememberedTrust(runbook))
+
+  it("reads back the hashes remembered last, and forgets them with the trust each of the runbook's saved sessions holds", async () => {
+    const database = memorySessionDatabase()
+    const other = "/rb/other.mdx"
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        const saver = yield* keep()
+        yield* saver.trust(hashOf("c"))
+        const before = yield* remembered(RUNBOOK)
+        const first = yield* store.rememberTrust(RUNBOOK, { ...HASHES, combined: hashOf("9") })
+        const second = yield* store.rememberTrust(RUNBOOK, HASHES)
+        yield* store.rememberTrust(other, HASHES)
+        const after = yield* remembered(RUNBOOK)
+        yield* store.forgetTrust(RUNBOOK)
+        const trusted = Option.flatMap(
+          resumable(yield* store.latest(RUNBOOK)),
+          (found) => found.trusted,
+        )
+        return {
+          before,
+          remembered: [first, second],
+          after,
+          forgotten: yield* remembered(RUNBOOK),
+          other: yield* remembered(other),
+          trusted,
+        }
+      }),
+      { database },
+    )
+    expect(result).toEqual({
+      before: Option.none(),
+      remembered: [true, true],
+      after: Option.some(HASHES),
+      forgotten: Option.none(),
+      other: Option.some(HASHES),
+      trusted: Option.none(),
+    })
+    expect(warnings).toEqual([])
+  })
+
+  it(`remembers the ${MAX_REMEMBERED_RUNBOOKS} runbooks chosen last, and forgets the one chosen longest ago`, async () => {
+    const database = memorySessionDatabase()
+    await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        for (let n = 0; n <= MAX_REMEMBERED_RUNBOOKS; n += 1) {
+          yield* TestClock.setTime(n * 1_000)
+          yield* store.rememberTrust(`/rb/${n}.mdx`, HASHES)
+        }
+      }),
+      { database },
+    )
+    const kept = database.rememberedTrust().map(({ runbook }) => runbook)
+    expect(kept).toHaveLength(MAX_REMEMBERED_RUNBOOKS)
+    expect(kept).not.toContain("/rb/0.mdx")
+    expect(kept).toContain(`/rb/${MAX_REMEMBERED_RUNBOOKS}.mdx`)
+  })
+
+  it("trusts nothing for hashes it can't read, says so, and reads none while the database can't say", async () => {
+    const database = memorySessionDatabase()
+    const long = { [runbookPath("x".repeat(MAX_REMEMBERED_HASHES_CHARS))]: hashOf("b") }
+    const rows = {
+      "/rb/not-json.mdx": "{",
+      "/rb/no-hash.mdx": JSON.stringify({ ...HASHES, combined: "sha256:nope" }),
+      "/rb/long.mdx": JSON.stringify({ ...HASHES, files: long }),
+    }
+    for (const [runbook, hashes] of Object.entries(rows))
+      database.putRememberedTrust({ runbook, hashes, at: 0 })
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const read = yield* Effect.forEach(Object.keys(rows), remembered)
+        database.failing.add("rememberedTrust")
+        return [...read, yield* remembered(RUNBOOK)]
+      }),
+      { database },
+    )
+    expect(result).toEqual([Option.none(), Option.none(), Option.none(), Option.none()])
+    expect(warnings).toEqual([
+      ...Object.keys(rows).map(
+        (runbook) =>
+          `The trust remembered for ${runbook} could not be read, so it trusts nothing: opening the runbook asks again.`,
+      ),
+      "The session store could not rememberedTrust: disk error",
+    ])
+  })
+
+  it(`remembers nothing over ${MAX_REMEMBERED_HASHES_CHARS} characters, or that the database refuses, and says so`, async () => {
+    const database = memorySessionDatabase()
+    const files = { [runbookPath("x".repeat(MAX_REMEMBERED_HASHES_CHARS))]: hashOf("b") }
+    const { result, warnings } = await withStore(
+      Effect.gen(function* () {
+        const store = yield* SessionStore
+        const long = yield* store.rememberTrust(RUNBOOK, { ...HASHES, files })
+        database.failing.add("putRememberedTrust")
+        const refused = yield* store.rememberTrust(RUNBOOK, HASHES)
+        database.failing.add("forgetTrust")
+        const forget = yield* Effect.flip(store.forgetTrust(RUNBOOK))
+        return { long, refused, forget: `${forget._tag} ${forget.action}` }
+      }),
+      { database },
+    )
+    expect(result).toEqual({
+      long: false,
+      refused: false,
+      forget: "SessionDatabaseError forgetTrust",
+    })
+    expect(database.rememberedTrust()).toEqual([])
+    expect(warnings).toEqual([
+      expect.stringMatching(
+        new RegExp(
+          `^The trust in ${RUNBOOK} was not remembered: its hashes' \\d+ characters are over the ${MAX_REMEMBERED_HASHES_CHARS} remembered trust may hold\\.$`,
+        ),
+      ),
+      "The session store could not putRememberedTrust: disk error",
+    ])
+  })
+
+  it("saves a session untrusted, and each later save of its row too, though the database refused that save", async () => {
+    const database = memorySessionDatabase()
+    const trustOf = () => database.sessions().map(({ trusted }) => trusted)
+    const { result } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.trust(hashOf("d"))
+        const trusted = trustOf()
+        yield* saver.untrust
+        const untrusted = trustOf()
+        yield* saver.trust(hashOf("d"))
+        database.refuseSession(() => true)
+        const refused = yield* Effect.flip(saver.untrust)
+        yield* saver.close(12)
+        return { trusted, untrusted, refused: refused._tag, closed: trustOf() }
+      }),
+      { database },
+    )
+    expect(result).toEqual({
+      trusted: [Option.some(hashOf("d"))],
+      untrusted: [Option.none()],
+      refused: "SessionDatabaseError",
+      closed: [Option.none()],
+    })
   })
 })
 
@@ -1193,6 +1349,17 @@ describe("resuming a saved session", () => {
       savedSession([readEvent(textChanged, "form", values({}))], trusted),
     )
     expect(untouched.resumed.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
+
+    // Trust saved for a hash that differs from the document's only in its last character is lost too.
+    const held = textChanged.hash.combined
+    const nearly = Option.some(contentHash(`${held.slice(0, -1)}${held.endsWith("0") ? "1" : "0"}`))
+    const formOnly = [readEvent(textChanged, "form", values({}))]
+    expect(resumeOf(textChanged, savedSession(formOnly, nearly)).resumed.problems).toEqual([
+      { _tag: "RunbookChanged", blocks: [] },
+    ])
+    expect(
+      resumeOf(textChanged, savedSession(formOnly, Option.some(held))).resumed.problems,
+    ).toEqual([])
   })
 
   it("keys a block's file hashes by each path it names, the further ones its files name too", () => {

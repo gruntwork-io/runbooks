@@ -17,7 +17,9 @@
  * reloads the page, which shows what is open then. The Open from URL dialog (`system/openFromUrl.tsx`) shows over it while
  * `WindowCommands.openFromUrl` says so. While main can't read PATH again
  * from the login shell, a notice at the top of the pane says so
- * (`system/pathNotice.tsx`), on the welcome screen too.
+ * (`system/pathNotice.tsx`), on the welcome screen too. Over it, when the
+ * runbook the app's own launch named did not open, a notice says why
+ * (`system/launchNotice.tsx`).
  */
 import { Effect } from "effect"
 import { type ReactNode, useEffect, useState } from "react"
@@ -45,10 +47,12 @@ import { Runbook } from "./runbook.tsx"
 import { OpenedNotice } from "./sessions/notices.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
 import { Sessions } from "./sessions/sessionsDialog.tsx"
+import { FirstLaunchNotice, firstLaunchNoticeOf } from "./system/launchNotice.tsx"
 import { OpenFromUrlDialog } from "./system/openFromUrl.tsx"
 import { PathNotice, pathNoticeOf } from "./system/pathNotice.tsx"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { RunbookTitle, TitleBar } from "./titleBar.tsx"
+import type { SessionTrust } from "./trustCommands.ts"
 import { Welcome } from "./welcome.tsx"
 
 type Shown =
@@ -106,6 +110,7 @@ export function App({
   const requests = commands.sessions
   // The page's, so a notice dismissed stays so while the pane changes.
   const [pathNotice] = useState(() => pathNoticeOf(engine))
+  const [launchNotice] = useState(() => firstLaunchNoticeOf(engine))
   useEffect(() => {
     const fiber = Effect.runFork(
       Effect.flatMap(ask(engine), (next) => Effect.sync(() => setShown(next))),
@@ -131,7 +136,12 @@ export function App({
       requests={requests}
     />
   )
-  const notice = <PathNotice control={pathNotice} />
+  const notice = (
+    <>
+      <FirstLaunchNotice control={launchNotice} />
+      <PathNotice control={pathNotice} />
+    </>
+  )
   return (
     <WindowCommandsContext value={commands}>
       <div className="app">
@@ -190,7 +200,11 @@ function Content({
   readonly commands: WindowCommands
   /** The Sessions dialog and its alert, which the runbook's pane draws at its top. */
   readonly sessions: ReactNode
-  /** The notice that main can't read PATH again, which the runbook's pane draws under the notice of how the session opened. */
+  /**
+   * Why the launch's runbook did not open, and the notice that main can't
+   * read PATH again, which the runbook's pane draws under the notice of
+   * how the session opened.
+   */
   readonly notice: ReactNode
   readonly requests: SessionRequests
   /** Opens the Open from URL dialog, which the welcome screen offers. */
@@ -254,6 +268,11 @@ function Followed({
   const [runLogs] = useState(() => makeRunLogStore(engine, session.session, following.live))
   const [logs] = useState<SessionLogs>(() => ({ store: runLogs, live: following.live }))
   usePublished("logs", logs)
+  const [trust] = useState<SessionTrust>(() => ({
+    live: following.live,
+    forget: following.forgetTrust,
+  }))
+  usePublished("trust", trust)
   useEffect(() => following.start(), [following])
   return (
     <FollowingContext value={following}>

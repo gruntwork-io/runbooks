@@ -95,9 +95,9 @@ To update, give each of these blocks a `title`. To keep the heading earlier vers
 
 ## Scripts declare their outputs
 
-Earlier versions kept every `name=value` line a Command or Check script wrote to `$RUNBOOK_OUTPUT`. Now a Command or Check lists its outputs in the `outputs` prop, and Runbooks keeps only those. A block that reads an output its block doesn't declare, as `{{ .outputs.build.tag }}`, is a configuration error that lists what the block declares. A declared output the script never writes fails the block that reads it, when it runs.
+Earlier versions kept every `name=value` line a Command, Check or Finish script wrote to `$RUNBOOK_OUTPUT`. Now a Command, Check or Finish lists its outputs in the `outputs` prop, and Runbooks keeps only those. A block that reads an output its block doesn't declare, as `{{ .outputs.build.tag }}`, is a configuration error that lists what the block declares. A declared output the script never writes fails the block that reads it, when it runs.
 
-To update, add `outputs` to each Command or Check whose outputs another block reads:
+To update, add `outputs` to each Command, Check or Finish whose outputs another block reads:
 
 ```mdx
 {/* Earlier */}
@@ -328,6 +328,8 @@ This version doesn't read the sessions an earlier version saved. The first time 
 
 Until it has settings of its own, this version takes the theme, the custom CA certificate and the agent access settings from an earlier version's settings each time it starts. Once it has saved them, or a setting you changed, it doesn't take them again. It keeps them, and every other setting, in `settings.json` in its [user data folder](/commands/mcp/), and never writes the earlier version's settings files. Instruction mode, the width of the runbook pane and the generated-files prompt start from their defaults. The GitHub and GitLab hosts used before aren't kept: a sign-in block doesn't remember hosts. An admonition hidden with **Don't show me this again** shows again.
 
+The trust banner's **Don't show me this again** is now **Trust this runbook until it changes**. Earlier versions stopped asking for a runbook's path, whatever it held later. This version trusts the runbook as it is: a change to it or to any file its blocks name asks again, and says what changed. Choices made in an earlier version aren't kept. See [Trusting a runbook](/authoring/opening-runbooks/#trusting-a-runbook).
+
 Updating to this version is one-way. Going back to an earlier version isn't supported, and neither is running an earlier version and this one at once.
 
 ## Watch mode
@@ -343,7 +345,7 @@ A `<Command>`, `<Check>` or `<Finish>` with a script shows, above its button, it
 
 - A script file shows its language and number of lines in each of the three blocks. Earlier versions showed them for a script file of a Command only.
 - A [sensitive](/authoring/blocks/command/#setting-variables-with-env) value shows by its name only. Earlier versions showed its value.
-- An invisible character in a script, such as U+202E, shows by its code point.
+- An invisible character shows as a mark that names its code point, such as `[U+202E]`, so it can't hide or reorder what a name says. In text meant as one line, such as a path, a label, a tooltip or a file name, a tab and a line break show as marks too; in a script and in prose they stay as they are. This holds for a script, and for the rest of the text a runbook's author writes: a block's title, description, status and failure messages, and configuration errors, with the file name an error gives; the runbook's text, code, links and images; a template's values and parts; and a generated file's name. A message from Runbooks that names a field or a path puts the name in quotes and writes these characters as `<U+202E>`. Earlier versions drew them as they were.
 - The variables a block named in `envFrom` gives aren't shown, so **Run** runs those as that block last set them.
 - An AI agent's request to run a block shows the run it asks for, and **Approve** runs exactly that.
 

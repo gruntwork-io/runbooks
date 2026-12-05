@@ -27,7 +27,10 @@ import {
   type ProcessSpawnerShape,
   scopedSpawner,
 } from "@runbooks/core/services/ProcessSpawner"
-import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import {
+  cloudFoundOnce,
+  testCredentialProviders,
+} from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
@@ -230,13 +233,14 @@ interface Session {
 /**
  * A trusted session of `runbook`, on `on`, a stand-in computer, its engine
  * given `live` as the entry point's live environment: none, as the CLI's,
- * unless given.
+ * unless given. Its credential blocks sign in through `providers`.
  */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
   on: Computer = computer(USUAL),
   live?: LiveEnvironment,
+  providers: Parameters<typeof testCredentialProviders>[0] = {},
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
   return Effect.runPromise(
@@ -278,7 +282,7 @@ const withSession = <A>(
             ...(live === undefined ? {} : { liveEnvironment: live }),
           }),
         ),
-        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testCredentialProviders(providers, [])),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
         Effect.provide(makeTestGitClient()),
@@ -569,6 +573,74 @@ describe("where it looks", () => {
       { _tag: "Done", outcome: "success" },
       { _tag: "Done", outcome: "success" },
     ])
+  })
+})
+
+describe("what its checks run with", () => {
+  /** A tool installed in /opt/tools/bin, which is on no PATH a session starts with. */
+  const ELSEWHERE = {
+    ...USUAL,
+    "runbooks-demo-tool": { path: "/opt/tools/bin/runbooks-demo-tool", prints: "1.2.3" },
+  }
+  const YAML = 'tools:\n  - name: runbooks-demo-tool\n    version: ">= 1.0"'
+
+  it("runs them with the login of a credential block it names in envFrom, waiting for its sign-in", async () => {
+    const found = Effect.runSync(Deferred.make<void>())
+    const on = computer(USUAL)
+    const [waiting, ended] = await withSession(
+      [
+        '<CloudLogin id="cloud" account="111" role="Admin" />',
+        block('id="tools" title="Tools" envFrom={["cloud"]}', "tools:\n  - git\n  - tofu"),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const before = statusOf(yield* s.block("tools"))
+          yield* Deferred.succeed(found, undefined)
+          while (statusOf(yield* s.block("tools"))?._tag === "Blocked") yield* Effect.sleep(5)
+          return [before, yield* s.run("tools")] as const
+        }),
+      on,
+      undefined,
+      { cloud: cloudFoundOnce(found) },
+    )
+    expect(waiting).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("cloud"), capability: "env" }],
+    })
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(on.spawns.length).toBeGreaterThan(0)
+    for (const { env } of on.spawns) expect(env).toMatchObject({ CLOUD_TOKEN: "tok-SECRET" })
+  })
+
+  it("looks on a PATH its env takes from a form it names in inputsId, waiting for it to have one", async () => {
+    const [waiting, ended] = await withSession(
+      [
+        ['<Form id="where">', "```yaml", "- name: dir", "  type: string", "```", "</Form>"].join(
+          "\n",
+        ),
+        block(
+          'id="tools" title="Tools" inputsId="where" env={{ PATH: "{{ .inputs.dir }}" }}',
+          YAML,
+        ),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const before = statusOf(yield* s.block("tools"))
+          yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("where"),
+            values: { dir: "/opt/tools/bin" },
+          })
+          yield* s.start("where")
+          return [before, yield* s.run("tools")] as const
+        }),
+      computer(ELSEWHERE),
+    )
+    expect(waiting).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "EmptyInput", block: blockId("where"), input: "dir" }],
+    })
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
   })
 })
 

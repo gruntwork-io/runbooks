@@ -64,6 +64,7 @@ import {
   LaunchRunbook,
   GetSessionFolder,
   InstallCli,
+  LaunchNotice,
   LIMITS,
   ListSavedSessions,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
@@ -105,6 +106,10 @@ import {
   Settings,
   SettingsView,
   shownSession,
+  TakeLaunchNotice,
+  TrustChanges,
+  TrustSession,
+  TrustState,
   UnknownSequence,
   UnknownSession,
   type ViewDataView,
@@ -163,6 +168,7 @@ const Handlers = EngineProtocol.toLayer({
         return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
       return { _tag: "Trusted" as const }
     }),
+  ForgetTrust: unused,
   RenameSession: unused,
   ListSavedSessions: unused,
   LaunchRunbook: unused,
@@ -232,6 +238,7 @@ const Handlers = EngineProtocol.toLayer({
   OpenFromUrl: unused,
   InstallCli: unused,
   GetCustomCa: unused,
+  TakeLaunchNotice: unused,
 })
 
 /** What each transport does: say who is calling. */
@@ -2771,6 +2778,24 @@ describe("engine protocol", () => {
     expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("InstallCli")
   })
 
+  it("carries why the app's own launch did not open, or none, for a person only, through JSON", () => {
+    const answer = Schema.toCodecJson(TakeLaunchNotice.successSchema)
+    const notice = {
+      type: "error",
+      message: "Runbooks could not open /work/missing",
+      detail: "There is no file or folder there.\nA second line.",
+    } as const
+    for (const sent of [notice, null])
+      expect(
+        Schema.decodeUnknownSync(answer)(
+          JSON.parse(JSON.stringify(Schema.encodeSync(answer)(sent))),
+        ),
+      ).toEqual(sent)
+    expect(() => Schema.decodeUnknownSync(LaunchNotice)({ ...notice, type: "warning" })).toThrow()
+    expect(PERSON_ONLY).toContain("TakeLaunchNotice")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("TakeLaunchNotice")
+  })
+
   it("gives the window an open session's folder, an absolute path, for a person only, through JSON", () => {
     expect(
       Schema.decodeUnknownSync(Schema.toCodecJson(GetSessionFolder.payloadSchema))({
@@ -3147,7 +3172,7 @@ describe("a task's next run, which a window draws before Run", () => {
     // Hangul filler, a joiner and variation selectors too...
     for (const codePoint of [
       0x200b, 0x202e, 0xfeff, 0x2066, 0x2069, 0x00ad, 0x2060, 0x206a, 0xe0041, 0x3164, 0x034f,
-      0xfe00, 0xe0100,
+      0xfe00, 0xe0100, 0x2028, 0x2029, 0x2800,
     ])
       expect(character({ line: 2, column: 4, codePoint })).toEqual({
         line: 2,
@@ -3156,7 +3181,7 @@ describe("a task's next run, which a window draws before Run", () => {
       })
     // ...and what it passes, U+FE0F too, with a letter and code points that are none.
     for (const codePoint of [
-      0x200a, 0x2010, 0x2029, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
+      0x200a, 0x2010, 0x2030, 0xfefe, 0xff00, 0x00e9, 0x2764, 0xfe0f, 0x41, -1, 0x110000,
     ])
       expect(() => character({ line: 2, column: 4, codePoint })).toThrow(/at \["codePoint"\]/)
     expect(() => character({ line: 0, column: 1, codePoint: 0x200b })).toThrow(/at \["line"\]/)
@@ -3501,5 +3526,98 @@ describe("a task's question, which it asks before its run", () => {
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...approved, answer: { choice: "use" } }),
     ).toThrow(/at \["answer"\]\["does"\]/)
+  })
+})
+
+describe("a session's trust, which a person may keep until its runbook changes", () => {
+  const json = Schema.toCodecJson(TrustState)
+  const named = (count: number, more = 0) => ({
+    _tag: "Named",
+    files: Array.from({ length: count }, (_, n) => ({ path: `f${n}.sh`, change: "changed" })),
+    more,
+  })
+
+  it("says a trust is remembered only of a trusted session, and what changed only of an untrusted one", () => {
+    expectTypeOf<Extract<TrustState, { readonly trusted: false }>>().not.toHaveProperty(
+      "remembered",
+    )
+    expectTypeOf<Extract<TrustState, { readonly trusted: true }>>().not.toHaveProperty("changed")
+    const remembered = { trusted: true, hash, remembered: true }
+    const changed = {
+      trusted: false,
+      hash,
+      changed: {
+        _tag: "Named",
+        files: [
+          { path: "runbook.mdx", change: "changed" },
+          { path: "new.sh", change: "added" },
+          { path: "old.sh", change: "removed" },
+        ],
+        more: 2,
+      },
+    }
+    for (const state of [remembered, changed, { trusted: true, hash }, { trusted: false, hash }])
+      expect(
+        JSON.parse(
+          JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json, STRICT)(state))),
+        ),
+      ).toEqual(state)
+    expect(() =>
+      Schema.decodeUnknownSync(TrustState, STRICT)({ trusted: false, hash, remembered: true }),
+    ).toThrow(/Expected no excess property/)
+    expect(() =>
+      Schema.decodeUnknownSync(TrustState, STRICT)({ ...changed, trusted: true }),
+    ).toThrow(/Expected no excess property/)
+    expect(() =>
+      Schema.decodeUnknownSync(TrustState)({ trusted: true, hash, remembered: false }),
+    ).toThrow()
+  })
+
+  it("names at most `maxTrustChanges` changed files, each added, changed or removed, and counts the rest", () => {
+    const decode = Schema.decodeUnknownSync(TrustChanges)
+    expect(decode(named(LIMITS.maxTrustChanges, 7))).toEqual<unknown>(
+      named(LIMITS.maxTrustChanges, 7),
+    )
+    expect(() => decode(named(LIMITS.maxTrustChanges + 1))).toThrow()
+    expect(() => decode(named(0, 3))).toThrow()
+    expect(() => decode(named(1, -1))).toThrow()
+    expect(() =>
+      decode({ _tag: "Named", files: [{ path: "a.sh", change: "renamed" }], more: 0 }),
+    ).toThrow()
+    expect(() =>
+      decode({ _tag: "Named", files: [{ path: "", change: "added" }], more: 0 }),
+    ).toThrow()
+    expect(decode({ _tag: "Unnamed" })).toEqual({ _tag: "Unnamed" })
+  })
+
+  it("trusts a runbook until it changes only when the person asks: `remember` is absent unless sent", () => {
+    const payload = Schema.Struct(TrustSession.payloadSchema.fields)
+    expect(Schema.decodeUnknownSync(payload, STRICT)({ session, hash })).toEqual({ session, hash })
+    expect(Schema.decodeUnknownSync(payload, STRICT)({ session, hash, remember: true })).toEqual({
+      session,
+      hash,
+      remember: true,
+    })
+    expect(() => Schema.decodeUnknownSync(payload)({ session, hash, remember: "yes" })).toThrow()
+  })
+
+  it("says a launch, and each session on its runbook, is remote only with `remote: true`", () => {
+    const launch = Schema.Struct(LaunchRunbook.payloadSchema.fields)
+    const path = "/clones/c1/repo/runbook.mdx"
+    expect(Schema.decodeUnknownSync(launch, STRICT)({ path })).toEqual({ path })
+    expect(Schema.decodeUnknownSync(launch, STRICT)({ path, remote: true })).toEqual({
+      path,
+      remote: true,
+    })
+    expect(() => Schema.decodeUnknownSync(launch)({ path, remote: false })).toThrow()
+    const summary = { session, name: "demo", path, blocks: 0, openedBy: "person" }
+    expect(Schema.decodeUnknownSync(SessionSummary, STRICT)(summary)).toEqual<unknown>(summary)
+    expect(
+      Schema.decodeUnknownSync(SessionSummary, STRICT)({ ...summary, remote: true }),
+    ).toEqual<unknown>({
+      ...summary,
+      remote: true,
+    })
+    expect(() => Schema.decodeUnknownSync(SessionSummary)({ ...summary, remote: false })).toThrow()
   })
 })

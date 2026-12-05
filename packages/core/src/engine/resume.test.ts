@@ -3502,7 +3502,96 @@ describe("a finished session", () => {
   })
 })
 
+/** A git login at `github.com`, whose form asks its host, as a sign-in of GitAuth's does. */
+const GIT_WHO: Identity = {
+  principal: "octocat",
+  kind: "user",
+  method: "token",
+  targets: { host: { id: "github.com", name: "GitHub" } },
+}
+const GIT_HOSTS = [
+  { id: "github.com", name: "GitHub" },
+  { id: "gitlab.com", name: "GitLab" },
+]
+/**
+ * A git provider that lists `GIT_HOSTS` at its host level, signs a token in at the host chosen,
+ * and finds that login again in the values its `env` gave, as a resumed session asks.
+ */
+const gitForm = (): ScriptedProvider => ({
+  info: {
+    methods: [
+      {
+        name: "token",
+        label: "Token",
+        fields: [{ name: "token", label: "Token", required: true, secret: true }],
+      },
+    ],
+    levels: [
+      {
+        name: "host",
+        label: "Host",
+        chosen: "beforeSignIn",
+        typed: { label: "Other instance…", placeholder: "git.example.com" },
+      },
+    ],
+    sources: [],
+    requirements: [],
+    names: ["GITHUB_TOKEN", "GITLAB_TOKEN"],
+  },
+  targets: () => Effect.succeed(GIT_HOSTS),
+  signIn: () => Stream.make({ _tag: "SignedIn", identity: GIT_WHO }),
+  detect: (sources) =>
+    Effect.succeed(
+      sources.some((source) => source.kind === "values")
+        ? Option.some({ identity: GIT_WHO, source: "token" })
+        : Option.none(),
+    ),
+  env: Effect.succeed({
+    values: [
+      {
+        name: "GITHUB_TOKEN",
+        value: Redacted.make("tok-SECRET"),
+        sensitive: true,
+        to: ["env"],
+        file: false,
+      },
+    ],
+    expiresAt: Option.none(),
+  }),
+})
+
 describe("resuming a credential", () => {
+  it("lists the hosts its form asks for a resumed login too, so the picker is there once the person signs out", async () => {
+    const on = machine('<GitLogin id="git" form />')
+    const signIn = Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      yield* rb.until("git", "SignedOut")
+      yield* rb.act("git", {
+        _tag: "SignIn",
+        method: "token",
+        fields: { token: Redacted.make("glpat-SECRET") },
+        targets: { host: "github.com" },
+      })
+      yield* rb.until("git", "Ready")
+    })
+    await start(on, signIn, { providers: { git: gitForm } })
+    const calls: ProviderCall[] = []
+    const signedOut = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.until("git", "Ready")
+        yield* rb.act("git", { _tag: "SignOut" })
+        return yield* rb.until("git", "SignedOut")
+      }),
+      { providers: { git: gitForm }, calls },
+    )
+    // It was resumed: found again in its saved values, not signed in again.
+    expect(calls.filter(({ block, method }) => block === "git" && method === "signIn")).toEqual([])
+    expect(signedOut).toMatchObject({ _tag: "SignedOut", choices: [{ options: GIT_HOSTS }] })
+  })
+
   it("brings a Ready login back Ready once trusted, its provider finding it in the values it gave", async () => {
     const on = machine(PINNED)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })
@@ -4779,5 +4868,77 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(after.ran.notices).toBeUndefined()
     expect(after.reset.status).toEqual({ _tag: "Idle" })
     expect(after.reset.notices).toBeUndefined()
+  })
+})
+
+describe("trusting a runbook until it changes while a reload lands", () => {
+  const BLOCK = '<Checked id="kept" url="https://example.com/acme/kept.git" />'
+  it("remembers no trust when a reload lands between the person's trust and the remembering", async () => {
+    const on = machine(BLOCK)
+    // Start 1: trust and run the block, so the saved session holds a done run its block checks on resume.
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("kept")
+      }),
+    )
+    // Its trust is forgotten while the app is closed (the palette's forget): it resumes untrusted, its run kept to be checked.
+    await Effect.runPromise(
+      Effect.flatMap(SessionDatabase, (db) => db.forgetTrust(RUNBOOK)).pipe(
+        Effect.provide(on.database.layer),
+      ),
+    )
+    const waiting = Effect.runSync(Deferred.make<void>())
+    const gate = Effect.runSync(Deferred.make<void>())
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const opened = yield* engine.openSession({ path: RUNBOOK })
+        if (opened._tag !== "Opened") throw new Error("did not open")
+        const { session, trust } = opened.session
+        const trusting = yield* Effect.forkChild(
+          engine.trustSession({ session, hash: trust.hash, remember: true }),
+        )
+        // The check waits on the environment: the trust is given, and not yet remembered.
+        yield* Deferred.await(waiting).pipe(Effect.timeout(Duration.seconds(5)))
+        on.files[RUNBOOK] = `${BLOCK}\n\nA line no one has read.\n`
+        yield* engine.reloadRunbook(session, "read")
+        yield* Deferred.succeed(gate, undefined)
+        const trusted = yield* Fiber.join(trusting)
+        return {
+          trusted,
+          read: trust.hash,
+          now: (yield* engine.getSession({ session })).trust.hash,
+        }
+      }).pipe(
+        Effect.provide(
+          Engine.layer({
+            registry: REGISTRY,
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: {},
+            liveEnvironment: {
+              now: Effect.andThen(Deferred.succeed(waiting, undefined), Deferred.await(gate)).pipe(
+                Effect.as({}),
+              ),
+              freshPath: Effect.succeedNone,
+            },
+          }),
+        ),
+        Effect.provide(testCredentialProviders({}, [])),
+        Effect.provide(testSettingsStore()),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore({ database: on.database })),
+        Effect.provide(on.fileSystem),
+        Effect.provideService(Caller, { origin: "person" }),
+      ),
+    )
+    const rows = on.database.rememberedTrust().map((row) => JSON.parse(row.hashes).combined)
+    expect(result.now).not.toBe(result.read)
+    expect(rows).toEqual([])
   })
 })

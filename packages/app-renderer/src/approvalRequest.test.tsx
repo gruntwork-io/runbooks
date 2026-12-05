@@ -105,6 +105,7 @@ function page(
         return answer()
       }),
     trust: () => Effect.void,
+    forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
