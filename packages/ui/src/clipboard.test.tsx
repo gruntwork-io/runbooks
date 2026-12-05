@@ -1,12 +1,15 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { installDom } from "./test-dom.ts"
 
 // A copy button's feedback, in a jsdom page (test-dom.ts), as a button the
-// window draws uses it.
+// window draws uses it. Time is the test's: the timers are fake, and a test
+// moves them by the milliseconds the button says, so it holds under any load.
 const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { copyToClipboard, useCopyToClipboard } = await import("./clipboard.ts")
+beforeEach(() => jest.useFakeTimers())
+afterEach(() => jest.useRealTimers())
 afterEach(cleanup)
 afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
 
@@ -60,7 +63,8 @@ function Button({
 
 const said = () => screen.getByTestId("said").textContent
 const click = (name: string) => act(async () => void fireEvent.click(screen.getByText(name)))
-const wait = (ms: number) => act(() => Bun.sleep(ms))
+/** Lets `ms` milliseconds pass: each timer due by then runs. */
+const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
 
 describe("a copy button's feedback", () => {
   it("copies the text and says so, then says nothing once its time is up", async () => {
@@ -70,7 +74,9 @@ describe("a copy button's feedback", () => {
     await click("Copy")
     expect(written).toEqual(["prod-deploy"])
     expect(said()).toBe("Copied")
-    await wait(100)
+    wait(49)
+    expect(said()).toBe("Copied")
+    wait(1)
     expect(said()).toBe("")
   })
 
@@ -78,12 +84,12 @@ describe("a copy button's feedback", () => {
     clipboardOf()
     render(<Button text="x" copiedForMs={120} />)
     await click("Copy")
-    await wait(80)
+    wait(80)
     await click("Copy")
-    // 160 ms after the first copy, 80 after the second: the second's time isn't up.
-    await wait(80)
+    // 199 ms after the first copy, 119 after the second: the second's time isn't up.
+    wait(119)
     expect(said()).toBe("Copied")
-    await wait(100)
+    wait(1)
     expect(said()).toBe("")
   })
 
@@ -95,7 +101,7 @@ describe("a copy button's feedback", () => {
     render(<Button text="x" copiedForMs={50} />)
     await click("Copy")
     expect(said()).toBe("Not copied: Write permission denied.")
-    await wait(100)
+    wait(60_000)
     expect(said()).toBe("Not copied: Write permission denied.")
     refuse = false
     await click("Copy")
@@ -107,7 +113,9 @@ describe("a copy button's feedback", () => {
     render(<Button text="x" notCopiedForMs={50} />)
     await click("Copy")
     expect(said()).toBe("Not copied: Busy.")
-    await wait(100)
+    wait(49)
+    expect(said()).toBe("Not copied: Busy.")
+    wait(1)
     expect(said()).toBe("")
   })
 
@@ -121,32 +129,12 @@ describe("a copy button's feedback", () => {
 
   it("leaves no timer behind once the button goes", async () => {
     clipboardOf()
-    const live = new Set<unknown>()
-    const set = globalThis.setTimeout
-    const clear = globalThis.clearTimeout
-    Reflect.set(globalThis, "setTimeout", (run: () => void, ms: number) => {
-      const timer = set(() => {
-        live.delete(timer)
-        run()
-      }, ms)
-      live.add(timer)
-      return timer
-    })
-    Reflect.set(globalThis, "clearTimeout", (timer: ReturnType<typeof setTimeout>) => {
-      live.delete(timer)
-      clear(timer)
-    })
-    try {
-      const { unmount } = render(<Button text="x" copiedForMs={60_000} />)
-      await click("Copy")
-      expect(said()).toBe("Copied")
-      expect(live.size).toBe(1)
-      unmount()
-      expect(live.size).toBe(0)
-    } finally {
-      Reflect.set(globalThis, "setTimeout", set)
-      Reflect.set(globalThis, "clearTimeout", clear)
-    }
+    const { unmount } = render(<Button text="x" copiedForMs={60_000} />)
+    await click("Copy")
+    expect(said()).toBe("Copied")
+    expect(jest.getTimerCount()).toBe(1)
+    unmount()
+    expect(jest.getTimerCount()).toBe(0)
   })
 })
 
