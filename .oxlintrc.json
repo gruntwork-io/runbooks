@@ -135,6 +135,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ]
           }
@@ -345,6 +360,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ],
             "patterns": [
@@ -681,6 +711,21 @@
                 "name": "react",
                 "importNames": ["useMemo", "useCallback", "memo", "default"],
                 "message": "The React Compiler memoizes the window's components at build time (scripts/vite-react.ts): memoize nothing by hand. React's default export and a namespace import would reach useMemo, useCallback and memo as members."
+              },
+              {
+                "name": "@runbooks/ui/dialog",
+                "importNames": [
+                  "Dialog",
+                  "DialogContent",
+                  "DialogOverlay",
+                  "DialogPortal",
+                  "DialogTrigger"
+                ],
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
+              },
+              {
+                "name": "@radix-ui/react-dialog",
+                "message": "The window has one kind of dialog, AppModal (@runbooks/ui/app-modal): it draws the backdrop, adds no <style>, which the CSP refuses, and gives focus back as the window's other dialogs do. Draw a dialog with it, its header from @runbooks/ui/dialog."
               }
             ],
             "patterns": [
