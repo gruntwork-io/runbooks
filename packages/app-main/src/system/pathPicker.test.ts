@@ -154,6 +154,34 @@ describe("main's dialog to pick a path (PickPath)", () => {
     expect(Exit.isSuccess(await Effect.runPromise(Fiber.await(next)))).toBe(true)
   })
 
+  it("gives the permit back once when a pick settles: the next pick shows, and a third asked while it shows is refused", async () => {
+    const closers: Array<(answer: OpenDialogReturnValue) => void> = []
+    const { picker, shown } = pickerAnswering(
+      () =>
+        new Promise((resolve) => {
+          closers.push(resolve)
+        }),
+    )
+    const first = Effect.runFork(picker.pick({ kind: "folder" }))
+    await Effect.runPromise(Effect.yieldNow)
+    closers[0]?.({ canceled: true, filePaths: [] })
+    await Effect.runPromise(Fiber.await(first))
+    const second = Effect.runFork(picker.pick({ kind: "folder" }))
+    await Effect.runPromise(Effect.yieldNow)
+    expect(shown).toHaveLength(2)
+    // Forked, so a dialog it opens shows as a third in `shown` instead of hanging the test.
+    const third = Effect.runFork(Effect.flip(picker.pick({ kind: "file" })))
+    await Effect.runPromise(Effect.yieldNow)
+    expect(shown).toHaveLength(2)
+    expect(await Effect.runPromise(Fiber.join(third))).toEqual(
+      new PickPathError({
+        message: "A dialog to pick a path is already open: finish with it first.",
+      }),
+    )
+    closers[1]?.({ canceled: true, filePaths: [] })
+    expect(Exit.isSuccess(await Effect.runPromise(Fiber.await(second)))).toBe(true)
+  })
+
   it("keeps one dialog at a time after a pick is interrupted: its dialog is still on screen, so the next pick is refused until the dialog closes, and the one after it shows", async () => {
     let close: (answer: OpenDialogReturnValue) => void = () => undefined
     const { picker, shown } = pickerAnswering(

@@ -104,6 +104,12 @@ describe("GitClone's view", () => {
     ])
   })
 
+  it("draws no Remote row when the remote is empty, as when it has none: a checkout whose origin has an empty URL gives an empty remote", () => {
+    const shown = lines(drawn(DONE, { ...FOUND, local: { remote: "" } }))
+    expect(shown).toEqual(lines(drawn(DONE, LOCAL_WITHOUT_REMOTE)))
+    expect(shown.some((line) => line.startsWith("Remote:"))).toBe(false)
+  })
+
   it("draws a local checkout's remote as the frame draws one line, and marks it in its tooltip, as its path is", () => {
     const remote = "https://git.example.com/ac\u202Eme/in\tfra.git"
     const markedRemote = { ...FOUND, local: { remote } }

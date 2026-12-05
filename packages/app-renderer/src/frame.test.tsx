@@ -21,6 +21,7 @@ import { dies, fails, fakeMain } from "./fakeMain.ts"
 import { BlockLink, scrollToBlock } from "./blockLink.tsx"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { follow, type Live, makeLiveStore } from "./live.ts"
+import type { PathBrowse } from "./pickPath.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
@@ -2869,6 +2870,55 @@ describe("a task's default view", () => {
     expect(errors()).toEqual(["Region is required", "Zone is required"])
     await user.click(screen.getByRole("button", { name: "Reset" }))
     expect([errors(), count(), asked]).toEqual([[], undefined, ["ResetBlock", "ResetBlock"]])
+  })
+
+  it("gives a form's Browse… the window's dialog, and enters the path picked in the field, sending it to the engine", async () => {
+    const dialogs: Array<PathBrowse> = []
+    const entered: Array<Readonly<Record<string, unknown>>> = []
+    const config = view(
+      "config",
+      { _tag: "NeedsInput", fields: ["localCheckout"] },
+      {
+        class: "form",
+        actions: ["setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [
+          { ...REGION, name: "localCheckout", browse: { kind: "folder", relativeTo: "working" } },
+        ],
+      },
+    )
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(config),
+          pickPath: (browse) =>
+            Effect.sync(() => {
+              dialogs.push(browse)
+              return { _tag: "Picked", text: "infra-live" }
+            }),
+          // The engine takes the values and has not answered yet, so the box shows them as entered.
+          enter: (_, values) =>
+            Effect.sync(() => {
+              entered.push(values)
+            }).pipe(Effect.andThen(Effect.never)),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await userEvent.setup().click(screen.getByRole("button", { name: "Browse for Local Checkout" }))
+    expect(dialogs).toEqual([{ kind: "folder", relativeTo: "working" }])
+    expect(
+      (screen.getByRole("textbox", { name: /^Local Checkout/ }) as HTMLInputElement).value,
+    ).toBe("infra-live")
+    expect(entered).toEqual([{ localCheckout: "infra-live" }])
   })
 
   it("folds its form away once a run is done with a pass and findings, when its block folds the form, as today's GitClone gives way to its summary, and draws it otherwise", () => {
