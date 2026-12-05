@@ -233,6 +233,12 @@ export const CredentialState = Schema.Union([
      */
     current: Schema.optionalKey(Schema.NullOr(Schema.String)),
     /**
+     * Why the choice is asked again, in the engine's words, when the person
+     * did not just change it: a sign-in to one more target ended and the
+     * provider has none made. Absent otherwise.
+     */
+    note: Schema.optionalKey(Schema.String),
+    /**
      * The target at this level that the provider answered `interactionRequired`
      * for when the choice was committed: the person signs in to it
      * (`SignInTo`) first, and the choice goes on from there. `message` is the

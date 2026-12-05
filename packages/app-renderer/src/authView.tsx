@@ -185,6 +185,7 @@ export function AuthView({
       return (
         <>
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
+          {state.note === undefined ? null : <p className="block-status">{state.note}</p>}
           <Targets
             // A level of its own each time, so nothing typed at one shows at the next.
             key={state.level.name}

@@ -901,6 +901,9 @@ export const savedLoginOf = (
   ),
 })
 
+/** Why a block asks for its choice again after a sign-in to one more target left the provider with none. */
+const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
+
 /** What a block's `env` gave, as a detection source for the provider to find its login in again. */
 const valuesOf = (env: CredentialEnv): { readonly [name: string]: SourceValue } =>
   Object.fromEntries(
@@ -1904,13 +1907,14 @@ export function makeCredentials(
               from.identity.targets,
             )
             if (Option.isSome(found)) return found.value
-            return yield* accept(
+            const asked = yield* accept(
               credential,
               opened,
               { ...from.identity, targets: {} },
               from.source,
               {},
             )
+            return asked._tag === "ChoosingTarget" ? { ...asked, note: CHOICE_GONE } : asked
           }),
       ),
     )
