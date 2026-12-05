@@ -945,18 +945,18 @@ export const makeGitProvider =
             provider === "github"
               ? [bindings.standard, bindings.enterprise]
               : [gitlabHost === undefined ? undefined : hostToBaseUrl(gitlabHost)]
-          const fromCli = yield* services.cliHosts(provider, environment)
+          const cliListed = yield* services.cliHosts(provider, environment)
           const known = [
             DEFAULT_HOSTS[provider],
             ...fromEnvironment.flatMap((each) => each ?? []),
-            ...fromCli,
+            ...cliListed,
           ].flatMap((each) => normalizeHost(provider, each) ?? [])
           // Where each was found, as today's picker badges it: `env` for the host the
           // environment names (GH_HOST, GITLAB_HOST), not a default it binds a token to.
           const named =
             provider === "github" ? configuredGhHost(environment) : configuredEnvHost(environment)
           const envHost = named === undefined ? undefined : normalizeHost(provider, named)
-          const cliNamed = new Set(fromCli.flatMap((each) => normalizeHost(provider, each) ?? []))
+          const cliNamed = new Set(cliListed.flatMap((each) => normalizeHost(provider, each) ?? []))
           return [...new Set(known)].map((host) =>
             hostTarget(host, [
               ...(host === envHost ? ["env"] : []),
