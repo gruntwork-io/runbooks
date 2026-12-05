@@ -518,7 +518,8 @@ describe("detecting a credential", () => {
       { systemTrust },
     )
     expect(seenAtRead).toEqual([["open", "describe", "detect"]])
-    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "detect"])
+    // The provider is closed after the read, so the detection opens a new one.
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "open", "describe", "detect"])
   })
 
   it("describes the provider again on CheckAgain, so a choice it lists now shows, and a fresh provider answers the detection after", async () => {
@@ -566,7 +567,7 @@ describe("detecting a credential", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "open", "describe", "detect"])
   })
 
-  it("opens a provider again on CheckAgain when the trust store's read gave it a new CA bundle, and not when it gave the same", async () => {
+  it("opens a provider again on each CheckAgain, with the CA bundle the trust store's read gave it", async () => {
     let file: string | undefined
     const systemTrust: SystemTrustShape = {
       // The first read finds a CA the store lacked at start.
@@ -594,6 +595,7 @@ describe("detecting a credential", () => {
     expect(networkOf("cloud")).toEqual([
       { caBundleFile: null, proxy: null },
       { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: null },
+      { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: null },
     ])
     expect(callsOf("cloud")).toEqual([
       "open",
@@ -602,6 +604,8 @@ describe("detecting a credential", () => {
       "open",
       "describe",
       "detect",
+      "open",
+      "describe",
       "detect",
     ])
   })
@@ -737,7 +741,7 @@ describe("detecting a credential", () => {
         expect(yield* rb.until("cloud", "Found")).toMatchObject({ identity: who("222") })
       }),
     )
-    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "detect"])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "open", "describe", "detect"])
   })
 
   // useGoogleAuth.test.ts
@@ -1511,7 +1515,16 @@ describe("confirming a found login", () => {
       "Confirming",
       "Ready",
     ])
-    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env", "detect", "env"])
+    expect(callsOf("cloud")).toEqual([
+      "open",
+      "describe",
+      "detect",
+      "env",
+      "open",
+      "describe",
+      "detect",
+      "env",
+    ])
   })
   it("looks for the login again on Cancel, so a plugin the cancelled check stopped finds it once more", async () => {
     // The fake plugin holds the login it found in memory, as the AWS, Google and Azure

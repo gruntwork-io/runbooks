@@ -71,15 +71,16 @@
  *   the same way.
  * - A provider opens with the CA bundle main hands on
  *   (`SystemTrust.caBundleFile`, none without it) and the proxy the
- *   settings hold then, and keeps them while it is open: a change to
- *   either reopens nothing. CheckAgain opens it again if they have
- *   changed, as it does from Unavailable.
+ *   settings hold then, and keeps them, and what it described itself as,
+ *   while it is open: a change to either reopens nothing. CheckAgain opens
+ *   it again, as it does from Unavailable.
  * - CheckAgain reads the system's trust store again first, where the entry
  *   point reads it (`CredentialHost.rereadTrust`), in the call it starts,
- *   then compares the CA bundle: a CA certificate installed there since the
- *   app started is trusted by the detection after it, and a plugin whose
- *   bundle the read changed (`SystemTrust.caBundleFile`) is opened again
- *   with the new one.
+ *   then closes the provider: the detection after it opens a new one, with
+ *   the CA bundle (`SystemTrust.caBundleFile`) and proxy of that moment, so
+ *   a CA certificate installed since the app started is trusted, and which
+ *   describes itself anew, so a profile or gcloud configuration added since
+ *   the block opened shows in its sign-in form.
  *
  * A provider call runs in a fiber of the session's scope, so closing the
  * session stops it, one at a time for each block. It moves the block only
@@ -191,10 +192,6 @@ export interface CredentialSlot {
 /** The settings a provider opens with that are the machine's, not the block's. */
 export type ProviderNetwork = Pick<ProviderConfig, "caBundleFile" | "proxy">
 
-const sameNetwork = (a: ProviderNetwork, b: ProviderNetwork): boolean =>
-  Option.getOrNull(a.caBundleFile) === Option.getOrNull(b.caBundleFile) &&
-  Option.getOrNull(a.proxy) === Option.getOrNull(b.proxy)
-
 /** Opens a block's provider by its registry name: the trusted session's runner does it. */
 export type OpenProvider = (
   provider: string,
@@ -267,8 +264,6 @@ interface Opened {
   readonly methods: ReadonlyArray<MethodView>
   /** Holds the provider; closing it closes the provider and signs nothing out. */
   readonly scope: Scope.Closeable
-  /** What it was opened with. */
-  readonly network: ProviderNetwork
 }
 
 /** What a ChoosingTarget is on its way to: a sign-in held until the levels before it are chosen, or Ready. */
@@ -589,8 +584,8 @@ function typedTextIssue(level: Level, text: string): string | undefined {
 /**
  * The states that take each action. An action's fields are checked after,
  * against what the state offers. CheckAgain also needs detection sources,
- * except from Unavailable, where it opens the provider again. It opens it
- * again from any state that takes it when the CA bundle or proxy changed.
+ * except from Unavailable. It opens the provider again from any state that
+ * takes it, which describes it anew.
  */
 const TAKEN_IN: {
   readonly [A in CredentialAction["_tag"]]: ReadonlyArray<CredentialStateTag>
@@ -1196,7 +1191,6 @@ export function makeCredentials(
             info,
             methods: methodViews(info, request),
             scope,
-            network,
           }
           credential.opened = Option.some(opened)
           return opened
@@ -2144,29 +2138,24 @@ export function makeCredentials(
     })
 
   /**
-   * After the trust store is read again, closes `credential`'s provider if
-   * the CA bundle or proxy it opened with is no longer what one opens with:
-   * the detection after opens it again with them.
+   * After the trust store is read again, closes `credential`'s provider:
+   * the detection after opens it again, with the CA bundle and proxy one
+   * opens with now, and it describes itself anew, so a profile or gcloud
+   * configuration added since the block opened shows.
    */
-  const reopenIfNetworkChanged = (credential: Credential) =>
-    Effect.gen(function* () {
-      yield* host.rereadTrust
-      const { opened } = credential
-      if (Option.isSome(opened) && !sameNetwork(opened.value.network, yield* host.network))
-        yield* closeOpened(credential)
-    })
+  const reopen = (credential: Credential) =>
+    Effect.andThen(host.rereadTrust, closeOpened(credential))
 
   const checkAgain = (credential: Credential, open: OpenProvider) =>
     Effect.gen(function* () {
       yield* stop(credential)
-      if (credential.state?._tag === "Unavailable") yield* closeOpened(credential)
       yield* host.update((emit) => {
         const waited = credential.waiting !== undefined
         credential.waiting = undefined
         // A block that waited for a source's block is Detecting still: its walk starts over.
         if (!waited) move(credential, { _tag: "Detecting" }, emit)
       })
-      yield* detect(credential, open, reopenIfNetworkChanged(credential))
+      yield* detect(credential, open, reopen(credential))
       return accepted
     })
 
