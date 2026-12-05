@@ -83,9 +83,12 @@ const MAX_COLOURED_CHARS = 8_192
 const MAX_COLOURED_LINE = 1_000
 
 /**
- * The characters the generated files' cards colour in all, in the panel's
- * order: four cards at the limit; the rest show plain. It bounds what the
- * coloured cards cost the window: an element a token. 25 cards of 8,192
+ * The characters the generated files' open cards colour in all, in the
+ * panel's order: four cards at the limit. A card that would pass it shows
+ * plain, and a smaller one after it may still fit. A folded card counts
+ * for nothing: it draws no text. So opening a card can leave one after it
+ * plain, past the total. It bounds what the coloured cards cost the
+ * window: an element a token. 25 cards of 8,192
  * characters, drawn at once in the built window, the renderer's working
  * set added (median of 3 sessions):
  *
@@ -116,9 +119,9 @@ function languageOf(text: string, path: string): Language | undefined {
 }
 
 /**
- * The paths of `files`, in the panel's order, whose cards colour their text:
- * the first, while the characters coloured stay within MAX_COLOURED_IN_ALL.
- * A file shown plain counts for nothing.
+ * The paths of `files`, the open cards in the panel's order, whose cards
+ * colour their text: each that fits within MAX_COLOURED_IN_ALL with those
+ * coloured before it. A file shown plain counts for nothing.
  */
 export function colouredFiles(
   files: Iterable<{ readonly path: string; readonly text: string }>,
@@ -126,9 +129,8 @@ export function colouredFiles(
   const coloured = new Set<string>()
   let spent = 0
   for (const { path, text } of files) {
-    if (languageOf(text, path) === undefined) continue
+    if (languageOf(text, path) === undefined || spent + text.length > MAX_COLOURED_IN_ALL) continue
     spent += text.length
-    if (spent > MAX_COLOURED_IN_ALL) break
     coloured.add(path)
   }
   return coloured
