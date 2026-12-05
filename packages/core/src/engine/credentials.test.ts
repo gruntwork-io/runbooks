@@ -3191,11 +3191,14 @@ describe("signing in", () => {
               }),
             { secrets: [Redacted.make("fake-entry-SECRET-0042")] },
           )
-          expect(answered).toMatchObject({ _tag: "NotOffered", message })
+          expect(answered).toMatchObject({
+            _tag: _case === "the level's listing fails" ? "ListingFailed" : "NotOffered",
+            message,
+          })
         },
       )
 
-      it("gives up on a provider that does not list the level, as on any call, and refuses the id, staying Ready", async () => {
+      it("gives up on a provider that does not list the level, as on any call, and says so, staying Ready", async () => {
         const asked = Effect.runSync(Deferred.make<void>())
         let answered: ActResult | undefined
         await withCloud(
@@ -3218,10 +3221,8 @@ describe("signing in", () => {
               expect(answered).toBeUndefined()
               yield* TestClock.adjust(1)
               expect(yield* Fiber.join(acting)).toEqual({
-                _tag: "NotOffered",
-                field: "id",
-                value: null,
-                offered: [],
+                _tag: "ListingFailed",
+                level: "role",
                 message: "The credential provider did not answer.",
               })
               expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")

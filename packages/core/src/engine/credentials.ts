@@ -59,7 +59,10 @@
  *   so a block that needs its login waits. Cancel, there or at a later
  *   level the choice goes on to, goes back to the Ready it was, with its
  *   values and no call to the provider; Cancel of a first choice signs out.
- *   A choice the provider refuses, or a next level it cannot list, leaves
+ *   A level the provider cannot list, for a ChangeTarget or a ChooseTarget
+ *   on a Ready block, leaves the block as it was: the action is
+ *   ListingFailed, with the provider's words, redacted, cut and marked
+ *   (`refusedWords`). A choice the provider refuses, or a next level it cannot list, leaves
  *   the block at the level it was choosing, `lastError` saying why, with
  *   the Ready it was still there for Cancel: unless the provider's `select`
  *   had been called and did not refuse, when the target it holds is not
@@ -2201,12 +2204,14 @@ export function makeCredentials(
       const listed = yield* Effect.result(
         bounded(opened.provider.targets(level.name, parent, Option.none())),
       )
-      if (Result.isFailure(listed)) {
-        const message = refusedWords(listed.failure.message, secrets)
-        return level.typed === undefined
-          ? { refused: notOffered("level", level.name, [], message) }
-          : typedRefused([], message)
-      }
+      if (Result.isFailure(listed))
+        return {
+          refused: {
+            _tag: "ListingFailed",
+            level: level.name,
+            message: refusedWords(listed.failure.message, secrets),
+          },
+        }
       const options = listed.success
       if (id === null) return { options, option: null }
       const option = options.find((candidate) => candidate.id === id)
@@ -2286,7 +2291,7 @@ export function makeCredentials(
    * the person to choose: the block is ChoosingTarget with the targets
    * before the level kept and the one it has there marked. Nothing is
    * selected until one is chosen; the Ready it was is kept for Cancel. A
-   * level the provider cannot list is NotOffered, with its words, and the
+   * level the provider cannot list is ListingFailed, with its words, and the
    * block stays Ready.
    */
   const changeLevel = (credential: Credential, opened: Opened, state: Ready, name: string) =>
@@ -2311,10 +2316,8 @@ export function makeCredentials(
       if (using !== undefined) return using
       if (Result.isFailure(listed))
         return {
-          _tag: "NotOffered",
-          field: "level",
-          value: name,
-          offered: [],
+          _tag: "ListingFailed",
+          level: name,
           message: refusedWords(listed.failure.message, secretsOf(credential)),
         } satisfies ActResult
       yield* stop(credential)
