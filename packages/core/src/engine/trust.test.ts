@@ -301,6 +301,7 @@ describe("an untrusted session", () => {
           FileSystemCall("writeFile", runFile("output"), ""),
           FileSystemCall("writeFile", runFile("env"), ""),
           FileSystemCall("mkdir", runFile("files")),
+          FileSystemCall("mkdir", runFile("plans")),
           FileSystemCall(
             "writeFile",
             `${working}/run.log`,
@@ -311,6 +312,8 @@ describe("an untrusted session", () => {
             method: "spawn",
             args: ["bash", ["/rb/deploy.sh"], { cwd: working }],
           },
+          // What the script left in $RUNBOOK_PLAN_DIR, once it has exited: nothing here.
+          FileSystemCall("walk", runFile("plans")),
           FileSystemCall("readFileUpTo", runFile("output"), RUN_FILE_LIMITS.bytes),
           FileSystemCall("readFileUpTo", runFile("env"), RUN_FILE_LIMITS.bytes),
           FileSystemCall("walk", runFile("files")),

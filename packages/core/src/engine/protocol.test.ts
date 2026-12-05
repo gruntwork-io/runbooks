@@ -1436,7 +1436,7 @@ describe("engine protocol", () => {
     type CredentialSummary = Extract<BlockSummary, { readonly class: "credential" }>
     expectTypeOf<NonNullable<TaskSummary["approval"]>["action"]>().toEqualTypeOf<"run">()
     expectTypeOf<"run">().not.toExtend<NonNullable<CredentialSummary["approval"]>["action"]>()
-    // A run's log, files, findings, labels and notices are a task's; a sign-in's state a credential block's.
+    // A run's log, files, findings, plan, labels and notices are a task's; a sign-in's state a credential block's.
     type Lifecycle = Head | "status" | "sequence" | "outputs" | "filesOnDisk"
     expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<
       Head | "sequence" | "filesOnDisk" | "viewData"
@@ -1458,6 +1458,7 @@ describe("engine protocol", () => {
       | "files"
       | "filesTruncated"
       | "findings"
+      | "plan"
       | "viewData"
       | "notices"
     >()

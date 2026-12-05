@@ -159,6 +159,7 @@ import {
 import { outputsRead, templateReferences } from "../document/templateReferences.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { maskOutput } from "../domain/exec/outputValues.ts"
+import { fitPlan, PlanSummary } from "../domain/plan/summary.ts"
 import { redactSecrets } from "../domain/vcs/redact.ts"
 import { conditionHolds, enclosingConditions } from "../document/showCondition.ts"
 import {
@@ -195,6 +196,7 @@ import {
   type Origin,
   type QuestionView,
   type OutputView,
+  type PlanView,
   type PreviousFinished,
   type ReferenceSource,
   type Refusal,
@@ -289,6 +291,7 @@ import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
   logStoreError,
+  MAX_SAVED_PLAN_CHARS,
   notSavedOf,
   problemOf,
   type Resume,
@@ -427,6 +430,8 @@ export interface Runner {
   readonly readRunFiles: (files: RunFiles) => Effect.Effect<RunWrote, TaskFailed>
   /** Copies what the script left in `$GENERATED_FILES` (`from`) into the generated folder (`to`). */
   readonly copyGenerated: (from: string, to: string) => Effect.Effect<Copied, CopyFailed>
+  /** Reads, within bounds, the plans the script left in `$RUNBOOK_PLAN_DIR`: none when it left none. */
+  readonly readPlan: (files: RunFiles) => Effect.Effect<Option.Option<PlanSummary>>
   /** Opens a credential block's provider by its registry name, in the scope it is given. */
   readonly openProvider: OpenProvider
   /**
@@ -653,6 +658,12 @@ interface Run {
    * as its view is sent it (`keptFindings`). Sent only once the run ended.
    */
   findings: Schema.Json | undefined
+  /**
+   * What the plans its script left in `$RUNBOOK_PLAN_DIR` will change, read
+   * once the script exited, whatever its exit code, and cut to
+   * `LIMITS.maxPlanChars`. Sent only once the run ended.
+   */
+  plan: PlanView | undefined
   /**
    * Whether it is a done run the session took back whose block checks it
    * (`TaskBlock.checkResumed`), until the session is trusted and checks it
@@ -1827,6 +1838,23 @@ const NOTHING_SAVED: SavedBlock = {
 export type FormValues = "afterSubmit" | "live"
 
 /**
+ * Whether a run's plan is read, as today's app reads it: once its script
+ * exits, whatever the exit code (its events end, or fail as a script's exit
+ * code fails them, `TaskFailed`), and once its time limit stops it
+ * (`TaskTimedOut`). Not when the person cancels it, as today's reads none
+ * then. By the time a stopped run's events end, its script's processes have
+ * been asked to end and, past a grace, killed (`ProcessSpawner`'s `kill`),
+ * so nothing writes to the folder as it is read; a file cut short reads as
+ * a unit whose plan could not be read.
+ */
+const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
+  Exit.isSuccess(ran) ||
+  Option.exists(
+    Cause.findErrorOption(ran.cause),
+    (error) => error._tag === "TaskFailed" || error._tag === "TaskTimedOut",
+  )
+
+/**
  * What a run found, as its view is sent it (`BlockView.findings`): encoded
  * with its block's schema (`TaskBlock.findings`), JSON of at most
  * `LIMITS.maxFindingsChars` characters. The schema's type says it encodes
@@ -1878,6 +1906,30 @@ function restoredFindings(slot: Slot, saved: Schema.Json | undefined): Schema.Js
 const savedFindingsOf = (run: Run): { readonly findings?: Schema.Json } =>
   run.findings === undefined ? {} : { findings: run.findings }
 
+const encodePlan = Schema.encodeSync(PlanSummary)
+const decodePlan = Schema.decodeUnknownOption(PlanSummary)
+
+/** A run's plan as it is saved: its summary cut to `MAX_SAVED_PLAN_CHARS`, absent when it has none. */
+const savedPlanOf = (run: Run): { readonly plan?: Schema.Json } =>
+  run.plan === undefined
+    ? {}
+    : { plan: encodePlan(fitPlan(run.plan.summary, MAX_SAVED_PLAN_CHARS)) }
+
+/**
+ * A saved run's plan, as a resumed session takes it back: from an earlier
+ * run. One this Runbooks's summary can't read, as one a later version
+ * saved, is left out.
+ */
+const restoredPlan = (saved: Schema.Json | undefined): PlanView | undefined =>
+  saved === undefined
+    ? undefined
+    : Option.getOrUndefined(
+        Option.map(decodePlan(saved), (summary) => ({
+          summary: fitPlan(summary, LIMITS.maxPlanChars),
+          fromEarlierRun: true as const,
+        })),
+      )
+
 /** The files a run touched, as it is saved (`savedFilesOf`). */
 const savedFilesOfRun = (run: Run) =>
   savedFilesOf(
@@ -1922,6 +1974,7 @@ function savedRunOf(run: Run): SavedRun {
         }),
         log: savedLogOf(log.slice(log.start()), log.end()),
         ...savedFindingsOf(run),
+        ...savedPlanOf(run),
         ...savedFilesOfRun(run),
       }
     case "Failed":
@@ -1934,6 +1987,7 @@ function savedRunOf(run: Run): SavedRun {
         }),
         log: savedLogOf(log.slice(log.start()), log.end()),
         ...savedFindingsOf(run),
+        ...savedPlanOf(run),
         ...savedFilesOfRun(run),
       }
   }
@@ -1952,6 +2006,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       readonly omitted: number
       readonly lines: ReadonlyArray<LogLine>
       readonly findings?: Schema.Json
+      readonly plan?: Schema.Json
     },
     // The files it touched, as `BlockView.files` listed them.
     touched: SavedFiles = {},
@@ -1967,6 +2022,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       files: new Map((touched.files ?? []).map(({ path: file, change }) => [file, change])),
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
+      plan: restoredPlan(kept.plan),
       awaitsCheck:
         state._tag === "Done" &&
         Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
@@ -2006,7 +2062,11 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
             }),
           ),
         },
-        { ...saved.log, ...(saved.findings === undefined ? {} : { findings: saved.findings }) },
+        {
+          ...saved.log,
+          ...(saved.findings === undefined ? {} : { findings: saved.findings }),
+          ...(saved.plan === undefined ? {} : { plan: saved.plan }),
+        },
         saved,
       )
     case "Failed":
@@ -2016,7 +2076,11 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
           error: saved.error,
           kept: Option.map(Option.fromUndefinedOr(saved.kept), restoredOutputs),
         },
-        { ...saved.log, ...(saved.findings === undefined ? {} : { findings: saved.findings }) },
+        {
+          ...saved.log,
+          ...(saved.findings === undefined ? {} : { findings: saved.findings }),
+          ...(saved.plan === undefined ? {} : { plan: saved.plan }),
+        },
         saved,
       )
   }
@@ -5386,10 +5450,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * The run itself: its environment built and its paths resolved inside
    * their roots, before anything is made or started; then, for a process
    * task, the files its script writes to; then its events recorded as they
-   * come, its log flushed now and then. Only a run whose events end well
-   * (exit 0 or 2) has its files read; then its end is recorded, and the
-   * folder holding the files goes. A run that `fails` fails with it before
-   * any of that.
+   * come, its log flushed now and then. Its plan is read as `planIsRead`
+   * says. Only a run whose events end well (exit 0 or 2) has its other
+   * files read; then its end is recorded, and the folder holding the files
+   * goes. A run that `fails` fails with it before any of that.
    */
   const task = (
     run: Run,
@@ -5443,9 +5507,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           gitCredential,
           answer,
         )
-        yield* Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
-          record(run, runnable, batch),
+        const ran = yield* Effect.exit(
+          Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
+            record(run, runnable, batch),
+          ),
         )
+        // Once the script has exited, whatever its exit code, or its time limit
+        // has stopped it, what it left in `$RUNBOOK_PLAN_DIR` is read.
+        if (files !== undefined && planIsRead(ran)) {
+          const plan = yield* runner.readPlan(files)
+          run.plan = Option.match(plan, {
+            onNone: () => undefined,
+            onSome: (summary) => ({ summary: fitPlan(summary, LIMITS.maxPlanChars) }),
+          })
+        }
+        yield* ran
         if (files !== undefined) {
           const wrote = yield* runner.readRunFiles(files)
           // What a copy that stopped part way copied is in the generated folder, so it is listed.
@@ -5548,6 +5624,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             files: new Map(),
             filesTruncated: false,
             findings: undefined,
+            plan: undefined,
             awaitsCheck: false,
             state: {
               _tag: "Running",
@@ -5879,6 +5956,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...(run === undefined || run.state._tag === "Running" || run.findings === undefined
             ? {}
             : { findings: run.findings }),
+          // As is its plan (`BlockView.plan`).
+          ...(run === undefined || run.state._tag === "Running" || run.plan === undefined
+            ? {}
+            : { plan: run.plan }),
           ...read,
           ...(notices === undefined ? {} : { notices }),
         }

@@ -87,6 +87,12 @@ export const MAX_SAVED_REVIEWED_CHARS = 262_144
  */
 export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
 /**
+ * A run's plan is saved cut to this many characters of JSON (`fitPlan`), so
+ * the plan, the log, the files the run touched and its findings leave a
+ * saved state (`MAX_SAVED_PAYLOAD_CHARS`) half its room for the outputs.
+ */
+export const MAX_SAVED_PLAN_CHARS = 262_144
+/**
  * The event sequences a session reserves when it opens. A later session of
  * its id starts where it ended, once its close is saved, and past the
  * reserve if it never is: an app that stops without closing. One session
@@ -267,6 +273,12 @@ export const SavedRun = Schema.Union([
     log: SavedLog,
     /** What the run found (`BlockView.findings`), which a resumed session's view shows again. */
     findings: Schema.optionalKey(Schema.Json),
+    /**
+     * Its plan's summary (`BlockView.plan`), cut to `MAX_SAVED_PLAN_CHARS`.
+     * Read back with the summary's schema: one this Runbooks can't read is
+     * left out, and the run still comes back.
+     */
+    plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
   }),
   Schema.TaggedStruct("Failed", {
@@ -275,6 +287,7 @@ export const SavedRun = Schema.Union([
     kept: Schema.optionalKey(SavedOutputs),
     log: SavedLog,
     findings: Schema.optionalKey(Schema.Json),
+    plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
   }),
 ])

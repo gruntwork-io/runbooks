@@ -1,0 +1,105 @@
+/**
+ * What the summary holds at most, past today's per-unit limits (which
+ * summary.test.ts covers): a unit's outputs, and each text a plan or a run
+ * report gives, which a script writes and nothing else bounds.
+ */
+import { describe, expect, it } from "bun:test"
+import { parseRunReport, summarizePlan, summarizePlanDir } from "./summary.ts"
+
+const plan = (resourceChanges: unknown[], extra: Record<string, unknown> = {}) => ({
+  format_version: "1.2",
+  resource_changes: resourceChanges,
+  ...extra,
+})
+
+/** The outputs of a plan that creates `count` of them, `out_000` on. */
+const outputs = (count: number) =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, i) => [
+      `out_${String(i).padStart(3, "0")}`,
+      { actions: ["create"] },
+    ]),
+  )
+
+describe("a unit's outputs", () => {
+  it("lists the first 500 by name and counts the rest", () => {
+    const unit = summarizePlan("app", plan([], { output_changes: outputs(600) }))
+    expect(unit.outputs).toHaveLength(500)
+    expect(unit.outputs.at(-1)?.name).toBe("out_499")
+    expect(unit.omittedOutputs).toBe(100)
+  })
+
+  it("leaves none out at 500", () => {
+    const unit = summarizePlan("app", plan([], { output_changes: outputs(500) }))
+    expect(unit.outputs).toHaveLength(500)
+    expect(unit).not.toHaveProperty("omittedOutputs")
+  })
+})
+
+describe("a text the plan or the run report gives", () => {
+  const long = "a".repeat(10_000)
+
+  it("is cut to 4,096 characters in a resource's address, previous address and reason", () => {
+    const unit = summarizePlan(
+      "app",
+      plan([
+        {
+          address: `x.${long}`,
+          previous_address: `y.${long}`,
+          action_reason: long,
+          change: { actions: ["delete"], before: { id: "1" }, after: null },
+        },
+      ]),
+    )
+    const [resource] = unit.resources
+    expect(resource?.address).toBe(`x.${long}`.slice(0, 4096))
+    expect(resource?.previousAddress).toBe(`y.${long}`.slice(0, 4096))
+    expect(resource?.actionReason).toBe(long.slice(0, 4096))
+  })
+
+  it("is cut to 4,096 characters in an attribute's path", () => {
+    const unit = summarizePlan(
+      "app",
+      plan([
+        {
+          address: "x.tagged",
+          change: {
+            actions: ["create"],
+            before: null,
+            after: { tags: { [`k8s.io/${long}`]: "v" } },
+          },
+        },
+      ]),
+    )
+    const path = unit.resources[0]?.attributes[0]?.path ?? ""
+    expect(path.startsWith('tags["k8s.io/aaa')).toBe(true)
+    expect(path).toHaveLength(4096)
+  })
+
+  it("is cut to 4,096 characters in an output's name", () => {
+    const unit = summarizePlan(
+      "app",
+      plan([], { output_changes: { [long]: { actions: ["create"] } } }),
+    )
+    expect(unit.outputs[0]?.name).toBe(long.slice(0, 4096))
+  })
+
+  it("is cut to 4,096 characters in a unit's name, and a report's reason and cause", () => {
+    const [entry] =
+      parseRunReport([{ Name: long, Result: "failed", Reason: long, Cause: long }]) ?? []
+    expect(entry?.name).toBe(long.slice(0, 4096))
+    expect(entry?.reason).toBe(long.slice(0, 4096))
+    expect(entry?.cause).toBe(long.slice(0, 4096))
+
+    const summary = summarizePlanDir([
+      { relativePath: `${long}/tfplan.json`, content: { json: plan([]) } },
+    ])
+    expect(summary?.units[0]?.name).toBe(long.slice(0, 4096))
+  })
+
+  it("keeps a character past U+FFFF whole where it is cut", () => {
+    const [entry] =
+      parseRunReport([{ Name: `${"a".repeat(4095)}\u{1F600}`, Result: "succeeded" }]) ?? []
+    expect(entry?.name).toBe("a".repeat(4095))
+  })
+})

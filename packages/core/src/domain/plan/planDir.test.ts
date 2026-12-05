@@ -1,0 +1,252 @@
+/**
+ * readPlanDir: what a script left in `$RUNBOOK_PLAN_DIR`, read through the
+ * FileSystem service into a summary. Today's src/domain/exec/planDir.test.ts,
+ * on the in-memory file system, with the sizes a walk reports stood in
+ * where a real file that big would be: and the bounds of a whole folder,
+ * which today's has none of.
+ */
+import { describe, expect, it } from "bun:test"
+import { Effect, Layer, Option, Stream } from "effect"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { FileReadError } from "../../errors/index.ts"
+import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services/FileSystem.ts"
+import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
+import { readPlanDir } from "./planDir.ts"
+import { summarizePlanDir, type PlanSummary, type PlanUnit } from "./summary.ts"
+
+const MiB = 1024 * 1024
+const DIR = "/run/plans"
+
+const FIXTURES = join(import.meta.dirname, "../../../../../testdata/test-fixtures/terragrunt-plans")
+const FIXTURE_FILES = [
+  "report.json",
+  "subscriptions/dev/tfplan.json",
+  "subscriptions/prod/tfplan.json",
+  "subscriptions/staging/tfplan.json",
+]
+const fixtures = (): Record<string, string> =>
+  Object.fromEntries(
+    FIXTURE_FILES.map((file) => [`${DIR}/${file}`, readFileSync(join(FIXTURES, file), "utf8")]),
+  )
+
+const PLAN = JSON.stringify({ format_version: "1.2", resource_changes: [] })
+
+const read = (fs: FileSystemShape): Promise<Option.Option<PlanSummary>> =>
+  Effect.runPromise(readPlanDir(DIR).pipe(Effect.provide(Layer.succeed(FileSystem, fs))))
+
+const readSome = async (fs: FileSystemShape): Promise<PlanSummary> =>
+  Option.getOrThrow(await read(fs))
+
+const unitIn = (summary: PlanSummary, name: string): PlanUnit => {
+  const unit = summary.units.find((u) => u.name === name)
+  if (unit === undefined) throw new Error(`no unit ${name}`)
+  return unit
+}
+
+/** A walk of the files given, each at the size given, in order. */
+const walkOf = (files: ReadonlyArray<readonly [string, number]>) =>
+  Stream.fromIterable(
+    files.map(([relativePath, size]): WalkEntry => ({
+      path: `${DIR}/${relativePath}`,
+      relativePath,
+      isFile: true,
+      isDirectory: false,
+      size,
+    })),
+  )
+
+/** A file system that walks `files` at the sizes given, and reads a small plan from each, counting the reads. */
+function sized(files: ReadonlyArray<readonly [string, number]>) {
+  const reads: Array<{ path: string; maxBytes: number }> = []
+  const fs: FileSystemShape = {
+    ...testFileSystem(),
+    walk: () => walkOf(files),
+    readFileUpTo: (path, maxBytes) =>
+      Effect.sync(() => {
+        reads.push({ path, maxBytes })
+        return { text: PLAN, truncated: false }
+      }),
+  }
+  return { fs, reads }
+}
+
+describe("readPlanDir", () => {
+  it("summarizes the plans and run report in the folder, as summarizePlanDir does", async () => {
+    const expected = summarizePlanDir(
+      FIXTURE_FILES.map((relativePath) => ({
+        relativePath,
+        content: { json: JSON.parse(readFileSync(join(FIXTURES, relativePath), "utf8")) },
+      })),
+    )
+    if (expected === null) throw new Error("the fixtures have no plan")
+    expect(await readSome(testFileSystem(fixtures()))).toEqual(expected)
+  })
+
+  it("reads only .json files, whatever the case of the extension", async () => {
+    const summary = await readSome(
+      testFileSystem({
+        ...fixtures(),
+        [`${DIR}/live/upper/TFPLAN.JSON`]: PLAN,
+        [`${DIR}/live/notes/notes.txt`]: "not a plan",
+        [`${DIR}/live/plan/tfplan.binary`]: "\u0000\u0001",
+      }),
+    )
+    expect(summary.units.map((u) => u.name).sort()).toEqual([
+      "live/upper",
+      "subscriptions/dev",
+      "subscriptions/prod",
+      "subscriptions/staging",
+    ])
+    expect(summary.units.every((u) => u.error === undefined)).toBe(true)
+  })
+
+  it("shows a file that isn't valid JSON as a unit with an error", async () => {
+    const summary = await readSome(testFileSystem({ [`${DIR}/live/broken/tfplan.json`]: "{ nope" }))
+    const broken = unitIn(summary, "live/broken")
+    expect(broken).toMatchObject({ planned: false, error: "The file isn't valid JSON." })
+    expect(broken.resources).toEqual([])
+  })
+
+  it("doesn't read a file over the size limit, and says how big it is", async () => {
+    const { fs, reads } = sized([["live/huge/tfplan.json", 65 * MiB]])
+    const huge = unitIn(await readSome(fs), "live/huge")
+    expect(huge).toMatchObject({
+      planned: false,
+      error: "The plan file is 65 MiB, over the 64 MiB Runbooks reads.",
+    })
+    expect(reads).toEqual([])
+  })
+
+  it("reads a file exactly at the size limit, and no more of it than the walk saw", async () => {
+    const { fs, reads } = sized([
+      ["live/edge/tfplan.json", 64 * MiB],
+      ["live/small/tfplan.json", PLAN.length],
+    ])
+    const summary = await readSome(fs)
+    expect(unitIn(summary, "live/edge")).toMatchObject({ planned: true })
+    expect(unitIn(summary, "live/edge").error).toBeUndefined()
+    expect(reads.map((r) => r.maxBytes)).toEqual([64 * MiB, PLAN.length])
+  })
+
+  it("shows a file that grew past what the walk saw as a unit with an error", async () => {
+    const fs: FileSystemShape = {
+      ...testFileSystem(),
+      walk: () => walkOf([["live/growing/tfplan.json", 10]]),
+      readFileUpTo: () => Effect.succeed({ text: PLAN.slice(0, 10), truncated: true }),
+    }
+    expect(unitIn(await readSome(fs), "live/growing")).toMatchObject({
+      planned: false,
+      error: "The file grew while Runbooks read it.",
+    })
+  })
+
+  it("shows a file it can't read as a unit with an error", async () => {
+    const files = { ...fixtures(), [`${DIR}/live/locked/tfplan.json`]: "{}" }
+    const base = testFileSystem(files)
+    const fs: FileSystemShape = {
+      ...base,
+      readFileUpTo: (path, maxBytes) =>
+        path.endsWith("/locked/tfplan.json")
+          ? Effect.fail(new FileReadError({ path, cause: "permission denied" }))
+          : base.readFileUpTo(path, maxBytes),
+    }
+    expect(unitIn(await readSome(fs), "live/locked")).toMatchObject({
+      planned: false,
+      error: "The file couldn't be read.",
+    })
+  })
+
+  it("doesn't follow a link", async () => {
+    const summary = await read(
+      testFileSystem({ "/elsewhere/tfplan.json": PLAN }, [DIR], {
+        [`${DIR}/linked.json`]: "/elsewhere/tfplan.json",
+      }),
+    )
+    expect(Option.isNone(summary)).toBe(true)
+  })
+
+  it("gives none for a folder the script wrote nothing to", async () => {
+    expect(Option.isNone(await read(testFileSystem({}, [DIR])))).toBe(true)
+  })
+
+  it("gives none for a folder that isn't there", async () => {
+    expect(Option.isNone(await read(testFileSystem()))).toBe(true)
+  })
+})
+
+describe("readPlanDir's bounds on a folder", () => {
+  const plans = (count: number, size = PLAN.length) =>
+    Array.from(
+      { length: count },
+      (_, i) => [`u${String(i).padStart(4, "0")}/tfplan.json`, size] as const,
+    )
+
+  it("reads 1,000 files at most, and says it stopped", async () => {
+    const { fs, reads } = sized(plans(1_001))
+    const summary = await readSome(fs)
+    expect(reads).toHaveLength(1_000)
+    expect(summary.units).toHaveLength(1_000)
+    expect(summary.unread).toBe(true)
+  })
+
+  it("reads 1,000 files with nothing left unread", async () => {
+    const { fs } = sized(plans(1_000))
+    const summary = await readSome(fs)
+    expect(summary.units).toHaveLength(1_000)
+    expect(summary).not.toHaveProperty("unread")
+  })
+
+  it("walks 10,000 entries at most, and says it stopped", async () => {
+    let pulled = 0
+    const entries = function* (): Generator<WalkEntry> {
+      for (let i = 0; i < 50_000; i++) {
+        pulled++
+        yield {
+          path: `${DIR}/f${i}.txt`,
+          relativePath: `f${i}.txt`,
+          isFile: true,
+          isDirectory: false,
+          size: 1,
+        }
+      }
+      yield {
+        path: `${DIR}/late.json`,
+        relativePath: "late.json",
+        isFile: true,
+        isDirectory: false,
+        size: 1,
+      }
+    }
+    const fs: FileSystemShape = {
+      ...testFileSystem(),
+      walk: () => Stream.fromIterable(entries()),
+      readFileUpTo: () => Effect.succeed({ text: PLAN, truncated: false }),
+    }
+    const summary = await readSome(fs)
+    // A stream pulls its source a chunk at a time: well short of the end.
+    expect(pulled).toBeLessThan(20_000)
+    expect(summary.units).toEqual([])
+    expect(summary.unread).toBe(true)
+  })
+
+  it("reads 256 MiB in all at most, and says it stopped", async () => {
+    const { fs, reads } = sized(plans(5, 60 * MiB))
+    const summary = await readSome(fs)
+    expect(reads).toHaveLength(4)
+    expect(summary.units.map((u) => u.name)).toEqual(["u0000", "u0001", "u0002", "u0003"])
+    expect(summary.unread).toBe(true)
+  })
+
+  it("still reads a small file past one that would pass 256 MiB", async () => {
+    const { fs, reads } = sized([
+      ...plans(4, 60 * MiB),
+      ["big/tfplan.json", 60 * MiB],
+      ["small/tfplan.json", PLAN.length],
+    ])
+    const summary = await readSome(fs)
+    expect(reads).toHaveLength(5)
+    expect(summary.units.map((u) => u.name)).toContain("small")
+    expect(summary.unread).toBe(true)
+  })
+})

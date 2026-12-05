@@ -24,6 +24,10 @@
  * The run also gets `$GENERATED_FILES`, an empty folder of its own, as
  * today's app gives one. Once the run has ended well, the engine copies what
  * the script left there into the session's generated folder.
+ *
+ * And `$RUNBOOK_PLAN_DIR`, an empty folder for the plans it writes as JSON
+ * (domain/plan/summary.ts), which the engine reads once the script has
+ * exited, whatever its exit code (domain/plan/planDir.ts).
  */
 import path from "node:path"
 import { Data, Effect, Redacted, type Scope, Stream } from "effect"
@@ -219,7 +223,9 @@ export const runFilesFailed = (problems: ReadonlyArray<RunFileProblem>): TaskFai
 }
 
 /** Where a run's script writes, by the variable that names each file or folder. */
-export type RunFiles = { readonly [file in RunFile | "GENERATED_FILES"]: string }
+export type RunFiles = {
+  readonly [file in RunFile | "GENERATED_FILES" | "RUNBOOK_PLAN_DIR"]: string
+}
 
 /** What a run's script wrote, once it is read. */
 export interface RunWrote {
@@ -227,7 +233,7 @@ export interface RunWrote {
   readonly env: ReadonlyMap<string, Redacted.Redacted<string>>
 }
 
-/** Makes the run's two files and its generated-files folder, empty, in a folder of its own that goes when `Scope` closes. */
+/** Makes the run's two files and its generated-files and plan folders, empty, in a folder of its own that goes when `Scope` closes. */
 export const makeRunFiles: Effect.Effect<RunFiles, TaskFailed, FileSystem | Scope.Scope> =
   Effect.gen(function* () {
     const fs = yield* FileSystem
@@ -238,17 +244,19 @@ export const makeRunFiles: Effect.Effect<RunFiles, TaskFailed, FileSystem | Scop
       RUNBOOK_OUTPUT: path.join(folder, "output"),
       RUNBOOK_ENV: path.join(folder, "env"),
       GENERATED_FILES: path.join(folder, "files"),
+      RUNBOOK_PLAN_DIR: path.join(folder, "plans"),
     }
     yield* fs.writeFile(files.RUNBOOK_OUTPUT, "")
     yield* fs.writeFile(files.RUNBOOK_ENV, "")
     yield* fs.mkdir(files.GENERATED_FILES)
+    yield* fs.mkdir(files.RUNBOOK_PLAN_DIR)
     return files
   }).pipe(
     Effect.mapError(
       () =>
         new TaskFailed({
           message:
-            "Runbooks could not make the files and the folder a script writes its outputs, environment and generated files to.",
+            "Runbooks could not make the files and the folders a script writes its outputs, environment, generated files and plans to.",
         }),
     ),
   )
