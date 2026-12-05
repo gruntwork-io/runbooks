@@ -1738,6 +1738,72 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     ).toEqual([["glpat-FOR-COM", "https://gitlab.com"]])
   })
 
+  describe("a token typed while one host shows", () => {
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    const authenticate = () => screen.getByRole("button", { name: "Authenticate" })
+    const field = () => screen.getByLabelText("GitLab Instance URL")
+    /** What each SignIn sent: its token, the target it picked and the host it typed. */
+    const sentTo = (sent: ReadonlyArray<ViewRequest>) =>
+      signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed])
+
+    it("never goes to an Instance URL edited in after it: the token goes with the change, and Authenticate asks for it again", async () => {
+      const { sent } = lived(GITLAB)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+      await user.type(token(), "glpat-FOR-CORP")
+      expect(authenticate()).toHaveProperty("disabled", false)
+      await user.type(field(), "gitlab.example.com")
+      expect(token().value).toBe("")
+      expect(authenticate()).toHaveProperty("disabled", true)
+      await user.type(token(), "glpat-FOR-EXAMPLE")
+      await click("Authenticate")
+      expect(sentTo(sent)).toEqual([
+        ["glpat-FOR-EXAMPLE", undefined, { host: "gitlab.example.com" }],
+      ])
+    })
+
+    it("never goes from one Instance URL to another, nor back to a listed host once the box is cleared", async () => {
+      const { sent } = lived(GITLAB)
+      const user = userEvent.setup()
+      await user.type(field(), "gitlab.one.example")
+      await user.type(token(), "glpat-FOR-ONE")
+      await user.clear(field())
+      await user.type(field(), "gitlab.two.example")
+      expect(token().value).toBe("")
+      await user.type(token(), "glpat-FOR-TWO")
+      await user.clear(field())
+      // No text: the host picked, which the token typed for the URL was not for.
+      expect(token().value).toBe("")
+      await user.type(token(), "glpat-FOR-COM")
+      await click("Authenticate")
+      expect(sentTo(sent)).toEqual([["glpat-FOR-COM", { host: "https://gitlab.com" }, undefined]])
+    })
+
+    it("stays gone when the URL is edited back to what it was", async () => {
+      lived(GITLAB)
+      const user = userEvent.setup()
+      await user.type(field(), "gitlab.one.example")
+      await user.type(token(), "glpat-FOR-ONE")
+      await user.type(field(), "x")
+      expect(token().value).toBe("")
+      await user.type(field(), "{Backspace}")
+      expect((field() as HTMLInputElement).value).toBe("gitlab.one.example")
+      expect(token().value).toBe("")
+      expect(authenticate()).toHaveProperty("disabled", true)
+    })
+
+    it("stays while the URL changes only by the blanks around it", async () => {
+      const { sent } = lived(GITLAB)
+      const user = userEvent.setup()
+      await user.type(field(), "gitlab.one.example")
+      await user.type(token(), "glpat-FOR-ONE")
+      await user.type(field(), " ")
+      expect(token().value).toBe("glpat-FOR-ONE")
+      await click("Authenticate")
+      expect(sentTo(sent)).toEqual([["glpat-FOR-ONE", undefined, { host: "gitlab.one.example" }]])
+    })
+  })
+
   it("keeps the person's pick through a Reload that still lists it, and after one that dropped it shows no host until they pick again", async () => {
     const block = lived(GITLAB)
     const user = userEvent.setup()
