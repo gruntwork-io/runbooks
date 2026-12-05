@@ -395,6 +395,56 @@ describe("a task's next files", () => {
       expect(decodes(next).files).toHaveLength(fit + 2)
     })
 
+    it("cutting a file's lines at `maxNextFileLines`, saying how many more, and counting every line it adds and deletes", async () => {
+      // A file of more lines than a page, its last changed: 6,999 lines the same, a deletion and an addition.
+      const text = (last: string) =>
+        `${Array.from({ length: LIMITS.maxNextFileLines + 1_999 }, (_, i) => `line ${i}\n`).join("")}${last}\n`
+      const next = await read({
+        rendered: { "a.txt": text("new") },
+        output: { "a.txt": text("old") },
+      })
+      const diff = next.files[0]?.diff
+      expect(diff?._tag === "Lines" && [diff.lines.length, diff.more]).toEqual([
+        LIMITS.maxNextFileLines,
+        LIMITS.maxNextFileLines + 1_999 + 2 - LIMITS.maxNextFileLines,
+      ])
+      expect(next.files[0]).toMatchObject({ additions: 1, deletions: 1 })
+      expect(decodes(next).files).toHaveLength(1)
+      // A file of exactly a page lists every line, and says nothing more.
+      const page = Array.from({ length: LIMITS.maxNextFileLines }, () => "x\n").join("")
+      const whole = (await read({ rendered: { "b.txt": page } })).files[0]?.diff
+      expect(whole?._tag === "Lines" && [whole.lines.length, whole.more]).toEqual([
+        LIMITS.maxNextFileLines,
+        undefined,
+      ])
+    })
+
+    it("giving lines until they reach `maxNextFilesLines`, a file whose lines would pass it without them, a later smaller file's still", async () => {
+      const lines = (count: number) => "x\n".repeat(count)
+      const each = LIMITS.maxNextFilesLines / 5
+      const next = await read({
+        rendered: {
+          a0: lines(each),
+          a1: lines(each),
+          a2: lines(each),
+          a3: lines(each),
+          // Past the room that is left, within one file's limit.
+          b: lines(each + 1),
+          c: lines(each),
+        },
+      })
+      expect(listed(next).map(([path, , tag]) => `${path} ${tag}`)).toEqual([
+        "a0 Lines",
+        "a1 Lines",
+        "a2 Lines",
+        "a3 Lines",
+        "b Skipped",
+        "c Lines",
+      ])
+      expect(next.files[4]).toMatchObject({ path: "b", additions: each + 1, deletions: 0 })
+      expect(decodes(next).files).toHaveLength(6)
+    })
+
     it("failing a render of more than `maxRenderedFiles` files, naming the limit", async () => {
       const fs = fileSystem({ rendered: {} })
       const many = Stream.fromIterable(

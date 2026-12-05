@@ -29,7 +29,7 @@ import {
   Caller,
   Forbidden,
   LIMITS,
-  type NextFiles,
+  NextFiles,
   type NextFilesState,
   NextFilesVersion,
   type SessionId,
@@ -50,7 +50,8 @@ let renderGate: Deferred.Deferred<void> | undefined
  * `<name>.txt` holding it, into the session's generated folder, as
  * Template renders its template; `fail` fails each render with its text,
  * `many` renders that many files more, `bytes` renders `big.bin` of that many
- * bytes, and `stamp` renders `stamp.txt`
+ * bytes, `blank` renders `blank.txt` of that many empty lines and then the value
+ * of `main`, and `stamp` renders `stamp.txt`
  * holding how many renders there have been, so no two renders are the same. Its run writes what the engine
  * rendered (`TaskInput.rendered`), and removes what it says to.
  */
@@ -63,6 +64,7 @@ const writer = defineTask({
     many: Schema.optionalKey(Schema.Number),
     stamp: Schema.optionalKey(Schema.Boolean),
     bytes: Schema.optionalKey(Schema.Number),
+    blank: Schema.optionalKey(Schema.Number),
   }),
   children: { kind: "none" },
   references: {},
@@ -85,6 +87,14 @@ const writer = defineTask({
         yield* Effect.orDie(fs.writeFile(`${into}/many/${i}.txt`, "x"))
       if (p.stamp === true)
         yield* Effect.orDie(fs.writeFile(`${into}/stamp.txt`, `${rendersInto.length}\n`))
+      // So many empty lines, then the value `main` holds, which a change to it moves to another line.
+      if (p.blank !== undefined)
+        yield* Effect.orDie(
+          fs.writeFile(
+            `${into}/blank.txt`,
+            `${"\n".repeat(p.blank)}${JSON.stringify(Redacted.value(reads.values.get("main") ?? Redacted.make("")))}\n`,
+          ),
+        )
       if (p.bytes !== undefined)
         yield* Effect.orDie(fs.writeFile(`${into}/big.bin`, "x".repeat(p.bytes)))
     }),
@@ -535,6 +545,30 @@ describe("a task's next files", () => {
         expect(yield* rb.exists("main.txt")).toBe(false)
         const shown = yield* eventually(rb.state, (got) => got?._tag === "Failed")
         expect(said(shown?._tag === "Failed" ? shown.message : undefined)[1]).toBe(limit)
+      }),
+    )
+  })
+
+  it("give a reply of bounded size for files of millions of empty lines: each file's first `maxNextFileLines` lines, all files' at most `maxNextFilesLines`", async () => {
+    // 520,000 empty lines are about the 512 KiB of a file `maxNextFileBytes` diffs.
+    const blank = 520_000
+    await withEngine(
+      [CONFIG, `<Writer id="gen" inputsId={["cfg"]} blank={${blank}} />`].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        const next = yield* rb.rendered(yield* rb.state)
+        const diff = next.files.find((file) => file.path === "blank.txt")?.diff
+        expect(diff?._tag).toBe("Lines")
+        const lines = diff?._tag === "Lines" ? diff.lines.length : -1
+        expect(lines).toBe(LIMITS.maxNextFileLines)
+        expect(diff?._tag === "Lines" && diff.more).toBe(blank + 2 - LIMITS.maxNextFileLines)
+        expect(JSON.stringify(next).length).toBeLessThan(1_048_576)
+        // The protocol takes the reply as it is.
+        expect(Schema.decodeUnknownSync(NextFiles)(next).total).toBe(next.total)
       }),
     )
   })
