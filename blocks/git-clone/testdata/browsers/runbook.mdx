@@ -1,0 +1,9 @@
+# GitClone's repository browsers
+
+`git` pins no host: the person types their GitHub instance's under **Other instance…** and signs in with a token. Detection is off, so `runbooks test`, which signs no one in, skips it.
+
+<GitHubAuth id="git" title="Sign in to your GitHub instance" detectCredentials={false} />
+
+`clone` names `git` in `gitAuthId`, so once `git` is signed in a button under **Git URL** browses that account's organizations, repositories and refs, and the note under an SSH URL on its host says the URL doesn't use the sign-in.
+
+<GitClone id="clone" title="Clone from your GitHub instance" gitAuthId="git" />

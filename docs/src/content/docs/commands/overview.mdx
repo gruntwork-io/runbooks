@@ -14,7 +14,7 @@ Runbooks is a desktop app. Start it with a local path or a remote URL on its com
 
 ## Launching from the command line
 
-Until `runbooks open` is built, start the app itself with the runbook's source, as [Until `runbooks open` is built](/commands/open/#until-runbooks-open-is-built) says. The app opens the runbook in its most recent [session](/commands/sessions/#resuming-a-session). Started with no source, it shows the welcome screen.
+Until `runbooks open` is built, start the app itself with the runbook's source, as [Until `runbooks open` is built](/commands/open/#until-runbooks-open-is-built) says. The app opens the runbook in its most recent [session](/commands/sessions/#resuming-a-session). Started with no source, it shows the welcome screen. When the runbook doesn't open, such as for a path with nothing there, the app shows the welcome screen with a notice above it that says why, and writes the reason to standard error. See [`runbooks open`](/commands/open/#what-it-does).
 
 ## Remote URLs
 
