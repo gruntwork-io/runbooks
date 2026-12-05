@@ -86,7 +86,7 @@ Once the block has generated, its button reads **Update**, and above it the bloc
 
 - Each file Update would add, change or remove, with the lines it adds and removes, as the Files panel shows a repository's changes. Update removes a file the block's last run wrote that the template no longer renders, such as one whose name a value fills, once that value changes. Where the file system ignores case, as macOS's and Windows's do by default, a name that changes only its case, such as `readme.txt` to `README.txt`, is the same file: Update writes it and doesn't remove it.
 - **Nothing to update** when the files are already as it would write them. Update isn't offered then: it would write the same files again.
-- Why the template can't be rendered, when it can't. **Update** is still offered, and fails the block with that reason.
+- Why the template can't be rendered, when it can't. **Update** is still offered, and fails the block with that reason, writing nothing, since no one saw what it would write now. It then checks again.
 
 While it checks, the block says so and **Update** waits. **Update** writes exactly what the block shows. If a file there changed since the block showed it, such as one you edited, Update writes nothing: the block says so and shows the changes again, your edit among what Update would overwrite. Click **Update** again to write them. Coming back to a session that generated before shows what Update would change, your edits since among them.
 

@@ -4093,6 +4093,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
+   * Why the check of what an Update of `slot` would write failed, as a
+   * run's failure, while it stays failed. An Update that names no version
+   * runs renders as it starts, and what it renders now was never shown, so
+   * it fails with that reason, writes nothing, and renews the check.
+   */
+  const failedCheck = (slot: Slot): TaskFailed | undefined => {
+    const shown = records.get(slot.index)?.nextFiles?.shown
+    return shown?._tag === "Failed" && updatesRender(slot)
+      ? new TaskFailed({ message: shown.message })
+      : undefined
+  }
+
+  /**
    * Whether an agent's Update of `slot` that writes `kept` would write over
    * or remove a file that is not as the block's last run wrote it
    * (`Written`): one changed since, one that run didn't touch, or any,
@@ -6875,7 +6888,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (asks) return yield* ask(slot, "run", asked)
             const kept = files === undefined ? undefined : takeKept(slot.index)
             // A run that never started never takes the render: its folder goes now.
-            return yield* start(slot, runnable, answer?.choice, undefined, kept).pipe(
+            return yield* start(
+              slot,
+              runnable,
+              answer?.choice,
+              files === undefined ? failedCheck(slot) : undefined,
+              kept,
+            ).pipe(
               Effect.onExit((exit) =>
                 kept === undefined || Exit.isSuccess(exit)
                   ? Effect.void
