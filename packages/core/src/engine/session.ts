@@ -227,8 +227,8 @@ import {
   readsOthers,
   renderingFieldsOf,
   viewValuesOf,
-  inputIn,
   inputReader,
+  inputsIn,
   makeForm,
   sectionsOf,
   outputsOf,
@@ -3192,7 +3192,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * Each input the block's templates read that has no value yet (`inputIn`),
+   * Each input the block's templates read that has no value yet (`inputsIn`),
    * with the form it waits on: of the forms it reads, in order, then its
    * own, the last with the field, as for its values. An input that no form
    * it reads has holds nothing: its run fails, naming it. A form block's
@@ -3210,7 +3210,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Each of `inputs` that has no value yet, with the form it waits on: of
-   * the forms `reads` names, the last with the field, as for values.
+   * the forms `reads` names, the last with the field, as for values. Each
+   * form is checked once, the first time an input needs it, however many
+   * inputs there are (`inputsIn`).
    */
   const emptyInputsIn = (
     reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>,
@@ -3219,13 +3221,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ): ReadonlyArray<Blocker> => {
     const lastFirst = [...reads].reverse().flatMap((read) => {
       const form = formAt(read.index)
-      return form === undefined
-        ? []
-        : [{ block: read.id, form, sources: formSourcesOf(read.index, formAt) }]
+      if (form === undefined) return []
+      const sources = formSourcesOf(read.index, formAt)
+      let inputIn: ReturnType<typeof inputsIn> | undefined
+      return [
+        {
+          block: read.id,
+          inputIn: (input: string) => (inputIn ??= inputsIn(form, sources))(input),
+        },
+      ]
     })
     return inputs.flatMap((input) => {
-      for (const { block, form, sources } of lastFirst) {
-        switch (inputIn(form, input, sources)) {
+      for (const { block, inputIn } of lastFirst) {
+        switch (inputIn(input)) {
           case "absent":
             continue
           case "empty":
