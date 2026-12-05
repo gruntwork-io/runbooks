@@ -7,7 +7,7 @@ describe("refusedMarks", () => {
   it("finds a mark in a string at its path, in an object, a list, and a key, and nowhere else", () => {
     const args = {
       session: "s",
-      values: { city: "Caf[U+00AD]e", "na[U+200D]me": "x", fine: "Caf­e" },
+      values: { city: "Caf[U+00AD]e", "na[U+200D]me": "x", fine: "Caf\u00ADe" },
       parts: {
         city: [
           { key: "a", value: "ok" },
@@ -20,7 +20,7 @@ describe("refusedMarks", () => {
       ["values", "city"],
       ["parts", "city", "1", "value"],
     ])
-    expect(refusedMarks({ values: { a: "x‮y", list: ["​"] } })).toEqual([])
+    expect(refusedMarks({ values: { a: "x\u202Ey", list: ["\u200B"] } })).toEqual([])
     expect(refusedMarks(undefined)).toEqual([])
     expect(refusedMarks({})).toEqual([])
   })

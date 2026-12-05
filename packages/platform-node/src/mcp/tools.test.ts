@@ -1753,9 +1753,9 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
 
 /** The legitimate text each field of LEGIT holds, as the person's window has it. */
 const LEGIT_VALUES = {
-  city: "Caf­e",
-  persian: "می‌خواهم",
-  family: "\u{1F468}‍\u{1F469}‍\u{1F467}",
+  city: "Caf\u00ADe",
+  persian: "می\u200Cخواهم",
+  family: "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}",
 } as const
 
 describe("the MCP tools, given a value an agent copied from a result, marks and all", () => {
@@ -1832,14 +1832,14 @@ describe("the MCP tools, given a value an agent copied from a result, marks and 
       const real = await call(mcp, "set_inputs", {
         session,
         block: "config",
-        values: { na‍me: "y", pick: "a‍b" },
+        values: { ["na\u200Dme"]: "y", pick: "a\u200Db" },
       })
       expect(real.isError).toBe(false)
       expect(real.structured?.result.errors).toEqual({})
       expect(real.structured?.result.rejected).toEqual({})
       const entered = await held(person, session)
-      expect(entered["na‍me"]).toEqual({ value: "y", reviewed: true })
-      expect(entered["pick"]).toEqual({ value: "a‍b", reviewed: true })
+      expect(entered["na\u200Dme"]).toEqual({ value: "y", reviewed: true })
+      expect(entered["pick"]).toEqual({ value: "a\u200Db", reviewed: true })
     })
   })
 

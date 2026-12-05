@@ -11,11 +11,11 @@ describe("problemLines", () => {
   it("writes each hidden character in a problem's message, what was expected and received, and the fix, as its code point", () => {
     const error = new ConfigError({
       code: "badProp",
-      message: "Bad prop ‮m",
+      message: "Bad prop \u202Em",
       location,
-      expected: "one of: a​b",
+      expected: "one of: a\u200Bb",
       received: "text\u{E0041}",
-      suggestion: "region⁦",
+      suggestion: "region\u2066",
     })
     expect(problemLines(error, "/work")).toEqual([
       "rb/runbook.mdx:3:7: error badProp: Bad prop [U+202E]m",
@@ -28,9 +28,9 @@ describe("problemLines", () => {
   it("writes a warning's the same way", () => {
     const warning = new ConfigWarning({
       code: "unknownProp",
-      message: "Prop ‮x",
+      message: "Prop \u202Ex",
       location,
-      suggestion: "y​",
+      suggestion: "y\u200B",
     })
     expect(problemLines(warning, "/work")).toEqual([
       "rb/runbook.mdx:3:7: warning unknownProp: Prop [U+202E]x",

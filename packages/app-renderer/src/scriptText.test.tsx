@@ -198,20 +198,20 @@ describe("a copy of a script's box", () => {
   })
 
   it("is a whole mark, in a range that ends at the start of its text, and the script's end, in one that ends after the last part", () => {
-    const script = "ab‮cd"
+    const script = "ab\u202Ecd"
     const { code } = drawn(script)
     const [first, mark, last] = Array.from(code.childNodes)
     const inMark = mark!.firstChild!
     select([first!, 0], [inMark, 0])
-    expect(copying(code).text).toBe("ab‮")
+    expect(copying(code).text).toBe("ab\u202E")
     select([inMark, 3], [last!, 2])
-    expect(copying(code).text).toBe("‮cd")
+    expect(copying(code).text).toBe("\u202Ecd")
     select([code, 0], [code, code.childNodes.length])
     expect(copying(code).text).toBe(script)
   })
 
   it("is left to the browser for a selection that is empty, one that reaches outside the box, and one of more than one range", () => {
-    const script = "ab‮cd"
+    const script = "ab\u202Ecd"
     const { container, code, pre } = drawn(script)
     const outside = globalThis.document.createElement("p")
     outside.textContent = "beyond the box"
@@ -244,7 +244,7 @@ describe("a copy of a script's box", () => {
   })
 
   it("is left to the browser for a drawing that does not add up to the script", () => {
-    const { pre, code } = drawn("ab‮cd​")
+    const { pre, code } = drawn("ab\u202Ecd\u200B")
     // Another script's drawing in the box: one of its marks is gone.
     code.querySelector("mark")?.remove()
     globalThis.document.getSelection()?.selectAllChildren(pre)
@@ -252,7 +252,7 @@ describe("a copy of a script's box", () => {
   })
 
   it("is the script to its end for a range that reaches the note that the rest isn't drawn", () => {
-    const script = `${"x​".repeat(MAX_MARKS + 5)}‮ end\n`
+    const script = `${"x\u200B".repeat(MAX_MARKS + 5)}\u202E end\n`
     const { pre, code } = drawn(script)
     const note = code.querySelector(".next-run-cut")
     expect(note).not.toBeNull()
