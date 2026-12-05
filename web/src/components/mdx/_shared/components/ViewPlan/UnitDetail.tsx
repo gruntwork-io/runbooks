@@ -244,6 +244,11 @@ export function UnitDetail({
         </span>
       </div>
 
+      {unit.result === "failed" && tabs.length > 0 && (
+        <div className="flex flex-col gap-2 border-b border-border px-3 py-2.5 text-xs text-foreground">
+          <PlanFailed unit={unit} />
+        </div>
+      )}
       {unit.errored && tabs.length > 0 && (
         <p className="border-b border-border px-3 py-2 text-xs text-foreground">
           The plan errored partway. This is what it got to.
@@ -330,10 +335,7 @@ function UnitMessage({
   return (
     <div className="flex flex-col gap-2.5 px-3 py-3.5 text-[13px] text-foreground">
       {unit.result === "failed" ? (
-        <p>
-          The plan failed{unit.reason ? ` (${unit.reason})` : ""}.
-          {unit.cause ? " Terragrunt reported:" : ""}
-        </p>
+        <PlanFailed unit={unit} />
       ) : unit.result === "early exit" ? (
         failedFirst ? (
           <p>
@@ -369,12 +371,24 @@ function UnitMessage({
       ) : (
         <p>Planned. No resource in this unit changes.</p>
       )}
-      {unit.result === "failed" && unit.cause && (
+    </div>
+  )
+}
+
+/** That a unit's plan failed, and what Terragrunt reported. */
+function PlanFailed({ unit }: { unit: PlanUnit }) {
+  return (
+    <>
+      <p>
+        The plan failed{unit.reason ? ` (${unit.reason})` : ""}.
+        {unit.cause ? " Terragrunt reported:" : ""}
+      </p>
+      {unit.cause && (
         <pre className="m-0 rounded-sm bg-panel-selected px-3 py-2.5 font-mono text-xs leading-[18px] whitespace-pre-wrap [overflow-wrap:anywhere]">
           {unit.cause}
         </pre>
       )}
-    </div>
+    </>
   )
 }
 
