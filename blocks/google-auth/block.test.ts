@@ -1377,8 +1377,8 @@ const offeredMethods = (view: BlockView) => {
 }
 
 describe("GoogleAuth's gcloud configuration, against the fake's machine", () => {
-  const gcloudTab = (props = "") =>
-    `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} ${props} />`
+  const gcloudTab = (attributes = "") =>
+    `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} ${attributes} />`
   const NONE = { value: "", label: "No configuration" }
   /** The fake machine's configurations: `fake-dev` is active unless the environment names one. */
   const FAKE_DEV = { value: "fake-dev", label: "fake-dev" }
@@ -1423,10 +1423,10 @@ describe("GoogleAuth's gcloud configuration, against the fake's machine", () => 
   const signedInWith = (
     fields: Record<string, string>,
     environment: Record<string, string> = {},
-    props = "",
+    attributes = "",
   ) =>
     trusted(
-      gcloudTab(props),
+      gcloudTab(attributes),
       (s) =>
         Effect.gen(function* () {
           yield* once(s, "google", "SignedOut")

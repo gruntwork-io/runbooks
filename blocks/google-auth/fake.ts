@@ -14,7 +14,15 @@
  * - Google Sign-In, which opens a page and waits: a user who signs in with
  *   every scope here, and chooses a project after.
  * - gcloud Config, and the `gcloud` source: a user whose configuration
- *   names fake-project-dev, with every scope here.
+ *   names fake-project-dev, with every scope here. The machine has two
+ *   gcloud configurations, `default` and `fake-dev`, which the
+ *   configuration field lists as the plugin does: the one an absent field
+ *   uses, labelled "(active)", then "No configuration", then the rest.
+ *   `fake-dev` is active unless CLOUDSDK_ACTIVE_CONFIG_NAME in the
+ *   environment the provider starts with names another. One it lacks, or
+ *   gcloud would not accept, is not listed, and an absent field then fails
+ *   as the plugin's does. A sign-in is the same user whichever configuration,
+ *   or none, it names.
  * - The `adc` source: a user with gcloud's default scopes only, and no
  *   project, so a block that requires the admin scope goes past it.
  *
@@ -28,7 +36,7 @@
  * Unlike the plugin, it reads no key file or client file, and tells no
  * credential type: its env gives no GOOGLE_AUTH_TYPE.
  */
-import type { FakeScript } from "@runbooks/core/credential/fake"
+import type { FakeMachine, FakeScript } from "@runbooks/core/credential/fake"
 
 /** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
 const DEFAULT_SCOPES = [
@@ -52,6 +60,84 @@ const field = (name: string, label: string, secret = false) => ({
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
 
+/** The gcloud configurations on the fake's machine, sorted. */
+const CONFIGURATIONS = ["default", "fake-dev"]
+
+/** The one its `active_config` names, unless CLOUDSDK_ACTIVE_CONFIG_NAME does. */
+const ACTIVE_CONFIGURATION = "fake-dev"
+
+/** The rule the plugin states for a configuration's name. */
+const NAME_RULE =
+  "a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter"
+
+const isConfigurationName = (name: string) => name.length <= 248 && /^[a-z][a-z0-9-]*$/.test(name)
+
+const NO_CONFIGURATION = { value: "", label: "No configuration" }
+
+/**
+ * The configuration an absent field uses: the variable's, trimmed, which
+ * names nothing when blank, else the active one the machine's file names.
+ */
+const activeConfigurationOf = (environment: { readonly [name: string]: string }) => {
+  const named = environment["CLOUDSDK_ACTIVE_CONFIG_NAME"]?.trim() ?? ""
+  return named === "" ? ACTIVE_CONFIGURATION : named
+}
+
+/**
+ * gcloud's configurations, as the Google plugin reads them: the field lists
+ * the one an absent field uses, if it exists, then none, then the rest. A
+ * name not on the machine is refused with the machine's configurations, as
+ * the field's, or as the active one's when the field is absent.
+ */
+const gcloudMachine = (environment: { readonly [name: string]: string }): FakeMachine => {
+  const active = activeConfigurationOf(environment)
+  const exists = (name: string) => CONFIGURATIONS.includes(name)
+  const refuses: NonNullable<FakeMachine["refuses"]> = (method, fields) => {
+    if (method !== "gcloud") return undefined
+    const given = fields["configuration"]
+    if (given === "") return undefined
+    if (given !== undefined) {
+      if (!isConfigurationName(given))
+        return {
+          kind: "invalidParams",
+          message: `The configuration field must be ${NAME_RULE}.`,
+        }
+      return exists(given)
+        ? undefined
+        : {
+            kind: "invalidParams",
+            message: `gcloud has no configuration ${given}; its configurations are ${CONFIGURATIONS.join(", ")}`,
+          }
+    }
+    if (!isConfigurationName(active))
+      return {
+        kind: "invalidParams",
+        message: `gcloud's active configuration, from CLOUDSDK_ACTIVE_CONFIG_NAME or active_config, must be ${NAME_RULE}.`,
+      }
+    return exists(active)
+      ? undefined
+      : {
+          kind: "notSignedIn",
+          message: `gcloud's active configuration ${active} doesn't exist; its configurations are ${CONFIGURATIONS.join(", ")}`,
+        }
+  }
+  return {
+    choices: {
+      gcloud: {
+        configuration: [
+          ...(exists(active) ? [{ value: active, label: `${active} (active)` }] : []),
+          NO_CONFIGURATION,
+          ...CONFIGURATIONS.filter((name) => name !== active).map((name) => ({
+            value: name,
+            label: name,
+          })),
+        ],
+      },
+    },
+    refuses,
+  }
+}
+
 export const GOOGLE_FAKE: FakeScript = {
   prefix: "GOOGLE",
   names: {
@@ -60,6 +146,7 @@ export const GOOGLE_FAKE: FakeScript = {
     credentialsFile: "GOOGLE_APPLICATION_CREDENTIALS",
   },
   fieldNames: { defaultRegion: REGION_NAMES },
+  machine: gcloudMachine,
   methods: [
     {
       name: "service_account",
