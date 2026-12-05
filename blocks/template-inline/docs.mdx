@@ -94,7 +94,7 @@ The block renders its template once you trust the runbook, and again each time a
 - Runbooks keeps a block's data of up to 524,288 characters as JSON, which writes a quote, a backslash, a line break or a tab as two characters. So a file of 262,144 characters or fewer that holds many of them may still be too large to show: the block says so, and an agent's `viewData` is `{ "_tag": "TooLarge" }`. A session keeps up to 8,388,608 characters of its blocks' data together. Once the other blocks hold that much, the file isn't kept, and the block says so: `{ "_tag": "SessionFull" }`.
 - A render that takes over 2 seconds is stopped, and the block says it took too long: check the template for a loop that doesn't end.
 
-The bar above the file has two copy buttons, as in earlier versions. **Copy local path**, beside the file's name, copies that name. **Copy raw file**, at the right, copies the file's text. Each copies what the block shows, a sensitive value as `<redacted>`, and shows a check mark for two seconds once it has. A file cut to show has no **Copy raw file**, as it would copy only part of it.
+The bar above the file has two copy buttons, as in earlier versions. **Copy local path**, beside the file's name, copies that name. **Copy raw file**, at the right, copies the file's text. Each copies what the block shows, a sensitive value as `<redacted>`, and Copy raw file copies an invisible character the file holds as the character, not as the mark `[U+200B]` that the block shows in its place. Each shows a check mark for two seconds once it has. A file cut to show has no **Copy raw file**, as it would copy only part of it.
 
 The trust prompt lists the block: it may render the file its template shows.
 

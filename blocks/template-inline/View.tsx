@@ -259,7 +259,7 @@ function Rendered({ preview }: { readonly preview: RenderedFile }) {
         <div data-file={preview.file}>
           <FileBar
             file={preview.file}
-            text={preview.cut === undefined ? preview.text : undefined}
+            text={preview.cut === undefined ? (preview.raw ?? preview.text) : undefined}
           />
           <FileText text={preview.text} />
           {preview.cut === undefined ? null : (

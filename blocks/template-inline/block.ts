@@ -256,19 +256,22 @@ export type RenderedFile = typeof RenderedFile.Type
  * (`markedInvisible`), then cut to `MAX_PREVIEW_CHARS` with its marks,
  * never inside a character a surrogate pair makes or inside a mark, with
  * how many characters of a whole text of `length` it left out. A renderer
- * gives a text already cut to the bound, and its whole length.
+ * gives a text already cut to the bound, and its whole length. A text kept
+ * whole that holds an invisible character gives its own text too (`raw`),
+ * which Copy raw file copies.
  */
 export function shownPreview(
   text: string,
   length: number = text.length,
-): { readonly text: string; readonly cut?: number } {
+): { readonly text: string; readonly cut?: number; readonly raw?: string } {
   const kept = startMarkedWithin(
     length <= MAX_PREVIEW_CHARS ? text : cutText(text, MAX_PREVIEW_CHARS),
     MAX_PREVIEW_CHARS,
     markedInvisible,
   )
   const shown = markedInvisible(kept)
-  return kept.length < length ? { text: shown, cut: length - kept.length } : { text: shown }
+  if (kept.length < length) return { text: shown, cut: length - kept.length }
+  return shown === kept ? { text: shown } : { text: shown, raw: kept }
 }
 
 /**

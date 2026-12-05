@@ -656,6 +656,7 @@ describe("TemplateInline's render of its file", () => {
       _tag: "Rendered",
       file: "re[U+202E]adme[U+0009].md",
       text: "a[U+202E]b\n[U+200B ×2]",
+      raw: "a\u202Eb\n\u200B\u200B",
     })
     const [failed] = await rendered("t", () =>
       Effect.fail(new RenderError({ message: "bad\u0007bell" })),
