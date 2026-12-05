@@ -18,6 +18,7 @@ import { Option, Result } from "effect"
 import { RE2JS } from "re2js"
 import { MAX_PATTERN_CHARS, RegexRule } from "@runbooks/blocks-core/form"
 import { programBound } from "./programBound.ts"
+import { said } from "./said.ts"
 
 /**
  * The most instructions a pattern may compile to. A match takes time in
@@ -87,13 +88,15 @@ export function withPatternScope<A>(scope: PatternScope, run: () => A): A {
   }
 }
 
-/** The most characters of what RE2 says is wrong with a pattern, which can quote the rest of it. */
-const MAX_REASON_CHARS = 200
-
-/** What RE2 says is wrong with a pattern, as Go says it, without the line that names the package. */
+/**
+ * What RE2 says is wrong with a pattern, as Go says it, without the line that
+ * names the package. It quotes a piece of the pattern, up to all of it, so it
+ * is cut and each control or invisible character in it written as its code
+ * point (`said`), as the rest of the message about the pattern is.
+ */
 const reasonOf = (err: unknown): string => {
   const message = err instanceof Error ? err.message : String(err)
-  return message.replace(/^error parsing regexp: /, "").slice(0, MAX_REASON_CHARS)
+  return said(message.replace(/^error parsing regexp: /, ""))
 }
 
 /**
