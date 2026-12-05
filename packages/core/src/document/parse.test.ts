@@ -1283,6 +1283,14 @@ describe("parseRunbook", () => {
       ).toEqual(["`{{ .inputs.name }}`", "`{{ .outputs.a-b.name }}`"])
     })
 
+    it("tells apart two references that read one key of two blocks, or that share their first 60 characters", () => {
+      const long = "x".repeat(60)
+      const result = withScripts(
+        `<Sh id="b" command='echo {{ .outputs.a.name }} {{ .outputs.c.name }} {{ .inputs.${long}1 }} {{ .inputs.${long}2 }}' />`,
+      )
+      expect(warningsOf(result)).toHaveLength(4)
+    })
+
     it("names the `env` variable for a reference by its last name, or VALUE when a variable can't take it", () => {
       const result = withScripts(
         "<Sh id=\"b\" command='echo {{ .inputs.tags.env }} {{ .inputs.my-field }} {{ .inputs.RUNBOOK_X }}' />",
