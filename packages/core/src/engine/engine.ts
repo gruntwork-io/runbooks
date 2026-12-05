@@ -356,9 +356,10 @@ export interface EngineOptions<R extends Registry> {
 }
 
 /**
- * The remote runbook files the engine keeps while it runs, those opened
- * last: one older is a clone main removed long since, whose prompt would
- * only offer trust until it changes again.
+ * The remote runbook files the engine keeps while it runs: those opened
+ * last, and each with a session open. Every launch from a URL is a clone at
+ * a new path, so the set would grow with each one; past this many, the
+ * oldest go, but never one a session is open on.
  */
 const MAX_REMOTE_RUNBOOKS = 256
 
@@ -605,16 +606,22 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
          * open and removes as it starts and quits, so a file stays remote
          * while the engine runs, and each session on it is
          * (`SessionSummary`'s `remote`). The `MAX_REMOTE_RUNBOOKS` opened
-         * last, in the order they were, the oldest first.
+         * last, in the order they were, the oldest first. Past the bound the
+         * oldest go except each one a session is open on: its session stays
+         * remote however many were launched since, and the set grows past the
+         * bound only by those.
          */
         const remoteRunbooks = new Set<string>()
         const keepRemote = (file: string) => {
           // Opened again, it is the latest.
           remoteRunbooks.delete(file)
           remoteRunbooks.add(file)
+          if (remoteRunbooks.size <= MAX_REMOTE_RUNBOOKS) return
+          const inUse = new Set(openEntries().map(({ session }) => session.summary().path))
           for (const oldest of remoteRunbooks) {
             if (remoteRunbooks.size <= MAX_REMOTE_RUNBOOKS) break
-            remoteRunbooks.delete(oldest)
+            // `file` has no session yet: it opens once this returns.
+            if (oldest !== file && !inUse.has(oldest)) remoteRunbooks.delete(oldest)
           }
         }
         /**
