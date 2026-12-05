@@ -2148,3 +2148,45 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     ])
   })
 })
+
+describe("the tenant rows of a service principal", () => {
+  const SERVICE_PRINCIPAL = { ...IDENTITY, kind: "servicePrincipal" }
+  const ROWS = [
+    { role: "landing zone", id: "t-1", name: "Fake Contoso", status: "reachable" },
+    {
+      role: "billing",
+      id: "t-2",
+      name: "Fake Fabrikam",
+      status: "needsMfa",
+      message: "It wants MFA.",
+    },
+    { role: "other", id: "t-3", name: "Fake Other", status: "unknown", message: "No answer." },
+    { role: "denied", id: "t-4", status: "noAccess", message: "No access." },
+  ]
+  const HINT =
+    "A service principal can't sign in to another tenant here. Give it access to the tenants it needs, then Check again."
+
+  it("offers no sign-in to a tenant, which has no user to sign in, and says why", () => {
+    drawn({ _tag: "Ready", identity: SERVICE_PRINCIPAL, source: "env", reach: ROWS })
+    expect(screen.queryByRole("button", { name: /^Sign in to/ })).toBeNull()
+    expect(screen.getByText(HINT)).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Check again",
+      "Sign out",
+    ])
+  })
+
+  it("says nothing of it when every tenant answers, and a user's login still offers the sign-in", () => {
+    drawn({
+      _tag: "Ready",
+      identity: SERVICE_PRINCIPAL,
+      source: "env",
+      reach: [ROWS[0]],
+    })
+    expect(screen.queryByText(HINT)).toBeNull()
+    cleanup()
+    drawn({ _tag: "Ready", identity: IDENTITY, source: "env", reach: ROWS })
+    expect(screen.queryByText(HINT)).toBeNull()
+    expect(screen.getByRole("button", { name: "Sign in to Fake Fabrikam" })).toBeDefined()
+  })
+})

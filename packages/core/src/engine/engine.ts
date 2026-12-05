@@ -353,6 +353,15 @@ export interface EngineOptions<R extends Registry> {
    * first. Absent: none.
    */
   readonly envPrefixes?: ReadonlyMap<BlockId, string>
+  /**
+   * Whether a step that needs a tenant of a sign-in that is a service
+   * principal waits for the sign-in to reach it. A service principal has no
+   * user to sign in again, so its rows are shown and checked either way.
+   * `runbooks test` and `runbooks mcp` set `"ignore"`: today's runner never
+   * checked a service principal's tenants, so a step it ran still runs.
+   * Absent: `"check"`, as the app does.
+   */
+  readonly servicePrincipalTenants?: "check" | "ignore"
 }
 
 /**
@@ -908,6 +917,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             firstSequence,
             formValues: options.formValues ?? "afterSubmit",
             envPrefixes: options.envPrefixes ?? new Map(),
+            servicePrincipalTenants: options.servicePrincipalTenants ?? "check",
             // One over the most a value may hold, so a longer text is known by its length.
             renderValue: (template, variables, timeLimitMillis) =>
               renderer
