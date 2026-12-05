@@ -8,6 +8,7 @@ import {
   type TaskError,
   type TaskEvent,
 } from "@runbooks/blocks-core/contract"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { MAX_PROVIDER_WORDS } from "@runbooks/core/credential/lifecycle"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -21,7 +22,7 @@ import {
   type ScriptedProvider,
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
-import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import {
   type MemorySessionDatabase,
   memorySessionDatabase,
@@ -30,10 +31,23 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
+
+/**
+ * What a runbook's author may put in any text: a right-to-left override, a
+ * zero-width space and a tag character, which an agent reads and no person sees.
+ */
+const HOSTILE_CHARACTERS = "\u202e\u200b\u{e0041}"
+/** The same, as every tool gives them: each one's code point. */
+const MARKED_CHARACTERS = "[U+202E][U+200B][U+E0041]"
+/** `label` with the hostile characters after it. */
+const h = (label: string) => `${label}${HOSTILE_CHARACTERS}`
+/** `label` as an agent reads it from a tool. */
+const marked = (label: string) => `${label}${MARKED_CHARACTERS}`
 const SECRET_FIELD = "s3cr3t-field-value"
 const SECRET_OUTPUT = "s3cr3t-output-value"
 const SECRET_TYPED = "s3cr3t-typed-in-a-wrong-place"
@@ -68,6 +82,11 @@ const SCRIPTS: Readonly<Record<string, Script>> = {
   loud: () =>
     Stream.fromIterable(LOUD.map((line) => ({ _tag: "Log", stream: "stdout", line }) as const)),
   regions: () => Stream.make({ _tag: "Output", key: "names", value: '["us-east-1", "eu-west-1"]' }),
+  hostile: () =>
+    Stream.make(
+      { _tag: "Log", stream: "stdout", line: h("log_line") },
+      { _tag: "Output", key: "made", value: h("output_value") },
+    ),
 }
 
 /** The toy registry, with `<Run>` running the script its `command` names; an output named `secret…` is sensitive. */
@@ -79,6 +98,7 @@ const REGISTRY = {
       Object.fromEntries(
         (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
       ),
+    scripts: (p) => (p.path === undefined ? [] : [{ _tag: "File", path: p.path }]),
     run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
   }),
   /** A toy `<Run>` whose clean success finishes the session (`TaskBlock.finishesSession`). */
@@ -110,6 +130,48 @@ const AGAIN_TEXT = [
   '<Run id="after" command="greet" dependsOn={["again"]} />',
   '<Run id="reply" command="reply {{ .outputs.again.greeting }}" />',
 ].join("\n\n")
+
+/**
+ * A runbook whose author hid characters in each text a tool gives: the
+ * runbook's title, a block's title, description and props, a field's name,
+ * description, default, options and rule, a script, and what its run wrote.
+ */
+const HOSTILE = "/rb/hostile.mdx"
+const HOSTILE_SCRIPT = "/rb/scripts/hostile.sh"
+const HOSTILE_TEXT = [
+  `---\ntitle: ${h("doc_title")}\n---`,
+  `<Run id="hostile" title="${h("block_title")}" description="${h("block_description")}" command="hostile" path="scripts/hostile.sh" outputs={["made"]} doneMessage="${h("done_message")}" />`,
+  [
+    '<Form id="config" title="Form">',
+    "```yaml",
+    `- name: "${h("field_name")}"`,
+    "  type: string",
+    `  description: "${h("field_description")}"`,
+    `  default: "${h("field_default")}"`,
+    "  validations:",
+    "    - kind: regex",
+    `      pattern: "^${h("field_pattern")}$"`,
+    `      message: "${h("field_message")}"`,
+    "- name: pick",
+    "  type: enum",
+    `  options: { _tag: Listed, values: ["${h("option_value")}", "plain"], labels: { "${h("option_value")}": "${h("option_label")}" } }`,
+    "  default: plain",
+    "```",
+    "</Form>",
+  ].join("\n"),
+  `Paragraph ${h("markdown_text")}`,
+].join("\n\n")
+
+/** A runbook with configuration errors that quote the author's text: a variable's name and a path. */
+const HOSTILE_CONFIG = "/rb/hostile-config.mdx"
+const HOSTILE_CONFIG_TEXT = [
+  `<Run id="bad" env={{ "A${HOSTILE_CHARACTERS}": "x" }} />`,
+  `<Run id="missing" dependsOn={["no${HOSTILE_CHARACTERS}such"]} path="scripts/${h("absent")}.sh" />`,
+].join("\n\n")
+
+/** A runbook that doesn't parse, its error quoting the author's character. */
+const HOSTILE_SYNTAX = "/rb/hostile-syntax.mdx"
+const HOSTILE_SYNTAX_TEXT = `<Run id="bad" a${HOSTILE_CHARACTERS}b="1" />`
 
 /** A runbook whose one block finishes the session. */
 const FINISHING = "/rb/finishing.mdx"
@@ -262,17 +324,28 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
     Layer.provide(testCredentialProviders({ git: gitProvider, cloud: refusingProvider }, [])),
     Layer.provide(testSessionStore({ database })),
     Layer.provide(
-      makeTestFileSystem({
-        [RUNBOOK]: RUNBOOK_TEXT,
-        [FINISHING]: '<Wrap id="done" />',
-        [GAUGES]: GAUGES_TEXT,
-        [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
-        [PERSONS]: PERSONS_TEXT,
-        [LINKED]: LINKED_TEXT,
-        [AGAIN]: AGAIN_TEXT,
-        [SIGNIN]: '<GitLogin id="git" />',
-        [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
-      }),
+      Layer.succeed(
+        FileSystem,
+        testFileSystem(
+          {
+            [RUNBOOK]: RUNBOOK_TEXT,
+            [FINISHING]: '<Wrap id="done" />',
+            [GAUGES]: GAUGES_TEXT,
+            [HOSTILE]: HOSTILE_TEXT,
+            [HOSTILE_SCRIPT]: `echo ${h("script_text")}`,
+            [HOSTILE_CONFIG]: HOSTILE_CONFIG_TEXT,
+            [HOSTILE_SYNTAX]: HOSTILE_SYNTAX_TEXT,
+            [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
+            [PERSONS]: PERSONS_TEXT,
+            [LINKED]: LINKED_TEXT,
+            [AGAIN]: AGAIN_TEXT,
+            [SIGNIN]: '<GitLogin id="git" />',
+            [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
+          },
+          // The folders a block's script path is read from.
+          ["/rb", "/rb/scripts"],
+        ),
+      ),
     ),
   )
 
@@ -1419,5 +1492,180 @@ describe("the MCP tools", () => {
     } finally {
       await mcp.close()
     }
+  })
+})
+
+/** Each character in `text` that a reader doesn't see, by code point. */
+const unseen = (text: string): ReadonlyArray<string> =>
+  [...text.matchAll(new RegExp(INVISIBLE_CHARACTER.source, "gu"))].map(
+    (found) => `U+${found[0].codePointAt(0)?.toString(16).toUpperCase()}`,
+  )
+
+/** What an agent reads of one call: its text and its structured content, which carry the same result. */
+const readOf = ({ text, structured }: Awaited<ReturnType<typeof call>>): string =>
+  `${text}\n${JSON.stringify(structured ?? {})}`
+
+/**
+ * Each tool, the call that gives an agent the hostile runbook's text, and
+ * the labels of the text it gives: an agent reads a tag character that no
+ * person sees, so each is written as its code point.
+ */
+const GIVING: ReadonlyArray<{
+  readonly tool: string
+  /** What it is called on, where a tool is called on two kinds of block. */
+  readonly of?: string
+  readonly args: (session: string) => Record<string, unknown>
+  readonly marks: ReadonlyArray<string>
+}> = [
+  { tool: "list_sessions", args: () => ({}), marks: ["doc_title"] },
+  { tool: "open_session", args: () => ({ path: HOSTILE }), marks: ["doc_title", "block_title"] },
+  {
+    tool: "get_session",
+    args: (session) => ({ session }),
+    marks: ["doc_title", "block_title"],
+  },
+  {
+    tool: "get_document",
+    args: (session) => ({ session }),
+    marks: ["doc_title", "block_title", "block_description", "markdown_text"],
+  },
+  {
+    tool: "get_block",
+    of: "a task",
+    args: (session) => ({ session, block: "hostile", logLimit: 10 }),
+    marks: ["block_title", "log_line", "output_value"],
+  },
+  {
+    tool: "get_block",
+    of: "a form",
+    args: (session) => ({ session, block: "config" }),
+    marks: [
+      "field_name",
+      "field_description",
+      "field_default",
+      "field_pattern",
+      "field_message",
+      "option_value",
+      "option_label",
+    ],
+  },
+  {
+    tool: "get_script_files",
+    args: (session) => ({ session, block: "hostile" }),
+    marks: ["script_text"],
+  },
+  {
+    tool: "set_inputs",
+    args: (session) => ({ session, block: "config", values: { pick: "plain" } }),
+    marks: ["field_name", "field_message"],
+  },
+  {
+    tool: "confirm_inputs",
+    args: (session) => ({ session, block: "config" }),
+    marks: ["field_name", "field_message"],
+  },
+  {
+    tool: "wait_for_block",
+    args: (session) => ({ session, block: "hostile", timeoutMillis: 10_000, logLimit: 10 }),
+    marks: ["block_title", "log_line", "output_value"],
+  },
+  { tool: "get_outputs", args: (session) => ({ session }), marks: ["output_value"] },
+  {
+    tool: "read_events",
+    args: (session) => ({ session, after: 0, limit: 1000 }),
+    marks: ["field_name", "log_line", "output_value"],
+  },
+  { tool: "run_block", args: (session) => ({ session, block: "hostile" }), marks: [] },
+  { tool: "cancel_block", args: (session) => ({ session, block: "hostile" }), marks: [] },
+  { tool: "reset_block", args: (session) => ({ session, block: "hostile" }), marks: [] },
+  { tool: "close_session", args: (session) => ({ session }), marks: [] },
+  { tool: "get_settings", args: () => ({}), marks: [] },
+]
+
+describe("the MCP tools, given a runbook that hides characters in its text", () => {
+  it("covers every tool but the sign-in one, which the next test covers", () => {
+    expect([...new Set(GIVING.map(({ tool }) => tool))].sort()).toEqual(
+      Object.values(TOOLS)
+        .map(({ name }) => name)
+        .filter((name) => name !== "act_on_block")
+        .sort(),
+    )
+  })
+
+  it.each(GIVING.map((giving) => ({ ...giving, of: giving.of ?? "a session" })))(
+    "gives $tool's text, on $of, with each character a reader doesn't see written as its code point",
+    async ({ tool, args, marks }) => {
+      await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+        const session = await person((client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, HOSTILE)
+            yield* client.RunBlock({ session, block: blockId("hostile") })
+            yield* client.WaitForBlock({
+              session,
+              block: blockId("hostile"),
+              timeoutMillis: 10_000,
+            })
+            return session
+          }),
+        )
+        const given = readOf(await call(mcp, tool, args(session)))
+        expect(unseen(given)).toEqual([])
+        for (const label of marks) expect(given).toContain(marked(label))
+      })
+    },
+  )
+
+  it("marks a configuration error's words in the runbook an agent opens, and a syntax error's when the runbook doesn't open", async () => {
+    await withTools({ agentAccess: true }, async ({ mcp }) => {
+      const configured = await call(mcp, "open_session", { path: HOSTILE_CONFIG })
+      expect(configured.structured?.result._tag).toBe("Opened")
+      const { session } = configured.structured?.result.session
+      const document = readOf(await call(mcp, "get_document", { session }))
+      expect(unseen(document)).toEqual([])
+      expect(document).toContain(`A${MARKED_CHARACTERS}`)
+      const syntax = await call(mcp, "open_session", { path: HOSTILE_SYNTAX })
+      expect(syntax.structured?.result._tag).toBe("Invalid")
+      expect(unseen(readOf(syntax))).toEqual([])
+      expect(readOf(syntax)).toContain("`[U+202E]`")
+    })
+  })
+
+  it("marks what an agent's own call quotes back: a field it names that the block doesn't have, and a block it names that the runbook doesn't", async () => {
+    await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, HOSTILE))
+      for (const [tool, args] of [
+        ["set_inputs", { session, block: "config", values: { [h("nope")]: "x" } }],
+        ["get_block", { session, block: h("nope") }],
+        ["run_block", { session, block: h("nope") }],
+      ] as const) {
+        const given = readOf(await call(mcp, tool, { ...args }))
+        expect([tool, unseen(given)]).toEqual([tool, []])
+      }
+    })
+  })
+
+  it("marks a sign-in block's answer to a target an agent names", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, SIGNIN))
+      const stateOf = async () =>
+        (await call(mcp, "get_block", { session, block: "git" })).structured?.result.credential
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "SignedOut"; i++) await Bun.sleep(10)
+      await person((client) =>
+        client.ActOnCredential({
+          session,
+          block: blockId("git"),
+          action: { _tag: "SignIn", method: "token", fields: { token: Redacted.make("tok") } },
+        }),
+      )
+      for (let i = 0; i < 100 && (await stateOf())?._tag !== "ChoosingTarget"; i++)
+        await Bun.sleep(10)
+      const chosen = await call(mcp, "act_on_block", {
+        session,
+        block: "git",
+        action: { _tag: "ChooseTarget", level: "host", id: h("git.example.com") },
+      })
+      expect(chosen.structured?.result._tag).toBe("NotOffered")
+      expect(unseen(readOf(chosen))).toEqual([])
+    })
   })
 })
