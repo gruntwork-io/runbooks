@@ -6,7 +6,7 @@
  * so a value the window refuses also fails a runbook test.
  */
 
-import type { Validation } from "@runbooks/blocks-core/form"
+import type { RegexRule, Validation } from "@runbooks/blocks-core/form"
 
 /** The parts of a boilerplate variable that validateVariableValue reads. */
 export interface ValidatableVariable {
@@ -140,6 +140,25 @@ export const isCountryCode2 = (value: string): boolean => {
 }
 
 /**
+ * The last value each regex rule matched, and whether it did. The engine
+ * reads a form's errors for the status, the summary, the view, the change
+ * a value makes and more, and each read checks every field again, so the
+ * same value meets the same rule many times; a match costs time in
+ * proportion to the value, so it is not made again for a value the rule
+ * has just matched. One entry for each rule, held as long as the rule is.
+ */
+const lastMatched = new WeakMap<RegexRule, { readonly value: string; readonly matched: boolean }>()
+
+/** Whether `rule`'s pattern matches somewhere in `value`. */
+const matches = (rule: RegexRule, value: string): boolean => {
+  const last = lastMatched.get(rule)
+  if (last?.value === value) return last.matched
+  const matched = rule.regexp.test(value)
+  lastMatched.set(rule, { value, matched })
+  return matched
+}
+
+/**
  * Applies a single validation rule to a value. A rule's kind carries the
  * arguments it needs, so none is skipped for lack of them: a length has its
  * two bounds, counted in UTF-8 bytes, and a regex its compiled pattern,
@@ -173,7 +192,7 @@ export const applyValidationRule = (value: string, rule: Validation): string | u
         ? undefined
         : failed(lengthMessage(rule.min, rule.max, "character"))
     case "regex":
-      return rule.regexp.test(value) ? undefined : failed(`Must match ${rule.pattern}`)
+      return matches(rule, value) ? undefined : failed(`Must match ${rule.pattern}`)
     // Required is checked before the rules; a custom rule is never checked.
     case "required":
     case "custom":
