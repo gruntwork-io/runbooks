@@ -3440,3 +3440,71 @@ describe("ViewPlan from an earlier run", () => {
     ])
   })
 })
+
+// What a plan leaves out says so, as a unit's resources left out do: units
+// and outputs cut to fit the plan's size, and the units of a plan folder that
+// held more than Runbooks reads.
+describe("ViewPlan of a plan with parts left out", () => {
+  /** The stack, with staging's outputs as given. */
+  const withStagingOutputs = (outputs: Partial<PlanUnit>): PlanSummary => {
+    const plan = stack()
+    return {
+      ...plan,
+      units: plan.units.map((unit) =>
+        unit.name === "subscriptions/staging" ? { ...unit, ...outputs } : unit,
+      ),
+    }
+  }
+
+  it("says how many units it leaves out, and counts them in its header", () => {
+    renderPlan({ ...stack(), omittedUnits: 3 })
+    expect(screen.getByText("3 more units aren't listed. The log has the full plan.")).toBeTruthy()
+    expect(textOf(header())).toContain("10 units")
+  })
+
+  it("says so of one unit it leaves out", () => {
+    renderPlan({ ...stack(), omittedUnits: 1 })
+    expect(screen.getByText("1 more unit isn't listed. The log has the full plan.")).toBeTruthy()
+  })
+
+  it("says nothing of units left out when it leaves none out", () => {
+    renderPlan()
+    expect(screen.queryByText(/more units? (aren't|isn't) listed/)).toBeNull()
+    expect(textOf(header())).toContain("7 units")
+  })
+
+  it("counts a unit's outputs left out on its outputs tab, and says the log has them", async () => {
+    const { user } = renderPlan(withStagingOutputs({ omittedOutputs: 2 }))
+    const unit = await openUnit(user, "subscriptions/staging")
+    await user.click(tabOf(unit, "3 outputs"))
+    expect(
+      within(unit).getByText(
+        "2 more outputs in this unit aren't listed. The log has the full plan.",
+      ),
+    ).toBeTruthy()
+  })
+
+  it("gives an outputs tab to a unit whose every output is left out", async () => {
+    const { user } = renderPlan(withStagingOutputs({ outputs: [], omittedOutputs: 1 }))
+    const unit = await openUnit(user, "subscriptions/staging")
+    await user.click(tabOf(unit, "1 output"))
+    expect(
+      within(unit).getByText("1 more output in this unit isn't listed. The log has the full plan."),
+    ).toBeTruthy()
+  })
+
+  it("says some units may be missing when the plan folder held more than Runbooks reads", async () => {
+    const { user } = renderPlan({ ...stack(), unread: true })
+    const said = "Some units may be missing: the plan folder held more than Runbooks reads."
+    expect(textOf(header())).toContain(said)
+    // In the header, so a folded panel says it too.
+    await user.click(header())
+    expect(header().getAttribute("aria-expanded")).toBe("false")
+    expect(textOf(header())).toContain(said)
+  })
+
+  it("says nothing of missing units when it read the whole folder", () => {
+    renderPlan()
+    expect(textOf(header())).not.toContain("may be missing")
+  })
+})
