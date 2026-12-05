@@ -817,9 +817,12 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
 
 /**
  * The other credential actions, which never wait: they start nothing on
- * the machine and use no login. None is in APPROVED_CREDENTIAL_ACTIONS. An
- * action in neither waits, and session.ts's approvedAction does not compile
- * until it is in one.
+ * the machine and take no login into use or leave one. Decline and Cancel
+ * give up what was offered. CheckAgain looks for a login again, in the
+ * block's sources, or on a Ready block reads the login it already has, as a
+ * run would, and changes neither it nor its target. None is in
+ * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
+ * approvedAction does not compile until it is in one.
  */
 export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
   "Decline",
@@ -833,8 +836,8 @@ export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
  * What an agent asked for that waits for the person to approve it in the
  * window, while `Settings.confirmAgentRuns` is on: a task's run, or one of
  * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and
- * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and use
- * no login, so none waits. A block has at most one: the same request again gives the same
+ * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and
+ * choose no login to use or leave, so none waits. A block has at most one: the same request again gives the same
  * approval, and another credential action replaces it. While a run waits,
  * its block's actions hold `cancel`.
  *
