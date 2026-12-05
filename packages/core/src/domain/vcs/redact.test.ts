@@ -115,7 +115,8 @@ describe("redactSecrets: a secret split by a format character", () => {
   it("redacts a token split at every character, after a long text", () => {
     const before = "word ".repeat(20_000)
     const text = `${before}${RLO}ghp_${`a${ZWSP}`.repeat(40)} end`
-    expect(redactSecrets(text)).toBe(`${before}${RLO}[REDACTED] end`)
+    // The last U+200B comes after the token, so it stays.
+    expect(redactSecrets(text)).toBe(`${before}${RLO}[REDACTED]${ZWSP} end`)
   })
 })
 
