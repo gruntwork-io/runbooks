@@ -16,6 +16,7 @@ import type {
   SessionsUnreadable,
   SessionSummary,
 } from "@runbooks/core/protocol"
+import { markedInvisible, markedOneLine } from "@runbooks/core/protocol"
 import { statusOf } from "../byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 
@@ -64,7 +65,7 @@ const said = (message: string): Said => ({ _tag: "Said", message })
 
 /** The engine's sessions database could not answer: `so`, what came of it, and why. */
 const sessionsUnreadable = (error: SessionsUnreadable, so: string) =>
-  said(`The saved sessions could not be read${so}: ${error.message}`)
+  said(`The saved sessions could not be read${so}: ${markedInvisible(error.message)}`)
 
 const NOT_LISTED = failureLines(", so the sessions can't be listed")
 
@@ -99,18 +100,21 @@ export interface Switched {
 
 const opened = (result: OpenResult, so: string): Switched | Said => {
   if (result._tag === "Opened") return { _tag: "Switched", session: result.session.session }
-  const errors = result.errors.map((error) => error.message).join(" ")
+  const errors = result.errors.map((error) => markedInvisible(error.message)).join(" ")
   return said(`The runbook has errors${so}: ${errors}`)
 }
 
 const unreadable = (error: RunbookUnreadable, so: string) =>
-  said(`The runbook ${error.path} could not be read${so}: ${error.message}`)
+  said(
+    `The runbook ${markedOneLine(error.path)} could not be read${so}: ${markedInvisible(error.message)}`,
+  )
 
 /** The session the window shows, which a switch or a reset replaces. */
 type Shown = Pick<SessionSummary, "session" | "name">
 
 /** The session `name` is being opened, reset or switched from by another command, which ends. */
-const busy = (name: string) => said(`${name} is being opened or closed elsewhere. Try again.`)
+const busy = (name: string) =>
+  said(`${markedOneLine(name)} is being opened or closed elsewhere. Try again.`)
 
 const NOT_SWITCHED = failureLines(", so the window shows the session it had")
 
@@ -124,7 +128,7 @@ export const resuming = (
   target: SavedSessionSummary,
   replacing: Shown | undefined,
 ): Effect.Effect<Switched | Said> => {
-  const so = `, so ${target.name} can't be opened`
+  const so = `, so ${markedOneLine(target.name)} can't be opened`
   return engine
     .ResumeSession({
       session: target.session,
@@ -133,7 +137,7 @@ export const resuming = (
     .pipe(
       Effect.map((result: ResumeResult) =>
         result._tag === "SessionOpen"
-          ? said(`An agent has ${target.name} open, so it can't be opened here.`)
+          ? said(`An agent has ${markedOneLine(target.name)} open, so it can't be opened here.`)
           : opened(result, so),
       ),
       Effect.catchTags({
@@ -141,7 +145,7 @@ export const resuming = (
         UnknownSession: (error) =>
           Effect.succeed(
             error.session === target.session
-              ? said(`${target.name} is no longer saved, so it can't be opened.`)
+              ? said(`${markedOneLine(target.name)} is no longer saved, so it can't be opened.`)
               : said(NOT_SWITCHED.closed),
           ),
         SessionBusy: (error) =>
@@ -185,7 +189,7 @@ export const deleting = (
   engine: EngineClient,
   target: SavedSessionSummary,
 ): Effect.Effect<Said | undefined> => {
-  const so = `, so ${target.name} was not deleted`
+  const so = `, so ${markedOneLine(target.name)} was not deleted`
   const NOT_DELETED = failureLines(so)
   return engine.DeleteSavedSession({ session: target.session }).pipe(
     Effect.map((result) => {
@@ -194,7 +198,7 @@ export const deleting = (
           return undefined
         case "SessionOpen":
           return said(
-            `${target.name} is open, so it can't be deleted. Switch to another session first.`,
+            `${markedOneLine(target.name)} is open, so it can't be deleted. Switch to another session first.`,
           )
         case "NotTrashed":
           return said(result.message)

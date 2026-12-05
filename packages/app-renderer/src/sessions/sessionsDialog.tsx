@@ -36,6 +36,7 @@ import type {
   SessionId,
   SessionSummary,
 } from "@runbooks/core/protocol"
+import { markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   Dialog,
@@ -329,9 +330,9 @@ function SessionsList({
           <p className="sessions-quiet">No sessions match {query.trim()}.</p>
         ) : (
           groups.map((group) => (
-            <section key={group.path} aria-label={group.path}>
-              <h3 className="sessions-runbook" title={group.path}>
-                {group.path}
+            <section key={group.path} aria-label={markedOneLine(group.path)}>
+              <h3 className="sessions-runbook" title={markedOneLine(group.path)}>
+                {markedOneLine(group.path)}
               </h3>
               <ul>
                 {group.sessions.map((session) => (
@@ -399,7 +400,7 @@ function SessionRow({
         onClick={onSwitch}
       >
         <span className="sessions-row-name">
-          <span>{name}</span>
+          <span>{markedOneLine(name)}</span>
           {open ? <span className="sessions-badge">Open</span> : null}
           {finishedAt === undefined ? null : (
             <span className="sessions-badge sessions-badge-finished">
@@ -428,7 +429,7 @@ function SessionRow({
             type="button"
             className="sessions-icon sessions-icon-delete"
             aria-label={removing ? "Deleting…" : "Delete"}
-            title={`Delete ${name}`}
+            title={`Delete ${markedOneLine(name)}`}
             disabled={removing}
             onClick={onConfirm}
           >
@@ -449,7 +450,7 @@ function SessionRow({
         <button
           type="button"
           className="sessions-icon"
-          aria-label={`Delete ${name}`}
+          aria-label={`Delete ${markedOneLine(name)}`}
           title={open ? "Switch to another session to delete this one" : "Delete session"}
           disabled={open || busy}
           onClick={onDelete}
@@ -480,7 +481,7 @@ function StopConfirm({
       title="Stop the running script?"
       description={
         stopping._tag === "Switch"
-          ? `A script is still running. Switching to ${stopping.target.name} stops it.`
+          ? `A script is still running. Switching to ${markedOneLine(stopping.target.name)} stops it.`
           : "A script is still running. Starting the runbook over stops it."
       }
       onClose={onKeep}

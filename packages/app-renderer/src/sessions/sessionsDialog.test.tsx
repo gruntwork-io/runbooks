@@ -400,6 +400,44 @@ describe("the Sessions dialog", () => {
     expect(asked(main, "ResumeSession")).toEqual([])
   })
 
+  it("writes each character a reader doesn't see in a session's name, a runbook's path and the words of why a session did not open as its code point", async () => {
+    const user = userEvent.setup()
+    const { open } = await sessionsOf({
+      ListSavedSessions: () => ({
+        ...LISTED,
+        sessions: [
+          ...LISTED.sessions,
+          saved(OTHER2, "ste\u202Eady", "/work/ev\u200Bil/runbook.mdx", { usedAt: hoursAgo(9) }),
+        ],
+      }),
+      ResumeSession: () => ({
+        _tag: "Invalid",
+        errors: [
+          {
+            _tag: "ConfigError",
+            code: "syntax",
+            message: "Unexpected `\u202E`.",
+            location: {
+              file: "/work/ev\u200Bil/runbook.mdx",
+              span: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } },
+            },
+          },
+        ],
+        warnings: [],
+      }),
+    })
+    await open()
+    expect(within(dialog()).getByRole("button", { name: /^ste\[U\+202E\]ady/u })).toBeDefined()
+    expect(
+      within(dialog()).getByRole("region", { name: "/work/ev[U+200B]il/runbook.mdx" }),
+    ).toBeDefined()
+    await user.click(row("ste\\[U\\+202E\\]ady"))
+    expect((await within(dialog()).findByRole("alert")).textContent).toContain(
+      "Unexpected `[U+202E]`.",
+    )
+    expect(dialog().innerHTML).not.toMatch(/[\u202E\u200B]/u)
+  })
+
   it("says in the dialog why a session did not open, and keeps the shown one", async () => {
     const user = userEvent.setup()
     const answers: Record<string, unknown> = {
