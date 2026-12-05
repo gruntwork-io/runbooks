@@ -10,6 +10,7 @@ import { AdmonitionView } from "./View.tsx"
 const NOTHING_HIDDEN: Parameters<typeof AdmonitionView>[0]["hidden"] = {
   has: () => false,
   hide: () => {},
+  notKept: () => undefined,
 }
 
 type Markdown = Parameters<typeof AdmonitionView>[0]["markdown"]
@@ -128,8 +129,23 @@ describe("Admonition's view", () => {
   })
 
   it("draws nothing once its storageKey is hidden in its runbook", () => {
-    const hidden = (key: string) => ({ has: (asked: string) => asked === key, hide: () => {} })
+    const hidden = (key: string) => ({
+      ...NOTHING_HIDDEN,
+      has: (asked: string) => asked === key,
+    })
     expect(drawn(forGood, undefined, hidden("welcome"))).toBe("")
     expect(drawn(forGood, undefined, hidden("billing"))).toContain("Got it")
+  })
+
+  it("stays, and says it shows again next time, when its hide was not kept", () => {
+    const why = "Disk full."
+    const hidden = (key: string) => ({
+      ...NOTHING_HIDDEN,
+      notKept: (asked: string) => (asked === key ? why : undefined),
+    })
+    expect(drawn(forGood, undefined, hidden("welcome"))).toContain(
+      '<p role="status" class="mt-3">Runbooks could not keep this note hidden, so it shows again next time. Disk full.</p>',
+    )
+    expect(drawn(forGood, undefined, hidden("billing"))).not.toContain("could not keep")
   })
 })
