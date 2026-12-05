@@ -12,7 +12,7 @@ import { CopyIconButton } from "@/components/layout/CopyIconButton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { PlanAction, PlanResourceChange, PlanUnit } from "@/lib/planSummary"
 import { cn } from "@/lib/utils"
-import { ACTION_FILL, ActionLabel } from "./ActionMarks"
+import { ACTION_FILL, ActionLabel, KEEP_COLORS } from "./ActionMarks"
 import { Breakable, PlanCode } from "./PlanCode"
 import {
   ACTION_WORD,
@@ -221,7 +221,11 @@ export function UnitDetail({
                   {selected && (
                     <span
                       aria-hidden
-                      className={cn("absolute inset-x-0 bottom-0 h-[3px]", ACTION_FILL[key])}
+                      className={cn(
+                        "absolute inset-x-0 bottom-0 h-[3px]",
+                        KEEP_COLORS,
+                        ACTION_FILL[key],
+                      )}
                     />
                   )}
                 </button>
