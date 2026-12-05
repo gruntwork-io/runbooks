@@ -277,8 +277,8 @@ describe("a regex rule's pattern", () => {
     )
     // No pattern matches every value, so its field has no error.
     expect(views.map((view) => view.error)).toEqual([
-      ...written.slice(0, 4).map((pattern) => `Must match pattern: ${pattern}`),
-      "Must match pattern: x[U+000A]y",
+      ...written.slice(0, 4).map((pattern) => `Must match ${pattern}`),
+      "Must match x[U+000A]y",
       undefined,
     ])
   })

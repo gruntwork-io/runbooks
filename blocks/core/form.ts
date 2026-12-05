@@ -37,9 +37,11 @@ export const PlainRule = Schema.Struct({ kind: Schema.Literals(PLAIN_KINDS), mes
 export type PlainRule = typeof PlainRule.Type
 
 /**
- * A value at least `min` and at most `max` characters long. Made only by
- * its schema (a decode, or `LengthRule.makeOption`), which refuses a `min`
- * above `max`: no value would fit.
+ * A value at least `min` and at most `max` long, as Boilerplate counts it
+ * (`length(min, max)`): a text's UTF-8 bytes, a list's items, a map's
+ * entries. A bound of 0 or less sets no limit. Made only by its schema (a
+ * decode, or `LengthRule.makeOption`), which refuses a `min` above `max`:
+ * no value would fit.
  */
 export const LengthRule = Schema.Struct({
   kind: Schema.Literal("length"),

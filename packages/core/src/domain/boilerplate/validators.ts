@@ -72,13 +72,63 @@ export const isSemver = (value: string): boolean => {
 }
 
 /**
- * Validates string length is within specified range
- * @param value - The string to validate
- * @param min - Minimum length (inclusive)
- * @param max - Maximum length (inclusive)
+ * Whether a length is within a `length(min, max)` rule's bounds, as Boilerplate
+ * checks them: a bound of 0 or less sets no limit.
  */
-export const isValidLength = (value: string, min: number, max: number): boolean => {
-  return value.length >= min && value.length <= max
+const isWithinLength = (length: number, min: number, max: number): boolean =>
+  !(min > 0 && length < min) && !(max > 0 && length > max)
+
+const encoder = new TextEncoder()
+
+/**
+ * A string's length as Boilerplate counts it for `length(min, max)`: in UTF-8
+ * bytes, so `é` counts as 2.
+ */
+const byteLength = (value: string): number => encoder.encode(value).length
+
+/**
+ * Validates string length is within specified range, counted as Boilerplate counts it
+ * @param value - The string to validate
+ * @param min - Minimum length (inclusive; 0 or less for none)
+ * @param max - Maximum length (inclusive; 0 or less for none)
+ */
+export const isValidLength = (value: string, min: number, max: number): boolean =>
+  isWithinLength(byteLength(value), min, max)
+
+/** What a `length` rule counts: a text's bytes, a list's items, a map's entries. */
+type LengthUnit = "character" | "item" | "entry"
+
+/**
+ * The message for a value outside a `length(min, max)` rule's bounds, such as
+ * "Must be 1 to 64 characters long" or, for a list, "Must have 1 to 3 items".
+ * A rule's `min` is at most its `max` (`LengthRule`), so a `max` of 0 or less
+ * leaves the rule no bound to name.
+ */
+const lengthMessage = (min: number, max: number, unit: LengthUnit): string => {
+  const count = (n: number) => `${n} ${n === 1 ? unit : unit === "entry" ? "entries" : `${unit}s`}`
+  const bounds =
+    min > 0
+      ? min === max
+        ? `exactly ${count(min)}`
+        : `${min} to ${count(max)}`
+      : `at most ${count(max)}`
+  return unit === "character" ? `Must be ${bounds} long` : `Must have ${bounds}`
+}
+
+/**
+ * Applies a `length` rule to a list or map, as Boilerplate does: it counts a
+ * list's items or a map's entries. A `regex` rule checks only text, so it
+ * checks neither, and an empty one is the required check's to judge.
+ */
+const applyCollectionRule = (
+  value: readonly unknown[] | object,
+  rule: Validation,
+): string | undefined => {
+  if (rule.kind !== "length") return undefined
+  const isList = Array.isArray(value)
+  const size = isList ? value.length : Object.keys(value).length
+  if (size === 0 || isWithinLength(size, rule.min, rule.max)) return undefined
+  return rule.message || lengthMessage(rule.min, rule.max, isList ? "item" : "entry")
 }
 
 /**
@@ -92,8 +142,8 @@ export const isCountryCode2 = (value: string): boolean => {
 /**
  * Applies a single validation rule to a value. A rule's kind carries the
  * arguments it needs, so none is skipped for lack of them: a length has its
- * two bounds, and a regex its compiled pattern, matched anywhere in the
- * value unless it is anchored.
+ * two bounds, counted in UTF-8 bytes, and a regex its compiled pattern,
+ * matched anywhere in the value unless it is anchored.
  * @param value - The string value to validate
  * @param rule - The validation rule to apply
  * @returns Error message if validation fails, undefined if passes
@@ -121,11 +171,9 @@ export const applyValidationRule = (value: string, rule: Validation): string | u
     case "length":
       return isValidLength(value, rule.min, rule.max)
         ? undefined
-        : failed(`Must be between ${rule.min} and ${rule.max} characters`)
+        : failed(lengthMessage(rule.min, rule.max, "character"))
     case "regex":
-      return value.search(rule.regexp) === -1
-        ? failed(`Must match pattern: ${rule.pattern}`)
-        : undefined
+      return value.search(rule.regexp) === -1 ? failed(`Must match ${rule.pattern}`) : undefined
     // Required is checked before the rules; a custom rule is never checked.
     case "required":
     case "custom":
@@ -172,10 +220,14 @@ export const validateVariableValue = (
   }
 
   const stringValue = stringForm(value)
+  const isCollection = typeof value === "object" && value !== null
 
   // Apply additional validation rules from the variable definition
   for (const rule of variable.validations ?? []) {
-    const error = applyValidationRule(stringValue, rule)
+    const error =
+      isCollection && (rule.kind === "length" || rule.kind === "regex")
+        ? applyCollectionRule(value, rule)
+        : applyValidationRule(stringValue, rule)
     if (error) {
       return error
     }
