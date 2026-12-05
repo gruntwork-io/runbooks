@@ -1577,6 +1577,33 @@ describe("parseRunbook", () => {
       )
     }
 
+    // The files a runbook names are as many as it has blocks, and each holds references of its own:
+    // 1,000 files of 101 built 101,000 warnings that the document never lists.
+    it("builds no more warnings for the script files of a runbook than it lists, however many files there are, and counts the rest", () => {
+      const [files, references] = [1_000, 101]
+      const built = warningsBuilt(() => namingFiles(files, references))
+      // Those it lists, the one past them that places the count, and the count itself.
+      expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
+      const warnings = warningsOf(built.result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${files * references - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+      // The first references of the first file, in the order they are written.
+      const listed = warnings.slice(0, MAX_WARNINGS)
+      expect(listed.map(({ location }) => location.file)).toEqual(
+        Array.from({ length: MAX_WARNINGS }, () => "demo/scripts/f00000.sh"),
+      )
+      expect(listed.map(({ location }) => location.span.start.line)).toEqual(
+        Array.from({ length: MAX_WARNINGS }, (_, n) => n + 1),
+      )
+      // The count is placed at the first reference not listed.
+      expect(warnings.at(-1)?.location).toMatchObject({
+        file: "demo/scripts/f00000.sh",
+        span: { start: { line: MAX_WARNINGS + 1 } },
+      })
+    })
+
     // A runbook file is read before it is trusted, and each `<Sh path="…" />` in it names a file of
     // its own: 10,000 of them, of 101 references each, are a million warnings to filter.
     it("parses a runbook that names 10,000 script files of 101 references each", () => {
