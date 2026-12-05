@@ -211,6 +211,7 @@ describe("a task's next files", () => {
                 isDirectory: false,
                 mtime: new Date(0),
                 mode: Option.none(),
+                identity: Option.none(),
               })
             : fs.stat(at),
         isContainedInReal: (at, folder) =>
