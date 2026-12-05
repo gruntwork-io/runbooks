@@ -100,6 +100,16 @@ test.describe("GitClone in the window", () => {
     await source.getByRole("tab", { name: "Clone from remote" }).click()
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toHaveCount(0)
 
+    // The folded settings, opened.
+    await clone.getByRole("button", { name: "Additional Settings" }).click()
+    await expect(clone.locator(".form-label")).toHaveText([
+      "Git URL*",
+      "Ref",
+      "Repo Path",
+      "Local Path",
+      "Adopt Checkout",
+    ])
+
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
@@ -110,6 +120,14 @@ test.describe("GitClone in the window", () => {
     // After a run: the run button again, and Reset, in place of today's Clone again.
     await expect(clone.getByRole("button", { name: "Clone", exact: true })).toBeVisible()
     await expect(clone.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
+    // The summary in the form's place, and the outputs folded, as today's.
+    await expect(clone.getByRole("status").filter({ hasText: "Clone complete" })).toBeVisible()
+    await expect(clone.locator(".form-field")).toHaveCount(0)
+    const outputsBar = clone.getByRole("button", { name: "View Outputs (5)" })
+    await expect(outputsBar).toHaveAttribute("aria-expanded", "false")
+    await expect(clone.getByLabel("Outputs", { exact: true })).toBeHidden()
+    await outputsBar.click()
+    await expect(clone.getByLabel("Outputs", { exact: true })).toBeVisible()
     await expect(clone.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(
       OUTPUT_NAMES,
     )
@@ -124,16 +142,6 @@ test.describe("GitClone in the window", () => {
     await after.getByRole("button", { name: "Run", exact: true }).click()
     await expect(after).toHaveAttribute("data-status", "Done")
     await expect(after).toHaveAttribute("data-outcome", "success")
-
-    // The folded settings, opened.
-    await clone.getByRole("button", { name: "Additional Settings" }).click()
-    await expect(clone.locator(".form-label")).toHaveText([
-      "Git URL*",
-      "Ref",
-      "Repo Path",
-      "Local Path",
-      "Adopt Checkout",
-    ])
 
     // Its prefilled settings start open, as today's do.
     await expect(vpc.getByRole("button", { name: "Additional Settings" })).toHaveAttribute(
@@ -157,6 +165,8 @@ test.describe("GitClone in the window", () => {
     await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(checkout).toHaveAttribute("data-status", "Done")
     await expect(checkout).toHaveAttribute("data-outcome", "success")
+    // It cloned nothing, so there is no summary to take the form's place: the form stays.
+    await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
     await expect(checkout.getByLabel("Log output", { exact: true })).toContainText(
       "from https://git.example.com/acme/infra.git.",
     )
@@ -173,6 +183,12 @@ test.describe("GitClone in the window", () => {
       "Failed: git could not clone https://git.example.com/acme/missing.git (exit 128)",
     )
     await expect(missing.getByLabel("Outputs", { exact: true })).toHaveCount(0)
+
+    // Reset brings the clone's form back, as today's Clone again does.
+    await clone.getByRole("button", { name: "Reset", exact: true }).click()
+    await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(
+      "https://git.example.com/acme/infra.git",
+    )
   })
 
   test("picks a checkout's folder with Browse…: Local Checkout's dialog opens in the working folder, and takes a folder picked there relative to it, one elsewhere whole with its error; Adopt Checkout's takes it whole", async ({

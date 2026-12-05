@@ -10,7 +10,9 @@
  * It draws the summary from what the clone found (`CloneFindings`),
  * which a run that cloned nothing, a local checkout's or Use existing's,
  * doesn't give, so those draw only the markdown. The frame's task view
- * below draws the form, the buttons, the log and the outputs.
+ * below draws the form, the buttons, the log and the outputs. As the block
+ * folds them (`folds`), the frame draws no form while the summary shows,
+ * and the outputs start folded, as today's.
  */
 import { Check, CheckCircle, Copy, FolderOpen } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"

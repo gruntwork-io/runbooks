@@ -31,7 +31,11 @@
  *   today's Command and Check say theirs (`messageOf`);
  * - folding: a task or credential block that asks to (`autoCollapse`)
  *   folds to its header each time it is done, and opens when the person
- *   opens it. A form never folds, nor a display block, which is never done;
+ *   opens it. A form never folds, nor a display block, which is never done.
+ *   A task whose block folds parts of its frame (`DocumentBlock.folds`)
+ *   draws no form while a run is done with a pass and findings, which its
+ *   view draws in the form's place, as today's GitClone's summary, and
+ *   starts its outputs folded;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/viewMap`), or its class's default. A display block's
  *   view gets its props filled when they read a value, but those its block
@@ -490,8 +494,16 @@ export function BlockFrame({
       ),
     )
   }
+  // Its block's view draws what the run found in the form's place, as today's GitClone's summary.
+  const formFolded =
+    block._tag === "Configured" &&
+    block.class === "task" &&
+    block.folds?.includes("form") === true &&
+    task?.status._tag === "Done" &&
+    task.status.outcome === "success" &&
+    task.findings !== undefined
   const fields =
-    withForm?.fields === undefined ? null : (
+    withForm?.fields === undefined || formFolded ? null : (
       <FormView
         shownErrors={revealed._tag === "Held" ? PRESSED : revealed}
         onLeave={(name) =>
@@ -1231,7 +1243,12 @@ function Foot({
           runbook={runbook}
         />
       ) : null}
-      {task === undefined ? null : <Outputs outputs={task.outputs} />}
+      {task === undefined ? null : (
+        <Outputs
+          outputs={task.outputs}
+          startsFolded={block.class === "task" && block.folds?.includes("outputs") === true}
+        />
+      )}
       {id === undefined
         ? null
         : scriptFiles.map((path) => (
@@ -1814,7 +1831,8 @@ function copiedValue(output: OutputView): string {
  * The outputs the block gives the blocks that read it, by name, as today's
  * View Outputs (ViewOutputs.tsx) draws them: a bar with their count that
  * folds them, open from the start, as today's Command's are once a run
- * gave some, and Copy JSON beside it. Each value is text, cut to three
+ * gave some, or folded, as today's GitClone's (`startsFolded`), and Copy
+ * JSON beside it. Each value is text, cut to three
  * lines with a long one's whole on hover, with its own copy button, or
  * a mask for a hidden one, whose value the window never gets. A task's
  * latest done run's, also once a rerun after it was cancelled
@@ -1822,10 +1840,13 @@ function copiedValue(output: OutputView): string {
  */
 function Outputs({
   outputs,
+  startsFolded = false,
 }: {
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
+  /** Folded until the person opens them (`DocumentBlock.folds`). */
+  readonly startsFolded?: boolean
 }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(!startsFolded)
   // What was copied last, while its button shows the check mark: an output's name, or all of them.
   const [copied, setCopied] = useState<{ readonly what: string | typeof ALL } | undefined>()
   const [notCopied, setNotCopied] = useState<string>()

@@ -436,6 +436,8 @@ const folderThere = (folder: string, working: string) =>
 
 export const gitClone = defineTask({
   name: "GitClone",
+  // Today's: a done clone's summary takes the form's place, and View Outputs starts closed.
+  folds: ["form", "outputs"],
   // It first shipped in v0.5.0 (9a47e6f4).
   since: "0.5.0",
   class: "task",
