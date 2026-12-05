@@ -20,6 +20,7 @@ import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
+import * as nearestModule from "./nearest.ts"
 import { parseRunbook, writtenProps } from "./parse.ts"
 
 const id = Schema.decodeSync(BlockId)
@@ -1336,6 +1337,37 @@ describe("parseRunbook", () => {
       expect(errorsOf(beyond).map((error) => error.message)).toEqual([more(2)])
       // The same count, in both blocks, is one error in the list.
       expect(configErrors(result)).toHaveLength(MAX_ERRORS + 1)
+    })
+
+    // The suggestion is a search of every block's id or output, and a
+    // reference past the errors listed gets no error to put it in.
+    it("searches for a suggestion only for an error it lists", () => {
+      const searches = (reading: number) => {
+        const search = spyOn(nearestModule, "nearest")
+        try {
+          const found = configErrors(
+            parse(
+              [
+                '<Run id="gone2" command="ls" />',
+                ...Array.from(
+                  { length: reading },
+                  (_, index) => `<Run id="r${index}" command="{{ .outputs.gone.k }}" />`,
+                ),
+              ].join("\n\n"),
+            ),
+          )
+          return [
+            found.filter(({ suggestion }) => suggestion !== undefined).length,
+            search.mock.calls.length,
+          ]
+        } finally {
+          search.mockRestore()
+        }
+      }
+      // Each read names `gone`, a letter from `gone2`.
+      expect(searches(MAX_ERRORS)).toEqual([MAX_ERRORS, MAX_ERRORS])
+      // The reads past the errors listed are counted, and searched for no more.
+      expect(searches(MAX_ERRORS + 50)).toEqual([MAX_ERRORS, MAX_ERRORS])
     })
   })
 
