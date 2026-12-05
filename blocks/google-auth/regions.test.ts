@@ -53,12 +53,18 @@ describe("GoogleAuth's regions", () => {
     const looks = request(
       Schema.decodeUnknownSync(googleAuth.props)({ title: "Sign in to Google Cloud" }),
     ).methodLooks
-    const lists = Object.entries(looks ?? {}).map(([method, look]) => [
+    const lists = Object.entries(looks ?? {}).map(([method, look]) => ({
       method,
-      look.fields?.["defaultRegion"]?.picker?.choices.map(({ value, label }) => [value, label]),
-    ])
+      regions: look.fields?.["defaultRegion"]?.picker?.choices.map(({ value, label }) => [
+        value,
+        label,
+      ]),
+    }))
     expect(lists).toEqual(
-      ["service_account", "oauth", "gcloud"].map((method) => [method, TODAYS_REGIONS]),
+      ["service_account", "oauth", "gcloud"].map((method) => ({
+        method,
+        regions: TODAYS_REGIONS.map(([code, name]) => [code, name]),
+      })),
     )
   })
 })

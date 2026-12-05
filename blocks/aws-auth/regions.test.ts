@@ -47,12 +47,18 @@ describe("AwsAuth's regions", () => {
     const looks = request(
       Schema.decodeUnknownSync(awsAuth.props)({ title: "Sign in to AWS" }),
     ).methodLooks
-    const lists = Object.entries(looks ?? {}).map(([method, look]) => [
+    const lists = Object.entries(looks ?? {}).map(([method, look]) => ({
       method,
-      look.fields?.["defaultRegion"]?.picker?.choices.map(({ value, label }) => [value, label]),
-    ])
+      regions: look.fields?.["defaultRegion"]?.picker?.choices.map(({ value, label }) => [
+        value,
+        label,
+      ]),
+    }))
     expect(lists).toEqual(
-      ["credentials", "sso", "profile"].map((method) => [method, TODAYS_REGIONS]),
+      ["credentials", "sso", "profile"].map((method) => ({
+        method,
+        regions: TODAYS_REGIONS.map(([code, name]) => [code, name]),
+      })),
     )
   })
 })
