@@ -103,6 +103,30 @@ describe("wrapParts", () => {
     ])
   })
 
+  it("keeps a URL's // whole, never wrapping just before a /", () => {
+    expect(wrapParts('"https://example.com/a/very/long/path/to/something"')).toEqual([
+      '"https://',
+      "example.",
+      "com/",
+      "a/",
+      "very/",
+      "long/",
+      "path/",
+      "to/",
+      'something"',
+    ])
+    for (const text of [
+      "a//b//c//d//e//f//g//h//i//",
+      "/./././././././././././././././.",
+      "s3://bucket-with-a-long-name/prefix//key",
+      "file:///Users/someone/projects/runbooks",
+    ]) {
+      const parts = wrapParts(text)
+      expect(parts.join("")).toBe(text)
+      for (const part of parts.slice(1)) expect(part.startsWith("/")).toBe(false)
+    }
+  })
+
   it("wraps JSON held in a string, as an IAM policy is, into short parts", () => {
     const policy = JSON.stringify({
       Version: "2012-10-17",
