@@ -4540,7 +4540,11 @@ describe("a level with no target", () => {
       [{ account: "111", role: null }],
       [{ account: "111", role: "ReadOnly" }],
     ])
-    expect(argsOf("cloud", "targets")).toEqual([["role", Option.some("111"), Option.none()]])
+    // The level is listed before each choice, so the block can show what it chooses from while it selects.
+    expect(argsOf("cloud", "targets")).toEqual([
+      ["role", Option.some("111"), Option.none()],
+      ["role", Option.some("111"), Option.none()],
+    ])
   })
 
   it("asks for a level that is not optional when the provider answers no target for it", async () => {
