@@ -199,9 +199,10 @@ export function wrapParts(text: string): string[] {
   const parts: string[] = []
   let current = ""
   for (const word of text.split(/(\s+)/)) {
-    // After a comma always. After the others, not right after a quote or bracket:
-    // `"/subscriptions/` wraps after `subscriptions/`.
-    const pieces = word.length >= LONG_WORD ? word.split(/(?<=,)|(?<=[^"[][/._:-])/) : [word]
+    // After a comma always. After the others, not right after a quote or bracket,
+    // `"/subscriptions/` wraps after `subscriptions/`, and not before a /, so
+    // `https://` stays whole.
+    const pieces = word.length >= LONG_WORD ? word.split(/(?<=,)|(?<=[^"[][/._:-])(?!\/)/) : [word]
     pieces.forEach((piece, i) => {
       if (i > 0) {
         parts.push(current)
