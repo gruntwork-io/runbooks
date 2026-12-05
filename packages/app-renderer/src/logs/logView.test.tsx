@@ -1259,13 +1259,15 @@ describe("a task's log download", () => {
         expect(json?.type).toBe("application/json;charset=utf-8")
         const entries: unknown[] = JSON.parse(await json!.text)
         expect(entries).toHaveLength(301)
+        // Each timed when the engine took its line, not by the time its text starts with.
         expect(entries[0]).toEqual({
-          timestamp: "2026-01-04T12:30:00Z",
+          timestamp: "2026-12-03T22:00:14.000Z",
           level: "INFO",
           message: "step 0",
           block_id: BLOCK,
         })
         expect(entries[300]).toEqual({
+          timestamp: "2026-12-03T22:00:14.000Z",
           level: "ERROR",
           message: "it broke\n  at the end",
           block_id: BLOCK,
