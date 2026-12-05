@@ -1073,16 +1073,25 @@ export function makeCredentials(
 
   /**
    * The level a Ready block's view offers a button to change, for a block
-   * whose request asks for one: the first level after sign-in it does not pin.
+   * whose request asks for one: the first level after sign-in it does not
+   * pin, unless the identity's login fixes it (`changeFixedFor`).
    */
-  const changeOffered = (credential: Credential): Pick<Ready, "change"> => {
+  const changeOffered = (credential: Credential, identity: Identity): Pick<Ready, "change"> => {
     const { request, opened } = credential
     if (request?.offersChange !== true || Option.isNone(opened)) return {}
     const level = opened.value.info.levels.find(
       (candidate) =>
         candidate.chosen === "afterSignIn" && !Object.hasOwn(request.pins, candidate.name),
     )
-    return level === undefined ? {} : { change: { level: level.name, label: level.label } }
+    if (level === undefined) return {}
+    const fixed = request.changeFixedFor
+    if (
+      fixed !== undefined &&
+      Object.hasOwn(fixed, level.name) &&
+      fixed[level.name]?.includes(identity.kind)
+    )
+      return {}
+    return { change: { level: level.name, label: level.label } }
   }
 
   /** The one place a block's state changes, and where the provider's words in it are made fit to show. */
@@ -1104,7 +1113,7 @@ export function makeCredentials(
         _tag: "Ready",
         identity: next.identity,
         source: next.source,
-        ...changeOffered(credential),
+        ...changeOffered(credential, next.identity),
       }
     } else if (next._tag === "ChoosingTarget") {
       const { toward, ...choosing } = next

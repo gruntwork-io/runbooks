@@ -1717,6 +1717,13 @@ export interface CredentialRequest {
    */
   readonly offersChange?: boolean
   /**
+   * With `offersChange`, by level name, the identity kinds whose target at
+   * that level their login fixes (a service principal's tenant): a Ready
+   * block with such an identity has no button to change that level, though
+   * the engine still takes a ChangeTarget there. None when absent.
+   */
+  readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
+  /**
    * The levels the provider chooses before sign-in that the sign-in form
    * asks, by level name, each with the block's words for it, as today's
    * GitAuth asks its host above its tabs. The form asks such a level when

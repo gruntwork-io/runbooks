@@ -70,6 +70,7 @@ describe("AzureAuth's request", () => {
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
       methodLooks: expect.any(Object),
       offersChange: true,
+      changeFixedFor: { tenant: ["servicePrincipal"] },
     })
   })
 
