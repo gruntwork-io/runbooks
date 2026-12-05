@@ -102,6 +102,7 @@ const barOf = async (
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   const engine = await clientOf(main)
   const requests = makeSessionRequests()

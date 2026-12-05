@@ -552,6 +552,7 @@ const followingViews = (...views: BlockView[]): Following => {
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
 }
 
@@ -3933,6 +3934,7 @@ describe("a block's frame, following the engine", () => {
           hide: () => Effect.void,
           keepWidth: () => Effect.void,
           pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+          lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
         },
         placed({ id: "greet" }),
       )

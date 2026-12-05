@@ -14,9 +14,9 @@
  * With none, as a page rendered on its own, no block has a view, no trust
  * or setting is read, and nothing is asked.
  */
-import { Effect, Semaphore } from "effect"
+import { Effect, type Schema, Semaphore } from "effect"
 import { createContext, useContext, useSyncExternalStore } from "react"
-import type { Hidden, ViewRequest } from "@runbooks/blocks/viewMap"
+import type { Hidden, LookedUp, ViewRequest } from "@runbooks/blocks/viewMap"
 import type {
   ActResult,
   ApprovalId,
@@ -39,6 +39,7 @@ import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
+import { lookUp } from "./lookup.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
@@ -161,6 +162,12 @@ export interface Following {
    * cancelled, or why no path came (`pickPath.ts`).
    */
   readonly pickPath: (browse: PathBrowse) => Effect.Effect<Picked>
+  /**
+   * Asks the lookup of `block` for `request`, as JSON its block's schema
+   * decodes (`lookup.ts`): the reply its block gave, or the words to show
+   * for why there is none.
+   */
+  readonly lookup: (block: BlockView["block"], request: Schema.Json) => Effect.Effect<LookedUp>
 }
 
 export const FollowingContext = createContext<Following>({
@@ -179,6 +186,8 @@ export const FollowingContext = createContext<Following>({
   hide: () => Effect.void,
   keepWidth: () => Effect.void,
   pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+  lookup: () =>
+    Effect.succeed({ _tag: "Failed", said: "No engine answers this window's lookups." }),
 })
 
 /** The view of `block` the engine sent last, if it sent one. */
@@ -374,6 +383,7 @@ export function followingOf(
     keepWidth: (width) =>
       widthsInTurn.withPermit(askToChange(engine, settingsNow, { runbookWidth: width })),
     pickPath: (browse) => pickPath(engine, session, browse),
+    lookup: (block, request) => lookUp(engine, session, block, request),
     start: () => {
       const stopReading = scriptFiles.start()
       const fiber = Effect.runFork(

@@ -45,6 +45,7 @@ const noticeOf = async (live: Partial<Live> = {}) => {
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   const requests = makeSessionRequests()
   render(

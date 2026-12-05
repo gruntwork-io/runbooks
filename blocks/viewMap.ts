@@ -93,6 +93,15 @@ export interface Hidden {
 }
 
 /**
+ * What a view's lookup came to (`ViewProps.lookup`): the reply its block
+ * gave, as the JSON its schema encoded, or the words to show for why there
+ * is none, which hold no token.
+ */
+export type LookedUp =
+  | { readonly _tag: "Replied"; readonly reply: Schema.Json }
+  | { readonly _tag: "Failed"; readonly said: string }
+
+/**
  * What a block's view gets. `F` is what its block's runs find
  * (`TaskBlock.findings`), and `V` what it reads for its view
  * (`ViewData`): each never for a block that has none.
@@ -118,6 +127,24 @@ export interface ViewProps<P, F = never, V = never> {
    */
   readonly findings?: F
   readonly act: (request: ViewRequest) => void
+  /**
+   * Asks the block's lookup (`TaskBlock.lookup`) `request`, as JSON its
+   * schema decodes, for a person's choice: `done` gets what came of it,
+   * once. The function it returns stops the ask, as the view does when its
+   * choice moves on: `done` is not called after it. A block with no
+   * lookup, or an untrusted session, is a `Failed` that says so.
+   */
+  readonly lookup: (request: Schema.Json, done: (outcome: LookedUp) => void) => () => void
+  /**
+   * What the view draws in the block's own form: `node` under the field
+   * `field`, and `placeholder` in its empty box, for as long as this is
+   * drawn. Nothing until the form has drawn the field, and for a block
+   * with no form.
+   */
+  readonly slot: (
+    field: string,
+    content: { readonly node?: ReactNode; readonly placeholder?: string },
+  ) => ReactNode
   readonly hidden: Hidden
   /**
    * A form's fields, as the engine has them (`BlockView.fields`), which the

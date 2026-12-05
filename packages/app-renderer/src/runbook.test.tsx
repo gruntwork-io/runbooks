@@ -98,6 +98,7 @@ const followingWith = (live: Live): Following => {
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
 }
 
@@ -338,6 +339,7 @@ describe("the runbook page", () => {
             hide: () => Effect.void,
             keepWidth: () => Effect.void,
             pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+            lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
           }}
         >
           <Runbook session={session} document={document({})} />
