@@ -330,7 +330,6 @@ export interface Unread {
   readonly why: string
 }
 
-/** What every fixture covers, and each it couldn't read. */
 /**
  * Notes in `found` what `tests`, the test cases of the fixture in
  * `folder`, cover of `document`, its runbook, as `clients` run them.
