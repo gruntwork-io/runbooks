@@ -668,6 +668,29 @@ describe("TemplateInline's render of its file", () => {
     })
   })
 
+  // Copy raw file puts the file on the clipboard: the marks are no part of it.
+  it("gives the file's own text beside the text it shows when the file holds an invisible character, and none when it holds none", async () => {
+    const [marked] = await rendered("t", () =>
+      Effect.succeed({ text: "a\u200Bb\n", length: 4, millis: 1 }),
+    )
+    expect(marked).toEqual({
+      _tag: "Rendered",
+      file: "f.txt",
+      text: "a[U+200B]b\n",
+      raw: "a\u200Bb\n",
+    })
+    const [plain] = await rendered("t", () =>
+      Effect.succeed({ text: "a\tb\n", length: 4, millis: 1 }),
+    )
+    expect(plain).toEqual({ _tag: "Rendered", file: "f.txt", text: "a\tb\n" })
+    // A file cut to show is no file to copy.
+    const [cut] = await rendered("t", () =>
+      Effect.succeed({ text: "a\u200B".repeat(5), length: 12, millis: 1 }),
+    )
+    expect(cut).toMatchObject({ _tag: "Rendered", cut: 2 })
+    expect(cut).not.toHaveProperty("raw")
+  })
+
   // The template it renders is its code fence's text and a line break.
   it("renders a template of `MAX_PREVIEW_CHARS`, its line break counted, and none longer", async () => {
     const at = await rendered("z".repeat(MAX_PREVIEW_CHARS - 1), (template) =>

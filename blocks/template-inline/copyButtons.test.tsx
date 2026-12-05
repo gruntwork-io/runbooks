@@ -59,6 +59,18 @@ describe("TemplateInline's copy buttons", () => {
     expect(checked("Copy local path")).toBe(true)
   })
 
+  it("copy the file's own text, not the marks the block shows for an invisible character, which the file doesn't hold", async () => {
+    draw({
+      _tag: "Rendered",
+      file: "app.yaml",
+      text: "name:[U+200B] edge\n",
+      raw: "name:\u200B edge\n",
+    })
+    const user = userEvent.setup()
+    await user.click(button("Copy raw file"))
+    expect(await window.navigator.clipboard.readText()).toBe("name:\u200B edge\n")
+  })
+
   it("show the check mark for two seconds, as today's", async () => {
     draw({ _tag: "Rendered", file: "app.yaml", text: "a" })
     const user = userEvent.setup()

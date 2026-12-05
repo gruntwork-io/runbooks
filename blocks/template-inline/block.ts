@@ -232,6 +232,15 @@ export const RenderedFile = Schema.Union([
     file: Schema.String,
     text: PreviewText,
     cut: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+    /**
+     * The file's own text, for the window's Copy raw file, when it differs
+     * from `text`: the file holds an invisible character, which `text`
+     * marks. It is never drawn, and an agent is given it marked, as it is
+     * every string of a block's view data. Absent for a text `cut` shows
+     * part of, which has no Copy raw file, and for one with no invisible
+     * character, which `text` is.
+     */
+    raw: Schema.optionalKey(PreviewText),
   }),
   /** The template could not be rendered: boilerplate's message, which holds no sensitive value. */
   Schema.TaggedStruct("Failed", { file: Schema.String, message: PreviewText }),
