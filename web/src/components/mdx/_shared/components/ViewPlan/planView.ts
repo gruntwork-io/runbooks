@@ -231,6 +231,8 @@ const FOLD_AT = 3
 export interface ResourceItem {
   resource: PlanResourceChange
   parts: AddressParts
+  /** What else happens to it, where it's in more than one list: "also updated" */
+  also?: string
 }
 
 /** An item of the resource list: one resource, or a folded run of one resource's instances. */
@@ -244,23 +246,55 @@ export interface ResourceGroup {
   count: number
 }
 
+/** What an action does to a resource, as a list says what else happens to one. */
+const ACTION_DONE: Record<PlanAction, string> = {
+  create: "created",
+  update: "updated",
+  replace: "replaced",
+  delete: "destroyed",
+  forget: "forgotten",
+  import: "imported",
+  move: "moved",
+  read: "read",
+}
+
 /**
- * A unit's resources by action, most destructive first. Within a group, a
- * resource with FOLD_AT or more instances is one item holding them, in key
- * order.
+ * Every action a resource's change takes: its own, and an import or a move
+ * that comes with it, which the counts count apart.
+ */
+function actionsOf(resource: PlanResourceChange): PlanAction[] {
+  const actions = [resource.action]
+  if (resource.importing && resource.action !== "import") actions.push("import")
+  if (resource.previousAddress && resource.action !== "move") actions.push("move")
+  return actions
+}
+
+/**
+ * A unit's resources by action, most destructive first, each group listing
+ * what its count counts. A resource imported or moved as well as changed is
+ * in both groups, saying what else happens to it. Within a group, a resource
+ * with FOLD_AT or more instances is one item holding them, in key order.
  */
 export function resourceGroups(resources: readonly PlanResourceChange[]): ResourceGroup[] {
   const groups: ResourceGroup[] = []
   for (const action of ACTION_ORDER) {
-    const ofAction = resources.filter((r) => r.action === action)
+    const ofAction = resources.filter((r) => actionsOf(r).includes(action))
     if (ofAction.length === 0) continue
     const families = new Map<string, ResourceItem[]>()
     for (const resource of ofAction) {
       const parts = splitAddress(resource.address)
       const id = `${parts.prefix}${parts.type}.${parts.name}`
+      const others = actionsOf(resource).filter((a) => a !== action)
+      const item: ResourceItem = {
+        resource,
+        parts,
+        ...(others.length > 0
+          ? { also: `also ${others.map((a) => ACTION_DONE[a]).join(" and ")}` }
+          : {}),
+      }
       const family = families.get(id)
-      if (family) family.push({ resource, parts })
-      else families.set(id, [{ resource, parts }])
+      if (family) family.push(item)
+      else families.set(id, [item])
     }
     const items: ResourceListItem[] = []
     for (const [id, members] of families) {
@@ -309,15 +343,20 @@ export function unitTabs(unit: PlanUnit): UnitTab[] {
   return tabs
 }
 
+/** The addresses a group lists, in its order, a run's members included. */
+export const groupAddresses = (group: ResourceGroup): string[] =>
+  group.items.flatMap((item) =>
+    item.kind === "resource"
+      ? [item.resource.address]
+      : item.members.map((m) => m.resource.address),
+  )
+
 /** The resource a tab opens on: the first in its list. With no action, the first tab's. */
 export function firstResource(
   resources: readonly PlanResourceChange[],
   action?: PlanAction,
 ): string | null {
   const groups = resourceGroups(resources)
-  const first = (action ? groups.find((g) => g.action === action) : groups[0])?.items[0]
-  if (!first) return null
-  return first.kind === "resource"
-    ? first.resource.address
-    : (first.members[0]?.resource.address ?? null)
+  const group = action ? groups.find((g) => g.action === action) : groups[0]
+  return (group && groupAddresses(group)[0]) ?? null
 }

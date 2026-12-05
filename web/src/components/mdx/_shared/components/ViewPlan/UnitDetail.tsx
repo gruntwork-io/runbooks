@@ -18,6 +18,7 @@ import {
   ACTION_WORD,
   errorIgnored,
   firstResource,
+  groupAddresses,
   resourceGroups,
   splitAddress,
   type ResourceGroup,
@@ -87,11 +88,11 @@ export function UnitDetail({
     key && key !== "outputs" ? firstResource(unit.resources, key) : null
   const [address, setAddress] = useState(() => firstOf(tab))
   const group = resourceGroups(unit.resources).find((g) => g.action === tab) ?? null
-  const inTab = (r: PlanResourceChange) => r.action === group?.action
-  const resource =
-    unit.resources.find((r) => r.address === address && inTab(r)) ??
-    unit.resources.find(inTab) ??
-    null
+  // The tab's list, in its order, which holds an imported or moved resource
+  // under its own action's tab too.
+  const listed = group ? groupAddresses(group) : []
+  const shown = address && listed.includes(address) ? address : (listed[0] ?? null)
+  const resource = unit.resources.find((r) => r.address === shown) ?? null
   const listRef = useRef<HTMLElement>(null)
   const paneRef = useRef<HTMLDivElement>(null)
   const tablistRef = useRef<HTMLDivElement>(null)
@@ -503,6 +504,7 @@ function ResourceButton({
           <span className="text-foreground">
             <Breakable text={parts.key} />
           </span>
+          {item.also && <AlsoNote text={item.also} />}
         </span>
       ) : (
         <>
@@ -514,11 +516,17 @@ function ResourceButton({
           </span>
           <span className="text-[11.5px] text-panel-muted-foreground [overflow-wrap:anywhere]">
             <Breakable text={`${parts.prefix}${parts.type}`} />
+            {item.also && <AlsoNote text={item.also} />}
           </span>
         </>
       )}
     </button>
   )
+}
+
+/** What else happens to a resource another tab lists too: "also updated". */
+function AlsoNote({ text }: { text: string }) {
+  return <span className="font-sans text-panel-muted-foreground"> · {text}</span>
 }
 
 /**
