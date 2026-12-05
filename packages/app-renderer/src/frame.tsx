@@ -123,8 +123,10 @@ import {
   Fragment,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react"
 import {
@@ -143,8 +145,10 @@ import {
   fieldLabel,
   type IconName,
   type Instruction,
+  type LogPage,
   type NextRun,
   type OutputView,
+  type PlanView,
   type QuestionView,
   type ShownView,
   describeShowCondition,
@@ -165,10 +169,13 @@ import {
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
-import { LogView } from "./logs/logView.tsx"
+import { stripAnsi } from "./logs/ansi.ts"
+import { LogView, type LogViewHandle } from "./logs/logView.tsx"
+import { useRunLog, wholeLog } from "./logs/runLog.ts"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { filesOf, NextRunView } from "./nextRun.tsx"
 import { place } from "./place.ts"
+import { ViewPlan } from "./plan/viewPlan.tsx"
 import { ScriptChange } from "./scriptChange.tsx"
 import { ScriptText } from "./scriptText.tsx"
 import { SourceView } from "./sourceView.tsx"
@@ -1211,8 +1218,9 @@ function CancelWaited({
 
 /**
  * The block's foot, as today's draws a script block's: full-width bars
- * under its icon column. A task's log first, from before any run, then its
- * outputs, then a source view for each script file it names. Once a run
+ * under its icon column. A task's plan first, once a run has written one,
+ * then its log, from before any run, then its outputs, then a source view
+ * for each script file it names. Once a run
  * has ended, its panels take a tint from how (`data-panel-tone`: success,
  * warn or fail), which bg-panel reads (theme.css), as today's. A task that
  * runs no process has no log, as today's Template has none, unless its run
@@ -1234,6 +1242,8 @@ function Foot({
   readonly factsAbove: ReadonlySet<string>
 }) {
   const { id } = block
+  // The log, which View Plan's Show in logs asks for a unit's lines.
+  const logs = useRef<LogViewHandle>(null)
   // Only a task runs script files, and has a log and outputs at its foot.
   const scriptFiles = block.class === "task" ? (block.scriptFiles ?? []) : []
   const task = block.class === "task" && view?.class === "task" ? view : undefined
@@ -1245,8 +1255,12 @@ function Foot({
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
   return (
     <div className="block-foot" data-panel-tone={toneOf(task?.status)}>
+      {log && task?.plan !== undefined ? (
+        <FootPlan block={task.block} page={task.log} plan={task.plan} logs={logs} />
+      ) : null}
       {log && task !== undefined ? (
         <LogView
+          ref={logs}
           block={task.block}
           idAsWritten={block.idAsWritten}
           page={task.log}
@@ -1261,6 +1275,35 @@ function Foot({
             <SourceView key={path} block={id} path={path} factsAbove={factsAbove.has(path)} />
           ))}
     </div>
+  )
+}
+
+/**
+ * A task's plan, as today's ScriptBlock draws it above its log. Show in
+ * logs asks the log for a unit's lines, and is there for a unit whose
+ * `[unit]` a line of the log has as the log shows it, colors taken out:
+ * the lines the log holds, as its search reads them.
+ */
+function FootPlan({
+  block,
+  page,
+  plan,
+  logs,
+}: {
+  readonly block: BlockView["block"]
+  /** The page of the run's log the window follows. */
+  readonly page: LogPage | undefined
+  readonly plan: PlanView
+  readonly logs: RefObject<LogViewHandle | null>
+}) {
+  const whole = useRunLog(block, true)
+  const shown = page === undefined ? undefined : (wholeLog(whole, page) ?? page)
+  return (
+    <ViewPlan
+      plan={plan}
+      logHas={(text) => shown?.lines.some((line) => stripAnsi(line.text).includes(text)) === true}
+      onShowInLogs={(unit) => logs.current?.showLinesWith(`[${unit}]`)}
+    />
   )
 }
 
