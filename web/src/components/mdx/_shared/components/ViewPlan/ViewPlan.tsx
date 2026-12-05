@@ -15,6 +15,7 @@ import {
   unitResult,
   unplannedNote,
   type ResultKind,
+  type TabKey,
 } from "./planView"
 import { UnitDetail } from "./UnitDetail"
 
@@ -55,14 +56,16 @@ const barTotal = (counts: PlanCounts): number =>
 /**
  * The block's plan as a stack overview: a row per unit with its result and
  * what it changes, on one scale for the whole stack. A unit opens under its
- * row, with its resources by action and each one's change in plan notation.
- * Units with no changes fold into one line.
+ * row, with a tab for each action it changes resources by and each one's
+ * change in plan notation. Units with no changes fold into one line.
  */
 export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
   const [open, setOpen] = useState(true)
   // The open unit: undefined until the reader picks one, null once they close it.
   const [chosen, setChosen] = useState<string | null | undefined>(undefined)
   const [showQuiet, setShowQuiet] = useState(false)
+  // Each unit's open tab, so a unit opened again shows the tab the reader left.
+  const [tabs, setTabs] = useState<Record<string, TabKey>>({})
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const detailIds = useId()
   if (!plan) return null
@@ -172,6 +175,8 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
             <UnitDetail
               key={unit.name}
               unit={unit}
+              tab={tabs[unit.name]}
+              onTabChange={(tab) => setTabs({ ...tabs, [unit.name]: tab })}
               onShowInLogs={
                 onShowInLogs && inLogs(unit.name) ? () => onShowInLogs(unit.name) : undefined
               }

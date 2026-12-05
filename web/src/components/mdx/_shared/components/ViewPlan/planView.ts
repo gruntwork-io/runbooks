@@ -1,6 +1,6 @@
 /**
  * What the View Plan panel shows of a plan summary: each unit's result, its
- * counts in words, and its resources grouped by action.
+ * counts in words, and its resources grouped by action, a tab for each.
  */
 import {
   hasChanges,
@@ -10,7 +10,7 @@ import {
   type PlanUnit,
 } from "@/lib/planSummary"
 
-/** The word for an action, as a pill or a group heading says it. */
+/** The word for an action, as a pill says it. */
 export const ACTION_WORD: Record<PlanAction, string> = {
   create: "Create",
   update: "Update",
@@ -31,6 +31,7 @@ const ACTION_ORDER: readonly PlanAction[] = [
   "create",
   "import",
   "move",
+  "read",
 ]
 
 type CountKey = keyof PlanCounts
@@ -271,9 +272,43 @@ export function resourceGroups(resources: readonly PlanResourceChange[]): Resour
   return groups
 }
 
-/** The resource a unit's detail opens on: the first in its list. */
-export function firstResource(resources: readonly PlanResourceChange[]): string | null {
-  const first = resourceGroups(resources)[0]?.items[0]
+/** A tab of a unit's detail: an action it changes resources by, or its outputs. */
+export type TabKey = PlanAction | "outputs"
+
+export interface UnitTab {
+  key: TabKey
+  /** What it changes, as the unit's header says it: "24 to create", "1 output" */
+  text: string
+}
+
+/**
+ * A unit's tabs: one for each action it changes resources by, most
+ * destructive first, then one for its outputs. A tab counts what the plan
+ * does, which can be more than the resources it lists.
+ */
+export function unitTabs(unit: PlanUnit): UnitTab[] {
+  const tabs: UnitTab[] = resourceGroups(unit.resources).map(({ action, count }) => {
+    const phrase = COUNT_PHRASES.find((p) => p.action === action)
+    return {
+      key: action,
+      text: phrase
+        ? `${unit.counts[phrase.key] || count} ${phrase.phrase}`
+        : `${count} to ${ACTION_WORD[action].toLowerCase()}`,
+    }
+  })
+  const outputs = unit.outputs.length
+  if (outputs > 0)
+    tabs.push({ key: "outputs", text: `${outputs} output${outputs === 1 ? "" : "s"}` })
+  return tabs
+}
+
+/** The resource a tab opens on: the first in its list. With no action, the first tab's. */
+export function firstResource(
+  resources: readonly PlanResourceChange[],
+  action?: PlanAction,
+): string | null {
+  const groups = resourceGroups(resources)
+  const first = (action ? groups.find((g) => g.action === action) : groups[0])?.items[0]
   if (!first) return null
   return first.kind === "resource"
     ? first.resource.address

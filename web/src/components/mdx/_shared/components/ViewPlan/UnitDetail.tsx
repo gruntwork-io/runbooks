@@ -1,26 +1,52 @@
-import { ChevronRight, Copy, SquareTerminal } from "lucide-react"
-import { useId, useRef, useState, type Ref } from "react"
+import { ArrowRightFromLine, ChevronRight, Copy, SquareTerminal } from "lucide-react"
+import { useId, useRef, useState, type KeyboardEvent, type Ref } from "react"
 import { CopyIconButton } from "@/components/layout/CopyIconButton"
-import { Button } from "@/components/ui/button"
-import type { PlanResourceChange, PlanUnit } from "@/lib/planSummary"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import type { PlanAction, PlanResourceChange, PlanUnit } from "@/lib/planSummary"
 import { cn } from "@/lib/utils"
-import { ACTION_ICON, ACTION_TEXT, ActionPill } from "./ActionPill"
+import { ACTION_ICON, ACTION_TEXT } from "./ActionPill"
 import { Breakable, PlanCode } from "./PlanCode"
 import {
   ACTION_WORD,
-  countPhrases,
   errorIgnored,
   firstResource,
   resourceGroups,
   splitAddress,
+  type ResourceGroup,
   type ResourceItem,
+  type TabKey,
+  unitTabs,
 } from "./planView"
 
-/** A copy button's hover that shows on the panel's surface, where the title bar's wouldn't. */
-const COPY_ON_PANEL = "hover:bg-panel-selected"
+/** An icon button's hover that shows on the panel's surface, where the title bar's wouldn't. */
+const HOVER_ON_PANEL = "hover:bg-panel-selected"
+
+/** The open tab's underline, in its icon's color. The tab's words say what it is. */
+const TAB_UNDERLINE: Record<TabKey, string> = {
+  create: "shadow-[inset_0_-2px_0_var(--color-panel-success)]",
+  update: "shadow-[inset_0_-2px_0_var(--color-warning-foreground)]",
+  forget: "shadow-[inset_0_-2px_0_var(--color-warning-foreground)]",
+  replace: "shadow-[inset_0_-2px_0_var(--color-panel-destructive)]",
+  delete: "shadow-[inset_0_-2px_0_var(--color-panel-destructive)]",
+  import: "shadow-[inset_0_-2px_0_var(--color-panel-info)]",
+  move: "shadow-[inset_0_-2px_0_var(--color-panel-info)]",
+  read: "shadow-[inset_0_-2px_0_var(--color-panel-muted-foreground)]",
+  outputs: "shadow-[inset_0_-2px_0_var(--color-foreground)]",
+}
+
+/** An output's change, signed as OpenTofu's "Changes to Outputs" signs it. */
+function outputSign(action: PlanAction): { sign: string; className: string } {
+  if (action === "create") return { sign: "+", className: "text-panel-success" }
+  if (action === "delete") return { sign: "-", className: "text-panel-destructive" }
+  return { sign: "~", className: "text-warning-foreground" }
+}
 
 interface UnitDetailProps {
   unit: PlanUnit
+  /** The tab the reader last opened in this unit, if any */
+  tab?: TabKey | undefined
+  /** Keeps the tab the reader opens, for when the unit opens again */
+  onTabChange: (tab: TabKey) => void
   /** Opens the logs on this unit's lines, when they have any */
   onShowInLogs?: (() => void) | undefined
   /** Opens another unit, as a stopped-early unit's link to the one that failed does */
@@ -30,15 +56,37 @@ interface UnitDetailProps {
 }
 
 /**
- * One unit opened under its overview row: what it changes by action, its
- * outputs, and the selected resource in plan notation. A unit that didn't
- * plan says why.
+ * One unit opened under its overview row. Its header counts what it changes
+ * by action, and each count is a tab: its resources, with the selected one
+ * in plan notation, or its outputs. A unit that changes nothing, or didn't
+ * plan, says why.
  */
-export function UnitDetail({ unit, onShowInLogs, onOpenUnit, hasUnit }: UnitDetailProps) {
-  const [address, setAddress] = useState(() => firstResource(unit.resources))
-  const resource = unit.resources.find((r) => r.address === address) ?? unit.resources[0] ?? null
+export function UnitDetail({
+  unit,
+  tab: lastTab,
+  onTabChange,
+  onShowInLogs,
+  onOpenUnit,
+  hasUnit,
+}: UnitDetailProps) {
+  const tabs = unitTabs(unit)
+  // The first tab is the most destructive.
+  const tab = tabs.find((t) => t.key === lastTab)?.key ?? tabs[0]?.key ?? null
+  const firstOf = (key: TabKey | null) =>
+    key && key !== "outputs" ? firstResource(unit.resources, key) : null
+  const [address, setAddress] = useState(() => firstOf(tab))
+  const group = resourceGroups(unit.resources).find((g) => g.action === tab) ?? null
+  const inTab = (r: PlanResourceChange) => r.action === group?.action
+  const resource =
+    unit.resources.find((r) => r.address === address && inTab(r)) ??
+    unit.resources.find(inTab) ??
+    null
   const listRef = useRef<HTMLElement>(null)
   const paneRef = useRef<HTMLDivElement>(null)
+  const tabRefs = useRef(new Map<TabKey, HTMLButtonElement>())
+  const ids = useId()
+  const tabId = (key: TabKey) => `${ids}-tab-${key}`
+  const panelId = `${ids}-panel`
 
   /** Show a resource. Where the pane is under the list, not beside it, bring it into view. */
   const pick = (next: string) => {
@@ -55,70 +103,167 @@ export function UnitDetail({ unit, onShowInLogs, onOpenUnit, hasUnit }: UnitDeta
     }
   }
 
+  /** Open a tab on its first resource, so the code always matches the list. */
+  const openTab = (key: TabKey) => {
+    onTabChange(key)
+    setAddress(firstOf(key))
+  }
+
+  /** Arrows, Home and End move along the tabs, and open the one they reach. */
+  const moveFrom = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = tabs.length - 1
+    const to =
+      event.key === "ArrowRight"
+        ? index === last
+          ? 0
+          : index + 1
+        : event.key === "ArrowLeft"
+          ? index === 0
+            ? last
+            : index - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? last
+              : null
+    const next = to === null ? undefined : tabs[to]
+    if (!next) return
+    event.preventDefault()
+    openTab(next.key)
+    tabRefs.current.get(next.key)?.focus()
+  }
+
   return (
     <section
       aria-label={unit.name}
       className="overflow-hidden rounded-sm border border-border bg-panel"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border py-1.5 pr-2 pl-3">
-        <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-foreground">
-          {countPhrases(unit.counts).map(({ action, text }) => {
-            const Icon = ACTION_ICON[action]
-            return (
-              <span key={action} className="inline-flex items-center gap-1">
-                <Icon aria-hidden className={cn("size-3", ACTION_TEXT[action])} />
-                {text}
-              </span>
-            )
-          })}
-        </span>
-        <span className="flex-1" />
-        {onShowInLogs && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onShowInLogs}
-            className="h-6 gap-1.5 px-2 text-xs text-foreground"
+      {/* One row at any width: the tabs scroll sideways, and the buttons stay on the right. */}
+      <div className="flex items-stretch gap-2.5 border-b border-border pr-1.5 pl-3">
+        {tabs.length > 0 && (
+          <div
+            role="tablist"
+            aria-label={`Changes in ${unit.name}`}
+            className="flex min-w-0 flex-1 gap-x-3.5 overflow-x-auto"
           >
-            <SquareTerminal aria-hidden className="size-3.5" />
-            Show in logs
-          </Button>
+            {tabs.map(({ key, text }, index) => {
+              const Icon = key === "outputs" ? ArrowRightFromLine : ACTION_ICON[key]
+              const selected = key === tab
+              return (
+                <button
+                  key={key}
+                  ref={(el) => {
+                    if (el) tabRefs.current.set(key, el)
+                    else tabRefs.current.delete(key)
+                  }}
+                  type="button"
+                  role="tab"
+                  id={tabId(key)}
+                  aria-selected={selected}
+                  aria-controls={panelId}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => openTab(key)}
+                  onKeyDown={(event) => moveFrom(event, index)}
+                  className={cn(
+                    "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground",
+                    selected
+                      ? cn("font-semibold", TAB_UNDERLINE[key])
+                      : "hover:shadow-[inset_0_-2px_0_var(--color-border)]",
+                  )}
+                >
+                  <Icon
+                    aria-hidden
+                    className={cn(
+                      "size-3",
+                      key === "outputs" ? "text-panel-muted-foreground" : ACTION_TEXT[key],
+                    )}
+                  />
+                  {text}
+                </button>
+              )
+            })}
+          </div>
         )}
-        <CopyIconButton
-          value={unit.name}
-          icon={Copy}
-          label={`Copy unit path ${unit.name}`}
-          copiedLabel={`Copied ${unit.name}`}
-          className={COPY_ON_PANEL}
-        />
+        <span
+          className={cn(
+            "my-1.5 ml-auto flex shrink-0 items-center gap-0.5",
+            tabs.length > 0 && "border-l border-border pl-1.5",
+          )}
+        >
+          {onShowInLogs && <ShowInLogsButton onClick={onShowInLogs} />}
+          <CopyIconButton
+            value={unit.name}
+            icon={Copy}
+            label={`Copy unit path ${unit.name}`}
+            copiedLabel={`Copied ${unit.name}`}
+            className={HOVER_ON_PANEL}
+          />
+        </span>
       </div>
 
-      {unit.errored && unit.resources.length > 0 && (
+      {unit.errored && tabs.length > 0 && (
         <p className="border-b border-border px-3 py-2 text-xs text-foreground">
           The plan errored partway. This is what it got to.
         </p>
       )}
-      {errorIgnored(unit) && unit.resources.length > 0 && (
+      {errorIgnored(unit) && tabs.length > 0 && (
         <p className="border-b border-border px-3 py-2 text-xs text-foreground">
           Its run failed, and <IgnoreBlock cause={unit.cause} /> let the run go on past the error.
           This is the plan it wrote.
         </p>
       )}
 
-      {unit.resources.length > 0 ? (
-        <div className="grid @2xl:grid-cols-[16rem_minmax(0,1fr)]">
-          <ResourceList
-            ref={listRef}
-            unit={unit}
-            selected={resource?.address ?? null}
-            onSelect={pick}
-          />
-          {resource && <ResourcePane ref={paneRef} resource={resource} />}
+      {tab ? (
+        <div
+          role="tabpanel"
+          id={panelId}
+          aria-labelledby={tabId(tab)}
+          // The outputs have nothing to focus, so their panel takes the focus.
+          tabIndex={group ? undefined : 0}
+        >
+          {group ? (
+            <div className="grid @2xl:grid-cols-[16rem_minmax(0,1fr)]">
+              <ResourceList
+                ref={listRef}
+                unit={unit}
+                group={group}
+                selected={resource?.address ?? null}
+                onSelect={pick}
+              />
+              {resource && <ResourcePane ref={paneRef} resource={resource} />}
+            </div>
+          ) : (
+            <OutputList unit={unit} />
+          )}
         </div>
       ) : (
         <UnitMessage unit={unit} onOpenUnit={onOpenUnit} hasUnit={hasUnit} />
       )}
     </section>
+  )
+}
+
+/** Show in logs, as an icon button the size of the copy button beside it. */
+function ShowInLogsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <TooltipProvider delayDuration={400}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            aria-label="Show in logs"
+            onClick={onClick}
+            className={cn(
+              "shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:text-foreground",
+              HOVER_ON_PANEL,
+            )}
+          >
+            <SquareTerminal aria-hidden className="size-3.5" />
+          </button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">Show in logs</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 
@@ -132,7 +277,7 @@ function IgnoreBlock({ cause }: { cause: string | undefined }) {
   )
 }
 
-/** Why a unit has no resources to show, and its outputs if it changes any. */
+/** Why a unit has nothing to show: it changes nothing, or didn't plan. */
 function UnitMessage({
   unit,
   onOpenUnit,
@@ -186,24 +331,21 @@ function UnitMessage({
           {unit.cause}
         </pre>
       )}
-      {unit.outputs.length > 0 && (
-        <div className="-mx-3">
-          <Outputs unit={unit} />
-        </div>
-      )}
     </div>
   )
 }
 
-/** The unit's resources by action, with long runs of one resource's instances folded, then its outputs. */
+/** A tab's resources, with long runs of one resource's instances folded. */
 function ResourceList({
   ref,
   unit,
+  group,
   selected,
   onSelect,
 }: {
   ref: Ref<HTMLElement>
   unit: PlanUnit
+  group: ResourceGroup
   selected: string | null
   onSelect: (address: string) => void
 }) {
@@ -216,83 +358,74 @@ function ResourceList({
     <nav
       ref={ref}
       aria-label={`Resources in ${unit.name}`}
-      className="border-b border-border pt-1.5 pb-2 @2xl:max-h-[28rem] @2xl:overflow-y-auto @2xl:border-r @2xl:border-b-0"
+      className="border-b border-border py-1.5 @2xl:max-h-[28rem] @2xl:overflow-y-auto @2xl:border-r @2xl:border-b-0"
     >
-      {resourceGroups(unit.resources).map((group, groupIndex) => (
-        <div key={group.action}>
-          <div className="flex items-center gap-2 px-3 pt-2 pb-1 text-xs text-foreground">
-            <ActionPill action={group.action}>{ACTION_WORD[group.action]}</ActionPill>
-            <span>{group.count}</span>
-          </div>
-          {group.items.map((item, itemIndex) => {
-            if (item.kind === "resource") {
-              return (
-                <ResourceButton
-                  key={item.resource.address}
-                  item={item}
-                  selected={selected === item.resource.address}
-                  onSelect={onSelect}
-                />
-              )
-            }
-            const holdsSelected = item.members.some((m) => m.resource.address === selected)
-            const open = runsOpen[item.id] ?? holdsSelected
-            const first = item.members[0]?.parts
-            // By position: an address can hold a space, as a module key can, and an id can't.
-            const runId = `${runIds}-${groupIndex}-${itemIndex}`
-            return (
-              <div key={item.id}>
-                <button
-                  type="button"
-                  aria-expanded={open}
-                  aria-controls={open ? runId : undefined}
-                  onClick={() => setRunsOpen({ ...runsOpen, [item.id]: !open })}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-mono text-xs hover:bg-foreground/5"
-                >
-                  <ChevronRight
-                    aria-hidden
-                    className={cn(
-                      "size-3.5 shrink-0 text-panel-muted-foreground transition-transform",
-                      open && "rotate-90",
-                    )}
-                  />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="text-foreground [overflow-wrap:anywhere]">
-                      <Breakable text={first?.name ?? ""} />
-                      <span className="font-sans text-panel-muted-foreground">
-                        {" "}
-                        × {item.members.length}
-                      </span>
-                    </span>
-                    <span className="text-[11.5px] text-panel-muted-foreground [overflow-wrap:anywhere]">
-                      <Breakable text={`${first?.prefix ?? ""}${first?.type ?? ""}`} />
-                    </span>
-                  </span>
-                </button>
-                {open && (
-                  <div id={runId}>
-                    {item.members.map((member) => (
-                      <ResourceButton
-                        key={member.resource.address}
-                        item={member}
-                        selected={selected === member.resource.address}
-                        onSelect={onSelect}
-                        inRun
-                      />
-                    ))}
-                  </div>
+      {group.items.map((item, itemIndex) => {
+        if (item.kind === "resource") {
+          return (
+            <ResourceButton
+              key={item.resource.address}
+              item={item}
+              selected={selected === item.resource.address}
+              onSelect={onSelect}
+            />
+          )
+        }
+        const holdsSelected = item.members.some((m) => m.resource.address === selected)
+        const open = runsOpen[item.id] ?? holdsSelected
+        const first = item.members[0]?.parts
+        // By position: an address can hold a space, as a module key can, and an id can't.
+        const runId = `${runIds}-${itemIndex}`
+        return (
+          <div key={item.id}>
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={open ? runId : undefined}
+              onClick={() => setRunsOpen({ ...runsOpen, [item.id]: !open })}
+              className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left font-mono text-xs hover:bg-foreground/5"
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn(
+                  "size-3.5 shrink-0 text-panel-muted-foreground transition-transform",
+                  open && "rotate-90",
                 )}
+              />
+              <span className="flex min-w-0 flex-col">
+                <span className="text-foreground [overflow-wrap:anywhere]">
+                  <Breakable text={first?.name ?? ""} />
+                  <span className="font-sans text-panel-muted-foreground">
+                    {" "}
+                    × {item.members.length}
+                  </span>
+                </span>
+                <span className="text-[11.5px] text-panel-muted-foreground [overflow-wrap:anywhere]">
+                  <Breakable text={`${first?.prefix ?? ""}${first?.type ?? ""}`} />
+                </span>
+              </span>
+            </button>
+            {open && (
+              <div id={runId}>
+                {item.members.map((member) => (
+                  <ResourceButton
+                    key={member.resource.address}
+                    item={member}
+                    selected={selected === member.resource.address}
+                    onSelect={onSelect}
+                    inRun
+                  />
+                ))}
               </div>
-            )
-          })}
-        </div>
-      ))}
+            )}
+          </div>
+        )
+      })}
       {!!unit.omittedResources && (
         <p className="px-3 pt-2 text-xs text-panel-muted-foreground">
           …and {unit.omittedResources} more. The log has the full plan.
         </p>
       )}
-      {unit.outputs.length > 0 && <Outputs unit={unit} />}
     </nav>
   )
 }
@@ -346,26 +479,31 @@ function ResourceButton({
   )
 }
 
-/** The outputs a unit changes. The plan keeps no output values, only what happens to each. */
-function Outputs({ unit }: { unit: PlanUnit }) {
+/**
+ * The outputs a unit changes, each signed as OpenTofu signs it. The plan
+ * keeps no output values, only what happens to each.
+ */
+function OutputList({ unit }: { unit: PlanUnit }) {
   return (
-    <div>
-      <div className="flex items-center gap-2 px-3 pt-2 pb-1 text-xs text-foreground">
-        <span className="font-semibold">Outputs</span>
-        <span>{unit.outputs.length}</span>
-      </div>
-      {unit.outputs.map((output) => (
-        <div
-          key={output.name}
-          className="flex items-center gap-2 py-1.5 pr-3 pl-3.5 font-mono text-xs text-foreground"
-        >
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            <Breakable text={output.name} />
-          </span>
-          <ActionPill action={output.action}>{ACTION_WORD[output.action]}</ActionPill>
-        </div>
-      ))}
-    </div>
+    <ul aria-label={`Outputs of ${unit.name}`} className="py-1.5">
+      {unit.outputs.map((output) => {
+        const { sign, className } = outputSign(output.action)
+        return (
+          <li
+            key={output.name}
+            className="flex gap-2 py-1.5 pr-3 pl-3.5 font-mono text-xs text-foreground"
+          >
+            <span aria-hidden className={cn("font-bold", className)}>
+              {sign}
+            </span>
+            <span className="sr-only">{ACTION_WORD[output.action]} </span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <Breakable text={output.name} />
+            </span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -382,7 +520,6 @@ function ResourcePane({
     // Clear of the pinned chapter bar when it's scrolled into view.
     <div ref={ref} className="flex min-w-0 scroll-mt-14 flex-col">
       <div className="flex items-center gap-2 border-b border-border py-1.5 pr-2 pl-3">
-        <ActionPill action={resource.action}>{ACTION_WORD[resource.action]}</ActionPill>
         <span className="min-w-0 flex-1 font-mono text-xs [overflow-wrap:anywhere]">
           <span className="text-panel-muted-foreground">
             <Breakable text={`${parts.prefix}${parts.type}.`} />
@@ -400,7 +537,7 @@ function ResourcePane({
           icon={Copy}
           label={`Copy address ${resource.address}`}
           copiedLabel={`Copied ${resource.address}`}
-          className={COPY_ON_PANEL}
+          className={HOVER_ON_PANEL}
         />
       </div>
       <PlanCode resource={resource} />
