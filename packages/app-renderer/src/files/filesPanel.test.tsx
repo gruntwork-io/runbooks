@@ -1665,6 +1665,46 @@ describe("a card's syntax colours", () => {
       expect([path, tokens(path, kind)]).toEqual([path, [...want]])
   })
 
+  /** Each token in a file's card, in order: its classes and its text. */
+  const drawnTokens = (path: string) =>
+    Array.from(
+      screen.getByTestId(`code-file-${path}`).querySelectorAll(".files-text .token"),
+      (token) => [token.className, token.textContent],
+    )
+
+  it("colours .tofu as HCL, and .bash, .zsh and .fish as shell, each token as that grammar gives it", async () => {
+    const hcl = [
+      ["token keyword", "terraform"],
+      ["token punctuation", "{"],
+      ["token property", "required_version"],
+      ["token punctuation", "="],
+      ["token string", '"1.6"'],
+      ["token punctuation", "}"],
+    ]
+    // Only shell's grammar takes `echo` for a builtin, and a class name too.
+    const shell = [
+      ["token builtin class-name", "echo"],
+      ["token string", '"hi"'],
+    ]
+    const echo = 'echo "hi"\n'
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          text("main.tofu", 'terraform {\n  required_version = "1.6"\n}\n'),
+          text("run.bash", echo),
+          text("run.zsh", echo),
+          text("run.fish", echo),
+        ],
+      },
+    })
+    await screen.findByTestId("code-file-main.tofu")
+    await colours()
+    expect(drawnTokens("main.tofu")).toEqual(hcl)
+    for (const path of ["run.bash", "run.zsh", "run.fish"])
+      expect([path, drawnTokens(path)]).toEqual([path, shell])
+  })
+
   it("shows a file in no language it colours as plain text, as one text", async () => {
     const plain = {
       ".gitignore": "dist/\n",
