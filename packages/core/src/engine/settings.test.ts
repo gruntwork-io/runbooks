@@ -305,8 +305,8 @@ describe("the settings store hiding a key in a runbook", () => {
   const B = "/runbooks/b/runbook.mdx"
   const hiddenIn = (view: SettingsView) => view.settings.hiddenInRunbooks
 
-  it("keeps both of two hides two windows ask for at once", async () => {
-    const file = memorySettingsFile()
+  it("keeps both of two hides two windows ask for at once, though the file takes time to write", async () => {
+    const file = memorySettingsFile(undefined, {}, { writesPause: true })
     const after = await withStore(file, (store) =>
       Effect.gen(function* () {
         yield* Effect.all([store.hide(A, "welcome"), store.hide(B, "billing")], {

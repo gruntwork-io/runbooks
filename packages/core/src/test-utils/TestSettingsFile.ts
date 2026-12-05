@@ -33,8 +33,18 @@ export interface Failures {
   readonly markImported?: boolean
 }
 
-/** A settings file holding `initial`, or none. Each call named in `fail` fails, as a disk error would. */
-export function memorySettingsFile(initial?: string, fail: Failures = {}): MemorySettingsFile {
+/**
+ * A settings file holding `initial`, or none. Each call named in `fail`
+ * fails, as a disk error would. With `writesPause`, another fiber runs
+ * between a `replace` being called and its text landing, as it does on a
+ * disk, so a test of two callers at once sees what a lock keeps apart.
+ * Without it a write is done before anything else runs.
+ */
+export function memorySettingsFile(
+  initial?: string,
+  fail: Failures = {},
+  { writesPause = false }: { readonly writesPause?: boolean } = {},
+): MemorySettingsFile {
   let text = initial
   let aside: string | undefined
   let imported = false
@@ -58,13 +68,16 @@ export function memorySettingsFile(initial?: string, fail: Failures = {}): Memor
           )
         }),
         replace: (next) =>
-          Effect.suspend(() => {
-            replaced.push(next)
-            if (fail.replace === true)
-              return Effect.fail(new FileWriteError({ path: SETTINGS_PATH, cause: diskError }))
-            text = next
-            return Effect.void
-          }),
+          Effect.andThen(
+            writesPause ? Effect.yieldNow : Effect.void,
+            Effect.suspend(() => {
+              replaced.push(next)
+              if (fail.replace === true)
+                return Effect.fail(new FileWriteError({ path: SETTINGS_PATH, cause: diskError }))
+              text = next
+              return Effect.void
+            }),
+          ),
         keepAside: Effect.suspend(() => {
           if (fail.keepAside === true)
             return Effect.fail(new FileWriteError({ path: ASIDE_PATH, cause: diskError }))
