@@ -16,10 +16,12 @@ import {
   type ReferenceValue,
   type RunbookPath,
   type RunbookTexts,
+  roleKey,
   type ShowCondition,
 } from "@runbooks/blocks-core/contract"
 import {
   type AnyBlock,
+  blocksOf,
   type Registry,
   type Resolved,
   resolveTag,
@@ -364,6 +366,8 @@ class Parse {
    * no edges, and one that is not text stops the block (`badFile`).
    */
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
+  /** Where each task that names roles (`TaskBlock.reaches`) writes them, by its index. */
+  private readonly rolesAt = new Map<number, Span>()
   /** Each block's YAML children, parsed, by its index, and where the YAML starts in the file. */
   private readonly yamlRead = new Map<
     number,
@@ -520,6 +524,7 @@ class Parse {
     const refusing = this.errors.find((error) => refusesRunbook(error.code))
     if (refusing !== undefined) return this.invalid(refusing)
     this.envNameConflicts(blocks, edges)
+    this.roleSources(blocks, edges)
     const order = byPlace(this.options.file)
     return {
       _tag: "Parsed",
@@ -578,6 +583,91 @@ class Parse {
             "envFrom",
           )
         }
+      }
+    }
+  }
+
+  /**
+   * An error for each task that names roles (`TaskBlock.reaches`) where its
+   * `envFrom` names no credential block of the scope that lists them, or
+   * two, and for each role the one it names does not list, with the
+   * nearest it does. Roles are the same however they are spelled
+   * (`roleKey`).
+   */
+  private roleSources(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
+    const byIndex = new Map(blocks.map((node) => [node.index, node]))
+    for (const reader of blocks) {
+      const { block, props } = reader
+      if (block.class !== "task" || block.reaches === undefined || props === undefined) continue
+      const needs = block.reaches
+      const wanted = needs.roles(props)
+      if (wanted.length === 0) continue
+      const span = this.rolesAt.get(reader.index) ?? reader.span
+      const where = {
+        index: reader.index,
+        block: {
+          tag: reader.tag,
+          ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+        },
+        prop: needs.prop,
+      }
+      const sources = edges.flatMap((edge) => {
+        const target = byIndex.get(edge.to)
+        if (
+          edge.from !== reader.index ||
+          edge.source._tag !== "Prop" ||
+          edge.source.capability !== "env" ||
+          target === undefined
+        )
+          return []
+        const { block: candidate } = target
+        return candidate.class === "credential" &&
+          candidate.scope === needs.scope &&
+          candidate.reach !== undefined
+          ? [{ node: target, reach: candidate.reach }]
+          : []
+      })
+      const [source, ...more] = sources
+      if (source === undefined || more.length > 0) {
+        const kinds = [
+          ...new Set(
+            Object.keys(this.registry)
+              .flatMap((tag) => blocksOf(this.registry, tag))
+              .flatMap((candidate) =>
+                candidate.class === "credential" &&
+                candidate.scope === needs.scope &&
+                candidate.reach !== undefined
+                  ? [`<${candidate.name}>`]
+                  : [],
+              ),
+          ),
+        ].join(" or ")
+        this.error(
+          "noRoleSource",
+          source === undefined
+            ? `${blockName(reader)} names roles in \`${needs.prop}\` (${wanted.join(", ")}), but its \`envFrom\` names no ${kinds} block to list them. Name one in \`envFrom\`.`
+            : `${blockName(reader)} names roles in \`${needs.prop}\`, which belong to one block, but its \`envFrom\` names ${sources.map(({ node }) => blockName(node)).join(" and ")}. Name one of them in \`envFrom\`.`,
+          span,
+          where,
+        )
+        continue
+      }
+      const { node, reach } = source
+      if (node.props === undefined) continue
+      const listed = reach.roles(node.props).map(({ role }) => role)
+      for (const role of wanted) {
+        if (listed.some((name) => roleKey(name) === roleKey(role))) continue
+        const suggestion = nearest(role, listed)
+        this.error(
+          "unknownRole",
+          `${blockName(reader)} names the role "${role}" in \`${needs.prop}\`, which ${blockName(node)} ${
+            listed.length === 0
+              ? `lists no ${reach.prop}. Add the role to its \`${reach.prop}\`.`
+              : `does not list. It lists: ${listed.join(", ")}.`
+          }`,
+          span,
+          { ...where, ...(suggestion === undefined ? {} : { suggestion }) },
+        )
       }
     }
   }
@@ -1041,6 +1131,8 @@ class Parse {
       if (!shown) for (const path of reads) inputs.add(path)
     }
 
+    if (block.class === "task" && block.reaches !== undefined && Result.isSuccess(props))
+      this.rolesAt.set(index, written.get(block.reaches.prop)?.span ?? span)
     this.blocks[index] = {
       index,
       tag,
