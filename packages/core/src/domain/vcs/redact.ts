@@ -77,12 +77,12 @@ const TOKEN_PARAMETER_PATTERN = /((?<![A-Za-z0-9])(?:[A-Za-z]+_)?token=)[^\s&#"'
 const SHAPE_PATTERNS = [/gh[pousr]_[A-Za-z0-9_]{20,}/g, /github_pat_\w{20,}/g, /glpat-[\w-]{15,}/g]
 
 /**
- * A run of format characters (`\p{Cf}`): zero-width spaces, bidi
- * overrides. One draws as nothing, so a secret it splits reads whole to a
- * person, and once marked (`markedInvisible`) its halves show either side
- * of the mark.
+ * A run of the characters redaction looks past: format characters
+ * (`\p{Cf}`), zero-width spaces and bidi overrides. One draws as nothing,
+ * so a secret it splits reads whole to a person, and once marked
+ * (`markedInvisible`) its halves show either side of the mark.
  */
-const FORMAT_RUN = /\p{Cf}+/gu
+export const SPLITTING_RUN = /\p{Cf}+/gu
 
 /** Where a secret is in a text: from `start` up to `end`. */
 type Span = readonly [start: number, end: number]
@@ -118,7 +118,7 @@ function merged(spans: ReadonlyArray<Span>): Span[] {
 }
 
 /**
- * `text` without its format characters (`FORMAT_RUN`), and where each of
+ * `text` without its format characters (`SPLITTING_RUN`), and where each of
  * its units is in `text`: so a secret is found as a person reads it, and
  * taken out of the text as written.
  */
@@ -130,7 +130,7 @@ function withoutFormat(text: string): {
   const runs: Array<readonly [at: number, shift: number]> = []
   let visible = ""
   let from = 0
-  for (const found of text.matchAll(FORMAT_RUN)) {
+  for (const found of text.matchAll(SPLITTING_RUN)) {
     visible += text.slice(from, found.index)
     runs.push([visible.length, (runs.at(-1)?.[1] ?? 0) + found[0].length])
     from = found.index + found[0].length
@@ -163,7 +163,7 @@ function withoutFormat(text: string): {
  */
 export function redactSecrets(input: string, values: Iterable<string> = []): string {
   const secrets = [...knownSecrets, ...values]
-    .map((value) => value.replace(FORMAT_RUN, ""))
+    .map((value) => value.replace(SPLITTING_RUN, ""))
     .filter((value) => value.length >= MIN_SECRET_LENGTH)
     .sort((a, b) => b.length - a.length)
   const { visible, inText } = withoutFormat(input)
