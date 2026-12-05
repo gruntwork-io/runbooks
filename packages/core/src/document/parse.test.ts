@@ -1321,6 +1321,21 @@ describe("parseRunbook", () => {
       expect(warningsOf(result)).toHaveLength(4)
     })
 
+    // The author acts on the words: a read of the values whole has no one value to pass.
+    it("words a read of the values whole as each value it reads, and a reference as the value it holds", () => {
+      const [whole] = warningsOf(withScripts("<Sh id=\"c\" command='echo {{ .inputs }}' />"))
+      expect(whole?.message).toContain("script reads `.inputs` in a `{{ }}`")
+      expect(whole?.message).toContain("Pass each value it reads in `env`")
+      expect(whole?.message).toContain("read the variable NAME in the script")
+      expect(whole?.message).not.toContain("holds")
+      const [one] = warningsOf(withScripts("<Sh id=\"c\" command='echo {{ .inputs.bucket }}' />"))
+      expect(one?.message).toContain("script holds `{{ .inputs.bucket }}`")
+      expect(one?.message).toContain("Pass the value in `env`")
+      expect(one?.message).toContain("read the variable bucket in the script")
+      expect(one?.message).not.toContain("each value it reads")
+      expect(one?.message).not.toContain("reads `")
+    })
+
     it("names the `env` variable for a reference by its last name, or VALUE when a variable can't take it", () => {
       const result = withScripts(
         "<Sh id=\"b\" command='echo {{ .inputs.tags.env }} {{ .inputs.my-field }} {{ .inputs.RUNBOOK_X }}' />",
