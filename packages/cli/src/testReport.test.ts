@@ -118,3 +118,30 @@ describe("the text report", () => {
     )
   })
 })
+
+describe("the text report, given words that hold hidden characters", () => {
+  const options = { cwd: "/work", verbose: false }
+
+  it("writes each as its code point in a test's name, a step's block and a failed step's log, and keeps the log's colours", () => {
+    const text = renderTestReport(
+      report("\u001b[31mred\u001b[0m \u202Etail\u001b]0;title\u0007", "de\u202Eploys"),
+      "text",
+      options,
+    )
+    expect(text).toContain("de[U+202E]ploys")
+    expect(text).toContain("\u001b[31mred\u001b[0m [U+202E]tail[U+001B]]0;title[U+0007]")
+    expect(text).not.toContain("\u202E")
+    expect(text).not.toContain("\u0007")
+  })
+
+  it("writes the path to a runbook the same way", () => {
+    const hostile = report("one", "deploys")
+    const [first] = hostile.runbooks
+    const text = renderTestReport(
+      { ...hostile, runbooks: [{ ...first!, path: "/work/r\u202Eb/runbook.mdx" }] },
+      "text",
+      options,
+    )
+    expect(text).toContain("=== r[U+202E]b/runbook.mdx ===")
+  })
+})
