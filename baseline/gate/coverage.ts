@@ -49,6 +49,7 @@ import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSyste
 import { FIXTURES } from "../baseline.ts"
 import { AGENT_REFUSED, blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../step3.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
+import { playwrightRuns } from "./e2eSpecs.ts"
 import { patchedFixtures } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -421,19 +422,39 @@ const TEST_CALL =
 export const testTitles = (text: string): ReadonlySet<string> =>
   new Set([...text.matchAll(TEST_CALL)].map((match) => (match[2] ?? "").replace(/\s+/g, " ")))
 
+/** The test files the ledger names, as its check reads them. */
+export interface TestFiles {
+  /** A file's text, by its path from the root, or undefined where there is no such file. */
+  readonly text: (file: string) => string | undefined
+  /** Whether Playwright runs the spec at that path (`playwrightRuns`). */
+  readonly runs: (file: string) => boolean
+}
+
+/** The repository's own test files. */
+export async function repoTestFiles(): Promise<TestFiles> {
+  return {
+    text: (file) => {
+      const at = path.join(ROOT, file)
+      return existsSync(at) ? readFileSync(at, "utf8") : undefined
+    },
+    runs: await playwrightRuns(),
+  }
+}
+
 /**
  * What is wrong with `ledger`, one line each: a file that isn't there, a
  * title its file doesn't hold, a tag the registry doesn't have.
  */
 export function ledgerProblems(
   reg: Registry,
+  files: TestFiles,
   ledger: ReadonlyArray<LedgerEntry> = LEDGER,
 ): ReadonlyArray<string> {
   const titles = new Map<string, ReadonlySet<string> | undefined>()
   const titlesOf = (file: string) => {
     if (!titles.has(file)) {
-      const at = path.join(ROOT, file)
-      titles.set(file, existsSync(at) ? testTitles(readFileSync(at, "utf8")) : undefined)
+      const text = files.text(file)
+      titles.set(file, text === undefined ? undefined : testTitles(text))
     }
     return titles.get(file)
   }
@@ -624,7 +645,7 @@ if (import.meta.main) {
   const matrix = buildMatrix(registry, found)
   const problems = [
     ...unread.map(({ folder, why }) => `${folder}: ${why}`),
-    ...ledgerProblems(registry),
+    ...ledgerProblems(registry, await repoTestFiles()),
     ...emptyRows(matrix).map(
       (tag) =>
         `${tag}: no fixture or test of it covers an interaction but a client running it. Add a fixture where it reads or is read, waits, or runs in a chapter, or name its test of a reset, reload or trust in baseline/gate/coverageLedger.ts.`,

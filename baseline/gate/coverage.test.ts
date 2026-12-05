@@ -11,9 +11,11 @@ import {
   ledgerProblems,
   noteFixture,
   readFixtures,
+  repoTestFiles,
 } from "./coverage.ts"
 
 const { found, unread } = await readFixtures(registry)
+const repoFiles = await repoTestFiles()
 
 describe("the block coverage matrix", () => {
   it("reads every fixture a client runs", () => {
@@ -27,7 +29,7 @@ describe("the block coverage matrix", () => {
   })
 
   it("names in its ledger only tests that are there, of blocks the registry has", () => {
-    expect(ledgerProblems(registry)).toEqual([])
+    expect(ledgerProblems(registry, repoFiles)).toEqual([])
   })
 
   it("covers, for every block, an interaction beyond a client running it", () => {
@@ -43,7 +45,7 @@ describe("the block coverage matrix", () => {
   it("names a ledger's title its file doesn't hold, a file that isn't there, and a tag that is no block", () => {
     const covers: ReadonlyArray<Interaction> = ["trust"]
     expect(
-      ledgerProblems(registry, [
+      ledgerProblems(registry, repoFiles, [
         { tags: ["Command"], covers, file: "blocks/command/block.test.ts", title: "no such test" },
         {
           tags: ["Command"],
