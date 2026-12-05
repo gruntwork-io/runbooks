@@ -431,6 +431,72 @@ describe("GitClone's lookup, for the GitHub browser", () => {
     )
   })
 
+  it("says a list is cut only when it held more than 500, for the repositories and for the branches and the tags", async () => {
+    const lists = (count: number): Partial<GitHubClientShape> => ({
+      ...github,
+      listRepos: (_token, owner) =>
+        Effect.succeed(Array.from({ length: count }, (_, at) => repo(owner, `r${at}`, at + 1))),
+      listRefs: () =>
+        Effect.succeed([
+          ...Array.from({ length: count }, (_, at) => ({ ref: `b${at}`, type: "branch" as const })),
+          ...Array.from({ length: count }, (_, at) => ({ ref: `v${at}`, type: "tag" as const })),
+        ]),
+    })
+    const owner = { id: 10, kind: "organization", path: "acme" }
+    for (const [count, truncated] of [
+      [500, false],
+      [501, true],
+    ] as const)
+      await withLookups({ github: lists(count) }, ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh")
+          const repositories = (yield* ask("clone-gh", { _tag: "Repositories", owner })) as {
+            repositories: Array<unknown>
+            truncated: boolean
+          }
+          expect(repositories.repositories).toHaveLength(500)
+          expect(repositories.truncated).toBe(truncated)
+          const refs = (yield* ask("clone-gh", { _tag: "Refs", path: "acme/infra" })) as {
+            refs: Array<unknown>
+            truncated: boolean
+          }
+          expect(refs.refs).toHaveLength(1000)
+          expect(refs.truncated).toBe(truncated)
+        }),
+      )
+  })
+
+  it("takes a search of 256 characters and a repository's path of 512, and refuses one of a character more, asking the forge nothing", async () => {
+    await withLookups({ github }, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        const owner = { id: 10, kind: "organization", path: "acme" }
+        const path = (length: number) => `${"a".repeat(255)}/${"b".repeat(length - 256)}`
+        expect(yield* ask("clone-gh", { _tag: "Owners", search: "x".repeat(256) })).toMatchObject({
+          _tag: "Owners",
+        })
+        expect(
+          yield* ask("clone-gh", { _tag: "Repositories", owner, search: "x".repeat(256) }),
+        ).toMatchObject({ _tag: "Repositories" })
+        expect(
+          yield* ask("clone-gh", { _tag: "Refs", path: path(512), search: "x".repeat(256) }),
+        ).toMatchObject({ _tag: "Refs" })
+        const asked = calls.length
+        for (const request of [
+          { _tag: "Owners", search: "x".repeat(257) },
+          { _tag: "Repositories", owner, search: "x".repeat(257) },
+          { _tag: "Refs", path: "acme/infra", search: "x".repeat(257) },
+          { _tag: "Refs", path: path(513) },
+        ])
+          expect(yield* Effect.flip(ask("clone-gh", request))).toMatchObject({
+            _tag: "LookupRefused",
+            reason: "badRequest",
+          })
+        expect(calls).toHaveLength(asked)
+      }),
+    )
+  })
+
   it("fits a list of the most it lists in the reply the engine sends", async () => {
     const many: Partial<GitHubClientShape> = {
       ...github,
