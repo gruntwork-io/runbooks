@@ -7,15 +7,18 @@
  *
  * Bounded: the render's files (`LIMITS.maxRenderedFiles`), the bytes of a
  * file whose lines are diffed (`LIMITS.maxNextFileBytes`), the files listed
- * (`LIMITS.maxNextFiles`) and their lines (`LIMITS.maxNextFilesChars`). A
- * file past the bytes is still compared, by its hash, read a chunk at a
- * time, so a run never writes over one the diff called the same.
+ * (`LIMITS.maxNextFiles`), the lines listed of one file
+ * (`LIMITS.maxNextFileLines`, the rest counted as `more`) and of all
+ * (`LIMITS.maxNextFilesLines`), and the characters of those lines
+ * (`LIMITS.maxNextFilesChars`). A file past the bytes is still compared, by
+ * its hash, read a chunk at a time, so a run never writes over one the
+ * diff called the same.
  */
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { Effect, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
-import { lineDiff } from "../../engine/filesOnDisk.ts"
+import { lineDiffHead } from "../../engine/filesOnDisk.ts"
 import { type DiffLine, LIMITS, type NextFile, type NextFileDiff } from "../../engine/protocol.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { sameAsWritten } from "./sameFile.ts"
@@ -111,9 +114,6 @@ const noted = (side: Side): string =>
 const differs = (rendered: Side, disk: Side): boolean =>
   !(rendered._tag === "Read" && disk._tag === "Read" && rendered.hash === disk.hash)
 
-const count = (lines: ReadonlyArray<DiffLine>, kind: DiffLine["kind"]): number =>
-  lines.reduce((total, line) => (line.kind === kind ? total + 1 : total), 0)
-
 /** What `LIMITS.maxNextFilesChars` counts of a diff's lines: each line's text and its ending. */
 const linesChars = (lines: ReadonlyArray<DiffLine>): number =>
   lines.reduce((chars, line) => chars + line.text.length + 1, 0)
@@ -139,21 +139,38 @@ const textOf = (side: Side): string | NextFileDiff => {
   }
 }
 
-/** A changed file's diff and counts, its lines if they fit `room`. */
-const diffOf = (rendered: Side, disk: Side, room: number) => {
+/** What is left of the answer's bounds for the lines of the files after the ones listed. */
+interface Room {
+  readonly chars: number
+  readonly lines: number
+}
+
+/**
+ * A changed file's diff and counts, its lines if they fit `room`: the
+ * first `LIMITS.maxNextFileLines` of them, and how many more there are.
+ * The counts are of every line.
+ */
+const diffOf = (rendered: Side, disk: Side, room: Room) => {
   const before = textOf(disk)
   const after = textOf(rendered)
   // The output folder's side says why first: it is the one a person may change.
   if (typeof before !== "string") return { diff: before, additions: 0, deletions: 0 }
   if (typeof after !== "string") return { diff: after, additions: 0, deletions: 0 }
-  const lines = lineDiff(before, after)
+  const { lines, total, additions, deletions } = lineDiffHead(
+    before,
+    after,
+    LIMITS.maxNextFileLines,
+  )
+  const more = total - lines.length
   return {
     diff:
-      linesChars(lines) > room
+      lines.length > room.lines || linesChars(lines) > room.chars
         ? ({ _tag: "Skipped" } as const)
-        : ({ _tag: "Lines", lines } as const),
-    additions: count(lines, "addition"),
-    deletions: count(lines, "deletion"),
+        : more === 0
+          ? ({ _tag: "Lines", lines } as const)
+          : ({ _tag: "Lines", lines, more } as const),
+    additions,
+    deletions,
   }
 }
 
@@ -187,8 +204,9 @@ const renderedFiles = (rendered: string) =>
  * own, into `output`, and removes each of `previous` the render no longer
  * gives, would change there now. `previous` names the files the block's
  * run before wrote there, by their path in `output` with `/`. A file whose
- * lines would take the read past `LIMITS.maxNextFilesChars` goes without
- * them (`Skipped`), so a later, smaller one may still have its lines.
+ * lines would take the read past `LIMITS.maxNextFilesLines` or
+ * `LIMITS.maxNextFilesChars` goes without them (`Skipped`), so a later,
+ * smaller one may still have its lines.
  */
 export const readNextFiles = (
   rendered: string,
@@ -215,11 +233,18 @@ export const readNextFiles = (
     const digest = createHash("sha256")
     let total = 0
     let chars = 0
+    let lines = 0
     const list = (at: string, change: NextFile["change"], rendering: Side, disk: Side) => {
       total++
       if (files.length >= LIMITS.maxNextFiles) return
-      const read = diffOf(rendering, disk, LIMITS.maxNextFilesChars - chars)
-      if (read.diff._tag === "Lines") chars += linesChars(read.diff.lines)
+      const read = diffOf(rendering, disk, {
+        chars: LIMITS.maxNextFilesChars - chars,
+        lines: LIMITS.maxNextFilesLines - lines,
+      })
+      if (read.diff._tag === "Lines") {
+        chars += linesChars(read.diff.lines)
+        lines += read.diff.lines.length
+      }
       files.push({ path: at, change, ...read })
     }
     // In path order across both lists, so the first `maxNextFiles` are the first by path.

@@ -99,18 +99,62 @@ export function lineDiff(before: string, after: string): ReadonlyArray<DiffLine>
   return diffLines(linesOf(before), linesOf(after), MAX_EDIT_LENGTH)
 }
 
+/** The first lines of a line diff, and what the whole of it holds. */
+export interface LineDiffHead {
+  /** The first `limit` lines of `lineDiff(before, after)`. */
+  readonly lines: ReadonlyArray<DiffLine>
+  /** How many lines `lineDiff(before, after)` has. */
+  readonly total: number
+  /** How many of them are additions, and how many deletions. */
+  readonly additions: number
+  readonly deletions: number
+}
+
 /**
- * A minimal line diff (Myers). Within each changed region, deletions come
- * before additions. A region that needs more than `maxEditLength` edits is
- * all deletions, then all additions.
+ * The first `limit` lines of `lineDiff(before, after)`, with the counts of
+ * all of it. A file of half a million lines with one changed line holds
+ * half a million lines the same, which it never makes lines of: only those
+ * the head holds.
  */
-function diffLines(
+export function lineDiffHead(before: string, after: string, limit: number): LineDiffHead {
+  const held = linesOf(before)
+  const { start, heldEnd, middle } = changedPart(held, linesOf(after), MAX_EDIT_LENGTH)
+  const lines: DiffLine[] = []
+  const take = (line: DiffLine) => {
+    if (lines.length < limit) lines.push(line)
+  }
+  for (let at = 0; at < start && lines.length < limit; at++)
+    take({ kind: "context", text: held[at] ?? "" })
+  for (const op of middle) take(op)
+  for (let at = heldEnd; at < held.length && lines.length < limit; at++)
+    take({ kind: "context", text: held[at] ?? "" })
+  return {
+    lines,
+    total: start + middle.length + (held.length - heldEnd),
+    additions: middle.filter((op) => op.kind === "addition").length,
+    deletions: middle.filter((op) => op.kind === "deletion").length,
+  }
+}
+
+/** The lines of two texts that differ: the same lines at the start and the end are not in it. */
+interface ChangedPart {
+  /** How many lines at the start of both are the same, and where the same lines at the end of `held` begin. */
+  readonly start: number
+  readonly heldEnd: number
+  /** The changes between them, in order. */
+  readonly middle: ReadonlyArray<Op>
+}
+
+/**
+ * Where `held` and `disk` differ: the common prefix and suffix are always
+ * equal lines, and trimming them keeps the search small for the usual
+ * localized edit to a large file.
+ */
+function changedPart(
   held: ReadonlyArray<string>,
   disk: ReadonlyArray<string>,
   maxEditLength: number,
-): ReadonlyArray<Op> {
-  // The common prefix and suffix are always equal lines. Trimming them keeps
-  // the search small for the usual localized edit to a large file.
+): ChangedPart {
   let start = 0
   while (start < held.length && start < disk.length && held[start] === disk[start]) start++
   let heldEnd = held.length
@@ -125,6 +169,20 @@ function diffLines(
     ...heldMiddle.map((text): Op => ({ kind: "deletion", text })),
     ...diskMiddle.map((text): Op => ({ kind: "addition", text })),
   ]
+  return { start, heldEnd, middle }
+}
+
+/**
+ * A minimal line diff (Myers). Within each changed region, deletions come
+ * before additions. A region that needs more than `maxEditLength` edits is
+ * all deletions, then all additions.
+ */
+function diffLines(
+  held: ReadonlyArray<string>,
+  disk: ReadonlyArray<string>,
+  maxEditLength: number,
+): ReadonlyArray<Op> {
+  const { start, heldEnd, middle } = changedPart(held, disk, maxEditLength)
   return [
     ...held.slice(0, start).map((text): Op => ({ kind: "context", text })),
     ...middle,

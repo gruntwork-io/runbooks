@@ -4,7 +4,7 @@ import { Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
 import type { FileFact, FileText } from "../document/files.ts"
-import { diffHunks, filesOnDiskOf } from "./filesOnDisk.ts"
+import { diffHunks, filesOnDiskOf, lineDiff, lineDiffHead } from "./filesOnDisk.ts"
 import { FilesOnDisk, LIMITS } from "./protocol.ts"
 
 const at = Schema.decodeSync(RunbookPath)
@@ -250,5 +250,42 @@ describe("a block's files on disk", () => {
     expect(shown(["a.sh"], held, { "a.sh": file("a.sh", lines("A")) })).not.toHaveProperty(
       "truncated",
     )
+  })
+})
+
+describe("the head of a line diff", () => {
+  const same = Array.from({ length: 40 }, (_, i) => `line ${i}`)
+  const texts: ReadonlyArray<readonly [string, string, string]> = [
+    ["nothing changed", same.join("\n"), same.join("\n")],
+    [
+      "a line changed in the middle",
+      same.join("\n"),
+      same.map((line, at) => (at === 20 ? "other" : line)).join("\n"),
+    ],
+    [
+      "a line added at the start and one deleted at the end",
+      same.join("\n"),
+      ["new", ...same.slice(0, 39)].join("\n"),
+    ],
+    ["every line replaced", same.join("\n"), same.map((line) => `${line}!`).join("\n")],
+    ["from nothing", "", same.join("\n")],
+    ["to nothing", same.join("\n"), ""],
+    ["only a line ending", `${same.join("\n")}\n`, same.join("\r\n")],
+  ]
+
+  it("is the first lines of the whole diff, whatever the limit, with the counts and the length of the whole", () => {
+    for (const [name, before, after] of texts) {
+      const whole = lineDiff(before, after)
+      for (const limit of [0, 1, 7, whole.length, whole.length + 10]) {
+        const head = lineDiffHead(before, after, limit)
+        expect([name, limit, head.lines]).toEqual([name, limit, whole.slice(0, limit)])
+        expect([name, head.total, head.additions, head.deletions]).toEqual([
+          name,
+          whole.length,
+          whole.filter((line) => line.kind === "addition").length,
+          whole.filter((line) => line.kind === "deletion").length,
+        ])
+      }
+    }
   })
 })
