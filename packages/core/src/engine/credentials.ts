@@ -311,7 +311,11 @@ const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArra
 const treeOf = (markdown: string): TreeNode =>
   markdownTree(markdown) ?? { type: "root", children: [{ type: "text", value: markdown }] }
 
-/** A method's look as the view draws it, its markdown parsed, for the fields the method has. */
+/**
+ * A method's look as the view draws it, its markdown parsed, for the fields
+ * the method has: a picker for a field the provider gives its own `choices`
+ * or keeps secret is left out.
+ */
 const lookView = (look: MethodLook, method: Method): MethodLookView => ({
   ...(look.icon === undefined ? {} : { icon: look.icon }),
   ...(look.description === undefined ? {} : { description: treeOf(look.description) }),
@@ -330,6 +334,9 @@ const lookView = (look: MethodLook, method: Method): MethodLookView => ({
               {
                 ...(given.placeholder === undefined ? {} : { placeholder: given.placeholder }),
                 ...(given.help === undefined ? {} : { help: treeOf(given.help) }),
+                ...(given.picker === undefined || field.secret || field.choices !== undefined
+                  ? {}
+                  : { picker: given.picker }),
               },
             ] as const,
           ]
