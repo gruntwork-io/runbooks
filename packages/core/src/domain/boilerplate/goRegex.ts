@@ -7,12 +7,26 @@
  * and a value searched unanchored, as Go's `MatchString` does. A pattern
  * Go refuses is refused here in Go's words.
  *
- * A match takes time in proportion to the value, where a backtracking
- * engine's time can double with each character of it.
+ * A match takes time in proportion to the value and to the pattern's size
+ * (`MAX_PROGRAM_SIZE`), where a backtracking engine's time can double with
+ * each character of the value: no pattern stalls the engine, whatever value
+ * it meets.
  */
 import { Option, Result } from "effect"
 import { RE2JS } from "re2js"
 import { MAX_PATTERN_CHARS, RegexRule } from "@runbooks/blocks-core/form"
+
+/**
+ * The most instructions a pattern may compile to. A match takes time in
+ * proportion to this as well as to the value, and a pattern of
+ * `MAX_PATTERN_CHARS` characters can compile to over 500,000, which takes
+ * seconds on a value of 10,000 characters. A pattern with no large repeat
+ * compiles to about an instruction for each character, so twice
+ * `MAX_PATTERN_CHARS` never refuses one. A repeat is an instruction for each
+ * repetition: `x{1000}` is 1,000, and `^[a-z]{1,1000}$`, as large as one
+ * repeat gets, is 2,003.
+ */
+export const MAX_PROGRAM_SIZE = 2 * MAX_PATTERN_CHARS
 
 /** The most characters of what RE2 says is wrong with a pattern, which can quote the rest of it. */
 const MAX_REASON_CHARS = 200
@@ -26,7 +40,7 @@ const reasonOf = (err: unknown): string => {
 /**
  * The regex rule for `pattern`, in Go's syntax, its error `says` when a value
  * doesn't match it, or why it can't be one: a pattern over `MAX_PATTERN_CHARS`,
- * or one RE2 refuses.
+ * one RE2 refuses, or one that compiles to over `MAX_PROGRAM_SIZE` instructions.
  */
 export function goRegexRule(pattern: string, says?: string): Result.Result<RegexRule, string> {
   if (pattern.length > MAX_PATTERN_CHARS)
@@ -39,6 +53,11 @@ export function goRegexRule(pattern: string, says?: string): Result.Result<Regex
   } catch (err) {
     return Result.fail(reasonOf(err))
   }
+  const size = compiled.programSize()
+  if (size > MAX_PROGRAM_SIZE)
+    return Result.fail(
+      `it is too large: it compiles to ${size} instructions, more than the ${MAX_PROGRAM_SIZE} a pattern may (a repeat such as x{1000} is 1,000)`,
+    )
   return Option.match(
     RegexRule.makeOption({
       kind: "regex",

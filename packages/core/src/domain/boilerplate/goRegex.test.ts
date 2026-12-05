@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Result } from "effect"
 import { MAX_PATTERN_CHARS } from "@runbooks/blocks-core/form"
-import { goRegexRule } from "./goRegex.ts"
+import { goRegexRule, MAX_PROGRAM_SIZE } from "./goRegex.ts"
 
 /** Whether the value matches `pattern`, somewhere in it, as the form checks it. */
 function matches(pattern: string, value: string): boolean {
@@ -129,11 +129,11 @@ describe("goRegexRule, refusing", () => {
     )
   })
 
-  it("refuses a pattern that compiles to more than 8,192 instructions, naming the limit and its size", () => {
+  it(`refuses a pattern that compiles to more than ${MAX_PROGRAM_SIZE} instructions, naming the limit and its size`, () => {
     // Each x{1000} is a little over 1,000 instructions.
     expect(Result.isSuccess(goRegexRule("x{1000}".repeat(8)))).toBe(true)
     expect(problem("x{1000}".repeat(9))).toBe(
-      "it is too large: it compiles to 9002 instructions, more than the 8192 a pattern may (a repeat such as x{1000} is 1,000)",
+      `it is too large: it compiles to 9002 instructions, more than the ${MAX_PROGRAM_SIZE} a pattern may (a repeat such as x{1000} is 1,000)`,
     )
     // Under 100 characters, so the length limit isn't what refuses it.
     expect(problem("\\pL{1000}".repeat(9))).toContain("it is too large")
