@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
 import type { View } from "@runbooks/blocks/viewMap"
-import { DocumentView, SessionSummary } from "@runbooks/core/protocol"
+import { DocumentView, SessionSummary, type ShownView } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import type { Following } from "./following.ts"
@@ -117,9 +117,10 @@ const Drawn: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
   <section>{children}</section>
 )
 
-async function page() {
+/** The window over `DOCUMENT`, with the blocks the engine hides (`ShownView.hidden`) in `shown`. */
+async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
   const live = makeLiveStore()
-  live.set({ blocks: new Map(), document: DOCUMENT, shown: new Map() })
+  live.set({ blocks: new Map(), document: DOCUMENT, shown })
   const following: Following = {
     live,
     settings: makeSettingsStore(undefined),
@@ -231,6 +232,16 @@ describe("the step count, after a jump", () => {
       .setup()
       .click(within(screen.getByRole("navigation", { name: "Links" })).getByRole("link"))
     await heard("At step 4 of 4")
+  })
+
+  it("counts only the steps the engine shows: a step a ShowWhen hides is in neither number", async () => {
+    // The first step, `check`, is hidden: configure, deploy and verify count.
+    const { commands } = await page(new Map([[0, { index: 0, hidden: true }]]))
+    expect(screen.getByTestId("runbook-progress-count").textContent).toBe("0 of 3 steps done")
+    jumpTo(commands, "Start")
+    await heard("Before step 1 of 3")
+    jumpTo(commands, "End")
+    await heard("After step 3 of 3")
   })
 
   it("says it again after a jump to the same place, drawing it empty first", async () => {
