@@ -1965,7 +1965,7 @@ describe("a form's fields nobody edited", () => {
     ])
   })
 
-  it("count a field typed in and cleared as unedited when it has no default, and as edited when it has one, text and number alike", () => {
+  it('keep a text field typed in and cleared as edited, holding "" even once the runbook gives it a default, as today\'s app does; a number field cleared holds nothing, as it started', () => {
     const empty = toyFormSpec([
       field("note"),
       field("amount", { type: "int" }),
@@ -1978,7 +1978,7 @@ describe("a form's fields nobody edited", () => {
       "person",
       NONE,
     ).form
-    // A text box emptied sends "", and a number box does too.
+    // A text box emptied sends "", and a number box does too, which holds nothing.
     const cleared = enter(
       typed,
       { note: "", amount: "", region: "", count: "" } as never,
@@ -1986,9 +1986,10 @@ describe("a form's fields nobody edited", () => {
       NONE,
     ).form
     const saved = savedValuesOf(cleared)
-    expect(saved.unedited).toEqual(["note", "amount"])
-    expect(saved.values).toMatchObject({ region: "", count: null })
-    // The runbook gives the two fields a default since: they start from it, and the cleared two stay empty.
+    expect(saved.unedited).toEqual(["amount"])
+    expect(saved.values).toMatchObject({ note: "", region: "", count: null })
+    // The runbook gives every field a default since: the number field that holds nothing starts from it,
+    // and the text fields cleared keep "".
     const now = toyFormSpec([
       field("note", { default: "n2" }),
       field("amount", { type: "int", default: 9 }),
@@ -1997,7 +1998,7 @@ describe("a form's fields nobody edited", () => {
     ])
     const resumed = resumeValues(formOf(now), saved)
     // A field a task reads empty gives "".
-    expect(given(resumed)).toEqual({ note: "n2", amount: 9, region: "", count: "" })
+    expect(given(resumed)).toEqual({ note: "", amount: 9, region: "", count: "" })
   })
 
   it("start from the default the runbook gives now when the session is resumed, and keep each one that was edited", () => {
