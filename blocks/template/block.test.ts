@@ -690,6 +690,25 @@ describe("Template's contract", () => {
     )
   })
 
+  it("reports a key of a field that isn't a map once, where it is first written: the first file by name, its first line", async () => {
+    const errors = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": VPC_CONFIG,
+          // b.tf comes after a.tf, and a.tf's second read after its first.
+          "templates/vpc/b.tf": 'env = "{{ .inputs.Environment.name }}"\n',
+          "templates/vpc/a.tf":
+            'name = "{{ .VpcName }}"\nenv = "{{ .inputs.Environment.name }}"\nagain = "{{ .inputs.Environment.name }}"\n',
+        },
+      },
+    )
+    expect(errors.map((e) => [e.location.file, e.location.span.start])).toEqual([
+      ["/rb/templates/vpc/a.tf", { line: 2, column: 11 }],
+    ])
+  })
+
   it("shows instruction mode the boilerplate command that renders the same files, naming each value it reads and showing none", async () => {
     const runbook = [
       '<Echo id="config" />',

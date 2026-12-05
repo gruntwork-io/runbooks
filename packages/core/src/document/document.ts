@@ -299,11 +299,13 @@ export interface NodeFields {
   readonly shared: SharedProps
   /**
    * The inputs its run is given that its templates read
-   * (`{{ .inputs.<path> }}`), each once, at the first place it is written,
-   * in the order written. They come from its own props and `env`, then the
-   * files it names, such as a Template's, not from a script
-   * (`ScriptSource`), and not from a `title`, a `description` or a prop its
-   * block only shows (`ShownProps`), which are shown, not given to the run.
+   * (`{{ .inputs.<path> }}`), each once, at the first place that gives it:
+   * its own props, then its shared ones such as `env`, each in the order
+   * written, then the files it names, such as a Template's, in the order
+   * it names them, a folder's by file name, each file top to bottom. Not
+   * from a script (`ScriptSource`), and not from a `title`, a
+   * `description` or a prop its block only shows (`ShownProps`), which are
+   * shown, not given to the run.
    */
   readonly inputs: ReadonlyArray<WrittenInput>
   /**

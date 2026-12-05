@@ -1155,6 +1155,22 @@ describe("parseRunbook", () => {
       ).toEqual(["shell", "tags.env"])
     })
 
+    it("keeps an input two props read at the first place that gives it, the prop and the span of that one", () => {
+      // A block's own props come before its shared ones, as `inputs` lists them.
+      const result = withScripts(
+        `<Sh id="gen" shell="{{ .inputs.region }}" env={{ A: "{{ .inputs.region }}" }} command='ls' />`,
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(
+        result._tag === "Parsed" &&
+          result.document.blocks[0]!.inputs.map(({ path, prop, span }) => [
+            path,
+            prop,
+            span.start.column,
+          ]),
+      ).toEqual([["region", "shell", 14]])
+    })
+
     it("reads none of a script block's own props when they are refused, only its shared ones", () => {
       const result = withScripts(
         `<Sh id="gen" outputs={5} env={{ X: "{{ .outputs.gone.k }}" }} command='echo {{ .outputs.gone.k }}' />`,
