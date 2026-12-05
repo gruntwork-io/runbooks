@@ -582,6 +582,17 @@ const pinMismatch = (unmet: ReadonlyArray<readonly [string, string]>, identity: 
       .join(" "),
   })
 
+/**
+ * Whether `now` is `state`, or a Ready of the same login: a row of a Ready
+ * block's roles changes its state's object, not its login.
+ */
+const sameState = (now: CredentialState | undefined, state: CredentialState): boolean =>
+  now === state ||
+  (now?._tag === "Ready" &&
+    state._tag === "Ready" &&
+    now.identity === state.identity &&
+    now.source === state.source)
+
 /** The states a block keeps what a check said of its roles' targets in: the login is the same. */
 const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
 
@@ -2200,7 +2211,7 @@ export function makeCredentials(
    */
   const movedSince = (credential: Credential, state: CredentialState): ActResult | undefined => {
     const now = at(credential.slot.index)
-    return now === credential && credential.state === state && !host.closing()
+    return now === credential && sameState(credential.state, state) && !host.closing()
       ? undefined
       : { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" }
   }
