@@ -202,6 +202,8 @@ const loginCommand = (provider: GitProvider, host: string | undefined): string =
  * Today's "How can I authenticate to GitLab automatically?", for `provider`
  * at `host`. `reload`: the block asks its host above its tabs, whose
  * Reload looks again, as today's GitLab block said; else Check again does.
+ * The picker shows on GitHub too, with one host: its Other instance… is a
+ * choice.
  */
 const autoQuestion = (provider: GitProvider, host: string | undefined, reload = false) => {
   const label = PROVIDER_LABELS[provider]
@@ -279,7 +281,15 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
       description:
         "Click the button below to sign in with GitHub. You'll be redirected to authorize this app.",
       submit: "Sign in with GitHub",
-      help: detects ? [autoQuestion("github", pinned === "github" ? host : undefined)] : [],
+      help: detects
+        ? [
+            autoQuestion(
+              "github",
+              pinned === "github" ? host : undefined,
+              pinned === "github" && asksHost(p),
+            ),
+          ]
+        : [],
     },
     [METHODS.pat]: {
       icon: "key-round",
