@@ -1386,6 +1386,21 @@ describe("parseRunbook", () => {
       ])
     })
 
+    it("lists a read of the same output in a prop once", () => {
+      const listed = configErrors(
+        parse(
+          [
+            '<Run id="r" command="{{ .outputs.gone.k }} {{ .outputs.gone.k }}" env={{ A: "{{ .outputs.gone.j }}", B: "{{ .outputs.gone.k }}" }} />',
+          ].join("\n"),
+        ),
+      )
+      expect(listed.map((error) => [error.code, error.location.prop])).toEqual([
+        ["missingReference", "command"],
+        ["missingReference", "env"],
+        ["missingReference", "env"],
+      ])
+    })
+
     it("searches for an unknown block's suggestion only for an error it lists", () => {
       const search = spyOn(nearestModule, "nearest")
       try {
