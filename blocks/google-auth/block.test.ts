@@ -125,7 +125,7 @@ describe("GoogleAuth's request", () => {
     }
     for (const method of ["service_account", "oauth", "gcloud"])
       expect(asked.methodDefaults[method]).toMatchObject({ defaultRegion: "europe-west1" })
-    // No defaultRegion: no default, so the picker offers its row that empties the field.
+    // No defaultRegion: the tabs have no default.
     expect(request(props({})).methodDefaults).toEqual({
       service_account: {},
       oauth: {},
@@ -1250,14 +1250,19 @@ describe("GoogleAuth against the fake", () => {
         return { before, typed, after, edited, ready, configures }
       }),
     )
+    // The region fills each tab's Default Region, and reaches the provider as its setting.
     expect(seen.before).toEqual([
-      { project: "fake-project-prod" },
-      {},
-      { configuration: "production" },
+      { project: "fake-project-prod", defaultRegion: "europe-west1" },
+      { defaultRegion: "europe-west1" },
+      { configuration: "production", defaultRegion: "europe-west1" },
     ])
     // Typed, not yet submitted: it has the form as it starts, then as its latest Submit took it.
     expect(seen.typed).toEqual(seen.before)
-    expect(seen.after).toEqual([{ project: "fake-project-dev" }, {}, { configuration: "dev" }])
+    expect(seen.after).toEqual([
+      { project: "fake-project-dev", defaultRegion: "us-central1" },
+      { defaultRegion: "us-central1" },
+      { configuration: "dev", defaultRegion: "us-central1" },
+    ])
     expect(seen.edited).toEqual(seen.after)
     // The project the form gives is pinned: Google Sign-In selects it without asking.
     expect(seen.ready.credential).toMatchObject({
@@ -1351,7 +1356,10 @@ describe("GoogleAuth against the fake", () => {
     expect(offeredMethods(signedIn.signedOut).find((method) => method.name === "gcloud")).toEqual(
       expect.objectContaining({
         defaults: {},
-        fields: [expect.objectContaining({ required: false })],
+        fields: [
+          expect.objectContaining({ name: "configuration", required: false }),
+          expect.objectContaining({ name: "defaultRegion", required: false }),
+        ],
       }),
     )
     expect(signedIn.signIn?.params).toMatchObject({ method: "gcloud" })
