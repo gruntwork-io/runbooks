@@ -79,6 +79,12 @@ describe("a line of output", () => {
     expect(coloured.container.textContent).toBe("red[U+202E] [U+E0041]ok")
     expect(coloured.container.querySelector(".ansi-red-fg")?.textContent).toBe("red[U+202E]")
     expect(coloured.container.innerHTML).not.toMatch(/[\u202E\u{E0041}]/u)
+    coloured.unmount()
+    // An escape that starts no colour sequence, in a line that has colour, is marked too.
+    const stray = render(<TerminalText text={"\x1b[31mred\x1b1x\x1b[0m"} />)
+    expect(stray.container.textContent).toBe("red[U+001B]1x")
+    expect(stray.container.querySelector(".ansi-red-fg")?.textContent).toBe("red[U+001B]1x")
+    expect(stray.container.innerHTML).not.toContain("\u001b")
   })
 
   // A log search matches shownText and paints the matches on the drawn line
