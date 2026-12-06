@@ -1036,7 +1036,7 @@ describe("GoogleAuth against the fake", () => {
 
   describe("the OAuth client Google Sign-In needs", () => {
     const NO_CLIENT =
-      "Google sign-in needs a Desktop app OAuth client, and this build has none. Give the block's clientId and clientSecret, or clientFile, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file."
+      "Google sign-in is not set up: it needs a Desktop app OAuth client. The block can give one, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file, or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET."
     const MISSING_SECRET =
       "Google issues a client secret with every Desktop app client, and a credential signed in without it can't be refreshed."
     const BLOCK =
@@ -1074,7 +1074,7 @@ describe("GoogleAuth against the fake", () => {
       })
     })
 
-    it("leaves the tab available once the environment holds a client file, or an id and a secret", async () => {
+    it("leaves the tab available once the environment names a client file, which configure does not read, or holds an id and a secret", async () => {
       for (const environment of [
         { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
         {
