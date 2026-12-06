@@ -59,9 +59,12 @@ import {
 
 /**
  * The schema version of what this Runbooks saves. A later version adds to
- * the schemas and raises it; it reads what an older one saved as its own,
- * but a run or a submit (`resumeOf`). 2: each line of a run's log has the
- * time it was logged (`LogLine.at`).
+ * the schemas and raises it when an older one's reading would be wrong: it
+ * reads what an older one saved as its own, but a run or a submit
+ * (`resumeOf`). 2: each line of a run's log has the time it was logged
+ * (`LogLine.at`). An addition an old save reads the same without doesn't
+ * raise it: a form's `unedited` names, absent from one saved before, leave
+ * every value as saved, as a resumed session had them.
  */
 export const SAVED_SESSION_VERSION = 2
 /** The longest payload saved or read, in characters of JSON, as today's app allows. */
@@ -131,6 +134,14 @@ export const SavedValues = Schema.Struct({
   parts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
   ),
+  /**
+   * The fields, by name, that nobody had edited when this was saved: each
+   * held the default it started with, and no value entered in place of a
+   * part of its template. A resumed session starts them from the runbook's
+   * default now, whatever it was then (`resumeValues`); a reload keeps every
+   * value as it is (`restoreValues`). Absent when none was.
+   */
+  unedited: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type SavedValues = typeof SavedValues.Type
 

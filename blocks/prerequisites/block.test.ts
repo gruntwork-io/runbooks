@@ -647,11 +647,12 @@ describe("what its checks run with", () => {
 describe("PATH read again before each check", () => {
   const WORDS =
     "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds."
-  /** USUAL, and gh, which an installer put in a folder only a new login shell's PATH has. */
-  const LATER = computer({
-    ...USUAL,
-    gh: { path: "/opt/homebrew/bin/gh", prints: "gh version 2.40.0" },
-  })
+  /** USUAL, and gh, which an installer put in a folder only a new login shell's PATH has. A computer of its own for each test, which counts its spawns. */
+  const later = () =>
+    computer({
+      ...USUAL,
+      gh: { path: "/opt/homebrew/bin/gh", prints: "gh version 2.40.0" },
+    })
 
   it("waits for a read that started, then looks on the PATH it read, so it finds a tool installed since; and reads again for Check again", async () => {
     let path = "/usr/bin:/bin"
@@ -682,7 +683,7 @@ describe("PATH read again before each check", () => {
           const again = yield* s.run("tools")
           return { lookedWhileReading, first, view, again }
         }),
-      LATER,
+      later(),
       live,
     )
     expect(seen.lookedWhileReading).toBe(0)
@@ -707,7 +708,7 @@ describe("PATH read again before each check", () => {
     const [passed, passedView] = await withSession(
       block('id="tools" title="Tools"', "tools:\n  - git"),
       (s) => Effect.all([s.run("tools"), s.block("tools")]),
-      LATER,
+      later(),
       live,
     )
     expect(passed).toEqual({ _tag: "Done", outcome: "success" })
@@ -726,7 +727,7 @@ describe("PATH read again before each check", () => {
     const [warned, warnedView] = await withSession(
       block('id="tools" title="Tools"', TOOLS),
       (s) => Effect.all([s.run("tools"), s.block("tools")]),
-      LATER,
+      later(),
       live,
     )
     expect(warned).toEqual({ _tag: "Done", outcome: "warning" })
@@ -738,7 +739,7 @@ describe("PATH read again before each check", () => {
     const [status, view] = await withSession(
       block('id="tools" title="Tools"', "tools:\n  - git"),
       (s) => Effect.all([s.run("tools"), s.block("tools")]),
-      LATER,
+      later(),
     )
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
     expect(asTask(view).findings).toEqual({

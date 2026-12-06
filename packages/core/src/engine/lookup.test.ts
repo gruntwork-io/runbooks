@@ -19,14 +19,7 @@ import { asTask } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { makeInProcessClient } from "./inProcess.ts"
-import {
-  Forbidden,
-  LIMITS,
-  Lookup,
-  LookupRefused,
-  type EngineClient,
-  type SessionId,
-} from "./protocol.ts"
+import { Forbidden, Lookup, LookupRefused, type EngineClient, type SessionId } from "./protocol.ts"
 
 // A task's lookup (`TaskBlock.lookup`) through the engine, as a person's
 // client asks it: what the engine hands the block, and what it refuses and
@@ -44,9 +37,12 @@ const Request = Schema.Union([
   Schema.Struct({ ask: Schema.Literal("fail") }),
   Schema.Struct({ ask: Schema.Literal("die") }),
   Schema.Struct({ ask: Schema.Literal("hang") }),
-  Schema.Struct({ ask: Schema.Literal("big") }),
+  Schema.Struct({ ask: Schema.Literal("sized"), chars: Schema.Int }),
   Schema.Struct({ ask: Schema.Literal("wait"), gate: Schema.String }),
 ])
+
+/** The lookups the toy was interrupted in the middle of. */
+const stopped: Array<string> = []
 
 /** Gates a `wait` request holds on, by name. */
 const gates = new Map<string, Deferred.Deferred<void>>()
@@ -86,9 +82,14 @@ const find = defineTask({
         case "die":
           return Effect.die(new Error(`the toy broke holding ${TOKEN}`))
         case "hang":
-          return Effect.never
-        case "big":
-          return Effect.succeed({ said: "x".repeat(LIMITS.maxLookupReplyChars) })
+          return Effect.never.pipe(
+            Effect.onInterrupt(() => Effect.sync(() => void stopped.push("hang"))),
+          )
+        case "sized":
+          // A reply whose JSON, `{"said":"…"}`, is `request.chars` characters.
+          return Effect.succeed({
+            said: "x".repeat(request.chars - JSON.stringify({ said: "" }).length),
+          })
         case "wait":
           return Effect.gen(function* () {
             const gate = gates.get(request.gate)
@@ -173,6 +174,7 @@ const withLookups = <A, E>(
   options: { readonly testClock?: boolean; readonly untrusted?: true } = {},
 ): Promise<A> => {
   seen.length = 0
+  stopped.length = 0
   gates.clear()
   return Effect.runPromise(
     Effect.scoped(
@@ -347,7 +349,10 @@ describe("a task's lookup, asked by a person", () => {
           yield* signIn
           const fiber = yield* Effect.forkChild(Effect.flip(asks(person, session, { ask: "hang" })))
           yield* Effect.yieldNow
-          yield* TestClock.adjust(LIMITS.lookupTimeLimitMillis + 1)
+          // A minute, to the millisecond: a lookup still going a millisecond before is not stopped.
+          yield* TestClock.adjust(59_999)
+          expect(fiber.pollUnsafe()).toBeUndefined()
+          yield* TestClock.adjust(1)
           expect(yield* Fiber.join(fiber)).toMatchObject({
             _tag: "LookupRefused",
             reason: "tookTooLong",
@@ -357,11 +362,13 @@ describe("a task's lookup, asked by a person", () => {
     )
   })
 
-  it("does not send a reply over the limit, and sends one just within it", async () => {
+  it("sends a reply of 524288 characters as JSON, and does not send one of a character more", async () => {
     await withLookups(SIGNED, ({ person, session, signIn }) =>
       Effect.gen(function* () {
         yield* signIn
-        const refused = yield* Effect.flip(asks(person, session, { ask: "big" }))
+        const atLimit = yield* asks(person, session, { ask: "sized", chars: 524_288 })
+        expect(JSON.stringify(atLimit).length).toBe(524_288)
+        const refused = yield* Effect.flip(asks(person, session, { ask: "sized", chars: 524_289 }))
         expect(refused).toMatchObject({ _tag: "LookupRefused", reason: "tooLarge" })
         expect(yield* asks(person, session, { ask: "echo" })).toEqual({
           said: "github at github.com",
@@ -370,31 +377,37 @@ describe("a task's lookup, asked by a person", () => {
     )
   })
 
-  it("refuses a request over the limit at the protocol, before any block sees it", () => {
+  it("takes a request of 4096 characters as JSON at the protocol, and refuses one of a character more, before any block sees it", () => {
     const payload = Schema.toCodecJson(Lookup.payloadSchema)
-    const fits = { session: "s1", block: "find", request: { ask: "x".repeat(100) } }
-    expect(() => Schema.decodeUnknownSync(payload)(fits)).not.toThrow()
-    expect(() =>
-      Schema.decodeUnknownSync(payload)({
-        ...fits,
-        request: { ask: "x".repeat(LIMITS.maxLookupRequestChars) },
-      }),
-    ).toThrow(/4096/)
+    // `{"ask":"…"}` is 10 characters round the text.
+    const request = (chars: number) => ({
+      session: "s1",
+      block: "find",
+      request: { ask: "x".repeat(chars - 10) },
+    })
+    expect(JSON.stringify(request(4_096).request).length).toBe(4_096)
+    expect(() => Schema.decodeUnknownSync(payload)(request(4_096))).not.toThrow()
+    expect(() => Schema.decodeUnknownSync(payload)(request(4_097))).toThrow(/4096/)
   })
 
-  it(`answers at most ${LIMITS.maxLookupsInFlight} lookups of a session at once, refusing the next as busy, and answers again once one ends`, async () => {
+  /** Starts a lookup for each of `names`, each held until its gate is opened, and lets them all start. */
+  const holding = (person: EngineClient, session: SessionId, names: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const open = yield* Effect.forEach(names, (gate) =>
+        Effect.gen(function* () {
+          gates.set(gate, yield* Deferred.make<void>())
+          return yield* Effect.forkChild(asks(person, session, { ask: "wait", gate }))
+        }),
+      )
+      for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+      return open
+    })
+
+  it("answers at most 4 lookups of a session at once, refusing the next as busy, and answers again once one ends", async () => {
     await withLookups(SIGNED, ({ person, session, signIn }) =>
       Effect.gen(function* () {
         yield* signIn
-        const open = yield* Effect.forEach(
-          Array.from({ length: LIMITS.maxLookupsInFlight }, (_, at) => `g${at}`),
-          (gate) =>
-            Effect.gen(function* () {
-              gates.set(gate, yield* Deferred.make<void>())
-              return yield* Effect.forkChild(asks(person, session, { ask: "wait", gate }))
-            }),
-        )
-        for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+        const open = yield* holding(person, session, ["g0", "g1", "g2", "g3"])
         const busy = yield* Effect.flip(asks(person, session, { ask: "echo" }))
         expect(busy).toMatchObject({ _tag: "LookupRefused", reason: "busy" })
         const first = gates.get("g0")
@@ -416,11 +429,16 @@ describe("a task's lookup, asked by a person", () => {
         const fiber = yield* Effect.forkChild(asks(person, session, { ask: "hang" }))
         for (let turn = 0; turn < 20; turn++) yield* Effect.yieldNow
         yield* Fiber.interrupt(fiber)
-        // The interrupted lookup frees its place: four more run at once.
-        for (let turn = 0; turn < 4; turn++)
-          expect(yield* asks(person, session, { ask: "echo" })).toEqual({
-            said: "github at github.com",
-          })
+        expect(stopped).toEqual(["hang"])
+        // The interrupted lookup frees its place: four more are under way at once, none refused as busy.
+        const open = yield* holding(person, session, ["h0", "h1", "h2", "h3"])
+        for (const gate of gates.values()) yield* Deferred.succeed(gate, undefined)
+        expect(yield* Effect.forEach(open, Fiber.join)).toEqual([
+          { said: "h0" },
+          { said: "h1" },
+          { said: "h2" },
+          { said: "h3" },
+        ])
       }),
     )
   })
