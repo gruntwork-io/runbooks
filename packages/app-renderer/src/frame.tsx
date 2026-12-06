@@ -224,20 +224,24 @@ const noSlot = (): ReactNode => null
 const oneLine = (text: string) => <ScriptText text={text} oneLine />
 
 /**
- * The block as it shows now: its title and description, and a display
- * block's props and the trees of its markdown props, as the engine filled
- * them (`shown`), or as written.
+ * The block as it shows now: its title and description, with its tree, and
+ * a display block's props and the trees of its markdown props, as the
+ * engine filled them (`shown`), or as written.
  */
 function filled(block: DocumentBlock, shown: ShownView | undefined): DocumentBlock {
   if (shown === undefined) return block
+  // A description the engine filled brings its own tree, or none: then its text is drawn, never the written tree.
+  const { descriptionTree: written, ...unfilled } = block
+  const tree = shown.description === undefined ? written : shown.descriptionTree
   const text = {
     ...(shown.title === undefined ? {} : { title: shown.title }),
     ...(shown.description === undefined ? {} : { description: shown.description }),
+    ...(tree === undefined ? {} : { descriptionTree: tree }),
   }
-  if (block._tag !== "Configured" || shown.props === undefined) return { ...block, ...text }
+  if (unfilled._tag !== "Configured" || shown.props === undefined) return { ...unfilled, ...text }
   // The trees the engine sent are of the props it sent: a prop it sent none for draws as text.
   const shownProps = { ...text, props: shown.props, markdown: shown.markdown ?? {} }
-  return { ...block, ...shownProps }
+  return { ...unfilled, ...shownProps }
 }
 
 /** Each of `block`'s markdown props that has a tree, drawn, for its own view (`ViewProps.markdown`). */
@@ -669,7 +673,11 @@ export function BlockFrame({
         <>
           {bare || block.description === undefined ? null : (
             <p className="block-description">
-              <ScriptText text={block.description} />
+              {block.descriptionTree === undefined ? (
+                <ScriptText text={block.description} />
+              ) : (
+                <InlineMarkdown tree={block.descriptionTree} runbook={runbook} session={session} />
+              )}
             </p>
           )}
           {view?.filesOnDisk === undefined ? null : (

@@ -5305,6 +5305,7 @@ describe("what a block shows, filled", () => {
         index: 2,
         title: `**Hi** ${name}`,
         description,
+        descriptionTree: paragraph({ type: "text", value: description }),
         props: { title: `**Hi** ${name}`, description, confirmationText: built },
         markdown: {
           title: paragraph(strong, { type: "text", value: ` ${name}` }),
