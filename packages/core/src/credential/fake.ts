@@ -714,7 +714,7 @@ export const fakeCredentialPlugin =
               login,
               above.name,
               { id: parent.id, name: parent.name },
-              `${parent.name} has no account in this sign-in: sign in to it to list its ${level.label.toLowerCase()}s.`,
+              `Sign in to ${parent.name} to use it: this sign-in holds no account there.`,
             )
           return {
             targets: (script.targets[level.name] ?? [])
