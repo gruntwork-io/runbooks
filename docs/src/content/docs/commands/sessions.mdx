@@ -81,7 +81,7 @@ An auth block takes back a sign-in it found by its `detectCredentials` only whil
 
 Credentials that work now can still expire later in the session. When the provider says when, the history saves it with the sign-in, and the block turns red and asks you to sign in again from five minutes before then. That works the same in a resumed session as in a new one. Each auth block's page lists which credentials have an expiry: [\<AwsAuth\>](/authoring/blocks/awsauth/#expiring-credentials), [\<AzureAuth\>](/authoring/blocks/azureauth/#expiring-sign-ins), [\<GitAuth\>](/authoring/blocks/gitauth/#expiring-tokens) and [\<GoogleAuth\>](/authoring/blocks/googleauth/#expiring-credentials).
 
-A resumed \<GitClone\> also checks which branch the repository is on. If it is no longer on the branch the session cloned or found it on, the block turns red and names both branches, and Runbooks leaves the repository as it is. Check out the session's branch in the repository, or clone again.
+A resumed \<GitClone\> checks that its repository is still there, as [In a resumed session](/authoring/blocks/gitclone/#in-a-resumed-session) says. It doesn't check which branch the repository is on: one that was moved to another branch is used as it is.
 
 A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. Its button reads **Update**, and the block lists what Update would change in its folder, a change you made to a generated file since among it, which Update writes over only when you have seen it.
 
