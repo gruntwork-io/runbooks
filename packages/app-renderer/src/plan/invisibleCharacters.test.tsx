@@ -104,10 +104,13 @@ const unit = (name: string, fields: Partial<PlanUnit> = {}): PlanUnit => ({
   ...fields,
 })
 
-const CHANGED = hides("live/app")
+/** A unit's path with the four characters in both its parent and its leaf. */
+const path = (leaf: string): string => `${hides("live")}/${hides(leaf)}`
+
+const CHANGED = path("app")
 /** Its name as a label writes it. */
-const CHANGED_MARKED = CHANGED.replace(HIDING, HIDING_MARKED)
-const FAILED = hides("live/failed")
+const CHANGED_MARKED = CHANGED.replaceAll(HIDING, HIDING_MARKED)
+const FAILED = path("failed")
 
 /** A plan whose every text holds the four characters. */
 function hostile(): PlanSummary {
@@ -138,7 +141,11 @@ function hostile(): PlanSummary {
           },
           { address: hides("aws_thing.fresh"), action: "create", attributes: [] },
         ],
-        outputs: [{ name: hides("output_name"), action: "create" }],
+        outputs: [
+          { name: hides("output_name"), action: "create" },
+          // A hyphenated word is kept whole by a nowrap span.
+          { name: `output-${HIDING}name`, action: "create" },
+        ],
       }),
       unit(FAILED, {
         planned: false,
@@ -146,29 +153,29 @@ function hostile(): PlanSummary {
         reason: hides("run error"),
         cause: `first line\n${hides("second line")}`,
       }),
-      unit(hides("live/early"), {
+      unit(path("early"), {
         planned: false,
         result: "early exit",
         cause: FAILED,
         reason: hides("ancestor error"),
       }),
-      unit(hides("live/orphan"), {
+      unit(path("orphan"), {
         planned: false,
         result: "early exit",
-        cause: hides("live/elsewhere"),
+        cause: path("elsewhere"),
       }),
-      unit(hides("live/excluded"), {
+      unit(path("excluded"), {
         planned: false,
         result: "excluded",
         reason: hides("exclude block"),
       }),
-      unit(hides("live/unread"), { planned: false, error: hides("could not be read") }),
-      unit(hides("live/ignored"), {
+      unit(path("unread"), { planned: false, error: hides("could not be read") }),
+      unit(path("ignored"), {
         result: "succeeded",
         reason: "error ignored",
         cause: hides("ignore block"),
       }),
-      unit(hides("live/quiet")),
+      unit(path("quiet")),
     ],
     totals: counts({ add: 1, change: 1, destroy: 1 }),
   }
@@ -223,7 +230,8 @@ describe("a plan whose text hides characters", () => {
     const names = (root: Element) =>
       [...root.querySelectorAll("mark.next-run-invisible")].map((mark) => mark.textContent)
     // The unit's own name, which the crumb draws too.
-    expect(names(rows()[0]!)).toEqual(["U+202E", "U+200B", "U+0000", "U+000A"])
+    const four = ["U+202E", "U+200B", "U+0000", "U+000A"]
+    expect(names(rows()[0]!)).toEqual([...four, ...four])
     await user.click(within(detail).getByRole("tab", { name: "1 to change" }))
     expect(names(detail)).toContain("U+202E")
     expect(names(detail).filter((name) => name === "U+200B").length).toBeGreaterThan(5)
