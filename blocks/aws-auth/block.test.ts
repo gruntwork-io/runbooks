@@ -330,6 +330,43 @@ const regionProbe = defineTask({
   instruction: () => [],
 })
 
+/**
+ * A task that gives the AWS names a run of it got from the credential
+ * `envFrom` names: the access key id, and whether it got a session token
+ * and an expiry, without the token's value.
+ */
+const namesProbe = defineTask({
+  name: "NamesProbe",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({
+    KEY_ID: { sensitive: false },
+    HAS_TOKEN: { sensitive: false },
+    HAS_EXPIRATION: { sensitive: false },
+    REGION: { sensitive: false },
+  }),
+  run: (_, { env }) => {
+    const value = (name: string) => Redacted.value(env[name] ?? Redacted.make(""))
+    return Stream.fromIterable([
+      { _tag: "Output", key: "KEY_ID", value: value("AWS_ACCESS_KEY_ID") },
+      { _tag: "Output", key: "HAS_TOKEN", value: String(value("AWS_SESSION_TOKEN") !== "") },
+      {
+        _tag: "Output",
+        key: "HAS_EXPIRATION",
+        value: String(!Number.isNaN(Date.parse(value("AWS_CREDENTIAL_EXPIRATION")))),
+      },
+      { _tag: "Output", key: "REGION", value: value("AWS_REGION") },
+    ] as const)
+  },
+  instruction: () => [],
+})
+
 const WAITING_FOR_ASSUME_ROLE: BlockStatus = {
   _tag: "Blocked",
   by: [{ _tag: "WaitingFor", block: blockId("assume_role"), capability: "run" }],
@@ -394,6 +431,7 @@ const trusted = <A>(
               AssumeRole: assumeRole,
               AccountProbe: accountProbe,
               RegionProbe: regionProbe,
+              NamesProbe: namesProbe,
             },
             appVersion: "0.31.0",
             workingFolders: "/work",
@@ -568,6 +606,80 @@ describe("AwsAuth against the fake", () => {
       found: { _tag: "Shown", value: "eu-west-1" },
       plain: { _tag: "Shown", value: "us-east-1" },
       emptied: { _tag: "Shown", value: "eu-west-1" },
+    })
+  })
+
+  it("gives a run the access key id, and the session token and expiry the login has, as the plugin does", async () => {
+    const pins = 'ssoAccountId="111111111111" ssoRoleName="Admin"'
+    const names = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="user" detectCredentials={[{ env: { prefix: "USER_" } }]} />',
+        `<AwsAuth title="Sign in to AWS" id="session" detectCredentials={[{ env: { prefix: "SESSION_" } }]} ${pins} />`,
+        `<AwsAuth title="Sign in to AWS" id="sso" detectCredentials={false} ${pins} />`,
+        '<NamesProbe id="from_user" envFrom={["user"]} />',
+        '<NamesProbe id="from_session" envFrom={["session"]} />',
+        '<NamesProbe id="from_sso" envFrom={["sso"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "user", "Found")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("user"),
+            action: { _tag: "Confirm" },
+          })
+          yield* once(s, "user", "Ready")
+          yield* once(s, "session", "Ready")
+          yield* once(s, "sso", "SignedOut")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("sso"),
+            action: {
+              _tag: "SignIn",
+              method: "sso",
+              fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
+            },
+          })
+          yield* once(s, "sso", "Ready")
+          const namesOf = (block: string) =>
+            Effect.gen(function* () {
+              yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
+              return (yield* viewWhen(s, block, asTask, (view) => view.status._tag === "Done"))
+                .outputs
+            })
+          return {
+            user: yield* namesOf("from_user"),
+            session: yield* namesOf("from_session"),
+            sso: yield* namesOf("from_sso"),
+          }
+        }),
+      {
+        USER_AWS_ACCESS_KEY_ID: "AKIAUSER0001",
+        USER_AWS_SECRET_ACCESS_KEY: SECRET,
+        SESSION_AWS_ACCESS_KEY_ID: "ASIASESSION0001",
+        SESSION_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+        SESSION_AWS_SESSION_TOKEN: "fake-session-token-0001",
+      },
+    )
+    const shown = (value: string) => ({ _tag: "Shown", value }) as const
+    // Keys found in the environment give the key id they were found with, and no token or expiry the environment lacks.
+    expect(names.user).toEqual({
+      KEY_ID: shown("AKIAUSER0001"),
+      HAS_TOKEN: shown("false"),
+      HAS_EXPIRATION: shown("false"),
+      REGION: shown("us-east-1"),
+    })
+    expect(names.session).toEqual({
+      KEY_ID: shown("ASIASESSION0001"),
+      HAS_TOKEN: shown("true"),
+      HAS_EXPIRATION: shown("false"),
+      REGION: shown("us-east-1"),
+    })
+    // An SSO login's role keys come with a token and an expiry.
+    expect(names.sso).toMatchObject({
+      KEY_ID: shown("ASIAFAKESSO0001"),
+      HAS_TOKEN: shown("true"),
+      HAS_EXPIRATION: shown("true"),
     })
   })
 
