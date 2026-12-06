@@ -3449,6 +3449,17 @@ describe("ViewPlan from an earlier run", () => {
     expect(classesOf(badge)).toContain("whitespace-nowrap")
   })
 
+  // Today's words (EarlierRunBadge.tsx), which a hover says in full.
+  it("says in its title why the plan may be out of date", () => {
+    renderRestored(true)
+
+    const badge = screen.getByTestId("plan-earlier-run")
+    expect(textOf(badge)).toBe(BADGE)
+    expect(badge.getAttribute("title")).toBe(
+      "This was restored from an earlier run. What it describes may have changed since.",
+    )
+  })
+
   it("has the header's accessible name end with what the badge says, for a screen reader", () => {
     renderRestored(true)
 
