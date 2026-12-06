@@ -21,6 +21,35 @@ const outputs = (count: number) =>
     ]),
   )
 
+/** The changes of a plan that creates `count` resources, `r_000` on. */
+const creating = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    address: `aws_x.r_${String(i).padStart(3, "0")}`,
+    change: { actions: ["create"], before: null, after: { id: "v" } },
+  }))
+
+describe("a unit's resources", () => {
+  it("lists the first 500, most destructive first, and counts the rest", () => {
+    const unit = summarizePlan("app", plan(creating(600)))
+    expect(unit.resources).toHaveLength(500)
+    expect(unit.resources.at(-1)?.address).toBe("aws_x.r_499")
+    expect(unit.omittedResources).toBe(100)
+    expect(unit.counts.add).toBe(600)
+  })
+
+  it("leaves none out at 500", () => {
+    const unit = summarizePlan("app", plan(creating(500)))
+    expect(unit.resources).toHaveLength(500)
+    expect(unit).not.toHaveProperty("omittedResources")
+  })
+
+  it("leaves one out at 501", () => {
+    const unit = summarizePlan("app", plan(creating(501)))
+    expect(unit.resources).toHaveLength(500)
+    expect(unit.omittedResources).toBe(1)
+  })
+})
+
 describe("a unit's outputs", () => {
   it("lists the first 500 by name and counts the rest", () => {
     const unit = summarizePlan("app", plan([], { output_changes: outputs(600) }))
