@@ -3,6 +3,7 @@ import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import {
+  type ActionSpan,
   actionSpans,
   blankConstants,
   renderValueTemplate,
@@ -150,6 +151,26 @@ describe("the actions of a template", () => {
     expect([...actionSpans("{{ .a }} {{ .b")].map((span) => span._tag)).toEqual([
       "Action",
       "Unclosed",
+    ])
+  })
+})
+
+describe("the last action of a template", () => {
+  it("is found when it is empty, its `}}` the last in the text", () => {
+    const empty = (start: number): ActionSpan => ({
+      _tag: "Action",
+      start,
+      codeStart: start + 2,
+      codeEnd: start + 2,
+      end: start + 4,
+      trimBefore: false,
+      trimAfter: false,
+    })
+    expect([...actionSpans("{{}}")]).toEqual([empty(0)])
+    expect([...actionSpans("text {{}}")]).toEqual([empty(5)])
+    expect([...actionSpans("{{ .a }} {{}}")].map((span) => [span._tag, span.start])).toEqual([
+      ["Action", 0],
+      ["Action", 9],
     ])
   })
 })
