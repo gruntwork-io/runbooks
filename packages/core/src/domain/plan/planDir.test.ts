@@ -108,7 +108,7 @@ describe("readPlanDir", () => {
     expect(broken.resources).toEqual([])
   })
 
-  it("doesn't read a file over the size limit, and says how big it is, in whole MiB", async () => {
+  it("doesn't read a file over the size limit, and says how many bytes it is, and the limit in bytes", async () => {
     const { fs, reads } = sized([
       ["live/huge/tfplan.json", 65 * MiB],
       ["live/more/tfplan.json", 200 * MiB],
@@ -116,18 +116,18 @@ describe("readPlanDir", () => {
     const summary = await readSome(fs)
     expect(unitIn(summary, "live/huge")).toMatchObject({
       planned: false,
-      error: "The plan file is 65 MiB, more than the 64 MiB Runbooks reads.",
+      error: "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
     })
     expect(unitIn(summary, "live/more").error).toBe(
-      "The plan file is 200 MiB, more than the 64 MiB Runbooks reads.",
+      "The plan file is 209,715,200 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
     )
     expect(reads).toEqual([])
   })
 
-  it("says a file one byte over the size limit is more than 64 MiB, not 64 MiB", async () => {
+  it("says a file one byte over the size limit is that many bytes, not 64 MiB or 65", async () => {
     const { fs } = sized([["live/edge/tfplan.json", 64 * MiB + 1]])
     expect(unitIn(await readSome(fs), "live/edge").error).toBe(
-      "The plan file is 65 MiB, more than the 64 MiB Runbooks reads.",
+      "The plan file is 67,108,865 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
     )
   })
 
