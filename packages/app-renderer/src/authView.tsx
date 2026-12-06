@@ -558,7 +558,14 @@ function Targets({
       <p className="form-label">{`Choose the ${level.label}:`}</p>
       <Buttons
         buttons={[
-          ...state.options.map((target) => [targetName(target), choose(target.id)] as const),
+          ...state.options.map(
+            (target) =>
+              [
+                targetName(target),
+                choose(target.id),
+                <ScriptText key={target.id} text={targetName(target)} oneLine />,
+              ] as const,
+          ),
           ...(level.optional === true ? [["None", choose(null)] as const] : []),
         ]}
         send={send}
@@ -593,6 +600,10 @@ function Targets({
               [
                 `Sign in to ${state.needsSignIn.name}`,
                 { _tag: "SignInTo", level: level.name, id: state.needsSignIn.id },
+                <>
+                  {"Sign in to "}
+                  <ScriptText text={state.needsSignIn.name} oneLine />
+                </>,
               ],
             ]}
             send={send}
@@ -1283,11 +1294,13 @@ function IdentityCard({ identity }: { readonly identity: Identity }) {
     <>
       <dl className="auth-identity" aria-label="Signed in as">
         <dt>signed in as</dt>
-        <dd>{identity.principal}</dd>
+        <dd>
+          <ScriptText text={identity.principal} oneLine />
+        </dd>
         {Object.entries(identity.targets).map(([level, target]) => (
           <Fragment key={level}>
             <dt>{level}</dt>
-            <dd>{target === null ? "none" : targetName(target)}</dd>
+            <dd>{target === null ? "none" : <ScriptText text={targetName(target)} oneLine />}</dd>
           </Fragment>
         ))}
         {identity.expiresAt === undefined ? null : (
@@ -1300,7 +1313,9 @@ function IdentityCard({ identity }: { readonly identity: Identity }) {
       {(identity.warnings ?? []).map((warning) => (
         <p key={warning.message} className="auth-warning">
           <AlertTriangle aria-hidden="true" />
-          <span>{warning.message}</span>
+          <span>
+            <ScriptText text={warning.message} oneLine />
+          </span>
         </p>
       ))}
     </>

@@ -2301,7 +2301,7 @@ describe("names and words a provider gives, drawn in the card", () => {
       tenant: TENANT,
       subscription: { id: "00000000-0000-0000-0000-00000000b001", name: `Prod${HOSTILE}uction` },
     },
-    warnings: [{ message: `Check${HOSTILE} the roles.` }],
+    warnings: [{ message: `Verify${HOSTILE} the roles.` }],
   }
   /** The marks a hostile text is drawn with: one per character, each naming its code point. */
   const MARKS = ["U+202E", "U+200B", "U+0007"]
