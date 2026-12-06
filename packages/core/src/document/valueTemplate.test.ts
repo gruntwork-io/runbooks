@@ -279,6 +279,10 @@ describe("the actions of a template, where a scan from each `{{` found them", ()
     expect(readDifferently(allStrings(["{", "}", "'", '"', "\\", "\n"], 7))).toEqual([])
   })
 
+  it("are the same in each text of up to 9 characters of `{`, `}` and the three quotes", () => {
+    expect(readDifferently(allStrings(["{", "}", '"', "'", "`"], 9))).toEqual([])
+  })
+
   it('are the same in each text of up to 9 characters of `{ } / * "`', () => {
     expect(readDifferently(allStrings(["{", "}", "/", "*", '"'], 9))).toEqual([])
   })
