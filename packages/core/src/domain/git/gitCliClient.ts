@@ -428,14 +428,16 @@ const durationText = (ms: number): string =>
  * Run a git command, collect all output, and return stdout lines.
  * Fails with GitError if the exit code is non-zero, and with a GitError
  * Runbooks stopped (`stoppedByRunbooks`), git killed, if it runs past
- * `limits.deadlineMs` or prints past `limits.stdout`.
+ * `limits.deadlineMs`, and with OutputTooLarge, git killed, if it prints past
+ * `limits.stdout`: a caller that takes that for an answer of its own uses
+ * this, and the rest use runGit.
  *
  * `env` overrides the spawn environment; defaults to `repoEnv(deps, cwd)`.
  * Callers that need extra variables (e.g. a fallback committer identity, a
  * token) build on top of repoEnv, so PATH/HOME/SSH_AUTH_SOCK, the no-prompt
  * guards and the repository-config guards survive.
  */
-function runGit(
+function gitOutput(
   deps: Deps,
   args: string[],
   cwd: string,
@@ -469,14 +471,6 @@ function runGit(
   }).pipe(
     // Ending the scope stops git.
     Effect.scoped,
-    Effect.catchTag("OutputTooLarge", (error) =>
-      Effect.fail(
-        stopped(
-          `git ${args.join(" ")}`,
-          `Runbooks stopped git ${subcommandOf(args)}: ${error.message}.`,
-        ),
-      ),
-    ),
   )
   const { deadlineMs } = limits
   return deadlineMs === undefined
@@ -493,6 +487,30 @@ function runGit(
             ),
         }),
       )
+}
+
+/**
+ * gitOutput, with a git that prints past `limits.stdout` failing as a git
+ * Runbooks stopped (`stoppedByRunbooks`), naming the bound.
+ */
+function runGit(
+  deps: Deps,
+  args: string[],
+  cwd: string,
+  stdin?: string,
+  env?: Record<string, string | undefined>,
+  limits: GitLimits = READING,
+) {
+  return gitOutput(deps, args, cwd, stdin, env, limits).pipe(
+    Effect.catchTag("OutputTooLarge", (error) =>
+      Effect.fail(
+        stopped(
+          `git ${args.join(" ")}`,
+          `Runbooks stopped git ${subcommandOf(args)}: ${error.message}.`,
+        ),
+      ),
+    ),
+  )
 }
 
 /**
@@ -1132,13 +1150,14 @@ function makeGitClient(deps: Deps): GitClientShape {
               // for modified files. A path added relative to HEAD (a staged new
               // file, the new side of a staged rename) has none, so it isn't
               // read. Should `git show` still fail, treat that as "no original"
-              // rather than an error so the rest of the diff still renders.
+              // rather than an error so the rest of the diff still renders,
+              // and a text past GIT_FILE_BOUNDS as too large to hold.
               // --no-textconv: the blob as committed, never through a textconv
               // the checkout's config names.
-              const originalContent =
+              const committed =
                 isBinary || !head || addedPaths.has(diffPath)
                   ? undefined
-                  : yield* runGit(
+                  : yield* gitOutput(
                       deps,
                       ["show", "--no-textconv", `${head}:${diffPath}`],
                       repoPath,
@@ -1146,7 +1165,10 @@ function makeGitClient(deps: Deps): GitClientShape {
                       env,
                       SHOWING,
                     ).pipe(
-                      Effect.map((lines): string | undefined => lines.join("\n")),
+                      Effect.map((lines) => ({ text: lines.join("\n") }) as const),
+                      Effect.catchTag("OutputTooLarge", () =>
+                        Effect.succeed({ tooLarge: true } as const),
+                      ),
                       Effect.orElseSucceed(() => undefined),
                     )
 
@@ -1155,7 +1177,11 @@ function makeGitClient(deps: Deps): GitClientShape {
                 changeType: "modified",
                 additions: isBinary ? 0 : parseInt(addStr, 10),
                 deletions: isBinary ? 0 : parseInt(delStr, 10),
-                originalContent,
+                originalContent:
+                  committed !== undefined && "text" in committed ? committed.text : undefined,
+                ...(committed !== undefined && "tooLarge" in committed
+                  ? { originalTooLarge: true as const }
+                  : {}),
                 isBinary,
               } satisfies DiffEntry
             }),

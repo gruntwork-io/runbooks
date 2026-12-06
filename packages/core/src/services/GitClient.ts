@@ -123,8 +123,9 @@ export const GIT_LISTING_BOUNDS: OutputBounds = { chars: 128 * 1024 ** 2, lines:
  * How much of a file's committed text `diff` holds (`git show`):
  * 1,048,576 characters and as many lines, twice the 524,288 bytes of a file
  * the window shows (`LIMITS.maxRepositoryFileBytes`). A file whose text is
- * longer gives no committed text, as a file git can't show does. Each
- * changed file holds its text until the changes are read, up to 500 files.
+ * longer gives no committed text, and its entry says so
+ * (`DiffEntry.originalTooLarge`). Each changed file holds its text until the
+ * changes are read, up to 500 files.
  */
 export const GIT_FILE_BOUNDS: OutputBounds = { chars: 1_048_576, lines: 1_048_576 }
 
@@ -163,8 +164,10 @@ export interface DiffEntry {
   readonly changeType: string
   readonly additions: number
   readonly deletions: number
-  /** The file's content at HEAD; undefined when it has none (new file, unborn branch, binary). */
+  /** The file's content at HEAD; undefined when it has none (new file, unborn branch, binary), or when `originalTooLarge`. */
   readonly originalContent?: string | undefined
+  /** The file's committed text is longer than GIT_FILE_BOUNDS, which `diff` doesn't hold. */
+  readonly originalTooLarge?: true
   readonly isBinary: boolean
 }
 
@@ -293,7 +296,8 @@ export interface GitClientShape {
   readonly getInfo: (repoPath: string) => Effect.Effect<GitInfo, GitError | SpawnError>
   /**
    * Changed tracked files, worktree vs HEAD (staged and unstaged alike), with
-   * HEAD content for text files. `paths`, each a path in the repository
+   * HEAD content for text files, or `originalTooLarge` for one longer than
+   * GIT_FILE_BOUNDS. `paths`, each a path in the repository
    * taken literally, are the only files git diffs and reads HEAD content
    * for; omit them to diff the whole worktree in one pass. On an unborn
    * branch it falls back to worktree vs index.

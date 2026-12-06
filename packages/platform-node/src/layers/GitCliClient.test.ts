@@ -1718,10 +1718,16 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     )
     expect(Result.isSuccess(outcome)).toBe(true)
     const entries = Result.isSuccess(outcome) ? outcome.success : []
-    expect(entries.map(({ path: at, originalContent }) => [at, originalContent])).toEqual([
-      ["small.txt", "committed"],
-      ["mid.txt", "m".repeat(200_000)],
-      ["big.txt", undefined],
+    expect(
+      entries.map(({ path: at, originalContent, originalTooLarge }) => [
+        at,
+        originalContent,
+        originalTooLarge,
+      ]),
+    ).toEqual([
+      ["small.txt", "committed", undefined],
+      ["mid.txt", "m".repeat(200_000), undefined],
+      ["big.txt", undefined, true],
     ])
   })
 })
