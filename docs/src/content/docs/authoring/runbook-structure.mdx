@@ -10,6 +10,8 @@ A runbook lives in its own folder and must contain a file named `runbook.mdx`. T
 
 `runbook.mdx` may hold at most 256 KiB (262,144 bytes). Runbooks doesn't open a larger one, and says how large it is and what the limit is. [Runbook tests](/authoring/testing/#running-tests) fail the same way. A runbook that is open and is saved larger than that doesn't reload: Runbooks keeps showing it as it was, and says why. To shorten a runbook, move long scripts and templates into files its blocks name with `path`, or split it into more than one runbook.
 
+A runbook is also refused when reading it would take more than about half a second: more than 5,000 list items, or more than 3,000 of the characters `[`, `*`, `~`, `|` and `_` that make links, emphasis and tables (not an `_` inside a word, and not in a fenced code block), or `{...}` expressions together longer than an env of about 1,000 closing braces over 10 KB. Runbooks says which it is and where the limit is passed, and the fix is the same: shorten the text, or split it into more than one runbook. Move the values of a long expression into a file a block names.
+
 ### Common structure
 
 You can organize `runbook.mdx` however you like. A common pattern:
