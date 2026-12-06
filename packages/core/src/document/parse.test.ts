@@ -1183,6 +1183,61 @@ describe("parseRunbook", () => {
     })
   })
 
+  describe("the time its markdown takes to read", () => {
+    /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
+    const MOST_MILLIS = 1_000
+    const timed = (source: string) => {
+      const began = performance.now()
+      const found = configErrors(parse(source))
+      return { codes: found.map((error) => String(error.code)), millis: performance.now() - began }
+    }
+
+    it("refuses a list of 60,000 items within a moment", () => {
+      const { codes, millis } = timed(`# Deploy\n\n${"- x\n".repeat(60_000)}`)
+      expect(codes).toEqual(["tooSlow"])
+      expect(millis).toBeLessThan(MOST_MILLIS)
+    }, 30_000)
+
+    it("refuses a list of numbered items the same, however it is spread over the runbook", () => {
+      expect(timed(`# Deploy\n\n${"1. x\n\n".repeat(30_000)}`).codes).toEqual(["tooSlow"])
+    })
+
+    it.each([
+      ["links nested 16,000 deep", "[".repeat(16_000) + "]".repeat(16_000)],
+      ["emphasis opened and closed 8,000 times", "**a ".repeat(4_000) + "a** ".repeat(4_000)],
+      ["a table of 16,000 rows", `| a |\n|---|\n${"| 1 |\n".repeat(16_000)}`],
+    ])("refuses %s, within a moment", (_what, text) => {
+      const { codes, millis } = timed(`# Deploy\n\n${text}\n`)
+      expect(codes).toEqual(["tooSlow"])
+      expect(millis).toBeLessThan(MOST_MILLIS)
+    })
+
+    it("names the item or mark where a runbook passed the limit, and what the limit is", () => {
+      const [item] = errors(`# Deploy\n\n${"- x\n".repeat(6_000)}`)
+      expect(item?.code).toBe("tooSlow")
+      // The 5,001st item.
+      expect(item?.location.span.start).toEqual({ line: 5_003, column: 1 })
+      expect(item?.message).toContain("5,000 list items")
+      // Three characters for each, the 3,001st `*` the first of its three.
+      const [mark] = errors(`# Deploy\n\n${"*a ".repeat(3_001)}`)
+      expect(mark?.code).toBe("tooSlow")
+      expect(mark?.location.span.start).toEqual({ line: 3, column: 9_001 })
+      expect(mark?.message).toContain("3,000 of the characters")
+    })
+
+    it("reads a runbook of 4,000 list items, and of 2,400 links and emphases, as one may be written", () => {
+      expect(timed(`# Deploy\n\n${"- x\n".repeat(4_000)}`).codes).not.toContain("tooSlow")
+      expect(timed(`# Deploy\n\n${"[a](b) *c* ".repeat(800)}\n`).codes).not.toContain("tooSlow")
+      // A word with underscores marks no emphasis, nor does a fenced block hold any.
+      expect(timed(`# Deploy\n\n${"AWS_ACCESS_KEY_ID ".repeat(2_000)}\n`).codes).not.toContain(
+        "tooSlow",
+      )
+      expect(
+        timed(`# Deploy\n\n\`\`\`sh\n${"* a | [b] ~ _c\n".repeat(4_000)}\`\`\`\n`).codes,
+      ).not.toContain("tooSlow")
+    })
+  })
+
   describe("scripts", () => {
     /** A task whose `command` prop or `path` file is its script, as Command's is. */
     const SCRIPT_REGISTRY = {
