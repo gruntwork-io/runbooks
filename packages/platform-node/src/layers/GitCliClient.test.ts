@@ -1687,7 +1687,7 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     ).toBe(true)
   })
 
-  it("gives no committed text for a file longer than 1,048,576 characters, and the text of the others", async () => {
+  it("gives no committed text for a file longer than 1,048,576 characters, and the text of the others, one longer than an answer too", async () => {
     const SHA = "a".repeat(40)
     const record = (status: string, file: string) =>
       `:100644 100644 ${SHA} ${SHA} ${status}\0${file}\0`
@@ -1698,17 +1698,29 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
         if (args[0] === "diff")
           return [
             line(
-              `${record("M", "small.txt")}${record("M", "big.txt")}1\t1\tsmall.txt\0` +
-                "2\t2\tbig.txt\0",
+              `${record("M", "small.txt")}${record("M", "mid.txt")}${record("M", "big.txt")}` +
+                "1\t1\tsmall.txt\0" +
+                "2\t2\tmid.txt\0" +
+                "3\t3\tbig.txt\0",
             ),
           ]
-        return [line(args.at(-1)!.endsWith("big.txt") ? "b".repeat(1_048_577) : "committed")]
+        const file = args.at(-1)!
+        return [
+          line(
+            file.endsWith("big.txt")
+              ? "b".repeat(1_048_577)
+              : file.endsWith("mid.txt")
+                ? "m".repeat(200_000)
+                : "committed",
+          ),
+        ]
       },
     )
     expect(Result.isSuccess(outcome)).toBe(true)
     const entries = Result.isSuccess(outcome) ? outcome.success : []
     expect(entries.map(({ path: at, originalContent }) => [at, originalContent])).toEqual([
       ["small.txt", "committed"],
+      ["mid.txt", "m".repeat(200_000)],
       ["big.txt", undefined],
     ])
   })

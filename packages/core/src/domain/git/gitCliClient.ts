@@ -8,6 +8,9 @@ import * as path from "node:path"
 import { type Cause, Effect, Layer, Option, Stream } from "effect"
 import {
   CLONE_DEADLINE_MS,
+  GIT_ANSWER_BOUNDS,
+  GIT_FILE_BOUNDS,
+  GIT_LISTING_BOUNDS,
   GIT_READ_DEADLINE_MS,
   GIT_WRITE_DEADLINE_MS,
   GitClient,
@@ -29,10 +32,12 @@ import type {
 import {
   collectOutput,
   drainOutput,
+  type OutputBounds,
   ProcessSpawner,
   type ProcessSpawnerShape,
   quoteLines,
   type SpawnedProcess,
+  stdoutWithin,
 } from "../../services/ProcessSpawner.ts"
 import { Environment, type EnvironmentShape } from "../../services/Environment.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
@@ -388,20 +393,28 @@ const emptyFolder = (deps: Deps) =>
 interface GitLimits {
   /** How long git may run, or undefined where the caller's own deadline holds. */
   readonly deadlineMs: number | undefined
+  /** How much of its stdout is held. */
+  readonly stdout: OutputBounds
 }
 
-/** A git that reads the repository: refs, config, the index or the work tree. */
-const READING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS }
+/** A git that answers a question about the repository: refs, config, a remote's URL. */
+const READING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS, stdout: GIT_ANSWER_BOUNDS }
 
-/** A git that writes the index or objects. */
-const WRITING: GitLimits = { deadlineMs: GIT_WRITE_DEADLINE_MS }
+/** A git that lists the repository's files or changes. */
+const LISTING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS, stdout: GIT_LISTING_BOUNDS }
+
+/** A git that gives one file's committed text. */
+const SHOWING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS, stdout: GIT_FILE_BOUNDS }
+
+/** A git that writes the index or objects, and names the files it did. */
+const WRITING: GitLimits = { deadlineMs: GIT_WRITE_DEADLINE_MS, stdout: GIT_LISTING_BOUNDS }
 
 /**
  * A git that talks to a remote, in a call that has its own deadline
  * (CLONE_DEADLINE_MS, PUSH_DEADLINE_MS), which the remote's slowness may
  * take.
  */
-const REMOTE: GitLimits = { deadlineMs: undefined }
+const REMOTE: GitLimits = { deadlineMs: undefined, stdout: GIT_ANSWER_BOUNDS }
 
 /** The git command in `args`, as a failure names it, with its options and `-c key=value` pairs left out. */
 const subcommandOf = (args: ReadonlyArray<string>): string =>
@@ -415,7 +428,7 @@ const durationText = (ms: number): string =>
  * Run a git command, collect all output, and return stdout lines.
  * Fails with GitError if the exit code is non-zero, and with a GitError
  * Runbooks stopped (`stoppedByRunbooks`), git killed, if it runs past
- * `limits.deadlineMs`.
+ * `limits.deadlineMs` or prints past `limits.stdout`.
  *
  * `env` overrides the spawn environment; defaults to `repoEnv(deps, cwd)`.
  * Callers that need extra variables (e.g. a fallback committer identity, a
@@ -438,7 +451,7 @@ function runGit(
     })
     // stderr as a failure quotes it: a remote's `remote:` lines reach it,
     // as many as the remote sends.
-    const { stdout, stderr } = yield* drainOutput(proc.output)
+    const { stdout, stderr } = yield* drainOutput(stdoutWithin(proc.output, limits.stdout))
     const code = yield* proc.exitCode
 
     if (code !== 0) {
@@ -453,12 +466,22 @@ function runGit(
     }
 
     return stdout
-  }).pipe(Effect.scoped)
+  }).pipe(
+    // Ending the scope stops git.
+    Effect.scoped,
+    Effect.catchTag("OutputTooLarge", (error) =>
+      Effect.fail(
+        stopped(
+          `git ${args.join(" ")}`,
+          `Runbooks stopped git ${subcommandOf(args)}: ${error.message}.`,
+        ),
+      ),
+    ),
+  )
   const { deadlineMs } = limits
   return deadlineMs === undefined
     ? run
     : run.pipe(
-        // Ending the run stops git.
         Effect.timeoutOrElse({
           duration: deadlineMs,
           orElse: () =>
@@ -636,7 +659,14 @@ function clearSkipWorktreeOfPresentFiles(deps: Deps, repoPath: string) {
     // leaves paths unquoted. The spawner splits output at line breaks, so the
     // lines are joined back with "\n". (A path with a carriage return comes
     // back altered, is not found on disk, and keeps its bit.)
-    const listed = (yield* runGit(deps, ["ls-files", "-t", "-z"], repoPath)).join("\n")
+    const listed = (yield* runGit(
+      deps,
+      ["ls-files", "-t", "-z"],
+      repoPath,
+      undefined,
+      undefined,
+      LISTING,
+    )).join("\n")
     const skipped = listed
       .split("\0")
       .filter((entry) => entry.startsWith("S "))
@@ -1062,7 +1092,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         const env = yield* repoEnv(deps, repoPath)
         const diffEnv = paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS }
         const outputs = yield* Effect.forEach(paths === undefined ? [[]] : pathRuns(paths), (run) =>
-          runGit(deps, [...diffArgs, ...run], repoPath, undefined, diffEnv),
+          runGit(deps, [...diffArgs, ...run], repoPath, undefined, diffEnv, LISTING),
         )
         const fields = outputs.flatMap(nulFields)
         const asked = paths === undefined ? undefined : new Set(paths)
@@ -1114,6 +1144,7 @@ function makeGitClient(deps: Deps): GitClientShape {
                       repoPath,
                       undefined,
                       env,
+                      SHOWING,
                     ).pipe(
                       Effect.map((lines): string | undefined => lines.join("\n")),
                       Effect.orElseSucceed(() => undefined),
@@ -1140,6 +1171,9 @@ function makeGitClient(deps: Deps): GitClientShape {
           deps,
           ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
           repoPath,
+          undefined,
+          undefined,
+          LISTING,
         )
         const fields = nulFields(lines)
         const entries: StatusEntry[] = []
