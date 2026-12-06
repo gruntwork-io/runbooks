@@ -3019,16 +3019,11 @@ describe("a task's default view", () => {
         totals: counts({ add: 2 }),
       },
     }
-    /** The task as its run left it: with its plan unless it wrote none. */
-    const drawn = (wrotePlan = true) => {
+    /** The task as its run left it, with what its view has of the run: its log, and its plan unless it wrote none. */
+    const drawnWith = (left: { readonly log: typeof log; readonly plan?: typeof plan }) => {
       const live = makeLiveStore()
       live.set({
-        blocks: new Map([
-          [
-            "plan",
-            view("plan", { _tag: "Done", outcome: "success" }, wrotePlan ? { log, plan } : { log }),
-          ],
-        ]),
+        blocks: new Map([["plan", view("plan", { _tag: "Done", outcome: "success" }, left)]]),
       })
       render(
         <FollowingContext value={{ ...followingViews(), live }}>
@@ -3043,6 +3038,7 @@ describe("a task's default view", () => {
         </FollowingContext>,
       )
     }
+    const drawn = () => drawnWith({ log, plan })
 
     it("is first at its foot, above its log, once its run has written one", () => {
       drawn()
@@ -3052,10 +3048,20 @@ describe("a task's default view", () => {
     })
 
     it("has no View Plan for a run that wrote no plan, and still draws its log", () => {
-      drawn(false)
+      drawnWith({ log })
       expect(document.querySelector(".block-logs")).not.toBeNull()
       expect(screen.queryByTestId("view-plan")).toBeNull()
       expect(screen.queryByText("View Plan")).toBeNull()
+    })
+
+    // app.css styles a mark for an invisible character inside the block's card
+    // (`.block .next-run-invisible`), so the plan's has to be drawn in it.
+    it("draws the marks of a unit's invisible characters inside the block's card", async () => {
+      const hostile = { ...creates("live/a\u202eb"), counts: counts({ add: 1 }) }
+      drawnWith({ log, plan: { summary: { units: [hostile], totals: counts({ add: 1 }) } } })
+      const marks = [...document.querySelectorAll("mark.next-run-invisible")]
+      expect(marks.map((mark) => mark.textContent)).toEqual(["U+202E"])
+      for (const mark of marks) expect(mark.closest(".block")).not.toBeNull()
     })
 
     // app.css's `.block` draws a block's card, so Tailwind's `block` utility
