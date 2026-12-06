@@ -2249,25 +2249,29 @@ function keyOffset(doc: Document, name: string): number {
   return isScalar(pair?.key) ? (pair.key.range?.[0] ?? 0) : 0
 }
 
-/** The message and `expected` of the `tooSlow` error for what the runbook holds too much of. */
+/**
+ * The message and `expected` of the `tooSlow` error for what the runbook
+ * holds too much of. The window cuts a line of its notice at 300 characters
+ * and the line starts with a path, so the message is short, begins with what
+ * to do, and the detail is in `expected`.
+ */
 function tooSlow(of: TooSlow["of"]): { readonly message: string; readonly expected: string } {
   const most = (limit: number) => limit.toLocaleString("en-US")
   switch (of) {
     case "expressions":
       return {
-        message:
-          "The `{...}` expressions in this runbook take too long to read, and this is where the reading stopped. MDX reads an expression over again at each closing brace, so a long one that holds many takes longer than a runbook may. Shorten it, or move its values into a file a block names.",
+        message: "Move the values of the `{...}` expressions up to here into a file a block names.",
         expected: "expressions that take under half a second to read, between them",
       }
     case "listItems":
       return {
-        message: `A runbook may hold at most ${most(MAX_LIST_ITEMS)} list items, as reading a list takes time that grows with the square of its length, and this is the ${most(MAX_LIST_ITEMS + 1)}st. Shorten the lists, or split the runbook.`,
-        expected: `at most ${most(MAX_LIST_ITEMS)} list items`,
+        message: `Split the runbook: it may hold at most ${most(MAX_LIST_ITEMS)} list items.`,
+        expected: `at most ${most(MAX_LIST_ITEMS)} list items, as more take too long to read`,
       }
     case "marks":
       return {
-        message: `A runbook may hold at most ${most(MAX_INLINE_MARKS)} of the characters \`[\`, \`*\`, \`~\`, \`|\` and \`_\` that make links, emphasis and tables, not counting an \`_\` inside a word, as reading them takes time that grows with the square of their number, and this is the ${most(MAX_INLINE_MARKS + 1)}st. Shorten the text, or split the runbook.`,
-        expected: `at most ${most(MAX_INLINE_MARKS)} link, emphasis and table characters`,
+        message: `Split the runbook: it may hold at most ${most(MAX_INLINE_MARKS)} link, emphasis and table characters.`,
+        expected: `at most ${most(MAX_INLINE_MARKS)} of the characters \`[\`, \`*\`, \`~\`, \`|\` and \`_\` (an \`_\` inside a word and fenced code are not counted), as more take too long to read`,
       }
     default: {
       const unhandled: never = of

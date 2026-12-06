@@ -1230,7 +1230,7 @@ describe("parseRunbook", () => {
       const [mark] = errors(`# Deploy\n\n${"*a ".repeat(3_001)}`)
       expect(mark?.code).toBe("tooSlow")
       expect(mark?.location.span.start).toEqual({ line: 3, column: 9_001 })
-      expect(mark?.message).toContain("3,000 of the characters")
+      expect(mark?.message).toContain("3,000 link, emphasis and table characters")
     })
 
     it("reads a runbook of 4,000 list items, and of 2,400 links and emphases, as one may be written", () => {
