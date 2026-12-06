@@ -116,7 +116,7 @@ With `prefilledRepoPath` (or **Repo Path**), the block makes a sparse clone: git
 For an HTTPS URL, the block sends a token when it has one for the URL's host:
 
 1. The git credential that `gitAuthId` names, such as a [GitAuth](/authoring/blocks/gitauth/) block's, when it signed in to the URL's host. It is sent to no other host.
-2. Otherwise, a `GITHUB_TOKEN` or `GITLAB_TOKEN` among the block's variables, such as an auth block's that it names in `envFrom`. `GITHUB_TOKEN` goes only to `GITHUB_HOST`, or to `github.com` when that isn't set, and `GITLAB_TOKEN` only to `GITLAB_HOST`, or to `gitlab.com`.
+2. Otherwise, a `GITHUB_TOKEN` or `GITLAB_TOKEN` among the block's variables, such as an auth block's that it names in `envFrom`. `GITHUB_TOKEN` goes only to `GITHUB_HOST`, or to `github.com` when that isn't set or is empty, and `GITLAB_TOKEN` only to `GITLAB_HOST`, or to `gitlab.com` when that isn't set or is empty.
 
 ```mdx
 <GitClone
