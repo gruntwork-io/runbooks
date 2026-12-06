@@ -9,11 +9,13 @@
  *
  * A fenced code block holds no markdown to resolve, so its lines are not
  * counted. A line is read after the `>` markers of the quotes that hold it,
- * and a fence in a quote ends where the quote does. A fence that a list
- * holds is read as one at the top of a line: another is counted, which
- * counts too much. A text that reads as a fence here and not to micromark,
- * such as one inside an HTML block, is left uncounted, so this is a guard
- * on the shapes measured, not a bound on the time of a parse.
+ * and a fence in a quote ends where the quote does. A fence may be indented
+ * as far as it likes, as MDX reads no indented code, so one under a list
+ * item holds code too. Two things leave the rest of the runbook uncounted:
+ * a fence in a list item that is never closed, which ends with the item to
+ * micromark, and a line that is text to micromark and a fence here, in an
+ * HTML block, a JSX attribute or a comment in an expression. So this is a
+ * guard on the shapes measured, not a bound on the time of a parse.
  */
 import type { Position } from "./configError.ts"
 
@@ -39,8 +41,8 @@ export interface TooMuchMarkdown {
 
 const isWord = (char: string | undefined) => char !== undefined && /\w/.test(char)
 
-/** The marker and length of the code fence a line opens, if it does: three or more backticks or tildes, indented at most 3. */
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/
+/** The marker and length of the code fence a line opens, if it does: three or more backticks or tildes, indented by spaces. */
+const FENCE = /^ *(`{3,}|~{3,})(.*)$/
 
 /**
  * How many characters of a list marker start at `at` in `text`: `-`, `+`
