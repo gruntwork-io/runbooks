@@ -108,6 +108,8 @@ describe("remarkLiteralOnly", () => {
       ["an object element", '<object data="./page.html" />'],
       ["an embed element", '<embed src="./page.svg" />'],
       ["a webview element", '<webview src="https://example.com" />'],
+      ["a fencedframe element", '<fencedframe src="https://example.com" />'],
+      ["a portal element", '<portal src="https://example.com" />'],
       ["a mixed-case blocked element", '<iFrame src="./page.html" />'],
       [
         "dangerouslySetInnerHTML",
