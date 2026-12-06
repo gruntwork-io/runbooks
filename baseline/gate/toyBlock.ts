@@ -87,6 +87,9 @@ export const UNIT_TESTS = [
   "baseline/baseline.test.ts",
 ] as const
 
+/** `bun test`'s arguments for `UNIT_TESTS`. */
+export const UNIT_TEST_ARGS: ReadonlyArray<string> = ["test", ...UNIT_TESTS]
+
 /**
  * The most lines a block may add outside its folder: its line in
  * blocks/index.ts, and one more in blocks/views.ts if it has a view, or in
@@ -964,7 +967,7 @@ async function run(window: boolean): Promise<number> {
     await check("lint", [bun, "run", "lint"])
     await check("format", [bun, "run", "fmt:check"])
     await check("knip", [bun, "run", "knip"])
-    await check("unit tests", [bun, "test", ...UNIT_TESTS])
+    await check("unit tests", [bun, ...UNIT_TEST_ARGS])
     await ran(
       "runbooks test",
       "check",
