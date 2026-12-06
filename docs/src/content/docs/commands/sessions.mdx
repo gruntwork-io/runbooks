@@ -85,7 +85,7 @@ A resumed \<GitClone\> checks that its repository is still there, as [In a resum
 
 A resumed \<Template\> or \<TemplateInline\> writes nothing on its own. Its button reads **Update**, and the block lists what Update would change in its folder, a change you made to a generated file since among it, which Update writes over only when you have seen it.
 
-A script that was still running when Runbooks quit shows as not run, with a notice that its last run did not finish.
+A script that was still running when Runbooks quit comes back cancelled if Runbooks stopped it as it closed, or failed, saying "Runbooks stopped before the run ended.", if Runbooks ended without closing.
 
 Azure, a git host and the repository can change between sessions, so a resumed \<Command\>, \<Check\> or \<Finish\> whose outputs may describe them as they were gets the badge **From an earlier run: run again to refresh**, on the block and on its outputs. That is a block that names an \<AzureAuth\>, \<GitAuth\>, \<GitHubAuth\> or \<GitLabAuth\> block in `envFrom` (or in the old `azureAuthId`, `gitAuthId` or `githubAuthId`), one that names a \<GitClone\> block in `repository`, and one that reads an output of those blocks or of a script that reads one, in `env`. A form field whose options or default come from those outputs says so under it. The badge goes when the block runs again. Nothing waits on it: blocks and forms can still use the outputs, and an AI agent sees the badge as `fromEarlierRun` in `get_block`. See [Outputs from an earlier run](/authoring/inputs-and-outputs/#outputs-from-an-earlier-run).
 
