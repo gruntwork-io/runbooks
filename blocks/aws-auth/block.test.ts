@@ -342,8 +342,8 @@ const regionProbe = defineTask({
 
 /**
  * A task that gives the AWS names a run of it got from the credential
- * `envFrom` names: the access key id, and whether it got a session token
- * and an expiry, without the token's value.
+ * `envFrom` names: the access key id, whether it got a session token,
+ * without the token's value, and the expiry.
  */
 const namesProbe = defineTask({
   name: "NamesProbe",
@@ -358,7 +358,7 @@ const namesProbe = defineTask({
   outputs: () => ({
     KEY_ID: { sensitive: false },
     HAS_TOKEN: { sensitive: false },
-    HAS_EXPIRATION: { sensitive: false },
+    EXPIRATION: { sensitive: false },
     REGION: { sensitive: false },
   }),
   run: (_, { env }) => {
@@ -366,11 +366,7 @@ const namesProbe = defineTask({
     return Stream.fromIterable([
       { _tag: "Output", key: "KEY_ID", value: value("AWS_ACCESS_KEY_ID") },
       { _tag: "Output", key: "HAS_TOKEN", value: String(value("AWS_SESSION_TOKEN") !== "") },
-      {
-        _tag: "Output",
-        key: "HAS_EXPIRATION",
-        value: String(!Number.isNaN(Date.parse(value("AWS_CREDENTIAL_EXPIRATION")))),
-      },
+      { _tag: "Output", key: "EXPIRATION", value: value("AWS_CREDENTIAL_EXPIRATION") },
       { _tag: "Output", key: "REGION", value: value("AWS_REGION") },
     ] as const)
   },
@@ -676,20 +672,69 @@ describe("AwsAuth against the fake", () => {
     expect(names.user).toEqual({
       KEY_ID: shown("AKIAUSER0001"),
       HAS_TOKEN: shown("false"),
-      HAS_EXPIRATION: shown("false"),
+      EXPIRATION: shown(""),
       REGION: shown("us-east-1"),
     })
     expect(names.session).toEqual({
       KEY_ID: shown("ASIASESSION0001"),
       HAS_TOKEN: shown("true"),
-      HAS_EXPIRATION: shown("false"),
+      EXPIRATION: shown(""),
       REGION: shown("us-east-1"),
     })
     // An SSO login's role keys come with a token and an expiry.
     expect(names.sso).toMatchObject({
       KEY_ID: shown("ASIAFAKESSO0001"),
       HAS_TOKEN: shown("true"),
-      HAS_EXPIRATION: shown("true"),
+      EXPIRATION: { _tag: "Shown", value: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+    })
+  })
+
+  it("gives a run the expiry its source holds, as the plugin writes it, and ignores one that is no date", async () => {
+    const pins = 'ssoAccountId="111111111111" ssoRoleName="Admin"'
+    const expiries = await trusted(
+      [
+        `<AwsAuth title="Sign in to AWS" id="dated" detectCredentials={[{ env: { prefix: "DATED_" } }]} ${pins} />`,
+        `<AwsAuth title="Sign in to AWS" id="fraction" detectCredentials={[{ env: { prefix: "FRACTION_" } }]} ${pins} />`,
+        `<AwsAuth title="Sign in to AWS" id="ignored" detectCredentials={[{ env: { prefix: "IGNORED_" } }]} ${pins} />`,
+        '<NamesProbe id="from_dated" envFrom={["dated"]} />',
+        '<NamesProbe id="from_fraction" envFrom={["fraction"]} />',
+        '<NamesProbe id="from_ignored" envFrom={["ignored"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const expiryOf = (block: string) =>
+            Effect.gen(function* () {
+              yield* once(s, block, "Ready")
+              yield* s.client.RunBlock({ session: s.session, block: blockId(`from_${block}`) })
+              return (yield* viewWhen(
+                s,
+                `from_${block}`,
+                asTask,
+                (view) => view.status._tag === "Done",
+              )).outputs["EXPIRATION"]
+            })
+          return {
+            dated: yield* expiryOf("dated"),
+            fraction: yield* expiryOf("fraction"),
+            ignored: yield* expiryOf("ignored"),
+          }
+        }),
+      {
+        DATED_AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
+        DATED_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+        DATED_AWS_CREDENTIAL_EXPIRATION: "2036-01-02T03:04:05Z",
+        FRACTION_AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
+        FRACTION_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+        FRACTION_AWS_CREDENTIAL_EXPIRATION: "2036-01-02T03:04:05.250Z",
+        IGNORED_AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
+        IGNORED_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+        IGNORED_AWS_CREDENTIAL_EXPIRATION: "tomorrow at noon",
+      },
+    )
+    expect(expiries).toEqual({
+      dated: { _tag: "Shown", value: "2036-01-02T03:04:05Z" },
+      fraction: { _tag: "Shown", value: "2036-01-02T03:04:05.25Z" },
+      ignored: { _tag: "Shown", value: "" },
     })
   })
 
