@@ -1,6 +1,6 @@
 # GoogleAuth, choosing a gcloud configuration
 
-With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's dev mode sign these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`), whose machine has two gcloud configurations, `default` and `fake-dev`. `fake-dev` is the active one unless CLOUDSDK_ACTIVE_CONFIG_NAME in the environment names another.
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's dev mode sign these blocks in against the fake Google provider (`blocks/google-auth/fake.ts`), whose machine has three gcloud configurations, `default`, `dev` and `production`. `default` is the active one unless CLOUDSDK_ACTIVE_CONFIG_NAME in the environment names another.
 
 The **gcloud configuration** field lists the configuration a blank field uses first, labelled active, then **No configuration**, then the rest. It opens on the first row, and signs in with it.
 
