@@ -302,6 +302,11 @@ export interface DetectFailure {
   readonly variable: string | undefined
 }
 
+const notSignedInWords = (script: FakeScript): string => script.notSignedInWords ?? "Sign in first."
+
+/** The most ids a `reach` takes, as the plugin counts them. */
+const MAX_REACH_IDS = 100
+
 /** A way to break the secret rules or the declared names, for the credential client's tests. */
 export type FakeFault =
   /** `env` returns a name `configure` did not list. */
@@ -483,6 +488,8 @@ export interface FakeScript {
    * first, as it was given, as the AWS plugin answers.
    */
   readonly detectFailure?: (failures: ReadonlyArray<DetectFailure>) => PluginRefusal
+  /** The words of the plugin's `notSignedIn`, for a call that needs a sign-in. Absent: "Sign in first." */
+  readonly notSignedInWords?: string
   readonly sourcesCheck?: (sources: ReadonlyArray<Wire.Source>) => string | undefined
   /**
    * What the plugin finds on its machine, from its process's environment
@@ -591,6 +598,8 @@ export interface FakeScript {
      * `invalidParams`. Absent: any text is an id.
      */
     readonly idPattern?: string
+    /** What a `signInTo` says of an id that doesn't match `idPattern`, after "id is <the id>, ": the plugin's words. */
+    readonly badId?: string
   }
   /** Errors to answer instead of a result, by method name: any kind, one the app does not know included. */
   readonly refuse?: { readonly [method: string]: PluginRefusal }
@@ -1399,7 +1408,7 @@ export const fakeCredentialPlugin =
           const level = script.levels.find((declared) => declared.name === wire.level)
           if (level === undefined) return yield* invalid(`The fake has no level ${wire.level}.`)
           if (level.chosen === "afterSignIn" && signedIn === undefined)
-            return yield* refusal("notSignedIn", "Sign in first.")
+            return yield* refusal("notSignedIn", notSignedInWords(script))
           const login = signedIn?.login
           if (login?.fixedTargets === true)
             return yield* invalid(
@@ -1428,7 +1437,7 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.SelectParams, params, "select")
           const state = signedIn
-          if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           if (state.login.fixedTargets === true)
             return yield* invalid(
               "There is nothing to select for these credentials: their targets are fixed.",
@@ -1458,22 +1467,34 @@ export const fakeCredentialPlugin =
           : invalid(
               script.reach === undefined
                 ? `${method}: the fake checks no level.`
-                : `${method}: level ${level} does not offer reach: only ${script.reach.level} does.`,
+                : `${method}: level ${shownName(level)} does not offer reach: only ${script.reach.level} does`,
             )
 
       const reach = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
+          const held =
+            typeof params === "object" && params !== null && "ids" in params
+              ? params.ids
+              : undefined
+          const asked = Array.isArray(held) ? held.length : 0
+          const checks = yield* reachLevel(
+            script,
+            "reach",
+            typeof params === "object" && params !== null && "level" in params
+              ? String(params.level)
+              : "",
+          )
+          if (asked > MAX_REACH_IDS)
+            return yield* invalid(`reach: ids holds ${asked} ids, more than ${MAX_REACH_IDS}`)
           const wire = yield* decodeParams(Wire.ReachParams, params, "reach")
           // The plugin's schema caps an id, and refuses the whole call for one past it.
-          const tooLong = wire.ids.findIndex((id) => id.length > MAX_REACH_ID)
-          if (tooLong >= 0)
+          if (wire.ids.some((id) => id.length > MAX_REACH_ID))
             return yield* invalid(
-              `The params of reach do not match its schema: ids[${tooLong}] is longer than ${MAX_REACH_ID} characters.`,
+              "the params of reach do not match credential.schema.json#/$defs/reachParams",
             )
-          const checks = yield* reachLevel(script, "reach", wire.level)
           const pattern = checks.idPattern === undefined ? undefined : new RegExp(checks.idPattern)
           const state = signedIn
-          if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           return {
             targets: wire.ids.map((id, at): Wire.ReachTarget => {
               if (pattern !== undefined && !pattern.test(id))
@@ -1514,15 +1535,17 @@ export const fakeCredentialPlugin =
           const wire = yield* decodeParams(Wire.SignInToParams, params, "signInTo")
           const checks = yield* reachLevel(script, "signInTo", wire.level)
           if (checks.idPattern !== undefined && !new RegExp(checks.idPattern).test(wire.id))
-            return yield* invalid(`signInTo: id is neither a ${wire.level} id nor a domain.`)
+            return yield* invalid(
+              `signInTo: id is ${shownName(wire.id)}, ${checks.badId ?? `not a ${wire.level} id`}`,
+            )
           const state = signedIn
-          if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           const target = namedTarget(script, wire.level, wire.id)
           if (target === undefined)
             return yield* invalid(`The fake has no ${wire.level} ${wire.id} to sign in to.`)
           if (state.login.kind === "servicePrincipal")
             return yield* invalid(
-              "signInTo: a service principal signs in to its own tenant, with no person to sign in again.",
+              "signInTo: a service principal signs in to its own tenant, with no person to sign in again",
             )
           const method = script.methods.find((offered) => offered.name === state.method)
           for (const kind of method?.prompts ?? []) yield* prompt(notify, kind, "FAKE-CODE")
@@ -1543,7 +1566,7 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           const { script, stateDir } = config
           const state = signedIn
-          if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
+          if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))
           if (state.lost)
             return yield* refusal("notSignedIn", "Choose a tenant and subscription first.")
           const now = yield* Clock.currentTimeMillis

@@ -205,6 +205,7 @@ export const AWS_FAKE: FakeScript = {
     ssoRegion: regionCheck("ssoRegion"),
     ssoStartUrl: startUrlCheck,
   },
+  notSignedInWords: "not signed in to AWS: sign in first",
   settingChecks,
   sourcesCheck,
   fieldProblems: ({ method, unknown, known, missing }) => {

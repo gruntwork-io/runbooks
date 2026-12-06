@@ -252,6 +252,7 @@ export const AZURE_FAKE: FakeScript = {
     cloud: "ARM_ENVIRONMENT",
   },
   settings: { cloud: ["public", "usgovernment"] },
+  notSignedInWords: "This block isn't signed in to Azure. Sign in first.",
   settingChecks,
   constraintsCheck,
   sourcesCheck,
@@ -312,6 +313,7 @@ export const AZURE_FAKE: FakeScript = {
     // A tenant's GUID, or its domain.
     idPattern:
       "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
+    badId: `not ${TENANT_EXPECTED}`,
   },
   requirements: ["roles"],
   logins: [
