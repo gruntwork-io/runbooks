@@ -119,6 +119,8 @@ A template that can't be rendered fails the block with the `boilerplate` CLI's r
 
 A render that takes over 2 seconds, the time limit of a [`<Command>`](/authoring/blocks/command/)'s preview, is stopped, and the block fails, saying the render took too long. That holds for Generate, for Update, and for the check of what Update would change, which shows why instead of the changes.
 
+A render whose `boilerplate` CLI holds more than 1 GiB of memory is stopped too, and the block fails, saying so. The CLI holds each file whole while it renders it, about four times its size, so a template that repeats its text to hundreds of megabytes reaches 1 GiB in a fraction of a second, before the 2 seconds are up and before the 64 MiB limit below is measured. A render that gives up to 64 MiB takes about 280 MiB.
+
 <Aside type="caution">
 A template may not run anything, or write outside its folder:
 
