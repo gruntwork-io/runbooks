@@ -22,6 +22,9 @@
  *   as every result is, and cut to fit `LIMITS.maxPlanChars` again
  *   (`fitPlan`), its totals whole: its unit's folder, its addresses and its
  *   values are a script's text, and marks make it longer.
+ * - get_block, wait_for_block and read_events (`CredentialChanged`) give a
+ *   sign-in block's state with its provider's names as lines of a bounded
+ *   length, and its warnings cut (`stateForAgent`).
  */
 import { Schema } from "effect"
 import { markedInvisible } from "@runbooks/core/document/invisible"
@@ -41,6 +44,7 @@ import {
   ViewDataRead,
   ViewDataView,
 } from "@runbooks/core/protocol"
+import { stateForAgent } from "./agentCredential.ts"
 import type { AgentCommand } from "./contract.ts"
 
 /** `ViewDataView` as a session's view and its events give it to an agent: a `Read` says only that it read. */
@@ -130,12 +134,15 @@ const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
 
 /**
  * `block` with its view data marked (`viewDataForAgent`), and a task's plan
- * (`planForAgent`). A credential block has neither.
+ * (`planForAgent`); a credential block's state with its provider's text
+ * given as an agent reads it (`stateForAgent`).
  */
 const blockForAgent = (block: BlockView): BlockView => {
   switch (block.class) {
     case "credential":
-      return block
+      return block.credential === undefined
+        ? block
+        : { ...block, credential: stateForAgent(block.credential) }
     case "display":
     case "form":
       return block.viewData === undefined
@@ -149,6 +156,16 @@ const blockForAgent = (block: BlockView): BlockView => {
       }
   }
 }
+
+/** `event` with a credential block's state in it given as an agent reads it (`stateForAgent`). */
+const eventForAgent = (event: EngineEvent): EngineEvent =>
+  event._tag === "CredentialChanged" ? { ...event, state: stateForAgent(event.state) } : event
+
+/** `page` with each event as `eventForAgent` gives it. */
+const eventPageForAgent = (page: EventPage): EventPage => ({
+  ...page,
+  events: page.events.map((envelope) => ({ ...envelope, event: eventForAgent(envelope.event) })),
+})
 
 /**
  * What a tool gives of its command's success, where it differs: `project`
@@ -175,7 +192,7 @@ const projected = <A>(project: (success: A) => unknown): AgentResult => ({
 export const AGENT_RESULTS: Partial<Record<AgentCommand, AgentResult>> = {
   OpenSession: encodedAs(AgentOpenResult),
   GetSession: encodedAs(AgentSessionView),
-  ReadEvents: encodedAs(AgentEventPage),
+  ReadEvents: { ...encodedAs(AgentEventPage), ...projected(eventPageForAgent) },
   GetBlock: projected(blockForAgent),
   WaitForBlock: projected((waited: { readonly block: BlockView; readonly timedOut: boolean }) => ({
     ...waited,
