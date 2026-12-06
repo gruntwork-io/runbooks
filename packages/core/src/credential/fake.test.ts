@@ -612,6 +612,60 @@ describe("the fake credential plugin", () => {
     expect(kinds).toBe("invalidParams")
   })
 
+  it("lists a field's choices from what its machine holds, which its script reads from the plugin's environment, and answers the machine's refusal before the field's own checks", async () => {
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      methods: [
+        {
+          name: "gcloud",
+          label: "gcloud Config",
+          fields: [
+            {
+              name: "configuration",
+              label: "Configuration",
+              required: false,
+              secret: false,
+              choices: [{ value: "own", label: "The script's own" }],
+            },
+          ],
+          signsInAs: TOKEN,
+        },
+      ],
+      machine: (environment) => ({
+        choices: {
+          gcloud: { configuration: [{ value: environment["HELD"] ?? "", label: "Held" }] },
+        },
+        refuses: (_method, fields) =>
+          fields["configuration"] === "missing"
+            ? { kind: "notSignedIn", message: "The machine has no such configuration." }
+            : undefined,
+      }),
+    }
+    const run = (environment: Record<string, string>, configuration: string) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const choices = (yield* provider.describe).methods[0]?.fields[0]?.choices
+            const refused = yield* Effect.flip(signIn(provider, "gcloud", { configuration }))
+            return { choices, refused }
+          }),
+        { script, environment },
+      )
+    // The machine's choices take the field's place, as the environment gives them.
+    expect((await run({ HELD: "dev" }, "missing")).choices).toEqual([
+      { value: "dev", label: "Held" },
+    ])
+    expect((await run({}, "missing")).choices).toEqual([{ value: "", label: "Held" }])
+    // Its refusal comes before the choices' own, which would answer invalidParams for "missing".
+    const refused = (await run({ HELD: "dev" }, "missing")).refused
+    expect([refused.kind, refused.message]).toEqual([
+      "notSignedIn",
+      "The machine has no such configuration.",
+    ])
+    // A value its machine takes is checked against the machine's choices.
+    expect((await run({ HELD: "dev" }, "own")).refused.kind).toBe("invalidParams")
+  })
+
   it("gives a run a sign-in field under each of the names fieldNames lists for it, as the Google plugin gives a region under three", async () => {
     const script: FakeScript = {
       ...FAKE_SCRIPT,
@@ -794,6 +848,516 @@ describe("the fake credential plugin", () => {
   })
 })
 
+describe("the fake's reach and signInTo", () => {
+  /** A script whose second account wants multi-factor authentication until the person signs in to it. */
+  const REACHING: FakeScript = {
+    ...FAKE_SCRIPT,
+    reach: { level: "account", refused: { "222222222222": "needsMfa" } },
+  }
+
+  it("marks only the level it names as one it can check", async () => {
+    const levels = await withFake(
+      (provider) => Effect.map(provider.describe, (info) => info.levels),
+      {
+        script: REACHING,
+      },
+    )
+    expect(levels.map(({ name, reach }) => [name, reach])).toEqual([
+      ["account", true],
+      ["role", undefined],
+    ])
+    const plain = await withFake((provider) => Effect.map(provider.describe, (info) => info.levels))
+    expect(plain.map(({ reach }) => reach)).toEqual([undefined, undefined])
+  })
+
+  it("answers for each target in order, naming it and why it is not reachable, and changes nothing", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          const before = yield* kindOf(
+            provider.reach?.("account", ["111111111111"]) ?? Effect.die("no reach"),
+          )
+          yield* signIn(
+            provider,
+            "token",
+            { token: TOKEN },
+            { pins: { account: "111111111111" }, requirements: [] },
+          )
+          const envBefore = yield* revealedEnv(provider)
+          const answers = yield* (
+            provider.reach?.("account", ["222222222222", "111111111111", "999"]) ??
+            Effect.die("no reach")
+          )
+          const wrongLevel = yield* kindOf(
+            provider.reach?.("role", ["Admin"]) ?? Effect.die("no reach"),
+          )
+          const envAfter = yield* revealedEnv(provider)
+          return {
+            before,
+            answers,
+            wrongLevel,
+            same:
+              envBefore.length === envAfter.length &&
+              JSON.stringify(envBefore) === JSON.stringify(envAfter),
+          }
+        }),
+      { script: REACHING },
+    )
+    expect(result.before).toBe("notSignedIn")
+    expect(result.answers.map(({ id, status, name }) => [id, status, name])).toEqual([
+      ["222222222222", "needsMfa", "Staging"],
+      ["111111111111", "reachable", "Production"],
+      ["999", "noAccess", undefined],
+    ])
+    expect(result.answers[0]?.message).toBeString()
+    expect(result.wrongLevel).toBe("invalidParams")
+    expect(result.same).toBe(true)
+  })
+
+  it("signs in to one target, which then answers reachable, and leaves the chosen target as it was", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(
+            provider,
+            "token",
+            { token: TOKEN },
+            { pins: { account: "111111111111" }, requirements: [] },
+          )
+          const events = yield* Stream.runCollect(
+            provider.signInTo?.("account", "222222222222") ?? Stream.die("no signInTo"),
+          )
+          const answers = yield* (
+            provider.reach?.("account", ["222222222222", "111111111111"]) ?? Effect.die("no reach")
+          )
+          const identity = yield* provider.select({ account: "111111111111" })
+          return { events, answers, identity }
+        }),
+      { script: REACHING },
+    )
+    // The token method shows the person nothing: the stream ends once the sign-in has.
+    expect(result.events).toEqual([])
+    expect(result.answers.map(({ id, status }) => [id, status])).toEqual([
+      ["222222222222", "reachable"],
+      ["111111111111", "reachable"],
+    ])
+    expect(result.identity.targets["account"]?.id).toBe("111111111111")
+  })
+
+  it("refuses to sign in to a target the level does not list, and one for a login with no person in it, leaving each as it was", async () => {
+    const script: FakeScript = {
+      ...REACHING,
+      logins: [
+        ...FAKE_SCRIPT.logins,
+        { token: "fake-sp-token", principal: "sp", kind: "servicePrincipal" },
+      ],
+      methods: [
+        ...FAKE_SCRIPT.methods,
+        { name: "sp", label: "SP", fields: [], signsInAs: "fake-sp-token" },
+      ],
+    }
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          const unlisted = yield* kindOf(
+            Stream.runCollect(provider.signInTo?.("account", "999") ?? Stream.die("no signInTo")),
+          )
+          const afterUnlisted = yield* (
+            provider.reach?.("account", ["222222222222"]) ?? Effect.die("no reach")
+          )
+          yield* signIn(provider, "sp", {})
+          const servicePrincipal = yield* kindOf(
+            Stream.runCollect(
+              provider.signInTo?.("account", "222222222222") ?? Stream.die("no signInTo"),
+            ),
+          )
+          const afterSp = yield* (
+            provider.reach?.("account", ["222222222222"]) ?? Effect.die("no reach")
+          )
+          return { unlisted, afterUnlisted, servicePrincipal, afterSp }
+        }),
+      { script },
+    )
+    expect(result.unlisted).toBe("invalidParams")
+    expect(result.afterUnlisted[0]?.status).toBe("needsMfa")
+    expect(result.servicePrincipal).toBe("invalidParams")
+    // A service principal has no person to sign in again: what refuses it is no access.
+    expect(result.afterSp[0]?.status).toBe("noAccess")
+  })
+})
+
+describe("the fake plugin's answers as the Azure plugin gives them", () => {
+  const HOME = "00000000-0000-0000-0000-00000000a0a0"
+  const BILLING = "00000000-0000-0000-0000-0000000b1111"
+  /** A tenant's GUID, or its domain. */
+  const TENANT_ID =
+    "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$"
+  const BILLING_SUBSCRIPTION = "00000000-0000-0000-0000-0000000b5b5b"
+  /** Tenants named by GUID: the home one, and billing, which wants the person until they sign in to it. */
+  const tenantsScript = (more: Partial<NonNullable<FakeScript["reach"]>> = {}): FakeScript => ({
+    ...FAKE_SCRIPT,
+    levels: [
+      { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
+      { name: "subscription", label: "Subscription", chosen: "afterSignIn", optional: true },
+    ],
+    targets: {
+      tenant: [
+        { id: HOME, name: "Home", domain: "home.example" },
+        { id: BILLING, name: "Billing", domain: "billing.example" },
+      ],
+      subscription: [{ id: BILLING_SUBSCRIPTION, name: "Billing Subscription", parent: BILLING }],
+    },
+    reach: { level: "tenant", idPattern: TENANT_ID, refused: { [BILLING]: "needsMfa" }, ...more },
+  })
+  const TENANTS = tenantsScript()
+  const reach = (provider: CredentialProvider, ids: ReadonlyArray<string>) =>
+    provider.reach?.("tenant", ids) ?? Effect.die("no reach")
+  const signInTo = (provider: CredentialProvider, id: string) =>
+    provider.signInTo?.("tenant", id) ?? Stream.die("no signInTo")
+
+  it("gives each id back as it was asked, with the answer for the tenant it names", async () => {
+    const upper = BILLING.toUpperCase()
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* reach(provider, [upper, ` ${HOME}`])
+        }),
+      { script: TENANTS },
+    )
+    expect(answers.map(({ id, status, name }) => [id, status, name])).toEqual([
+      [upper, "needsMfa", "Billing"],
+      [` ${HOME}`, "unknown", undefined],
+    ])
+  })
+
+  it("answers an id that is neither a tenant id nor a domain in its row, naming its place and not its text", async () => {
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* reach(provider, [HOME, "secret-looking-text", BILLING])
+        }),
+      { script: TENANTS },
+    )
+    expect(answers.map(({ id, status }) => [id, status])).toEqual([
+      [HOME, "reachable"],
+      ["secret-looking-text", "unknown"],
+      [BILLING, "needsMfa"],
+    ])
+    expect(answers[1]?.message).toBe("ids[1] is neither a tenant id nor a domain")
+  })
+
+  it("refuses the whole check with invalidParams for an id of more than 256 characters, as the plugin's schema does, and answers one of 256", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return {
+            fits: yield* reach(provider, [HOME, "a".repeat(256)]),
+            tooLong: yield* kindOf(
+              provider.reach?.("tenant", [HOME, "a".repeat(257)]) ?? Effect.die("no reach"),
+            ),
+          }
+        }),
+      { script: TENANTS },
+    )
+    expect(result.fits.map(({ id, status }) => [id.length, status])).toEqual([
+      [HOME.length, "reachable"],
+      [256, "unknown"],
+    ])
+    expect(result.tooLong).toBe("invalidParams")
+  })
+
+  it("answers a tenant named by its domain, in whatever case, with the id as it was asked, and its name only once the token came back", async () => {
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* reach(provider, ["Billing.Example", "home.example"])
+        }),
+      { script: TENANTS },
+    )
+    expect(answers.map(({ id, status, name }) => [id, status, name])).toEqual([
+      ["Billing.Example", "needsMfa", undefined],
+      ["home.example", "reachable", "Home"],
+    ])
+  })
+
+  it("answers a domain no tenant has noAccess, as it does a tenant GUID it does not list: az is asked, and refuses both", async () => {
+    const unlisted = "00000000-0000-0000-0000-0000000ffff0"
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* reach(provider, ["nothing.example", unlisted])
+        }),
+      { script: TENANTS },
+    )
+    expect(answers.map(({ id, status }) => [id, status])).toEqual([
+      ["nothing.example", "noAccess"],
+      [unlisted, "noAccess"],
+    ])
+    // The same answer as for the GUID, in the same words, with no name.
+    const [domain, guid] = answers.map(({ status, name, message }) => ({ status, name, message }))
+    expect(domain).toEqual(guid)
+    expect(domain?.name).toBeUndefined()
+  })
+
+  it("signs in to a tenant named by its domain, which then answers reachable", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          yield* Stream.runCollect(signInTo(provider, "billing.example"))
+          return yield* reach(provider, [BILLING])
+        }),
+      { script: TENANTS },
+    )
+    expect(result[0]?.status).toBe("reachable")
+  })
+
+  it("answers noAccess to any refusal of a service principal, and unknown to one that heard nothing, as the plugin does", async () => {
+    const script: FakeScript = {
+      ...tenantsScript({
+        refused: { [BILLING]: "needsMfa", [HOME]: "needsSignIn" },
+        silent: [HOME],
+      }),
+      logins: [
+        ...FAKE_SCRIPT.logins,
+        { token: "fake-sp-token", principal: "sp", kind: "servicePrincipal" },
+      ],
+      methods: [
+        ...FAKE_SCRIPT.methods,
+        { name: "sp", label: "SP", fields: [], signsInAs: "fake-sp-token" },
+      ],
+    }
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "sp", {})
+          return yield* reach(provider, [BILLING, HOME])
+        }),
+      { script },
+    )
+    expect(answers.map(({ id, status }) => [id, status])).toEqual([
+      [BILLING, "noAccess"],
+      [HOME, "unknown"],
+    ])
+  })
+
+  it.each([
+    ["holds only its own tenant, so has no access to billing", [HOME]],
+    ["holds both tenants and is refused in billing as a person would be", [HOME, BILLING]],
+  ] as const)(
+    "answers a tenant that gives no answer unknown, with its name, for a service principal that %s",
+    async (_case, access) => {
+      const script: FakeScript = {
+        ...tenantsScript({ refused: { [BILLING]: "needsMfa" }, silent: [BILLING] }),
+        logins: [
+          ...FAKE_SCRIPT.logins,
+          {
+            token: "fake-sp-token",
+            principal: "sp",
+            kind: "servicePrincipal",
+            access: { tenant: access },
+          },
+        ],
+        methods: [
+          ...FAKE_SCRIPT.methods,
+          { name: "sp", label: "SP", fields: [], signsInAs: "fake-sp-token" },
+        ],
+      }
+      const answers = await withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(provider, "sp", {})
+            return yield* reach(provider, [BILLING])
+          }),
+        { script },
+      )
+      expect(answers).toEqual([
+        { id: BILLING, status: "unknown", name: "Billing", message: "no answer within 30s" },
+      ])
+    },
+  )
+
+  it("refuses to sign in to an id that is neither a tenant id nor a domain with invalidParams", async () => {
+    const kind = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* kindOf(Stream.runCollect(signInTo(provider, "secret-looking-text")))
+        }),
+      { script: TENANTS },
+    )
+    expect(kind).toBe("invalidParams")
+  })
+
+  it("answers interactionRequired to a listing of the subscriptions of a tenant that wants the person, naming the tenant, until they sign in to it", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          const home = yield* provider.targets("subscription", Option.some(HOME), Option.none())
+          const wants = yield* Effect.flip(
+            provider.targets("subscription", Option.some(BILLING), Option.none()),
+          )
+          yield* Stream.runCollect(signInTo(provider, BILLING))
+          const after = yield* provider.targets("subscription", Option.some(BILLING), Option.none())
+          return { home, wants, after }
+        }),
+      { script: tenantsScript() },
+    )
+    expect(result.home).toEqual([])
+    expect(result.wants).toMatchObject({
+      kind: "interactionRequired",
+      message: "Sign in to Billing to use it: this sign-in holds no account there.",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    })
+    expect(result.after).toEqual([{ id: BILLING_SUBSCRIPTION, name: "Billing Subscription" }])
+  })
+
+  it("answers reach and signInTo with invalidParams at a level it does not check, and for a script that checks none", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return {
+            level: yield* kindOf(provider.reach?.("role", ["x"]) ?? Effect.die("no reach")),
+            signIn: yield* kindOf(
+              Stream.runCollect(provider.signInTo?.("role", "x") ?? Stream.die("no signInTo")),
+            ),
+          }
+        }),
+      { script: TENANTS },
+    )
+    expect(result).toEqual({ level: "invalidParams", signIn: "invalidParams" })
+    const none = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* kindOf(provider.reach?.("account", ["x"]) ?? Effect.die("no reach"))
+        }),
+      { script: FAKE_SCRIPT },
+    )
+    expect(none).toBe("invalidParams")
+  })
+
+  it("answers interactionRequired for a tenant that wants the person, naming it, until they sign in to it", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          const wants = yield* Effect.flip(provider.select({ tenant: BILLING }))
+          yield* Stream.runCollect(signInTo(provider, BILLING))
+          const identity = yield* provider.select({ tenant: BILLING })
+          return { wants, chosen: identity.targets["tenant"]?.id }
+        }),
+      { script: TENANTS },
+    )
+    expect(result.wants).toMatchObject({
+      kind: "interactionRequired",
+      message: "Sign in to Billing to use it: this sign-in holds no account there.",
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
+    })
+    expect(result.chosen).toBe(BILLING)
+  })
+
+  it("answers interactionRequired to a sign-in without the browser that pins a tenant that wants the person", async () => {
+    const kind = await withFake(
+      (provider) =>
+        kindOf(
+          signIn(
+            provider,
+            "token",
+            { token: TOKEN },
+            { pins: { tenant: BILLING }, requirements: [] },
+          ),
+        ),
+      { script: TENANTS },
+    )
+    expect(kind).toBe("interactionRequired")
+  })
+
+  it("signs a browser sign-in in to the tenant it pins, which then wants no more", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "browser", {}, { pins: { tenant: BILLING }, requirements: [] })
+          return yield* reach(provider, [BILLING])
+        }),
+      { script: TENANTS },
+    )
+    expect(result[0]?.status).toBe("reachable")
+  })
+
+  it("loses its sign-in with a signInTo given up, as the plugin's process ends with it", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "browser", {})
+          const shown = yield* Stream.runCollect(Stream.take(signInTo(provider, BILLING), 1))
+          return { shown: shown.length, env: yield* kindOf(provider.env) }
+        }),
+      { script: tenantsScript({ waits: true }) },
+    )
+    expect(result).toEqual({ shown: 1, env: "notSignedIn" })
+  })
+
+  it.each([
+    ["fails", "internal"],
+    ["succeeds", undefined],
+  ] as const)(
+    "can end a signInTo that %s with the chosen target no longer the default: env waits for a choice",
+    async (dropsDefault, failure) => {
+      const result = await withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(
+              provider,
+              "token",
+              { token: TOKEN },
+              { pins: { tenant: HOME }, requirements: [] },
+            )
+            const ended = yield* Effect.result(Stream.runCollect(signInTo(provider, BILLING)))
+            const env = yield* Effect.flip(provider.env)
+            yield* provider.select({ tenant: HOME })
+            const after = yield* revealedEnv(provider)
+            return {
+              failed: Result.isFailure(ended) ? ended.failure.kind : undefined,
+              env,
+              tenant: after.find((v) => v.name === "FAKE_TENANT")?.value,
+            }
+          }),
+        { script: tenantsScript({ dropsDefault }) },
+      )
+      expect(result.failed).toBe(failure)
+      expect(result.env).toMatchObject({
+        kind: "notSignedIn",
+        message: "Choose a tenant and subscription first.",
+      })
+      expect(result.tenant).toBe(HOME)
+    },
+  )
+
+  it("answers a tenant it heard nothing of unknown, with its name and the plugin's words for the deadline", async () => {
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* reach(provider, [HOME, BILLING])
+        }),
+      { script: tenantsScript({ silent: [BILLING] }) },
+    )
+    expect(answers).toEqual([
+      { id: HOME, status: "reachable", name: "Home" },
+      { id: BILLING, status: "unknown", name: "Billing", message: "no answer within 30s" },
+    ])
+  })
+})
+
 describe("each of the fake's faults", () => {
   type Steps = (provider: CredentialProvider) => Effect.Effect<unknown, CredentialError>
   const signInThenEnv =
@@ -916,11 +1480,11 @@ describe("the engine, against the fake", () => {
 })
 
 /** The fake in memory, with a filesystem of its own for each case, and a HOME in it. */
-const openFake = async () => {
+const openFake = async (_reach?: unknown, script: FakeScript = FAKE_SCRIPT) => {
   const fs = testFileSystem({}, ["/home/contract"])
   return {
     layer: Layer.merge(
-      fakeCredentialProviders({ fake: FAKE_SCRIPT }),
+      fakeCredentialProviders({ fake: script }),
       Layer.succeed(FileSystem, fs),
     ).pipe(Layer.provide(Layer.succeed(FileSystem, fs))),
     provider: "fake",
@@ -930,6 +1494,19 @@ const openFake = async () => {
 }
 
 credentialProviderContract("the fake, in memory", { scenarios: FAKE_SCENARIOS, open: openFake })
+
+// A plugin that checks targets at a level and signs in to them, as Azure's does its tenants.
+const REACHING_SCRIPT: FakeScript = {
+  ...FAKE_SCRIPT,
+  reach: { level: "account", refused: { "222222222222": "needsMfa" }, idPattern: "^[0-9]{12}$" },
+}
+credentialProviderContract("the fake, in memory, with a level that checks targets", {
+  scenarios: {
+    ...FAKE_SCENARIOS,
+    reach: { level: "account", id: "111111111111", notAnId: "not an account id" },
+  },
+  open: (reach) => openFake(reach, REACHING_SCRIPT),
+})
 
 // A provider whose logins no requirement can fail, as AWS's (it evaluates no
 // requirement kind) and a Google service account's, gives no

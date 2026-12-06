@@ -133,6 +133,13 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/dir-picker/block.test.ts",
     "names what its read does, for the trust prompt: it lists the folders under its root",
   ),
+  // The window draws no dropdown before trust, only the caption saying why. The block's own
+  // View test says so too, but the gate can't read a .tsx test as code (JSX).
+  of(["DirPicker"])(
+    ["trust"],
+    "e2e/dir-picker.spec.ts",
+    "root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back",
+  ),
 
   // Iframe
   of(["Iframe"])(
@@ -221,7 +228,7 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   of(["Template"])(
     ["reloadEdit"],
     "blocks/template/block.test.ts",
-    "renders nothing when a session it generated in comes back, until it runs in this one",
+    "writes nothing when a session it generated in comes back, and shows a hand edit since as what Update writes over, until it runs in this one",
   ),
   of(["Template"])(
     ["resetRerun"],

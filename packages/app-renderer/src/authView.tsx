@@ -15,6 +15,11 @@
  * the engine last sent: a block's props fill from forms, so a form's Submit
  * may send another.
  *
+ * A Ready block whose state names a level to change (`Ready.change`) has a
+ * button beside Sign out, "Change tenant", which sends ChangeTarget for it.
+ * The picker that follows marks the target the block has (`current`), and
+ * its Cancel goes back to the signed-in block.
+ *
  * At a level that takes a typed target (`Level.typed`), its label is the
  * last choice: it opens a field, labelled with the level, to type one the
  * engine does not list, as a self-hosted instance's host. What the engine
@@ -46,19 +51,41 @@
  * today's region picker (`Picker`), the method's questions follow its button
  * as disclosures (`SetupGuide`), and a field the method doesn't need
  * says "(optional)", as today's GoogleAuth and AwsAuth forms do, but not a
- * picker the method fills with a default, which can't be emptied, as
- * today's AwsAuth Default Region.
+ * picker the method fills with a default and that has no row to empty it,
+ * as today's AwsAuth Default Region: a picker with one, as GoogleAuth's
+ * has, is optional.
+ *
+ * A field its provider lists choices for is a select, which shows what the
+ * sign-in will use: the value the person picked or the block filled in (a
+ * row of its own when the provider does not list it), else its first row. An
+ * optional field's first row is what an absent field uses, so it is left out
+ * of the sign-in until the person picks a row, except a first row the
+ * provider lists for none (an empty value), which is sent present and empty
+ * as shown.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { DateTime, Effect, Redacted } from "effect"
-import { AlertTriangle, CheckIcon, ChevronsUpDown, Eye, EyeOff } from "lucide-react"
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CheckIcon,
+  ChevronsUpDown,
+  CircleDashed,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  MinusCircle,
+  XCircle,
+} from "lucide-react"
 import {
   createElement,
   type FormEvent,
   Fragment,
   type KeyboardEvent,
   type ReactNode,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -69,8 +96,11 @@ import {
   canSignInWith,
   MAX_FORM_TARGETS,
   MAX_TYPED_TARGET,
+  markedOneLine,
   providerWords,
+  signInFixes,
   unmetName,
+  whyUnreached,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
@@ -85,10 +115,12 @@ import { BlockLink } from "./blockLink.tsx"
 import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
+import { ValueNote } from "./valueNote.tsx"
 
 /** A credential block's lifecycle state: only a credential block has one. */
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
 type Identity = Extract<State, { readonly _tag: "Ready" }>["identity"]
+type Row = NonNullable<Extract<State, { readonly _tag: "Ready" }>["reach"]>[number]
 type Method = Extract<State, { readonly _tag: "SignedOut" }>["methods"][number]
 type Action = Extract<ViewRequest, { readonly _tag: "ActOnCredential" }>["action"]
 /** The text the person typed or picked in each method's fields, by method, then field. */
@@ -124,6 +156,16 @@ export function AuthView({
     setRefused(undefined)
   }
   const typedFields = useRef(new Map<string, HTMLInputElement>())
+  // The picker of a change takes the focus the Change button had, and gives it back where it closes.
+  const picking = state?._tag === "ChoosingTarget" && state.current !== undefined
+  const ready = state?._tag === "Ready"
+  const wasPicking = useRef(false)
+  useEffect(() => {
+    if (picking && !wasPicking.current) document.getElementById(`${formId}-picker`)?.focus()
+    else if (!picking && wasPicking.current && ready)
+      document.getElementById(`${formId}-change`)?.focus()
+    wasPicking.current = picking
+  }, [picking, ready, formId])
   if (state === undefined) return null
   switch (state._tag) {
     case "Detecting":
@@ -183,6 +225,13 @@ export function AuthView({
               <ProviderText text={state.lastError.message} />
             </p>
           )}
+          {state.lastError?.interaction?.name === undefined ? null : (
+            <p className="block-status">
+              {"Sign in to "}
+              <ProviderText text={state.lastError.interaction.name} />
+              {" below."}
+            </p>
+          )}
           {reloads && state.nothingFound !== true ? null : (
             <div className="auth-check-again">
               {state.nothingFound === true ? (
@@ -234,17 +283,37 @@ export function AuthView({
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
       )
+    case "SigningInTo":
+      return (
+        <>
+          <p className="block-status">
+            {"Signing in to "}
+            <ScriptText text={signingInTo(state)} oneLine />
+            {"."}
+          </p>
+          <Prompt url={state.url} code={state.code} waiting={state.waiting} />
+          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
+        </>
+      )
     case "ChoosingTarget":
       return (
         <>
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
+          {state.note === undefined ? null : <p className="block-status">{state.note}</p>}
           <Targets
             // A level of its own each time, so nothing typed at one shows at the next.
             key={state.level.name}
+            id={`${formId}-picker`}
             state={state}
             send={send}
             ask={(action) => ask({ _tag: "ActOnCredential", action })}
           />
+          {state.lastError === undefined ? null : (
+            <p className="form-error" role="alert">
+              {"Not changed: "}
+              <ProviderText text={state.lastError.message} />
+            </p>
+          )}
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
       )
@@ -267,14 +336,64 @@ export function AuthView({
           />
         </>
       )
-    case "Ready":
+    case "Ready": {
+      // A service principal has no user to sign in again.
+      const person = state.identity.kind !== "servicePrincipal"
+      const signInTo = (state.reach ?? []).flatMap((row) =>
+        person && row.id !== undefined && signInFixes(row.status)
+          ? [
+              [
+                `Sign in to ${tenantName(row)}`,
+                { _tag: "SignInTo", role: row.role },
+                <>
+                  {"Sign in to "}
+                  <ScriptText text={tenantName(row)} oneLine />
+                </>,
+              ] as const,
+            ]
+          : [],
+      )
+      // A row with a bad ID is the runbook's to fix, not the principal's.
+      const cannotSignIn =
+        !person &&
+        (state.reach ?? []).some(
+          (row) => row.status !== "invalid" && whyUnreached(row.status) !== undefined,
+        )
       return (
         <>
           <p className="block-status">Signed in.</p>
           <IdentityCard identity={state.identity} />
-          <Buttons buttons={[["Sign out", { _tag: "SignOut" }]]} send={send} />
+          {state.reach === undefined ? null : <TenantRows rows={state.reach} onPage={onPage} />}
+          {cannotSignIn ? (
+            <p className="block-status">
+              A service principal can&apos;t sign in to another tenant here. Give it access to the
+              tenants it needs, then Check again.
+            </p>
+          ) : null}
+          <Buttons
+            buttons={[
+              ...signInTo,
+              ...(state.reach === undefined || state.reach.length === 0
+                ? []
+                : [["Check again", { _tag: "CheckAgain" }] as const]),
+              ...(state.change === undefined
+                ? []
+                : [
+                    [
+                      `Change ${inSentence(state.change.label)}`,
+                      { _tag: "ChangeTarget", level: state.change.level },
+                    ] as const,
+                  ]),
+              ["Sign out", { _tag: "SignOut" }],
+            ]}
+            {...(state.change === undefined
+              ? {}
+              : { ids: { [`Change ${inSentence(state.change.label)}`]: `${formId}-change` } })}
+            send={send}
+          />
         </>
       )
+    }
     case "Expired":
       return (
         <>
@@ -357,26 +476,41 @@ function Buttons({
   send,
   lead,
   last,
+  current,
+  ids,
 }: {
-  readonly buttons: ReadonlyArray<readonly [string, Action]>
+  /** Each button's label, its action, and what to draw in place of the label's text, such as text with marks in it. */
+  readonly buttons: ReadonlyArray<readonly [string, Action, ReactNode?]>
   readonly send: (action: Action) => void
+  /** The element id of the button with a label, for one the view moves the focus to. */
+  readonly ids?: Readonly<Record<string, string>>
   readonly lead?: string
   /** A button of the caller's own after them, in the same row. */
   readonly last?: ReactNode
+  /** The label of the button that is what the block has now: marked as the current one. */
+  readonly current?: string | undefined
 }) {
   return (
     <div className="block-actions">
-      {buttons.map(([label, action], index) => (
+      {buttons.map(([label, action, shown], index) => (
         <Button
           key={label}
+          id={ids?.[label]}
           type="button"
           size="sm"
           {...(index === 0 && lead !== undefined
             ? { variant: "default", className: lead }
             : { variant: "outline" })}
+          aria-current={label === current ? "true" : undefined}
           onClick={() => send(action)}
         >
-          {label}
+          {shown ?? label}
+          {label === current ? (
+            <>
+              {" "}
+              <span className="auth-current">current</span>
+            </>
+          ) : null}
         </Button>
       ))}
       {last}
@@ -408,10 +542,13 @@ const matchesQuery = (target: { readonly id: string; readonly name: string }, qu
  * it takes it: the block moves on. Escape closes the field.
  */
 function Targets({
+  id: groupId,
   state,
   send,
   ask,
 }: {
+  /** The group's id, which the view moves the focus to when a change opens it. */
+  readonly id: string
   readonly state: Extract<State, { readonly _tag: "ChoosingTarget" }>
   readonly send: (action: Action) => void
   readonly ask: (action: Action) => Effect.Effect<string | undefined>
@@ -424,6 +561,12 @@ function Targets({
   const { level } = state
   const matching = state.options.filter((target) => matchesQuery(target, query))
   const searchable = state.options.length > SEARCH_FROM
+  // What the block has at this level now, when the person is changing it: its option, or None.
+  const held =
+    state.current === undefined || state.current === null
+      ? undefined
+      : state.options.find((target) => target.id === state.current)
+  const current = state.current === null ? "None" : held && targetName(held)
   const choose = (target: string | null): Action => ({
     _tag: "ChooseTarget",
     level: level.name,
@@ -444,7 +587,13 @@ function Targets({
     opener.current?.focus()
   }
   return (
-    <div role="group" aria-label={`Choose the ${level.label}`} className="auth-targets">
+    <div
+      id={groupId}
+      tabIndex={-1}
+      role="group"
+      aria-label={`Choose the ${level.label}`}
+      className="auth-targets"
+    >
       <p className="form-label">{`Choose the ${level.label}:`}</p>
       {searchable ? (
         <input
@@ -465,10 +614,18 @@ function Targets({
         buttons={[
           ...matching
             .slice(0, MAX_FORM_TARGETS)
-            .map((target) => [targetName(target), choose(target.id)] as const),
+            .map(
+              (target) =>
+                [
+                  targetName(target),
+                  choose(target.id),
+                  <ScriptText key={target.id} text={targetName(target)} oneLine />,
+                ] as const,
+            ),
           ...(level.optional === true ? [["None", choose(null)] as const] : []),
         ]}
         send={send}
+        current={current}
         last={
           level.typed === undefined ? null : (
             <Button
@@ -488,6 +645,31 @@ function Targets({
       {matching.length > MAX_FORM_TARGETS ? (
         <p className="auth-more">{`and ${matching.length - MAX_FORM_TARGETS} more: type to find one`}</p>
       ) : null}
+      {state.needsSignIn === undefined ? null : (
+        <div className="auth-needs-sign-in">
+          <p className="form-error" role="alert">
+            <ProviderText text={state.needsSignIn.name} />
+            {" needs you to sign in again."}
+          </p>
+          {state.needsSignIn.message === undefined ? null : (
+            <ProviderWords text={state.needsSignIn.message} />
+          )}
+          <Buttons
+            buttons={[
+              [
+                `Sign in to ${state.needsSignIn.name}`,
+                { _tag: "SignInTo", level: level.name, id: state.needsSignIn.id },
+                <>
+                  {"Sign in to "}
+                  <ScriptText text={state.needsSignIn.name} oneLine />
+                </>,
+              ],
+            ]}
+            send={send}
+            lead={FILLED}
+          />
+        </div>
+      )}
       {level.typed === undefined || !typing ? null : (
         <form
           id={`${id}-typed`}
@@ -641,8 +823,14 @@ function MethodForm({
       ? undefined
       : (typed?.get(field.name) ??
         (Object.hasOwn(method.defaults, field.name) ? method.defaults[field.name] : undefined))
-  const holds = (field: Method["fields"][number] | undefined): boolean =>
-    field !== undefined && (field.secret ? secrets.has(field.name) : (shown(field) ?? "") !== "")
+  const holds = (field: Method["fields"][number] | undefined): boolean => {
+    if (field === undefined) return false
+    if (field.secret) return secrets.has(field.name)
+    const held = shown(field)
+    // A required field's select shows its first choice, which the sign-in uses until another is picked.
+    if (held === undefined) return field.required && (field.choices?.[0]?.value ?? "") !== ""
+    return held !== ""
+  }
   const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
   // Why a method can't be used, or, for one that can, what its provider says is not set up yet.
   const unusable = canSignInWith(method) ? undefined : method.unavailable
@@ -652,18 +840,30 @@ function MethodForm({
     method.fields.every((field) => !field.required || holds(field)) &&
     (method.oneOf ?? []).every((group) => group.some((name) => holds(fieldNamed(name))))
   /**
-   * Whether the person emptied the field with a choice of its own: a
-   * picker's row that empties it, or a provider's choice whose value is
-   * "". It signs in present and empty, which says "none", where a field
-   * left out says nothing and a blank text box is left out.
+   * Whether the person emptied the field with its picker's row that
+   * empties it. It signs in present and empty, which says "none", where a
+   * field left out says nothing and a blank text box is left out.
    */
   const emptied = (field: Method["fields"][number]): boolean =>
     !field.secret &&
     typed?.get(field.name) === "" &&
-    (field.choices?.some((choice) => choice.value === "") === true ||
-      (method.look !== undefined &&
-        Object.hasOwn(method.look.fields, field.name) &&
-        method.look.fields[field.name]?.picker !== undefined))
+    method.look !== undefined &&
+    Object.hasOwn(method.look.fields, field.name) &&
+    method.look.fields[field.name]?.picker !== undefined
+  /**
+   * Whether the field's control gives the sign-in a value. A select shows
+   * its first row until one is picked or the block fills one in, and what it
+   * shows is what the sign-in uses. A row the provider lists for none, which
+   * the select shows, signs in present and empty. Another row signs in once
+   * it is picked or filled in, or when the field needs one: an optional
+   * field's first row is what an absent field uses, and says it by being left
+   * out.
+   */
+  const gives = (field: Method["fields"][number], control: { readonly value: string }): boolean => {
+    if (field.choices === undefined || field.secret) return control.value !== "" || emptied(field)
+    if (control.value === "") return field.choices.some((choice) => choice.value === "")
+    return field.required || shown(field) !== undefined
+  }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     // Entries, not assignment: a provider may name a field `__proto__`.
@@ -671,8 +871,7 @@ function MethodForm({
     for (const field of method.fields) {
       const control = event.currentTarget.elements.namedItem(field.name)
       if (control === null || !("value" in control)) continue
-      if (control.value !== "" || emptied(field))
-        fields.push([field.name, Redacted.make(control.value)])
+      if (gives(field, control)) fields.push([field.name, Redacted.make(control.value)])
     }
     setSecrets(new Set())
     // The page keeps no secret once it is sent, and shows none typed after.
@@ -733,6 +932,7 @@ function MethodForm({
                 look.picker.none !== undefined)
             }
             value={shown(field)}
+            fallback={fallback}
             look={look}
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
@@ -774,11 +974,36 @@ function MethodForm({
   )
 }
 
+/**
+ * The rows of a field's select: a row for the block's value that its
+ * choices lack, which the provider answers for when the sign-in uses it; a
+ * None row where the field may be left out and no choice is empty; then its
+ * choices. The first is what the closed select shows until a row is picked.
+ */
+const selectRows = (
+  field: Method["fields"][number],
+  fallback: string | undefined,
+): ReadonlyArray<{ readonly value: string; readonly label: string }> => {
+  const choices = field.choices ?? []
+  const unlisted =
+    fallback !== undefined &&
+    fallback !== "" &&
+    !choices.some((choice) => choice.value === fallback)
+      ? [{ value: fallback, label: fallback }]
+      : []
+  const none =
+    field.required || choices.some((choice) => choice.value === "")
+      ? []
+      : [{ value: "", label: "None" }]
+  return [...unlisted, ...none, ...choices]
+}
+
 function Field({
   id,
   field,
   optional,
   value,
+  fallback,
   look,
   keep,
 }: {
@@ -787,6 +1012,8 @@ function Field({
   /** Whether the method signs in without it: not required, and in no `oneOf` group. */
   readonly optional: boolean
   readonly value: string | undefined
+  /** What its block fills it in with, which a select keeps a row for though the provider doesn't list it. */
+  readonly fallback: string | undefined
   /** Its placeholder and the line of help under it, as its block gives them. */
   readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
   /** Keeps what the person typed or picked; of a secret field, the caller keeps only whether it holds a value. */
@@ -804,6 +1031,7 @@ function Field({
       ) : null}
     </label>
   )
+  const rows = selectRows(field, fallback)
   const helpId = look?.help === undefined ? undefined : `${id}-help`
   const help =
     look?.help === undefined ? null : (
@@ -830,16 +1058,13 @@ function Field({
         <select
           id={id}
           name={field.name}
-          defaultValue={value ?? ""}
+          defaultValue={value ?? rows[0]?.value ?? ""}
           aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         >
-          {field.required || field.choices.some((choice) => choice.value === "") ? null : (
-            <option value="">None</option>
-          )}
-          {field.choices.map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
+          {rows.map((row) => (
+            <option key={row.value} value={row.value}>
+              {row.label}
             </option>
           ))}
         </select>
@@ -865,6 +1090,8 @@ function Field({
           onChange={(event) => keep(event.currentTarget.value)}
         />
       )}
+      {/* What the block was given to start the box with: a sign-in's own words, not typed here. */}
+      {field.choices === undefined ? <ValueNote value={value} /> : null}
       {help}
     </div>
   )
@@ -935,8 +1162,14 @@ function Picker({
               <span className="auth-picker-empty">{placeholder}</span>
             ) : (
               <span className="auth-picker-picked">
-                <span className="auth-picker-value">{picked}</span>
-                {named === undefined ? null : <span>{named.label}</span>}
+                <span className="auth-picker-value">
+                  <ScriptText text={picked} oneLine />
+                </span>
+                {named === undefined ? null : (
+                  <span>
+                    <ScriptText text={named.label} oneLine />
+                  </span>
+                )}
               </span>
             )}
             <ChevronsUpDown aria-hidden="true" />
@@ -971,13 +1204,17 @@ function Picker({
                     key={choice.value}
                     value={choice.value}
                     keywords={[choice.label]}
-                    aria-label={`${choice.value} ${choice.label}`}
+                    aria-label={markedOneLine(`${choice.value} ${choice.label}`)}
                     aria-checked={choice.value === picked}
                     onSelect={() => pick(choice.value)}
                   >
                     <CheckIcon aria-hidden="true" className="auth-picker-check" />
-                    <span className="auth-picker-value">{choice.value}</span>
-                    <span className="auth-picker-label">{choice.label}</span>
+                    <span className="auth-picker-value">
+                      <ScriptText text={choice.value} oneLine />
+                    </span>
+                    <span className="auth-picker-label">
+                      <ScriptText text={choice.label} oneLine />
+                    </span>
                   </CommandItem>
                 ))}
               </CommandList>
@@ -1074,17 +1311,118 @@ function Prompt({
   )
 }
 
+/** How each status of a row reads, with the icon and colour it has. */
+const ROW_STATUS = {
+  reachable: { words: "Ready", icon: CheckCircle2, tone: "text-success" },
+  needsMfa: { words: "Needs MFA", icon: KeyRound, tone: "text-warning" },
+  needsSignIn: { words: "Needs sign-in", icon: KeyRound, tone: "text-warning" },
+  noAccess: { words: "No access", icon: XCircle, tone: "text-destructive" },
+  unknown: { words: "Couldn't check", icon: AlertTriangle, tone: "text-warning" },
+  pending: { words: "Pending", icon: CircleDashed, tone: "text-muted-foreground" },
+  notNeeded: { words: "Not needed", icon: MinusCircle, tone: "text-muted-foreground" },
+  unchecked: { words: "Checking…", icon: Loader2, tone: "text-info" },
+  invalid: { words: "Bad ID", icon: XCircle, tone: "text-destructive" },
+} satisfies Record<Row["status"], { words: string; icon: typeof CheckCircle2; tone: string }>
+
+/** How a row names its tenant: its name, else its id, else what the role is for. */
+const tenantName = (row: Row): string => row.name ?? row.id ?? row.label ?? row.role
+
+/** The target a sign-in to one more is for, as a sentence names it. */
+const signingInTo = (state: Extract<State, { readonly _tag: "SigningInTo" }>): string =>
+  state.purpose._tag === "Role"
+    ? tenantOfRole(state.reach, state.purpose.role)
+    : state.purpose.target.name
+
+/** The tenant of the role `role` in `rows`, as a sentence names it: by its name, else the role. */
+const tenantOfRole = (rows: ReadonlyArray<Row> | undefined, role: string): string => {
+  const row = rows?.find((candidate) => candidate.role === role)
+  return row === undefined ? role : tenantName(row)
+}
+
+/**
+ * The roles a block lists (`Reach`), one row each: what the role is for,
+ * its tenant by name and id, how it stands, when the runbook needs it, and
+ * why when it is not reachable. A role whose id waits for a block on the
+ * page links to it.
+ */
+function TenantRows({
+  rows,
+  onPage,
+}: {
+  readonly rows: ReadonlyArray<Row>
+  readonly onPage: ReadonlySet<string>
+}) {
+  return (
+    <ul className="auth-tenants" aria-label="Tenants this runbook uses">
+      {rows.map((row) => {
+        const { words, icon: Icon, tone } = ROW_STATUS[row.status]
+        const pending = row.pendingOn ?? []
+        return (
+          <li key={row.role} data-status={row.status}>
+            <Icon
+              className={`auth-tenant-icon ${tone}${row.status === "unchecked" ? " animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <div>
+              <p className="auth-tenant-line">
+                <span className="auth-tenant-role">
+                  <ScriptText text={row.label ?? row.role} oneLine />
+                </span>
+                {row.id === undefined ? null : (
+                  <span>
+                    <ScriptText
+                      text={
+                        row.name === undefined ? row.id : targetName({ id: row.id, name: row.name })
+                      }
+                      oneLine
+                    />
+                  </span>
+                )}
+                <span className={`auth-tenant-status ${tone}`}>
+                  {row.status === "pending" && pending.length > 0 ? (
+                    <>
+                      {"Pending: set by "}
+                      {pending.map((block, index) => (
+                        <Fragment key={block}>
+                          {index === 0 ? null : ", "}
+                          <BlockLink block={block} onPage={onPage} />
+                        </Fragment>
+                      ))}
+                    </>
+                  ) : (
+                    words
+                  )}
+                </span>
+              </p>
+              {row.when === undefined ? null : (
+                <p className="auth-tenant-when">{`Needed when ${row.when}`}</p>
+              )}
+              {row.message === undefined || row.status === "reachable" ? null : (
+                <p className="auth-tenant-message">
+                  <ProviderText text={row.message} />
+                </p>
+              )}
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** Who signed in, what is selected at each level, and when it expires. */
 function IdentityCard({ identity }: { readonly identity: Identity }) {
   return (
     <>
       <dl className="auth-identity" aria-label="Signed in as">
         <dt>signed in as</dt>
-        <dd>{identity.principal}</dd>
+        <dd>
+          <ScriptText text={identity.principal} oneLine />
+        </dd>
         {Object.entries(identity.targets).map(([level, target]) => (
           <Fragment key={level}>
             <dt>{level}</dt>
-            <dd>{target === null ? "none" : targetName(target)}</dd>
+            <dd>{target === null ? "none" : <ScriptText text={targetName(target)} oneLine />}</dd>
           </Fragment>
         ))}
         {identity.expiresAt === undefined ? null : (
@@ -1097,7 +1435,9 @@ function IdentityCard({ identity }: { readonly identity: Identity }) {
       {(identity.warnings ?? []).map((warning) => (
         <p key={warning.message} className="auth-warning">
           <AlertTriangle aria-hidden="true" />
-          <span>{warning.message}</span>
+          <span>
+            <ScriptText text={warning.message} oneLine />
+          </span>
         </p>
       ))}
     </>
@@ -1122,6 +1462,10 @@ const labelOf = (method: Method, name: string) =>
 
 const targetName = (target: { readonly id: string; readonly name: string }) =>
   target.name === target.id ? target.id : `${target.name} (${target.id})`
+
+/** A level's label inside a sentence: its first letter lower case, unless it starts an acronym ("AWS account"). */
+const inSentence = (label: string) =>
+  /^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)
 
 /**
  * A provider's words, which may hold text the runbook gave it, drawn as

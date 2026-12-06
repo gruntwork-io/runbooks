@@ -1,0 +1,11 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: modes
+    steps:
+      - block: app
+        expect: success
+      - block: modes
+        expect: success

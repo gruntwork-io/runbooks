@@ -70,6 +70,7 @@ export const ErrorKind = /* @__PURE__ */ Schema.Literals([
   "pinMismatch",
   "requirementNotMet",
   "accessDenied",
+  "interactionRequired",
   "cancelled",
   "timedOut",
   "network",
@@ -133,6 +134,11 @@ export const Level = /* @__PURE__ */ Schema.StructWithRest(
       ).annotate({
         description:
           "The person may also type a target here that targets does not list: a self-hosted instance's host. label names that choice, such as Other instance…, and placeholder is an example of what to type. Runbooks sends what the person typed to targets as typed, and chooses the one target the plugin answers with. Absent when only a listed target can be chosen.",
+      }),
+    ),
+    reach: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "The plugin answers reach and signInTo at this level. False when absent.",
       }),
     ),
   }),
@@ -426,6 +432,68 @@ export const SelectResult = /* @__PURE__ */ Schema.StructWithRest(
 ).annotate({ identifier: "selectResult" })
 export type SelectResult = typeof SelectResult.Type
 
+export const ReachParams = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    level: Schema.String,
+    ids: Schema.Array(Schema.String).check(
+      Schema.isMaxLength(100).annotate({ expected: "a value with a length of at most 100" }),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "reachParams" })
+export type ReachParams = typeof ReachParams.Type
+
+export const ReachStatus = /* @__PURE__ */ Schema.Literals([
+  "reachable",
+  "needsMfa",
+  "needsSignIn",
+  "noAccess",
+  "unknown",
+]).annotate({
+  description:
+    "Whether this sign-in can use a target. signInTo can fix needsMfa and needsSignIn, and not noAccess. unknown when the plugin cannot tell why it was refused.",
+  identifier: "reachStatus",
+})
+export type ReachStatus = typeof ReachStatus.Type
+
+export const ReachTarget = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    id: Schema.String,
+    status: ReachStatus,
+    name: Schema.optionalKey(Schema.String),
+    message: Schema.optionalKey(
+      Schema.String.annotate({ description: "Why, for a person, when status is not reachable." }),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "reachTarget" })
+export type ReachTarget = typeof ReachTarget.Type
+
+export const ReachResult = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({ targets: Schema.Array(ReachTarget) }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({
+  description: "One target per id asked, in the order asked. reach changes nothing.",
+  identifier: "reachResult",
+})
+export type ReachResult = typeof ReachResult.Type
+
+export const SignInToParams = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({ level: Schema.String, id: Schema.String }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({
+  description:
+    "Signs in to one more target, in this sign-in and with its method, prompting through signIn.prompt notifications that name this request. The chosen target stays chosen, also when signInTo fails or is cancelled. A service principal's sign-in answers invalidParams.",
+  identifier: "signInToParams",
+})
+export type SignInToParams = typeof SignInToParams.Type
+
+export const SignInToResult = /* @__PURE__ */ Schema.Record(
+  Schema.String,
+  Schema.Json.annotate({ expected: "JSON value" }),
+).annotate({ identifier: "signInToResult" })
+export type SignInToResult = typeof SignInToResult.Type
+
 export const EnvValue = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     name: Schema.String,
@@ -465,6 +533,20 @@ export const RequirementNotMetData = /* @__PURE__ */ Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "requirementNotMetData" })
 export type RequirementNotMetData = typeof RequirementNotMetData.Type
+
+export const InteractionRequiredData = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    kind: Schema.Literal("interactionRequired"),
+    level: Schema.String,
+    id: Schema.String,
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({
+  description:
+    "The target, at level, that the person must sign in to before this sign-in can use it.",
+  identifier: "interactionRequiredData",
+})
+export type InteractionRequiredData = typeof InteractionRequiredData.Type
 
 export const ToolMissingData = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({

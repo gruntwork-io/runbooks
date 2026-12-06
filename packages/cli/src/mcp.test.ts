@@ -17,6 +17,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Effect, Exit, Scope } from "effect"
 import * as registry from "@runbooks/blocks"
 import type { EngineClient, SettingsView } from "@runbooks/core/protocol"
+import { MAX_ERRORS } from "@runbooks/core/document/configError"
 import { DEFAULT_SETTINGS } from "@runbooks/core/settings"
 import { ENDPOINT_FILE } from "@runbooks/platform-node/mcp/contract"
 import { listen } from "@runbooks/platform-node/mcp/listener"
@@ -74,6 +75,12 @@ const LINKS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/dir-pic
 
 /** GitAuth's testdata whose `github` looks only in the APP_ variables, so no CLI runs. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
+
+/** AzureAuth's testdata whose service principal can't reach its billing tenant, and whose `billing_step` needs it. */
+const PRINCIPAL_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/azure-auth/testdata/service-principal-tenants",
+)
 
 /** The fixture's sensitive default, the value an agent types into it, and the fake AWS provider's secret key. */
 const SECRET_DEFAULT = "s3cr3t-default-never-shown"
@@ -267,6 +274,42 @@ describe("runbooks mcp, headless", () => {
       expect(all).not.toContain(secret)
   }, 60_000)
 
+  // An agent that opens a runbook the engine refuses gets its errors in the result.
+  it("gives an agent a refused runbook's first 100 errors, and one that counts the rest", async () => {
+    const many = path.join(folder.path, "many")
+    mkdirSync(many)
+    writeFileSync(
+      path.join(many, "runbook.mdx"),
+      Array.from({ length: MAX_ERRORS + 30 }, () => "<style>p {}</style>").join("\n\n"),
+    )
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "headless"],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    try {
+      const opened = (
+        (
+          await mcp.callTool({
+            name: "open_session",
+            arguments: { path: path.join(many, "runbook.mdx") },
+          })
+        ).structuredContent as { result: { _tag: string; errors: { message: string }[] } }
+      ).result
+      expect(opened._tag).toBe("Invalid")
+      expect(opened.errors).toHaveLength(MAX_ERRORS + 1)
+      expect(opened.errors.at(-1)?.message).toBe(
+        "And 30 more errors from here on, not listed one by one.",
+      )
+    } finally {
+      await mcp.close()
+    }
+  }, 60_000)
+
   it("writes only JSON-RPC to stdout while a default's render runs the WASM out of memory", async () => {
     cpSync(OUT_OF_MEMORY_FIXTURE, path.join(folder.path, "huge"), { recursive: true })
     const child = spawn(process.execPath, [MAIN, "mcp", "huge"], { env: ENV(), cwd: folder.path })
@@ -408,10 +451,53 @@ describe("runbooks mcp, GitAuth", () => {
   }, 60_000)
 })
 
+describe("runbooks mcp, AzureAuth", () => {
+  it("runs a step for a tenant a service principal can't reach, as runbooks test does and the app does not", async () => {
+    cpSync(PRINCIPAL_FIXTURE, path.join(folder.path, "principal"), { recursive: true })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "principal"],
+      env: { ...ENV(), ARM_CLIENT_SECRET: "fake-azure-secret-0001" },
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    const call = async (name: string, args: Record<string, unknown>) =>
+      ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any }).result
+    try {
+      const [listed] = await call("list_sessions", {})
+      const session: string = listed.session
+      let credential: any
+      for (let waited = 0; credential?._tag !== "Ready" && waited < 500; waited++) {
+        await Bun.sleep(20)
+        credential = (await call("get_block", { session, block: "azure" })).credential
+      }
+      // The billing tenant is one the sign-in has no access to, and says so.
+      expect(credential?._tag).toBe("Ready")
+      expect(credential.reach.map((row: any) => [row.role, row.status])).toEqual([
+        ["landing zone", "reachable"],
+        ["billing", "noAccess"],
+      ])
+      expect((await call("run_block", { session, block: "billing_step" }))._tag).toBe("Started")
+      const waited = await call("wait_for_block", {
+        session,
+        block: "billing_step",
+        timeoutMillis: 30_000,
+      })
+      expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
+    } finally {
+      await mcp.close()
+    }
+  }, 60_000)
+})
+
 describe("runbooks mcp, a block's view data", () => {
   type Call = (
     name: string,
     args: Record<string, unknown>,
+    /** Whether the tool refuses the call as an error: its text says why, and there is no result. */
+    refused?: boolean,
   ) => Promise<{ readonly result: any; readonly text: string }>
 
   /**
@@ -439,12 +525,12 @@ describe("runbooks mcp, a block's view data", () => {
     })
     const mcp = new Client({ name: "test", version: "0.0.0" })
     await mcp.connect(transport)
-    const call = async (name: string, args: Record<string, unknown>) => {
+    const call: Call = async (name, args, refused = false) => {
       const answer = await mcp.callTool({ name, arguments: args })
-      expect(answer.isError ?? false).toBe(false)
+      expect(answer.isError ?? false).toBe(refused)
       const [content] = answer.content as ReadonlyArray<{ readonly text: string }>
       return {
-        result: (answer.structuredContent as { result: any }).result,
+        result: (answer.structuredContent as { result: any } | undefined)?.result,
         text: content?.text ?? "",
       }
     }
@@ -513,20 +599,18 @@ describe("runbooks mcp, a block's view data", () => {
     })
   }, 30_000)
 
-  it("refuses in set_inputs a folder name get_block gave with a mark, saying to pick that folder in the window, so no run takes it", async () => {
+  it("refuses in set_inputs a folder name get_block gave with a mark, saying to send the character itself, so no run takes the mark", async () => {
     await withPicker(["prod\u202efdp.txt"], async (call, session) => {
       const { viewData } = (await call("get_block", { session, block: "target" })).result
       const folders: ReadonlyArray<string> = viewData.data.levels[0].folders
       expect(folders).toContain("prod[U+202E]fdp.txt")
-      const set = await call("set_inputs", {
-        session,
-        block: "target",
-        values: { path: "prod[U+202E]fdp.txt" },
-      })
-      expect(set.result.errors).toEqual({
-        path: "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it.",
-      })
-      expect(set.result.rejected).toEqual({})
+      const set = await call(
+        "set_inputs",
+        { session, block: "target", values: { path: "prod[U+202E]fdp.txt" } },
+        true,
+      )
+      expect(set.text).toContain("values.path: Holds the mark [U+202E]")
+      expect(set.text).toContain("send U+202E itself, not the text [U+202E]")
       expect((await call("run_block", { session, block: "target" })).result).toEqual({
         _tag: "Refused",
         reason: { _tag: "NeedsInput", fields: ["path"] },

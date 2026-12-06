@@ -12,11 +12,13 @@ import {
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES, type ScriptFilesShown, type ScriptFilesStore } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // A task's next run in its frame, above its Run, as the engine sends it
 // (`ShownView.nextRun`), in a jsdom page (testDom.ts).
@@ -104,6 +106,7 @@ const following = (
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -112,6 +115,7 @@ const following = (
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
@@ -479,6 +483,49 @@ describe("the invisible characters in a next run's script", () => {
     )
   }
 
+  it("marks each one in what its env draws that holds an author's text: a text, a value it reads and the name of what it reads", () => {
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "NAME",
+                parts: [
+                  { _tag: "Text", text: "x\u200By " },
+                  reference(input("Na\u202Eme"), { _tag: "Shown", value: "v\u2066al" }),
+                ],
+              },
+              {
+                name: "KEY",
+                parts: [
+                  reference(input("T\u202Eoken"), { _tag: "Hidden" }),
+                  reference(output("setup", "r\u202Eegion"), { _tag: "Missing" }),
+                ],
+              },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+    )
+    const env = frameOf("greet")
+    expect(rawIn(env)).toEqual([])
+    // Each is a mark that names its code point: a text, a value, and what a value that isn't shown reads.
+    expect(Array.from(env.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
+      "U+200B",
+      "U+2066",
+      "U+202E",
+      "U+202E",
+    ])
+    // A chip's title, where no mark can be drawn, says it by its code points.
+    expect(
+      Array.from(env.querySelectorAll(".next-run-ref"), (chip) => chip.getAttribute("title")),
+    ).toEqual(["Na[U+202E]me", "T[U+202E]oken", "setup.r[U+202E]egion"])
+  })
+
   it("marks a run of one character once, with how many, and each character of a mixed run", () => {
     expect(partsOf("a\u200B\u200Bb\u202E\u202Cc")).toEqual([
       "a",
@@ -510,7 +557,7 @@ describe("the invisible characters in a next run's script", () => {
     expect(script.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
     expect(rawIn(script)).toEqual([])
     expect(script.textContent).toBe(
-      `${"xU+200B".repeat(MAX_MARKS)}x[The rest isn't drawn: it holds more invisible characters than the window marks, 1,000. A run runs all of it.]`,
+      `${"xU+200B".repeat(MAX_MARKS)}x[The rest isn't drawn: it holds more invisible characters than the window marks, 1,000. The text itself is whole.]`,
     )
   })
 

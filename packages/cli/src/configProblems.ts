@@ -5,13 +5,26 @@
  */
 import path from "node:path"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
+import { markedInvisible } from "@runbooks/core/document/invisible"
 
-/** `file` as the person named it: relative to where they ran the command, when it is under it. */
+/**
+ * `file` as the person named it: relative to where they ran the command,
+ * when it is under it. Each character a reader doesn't see in it, such as
+ * one in the name of a folder a runbook was cloned into, is written as its
+ * code point: the path is printed to a terminal.
+ */
 export const shownPath = (file: string, cwd: string): string => {
   const relative = path.relative(cwd, file)
-  return relative === "" || relative.startsWith("..") || path.isAbsolute(relative) ? file : relative
+  return markedInvisible(
+    relative === "" || relative.startsWith("..") || path.isAbsolute(relative) ? file : relative,
+  )
 }
 
+/**
+ * One line per part of `problem`, each with its hidden characters written
+ * as code points: a message quotes the runbook's own words, and these
+ * lines go to a terminal.
+ */
 export function problemLines(problem: ConfigError | ConfigWarning, cwd: string): string[] {
   const { file, span } = problem.location
   const severity = problem._tag === "ConfigError" ? "error" : "warning"
@@ -23,5 +36,5 @@ export function problemLines(problem: ConfigError | ConfigWarning, cwd: string):
     if (problem.received !== undefined) lines.push(`    received: ${problem.received}`)
   }
   if (problem.suggestion !== undefined) lines.push(`    did you mean: ${problem.suggestion}`)
-  return lines
+  return lines.map(markedInvisible)
 }

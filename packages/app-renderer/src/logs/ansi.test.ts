@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { markedInvisible } from "@runbooks/core/protocol"
 import { shownText, stripAnsi, stripNonColorAnsi } from "./ansi.ts"
 
 // The escape sequences in a run's log. Today's tests (web/src/lib/logs.test.ts)
@@ -252,12 +253,12 @@ describe("shownText", () => {
     expect(shownText(`50%\r${ESC}[32m100%${ESC}[0m done\r\n`)).toBe("100% done\n")
   })
 
-  it("is a plain line as it is, its backspaces too, without escape sequences", () => {
-    expect(shownText("Draft\b!")).toBe("Draft\b!")
+  it("is a plain line as it is, its backspaces marked, without escape sequences", () => {
+    expect(shownText("Draft\b!")).toBe("Draft[U+0008]!")
     expect(shownText(`ok${ESC}M next`)).toBe("ok next")
   })
 
-  it("is what today's shows, from text made of the characters lines are made of", () => {
+  it("is what today's shows, each character a reader doesn't see in it written as its code point, from text made of the characters lines are made of", () => {
     const alphabet = [
       ESC,
       ESC,
@@ -277,6 +278,6 @@ describe("shownText", () => {
       " ",
     ]
     for (const text of strings(alphabet, 20_000, 16))
-      expect([text, shownText(text)]).toEqual([text, todayShown(text)])
+      expect([text, shownText(text)]).toEqual([text, markedInvisible(todayShown(text))])
   })
 })

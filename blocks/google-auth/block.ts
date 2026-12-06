@@ -257,7 +257,7 @@ const GoogleAuthProps = Schema.Struct({
   gcloudConfiguration: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'Fills in the gcloud Config tab\'s configuration. The `"gcloud"` detection source reads the active configuration, not this one.',
+        'Fills in the gcloud Config tab\'s configuration, which the machine must have: a sign-in with one it lacks fails, naming it and the ones the machine has. The `"gcloud"` detection source reads the active configuration, not this one.',
     }),
   ),
   defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),

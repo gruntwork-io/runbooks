@@ -9,10 +9,14 @@ import {
   type CredentialStateTag,
   MAX_PROVIDER_WORDS,
   MethodLookView,
+  RowStatus,
   TRANSITIONS,
   confirmsDetected,
+  holdsRun,
   providerWords,
+  signInFixes,
   statusOf,
+  whyUnreached,
 } from "./lifecycle.ts"
 import {
   CredentialProviders,
@@ -22,6 +26,7 @@ import {
   MethodField,
   noCredentialProviders,
   ProviderInfo,
+  Target,
 } from "./provider.ts"
 
 const decode =
@@ -131,6 +136,19 @@ describe("credential wire schema", () => {
       expect(decode(schema)(warned(10)).warnings).toHaveLength(10)
       expect(() => decode(schema)(warned(11))).toThrow()
     }
+  })
+
+  it("lists at most 10 places a target was found, each named in at most 32 characters", () => {
+    const found = (foundIn: ReadonlyArray<string>) => ({
+      id: "gitlab.com",
+      name: "gitlab.com",
+      foundIn,
+    })
+    const sources = (count: number) => Array.from({ length: count }, (_, i) => `source${i}`)
+    expect(decode(Target)(found(sources(10))).foundIn).toHaveLength(10)
+    expect(() => decode(Target)(found(sources(11)))).toThrow()
+    expect(decode(Target)(found(["x".repeat(32)])).foundIn).toEqual(["x".repeat(32)])
+    expect(() => decode(Target)(found(["x".repeat(33)]))).toThrow()
   })
 
   it("lets a field list at most 1,000 choices, and never on a secret field", () => {
@@ -430,6 +448,30 @@ describe("no credential providers", () => {
         kind: "providerFailed",
         message: "runbooks test does not run credential providers yet, so aws cannot sign in.",
       }),
+    )
+  })
+})
+
+describe("what each status of a role's row means", () => {
+  const statuses = RowStatus.literals
+
+  it("holds a step that needs the role while the sign-in cannot reach the target, and no other", () => {
+    expect(statuses.filter(holdsRun)).toEqual([
+      "needsMfa",
+      "needsSignIn",
+      "noAccess",
+      "unknown",
+      "invalid",
+    ])
+  })
+
+  it("offers a sign-in to the target where it wants the person or the check could not tell, and not where it has no access", () => {
+    expect(statuses.filter(signInFixes)).toEqual(["needsMfa", "needsSignIn", "unknown"])
+  })
+
+  it("says why a target is held for each status that holds a step, and for no other", () => {
+    expect(statuses.filter((status) => whyUnreached(status) !== undefined)).toEqual(
+      statuses.filter(holdsRun),
     )
   })
 })

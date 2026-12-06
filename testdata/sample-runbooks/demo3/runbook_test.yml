@@ -43,11 +43,11 @@ tests:
       test1.CatalogRepositories:
         - "gruntwork-io/terraform-aws-service-catalog"
       test1.CatalogTags: ""
-      # test2's inputs, which test3-template, test4-template and test5 read
+      # test2's inputs, which test3-template, test4-template and test5 read.
+      # test5's form has GithubOrgName too, and shows test2's, read-only.
       test2.GithubOrgName: "gruntwork-io"
       test2.GithubRepoName: "runbooks-infrastructure-live-example"
-      # test5's own form, which wins the GithubOrgName it shares with test2
-      test5.GithubOrgName: "test5-org"
+      # test5's own form
       test5.FirstName: "Ada"
     steps:
       - block: test1
@@ -68,11 +68,12 @@ tests:
       - type: file_contains
         path: common.hcl
         contains: 'name_prefix    = "demo3_prefix"'
-      # test5 renders templates/temp1: its own form's values, and test1's
-      # OrgNamePrefix, which its form doesn't have.
+      # test5 renders templates/temp1: test2's GithubOrgName, which its form
+      # has read-only, test1's OrgNamePrefix, which its form doesn't have,
+      # and its own FirstName.
       - type: file_contains
         path: key-vals.yml
-        contains: "GitHubOrgName: test5-org"
+        contains: "GitHubOrgName: gruntwork-io"
       - type: file_contains
         path: key-vals.yml
         contains: "OrgNamePrefix: demo3_prefix"

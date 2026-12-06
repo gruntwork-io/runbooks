@@ -71,6 +71,22 @@ describe("a line of output", () => {
     expect(container.querySelector("[style]")).toBeNull()
   })
 
+  it("draws each character a reader doesn't see as its code point, in plain and in coloured output, and keeps the colour", () => {
+    const plain = render(<TerminalText text={"rm \u202E/tmp\u200B\u200B\u{E0041} \u001b1"} />)
+    expect(plain.container.textContent).toBe("rm [U+202E]/tmp[U+200B ×2][U+E0041] [U+001B]1")
+    plain.unmount()
+    const coloured = render(<TerminalText text={"\x1b[31mred\u202E\x1b[0m \u{E0041}ok"} />)
+    expect(coloured.container.textContent).toBe("red[U+202E] [U+E0041]ok")
+    expect(coloured.container.querySelector(".ansi-red-fg")?.textContent).toBe("red[U+202E]")
+    expect(coloured.container.innerHTML).not.toMatch(/[\u202E\u{E0041}]/u)
+    coloured.unmount()
+    // An escape that starts no colour sequence, in a line that has colour, is marked too.
+    const stray = render(<TerminalText text={"\x1b[31mred\x1b1x\x1b[0m"} />)
+    expect(stray.container.textContent).toBe("red[U+001B]1x")
+    expect(stray.container.querySelector(".ansi-red-fg")?.textContent).toBe("red[U+001B]1x")
+    expect(stray.container.innerHTML).not.toContain("\u001b")
+  })
+
   // A log search matches shownText and paints the matches on the drawn line
   // by offset, so the two must agree, through ansi-to-react's quirks too.
   for (const [what, text] of [
@@ -85,6 +101,11 @@ describe("a line of output", () => {
     ["an escape that isn't CSI", "\x1b[32mok\x1bM\x1b= next"],
     ["charset and OSC sequences", "\x1b(B\x1b]11;?\x07\x1b[31merror\x1b[0m"],
     ["a URL", "\x1b[36mhttps://github.com/acme/infra/pull/12\x1b[0m opened"],
+    ["hidden characters in plain output", "rm \u202E/\u200Btmp\u{E0041} done"],
+    [
+      "hidden characters in coloured output",
+      "\x1b[31mfail\u202E\x1b[0m \u200B\u200B\x1b[2K ok\x1bM",
+    ],
   ] as const)
     it(`draws the text shownText gives, for ${what}`, () => {
       const { container } = render(<TerminalText text={text} />)

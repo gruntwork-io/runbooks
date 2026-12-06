@@ -1,7 +1,7 @@
 /**
  * The fake `azure` provider's script: Azure's methods, fields, levels,
  * named source and requirement kind, as the Azure plugin describes them
- * from 0.3.0 (a Service Principal takes a federated token), answered from
+ * (a Service Principal takes a federated token), answered from
  * memory, for `runbooks test` and the app's dev mode
  * (`blocks/fakes.ts`). A login is found by its secret in ARM_CLIENT_SECRET,
  * where the plugin reads a service principal's, and a run gets that, the
@@ -19,6 +19,10 @@
  *   chooses a tenant, then a subscription.
  * - Device Code, which shows a page and a code: a guest in Fake Fabrikam,
  *   with Reader.
+ * - The token `fake-azure-mfa-0001` in ARM_CLIENT_SECRET, as an `az` login
+ *   whose own tenant is Fake Fabrikam, which wants multi-factor
+ *   authentication: a detection fails with interactionRequired, naming the
+ *   tenant by level, id and name, until the person signs in to it.
  * - The `cli` source, the person's own `az` login: a user whose login names
  *   Fake Contoso and its Management subscription, with Reader only, so a
  *   block that requires Owner goes past it.
@@ -26,8 +30,26 @@
  * It takes the plugin's `cloud` setting, `public` or `usgovernment`, and
  * gives a run that cloud in ARM_ENVIRONMENT.
  *
- * Unlike the plugin, it runs no `az`, reads no certificate, takes no tenant
- * by its domain or subscription by its name, checks a role at any scope,
+ * It checks tenants one by one (`reach`) and signs in to one more (`signInTo`),
+ * as the plugin does: a token for Fake Contoso is always there, one for
+ * Fake Fabrikam wants multi-factor authentication until the person signs in
+ * to it, and any other tenant ID is one the account cannot reach. A tenant
+ * may be asked by its domain, which has its name in the answer only when it
+ * was reachable. An ID that is neither a tenant ID nor a domain is
+ * `unknown`, a tenant ID or a domain it does not list is `noAccess`, and a
+ * service principal's refusal is `noAccess`. A person's sign-in to Fake Fabrikam
+ * ends that and leaves the tenant it chose as it was. Listing the
+ * subscriptions of a tenant that wants the person answers
+ * `interactionRequired`, naming the tenant, until they sign in to it.
+ *
+ * It takes a pin of the tenant by its domain as well as its id, and a login
+ * whose tenant wants the person, pinned by the domain, is answered by the
+ * domain as written, with no name, as the plugin does.
+ *
+ * Unlike the plugin, it runs no `az`, so it sorts none of the text az gives
+ * (the plugin sorts the codes in the block's docs), nor has a 30 second
+ * limit for a check, reads no certificate, takes no subscription by its
+ * name, checks a role at any scope,
  * gives a run a federated token in ARM_CLIENT_SECRET (the plugin gives
  * ARM_USE_CLI and no token), gives ARM_ENVIRONMENT only for a block that
  * names a cloud (the plugin gives the cloud `az` is in), and gives a run
@@ -274,8 +296,8 @@ export const AZURE_FAKE: FakeScript = {
   ],
   targets: {
     tenant: [
-      { id: CONTOSO, name: "Fake Contoso" },
-      { id: FABRIKAM, name: "Fake Fabrikam" },
+      { id: CONTOSO, name: "Fake Contoso", domain: "fakecontoso.onmicrosoft.com" },
+      { id: FABRIKAM, name: "Fake Fabrikam", domain: "fakefabrikam.onmicrosoft.com" },
     ],
     subscription: [
       { id: MANAGEMENT, name: "Fake Management", parent: CONTOSO },
@@ -284,6 +306,13 @@ export const AZURE_FAKE: FakeScript = {
     ],
   },
   named: { cli: "fake-azure-cli-0001" },
+  reach: {
+    level: "tenant",
+    refused: { [FABRIKAM]: "needsMfa" },
+    // A tenant's GUID, or its domain.
+    idPattern:
+      "^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}|[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+)$",
+  },
   requirements: ["roles"],
   logins: [
     {
@@ -314,6 +343,13 @@ export const AZURE_FAKE: FakeScript = {
       kind: "guest",
       access: { tenant: [FABRIKAM] },
       roles: ["Reader"],
+    },
+    {
+      token: "fake-azure-mfa-0001",
+      principal: "fake-mfa@fabrikam.example",
+      kind: "user",
+      roles: ["Reader"],
+      targets: { tenant: FABRIKAM },
     },
     {
       token: "fake-azure-cli-0001",

@@ -107,10 +107,10 @@ export type TagsOfClass<R extends Registry, C extends BlockClass> = {
 
 /**
  * The services every block in `R` needs. Only a task's `run`,
- * `checkResumed` and its question's `ask`, and any block's view data's
- * `read`, get any (`BEFORE_TRUST`). The app's and the CLI's layers must
- * provide all of them, so a block that needs a new service fails the build
- * of each client until it does.
+ * `renderOutput`, `checkResumed` and its question's `ask`, and any block's
+ * view data's `read`, get any (`BEFORE_TRUST`). The app's and the CLI's
+ * layers must provide all of them, so a block that needs a new service
+ * fails the build of each client until it does.
  */
 export type ServicesOf<R extends Registry> = {
   [T in BlockTags<R>]: VariantsOf<R[T]> extends infer V
@@ -193,9 +193,24 @@ export function shownPropsOf(block: AnyBlock): ReadonlyArray<string> {
   }
 }
 
-/** The props `block` declares cosmetic (`cosmetic`). None for a display block, which holds nothing a reload keeps. */
-export const cosmeticPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
-  block.class === "display" ? [] : (block.cosmetic ?? [])
+/**
+ * The prop a credential block lists its roles in (`Reach.prop`): the
+ * engine reads it role by role, so nothing waits for what it reads, and a
+ * change to it starts nothing over. None for any other block.
+ */
+export const rolesPropOf = (block: AnyBlock): string | undefined =>
+  block.class === "credential" ? block.reach?.prop : undefined
+
+/**
+ * The props `block` declares cosmetic (`cosmetic`), and a credential
+ * block's roles (`rolesPropOf`), which its login does not depend on. None
+ * for a display block, which holds nothing a reload keeps.
+ */
+export const cosmeticPropsOf = (block: AnyBlock): ReadonlyArray<string> => {
+  if (block.class === "display") return []
+  const roles = rolesPropOf(block)
+  return roles === undefined ? (block.cosmetic ?? []) : [...(block.cosmetic ?? []), roles]
+}
 
 /** The props whose text is markdown: a display block's (`DisplayBlock.markdown`), or those a form or task shows. */
 export function markdownPropsOf(block: AnyBlock): ReadonlyArray<string> {

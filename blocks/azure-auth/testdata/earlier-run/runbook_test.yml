@@ -1,0 +1,17 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+# A run of this process is never from an earlier session, so these steps only
+# show that the blocks run; the window's resumed session is e2e/earlier-run.spec.ts's.
+tests:
+  - name: the script reads the sign-in
+    env:
+      CI_ARM_CLIENT_SECRET: fake-azure-secret-0001
+    steps:
+      - block: azure
+        expect: success
+      - block: read_landing_zone
+        expect: success
+      - block: plain
+        expect: success
