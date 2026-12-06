@@ -739,6 +739,27 @@ describe("useGitAuth — copy contracts", () => {
     )
   })
 
+  it("says the sign-in failed, not that nothing was found, after a rejected token", async () => {
+    installApi({
+      "vcs:cli-status": () => ({
+        gh: { installed: true, version: "2.40.1", meetsFloor: true },
+        glab: { installed: false, meetsFloor: false },
+      }),
+      "github:validate": () => ({ valid: false, error: "Bad credentials" }),
+    })
+    const { result } = renderGitAuth({ id: "gh", provider: PROVIDERS.github })
+    await waitFor(() => expect(result.current.manualHint).toMatch(/^No existing credentials/))
+
+    act(() => result.current.setPatToken("ghp_bad"))
+    await act(async () => {
+      await result.current.handlePatSubmit()
+    })
+    expect(result.current.authStatus).toBe("failed")
+    expect(result.current.manualHint).toBe(
+      "Sign-in failed. Fix what the error above says, or sign in again below.",
+    )
+  })
+
   // With detection off, nothing was looked for: the hint must not read as a
   // failed search or send the user to a CLI login the block will ignore.
   it.each([

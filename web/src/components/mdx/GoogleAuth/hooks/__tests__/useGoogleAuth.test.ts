@@ -569,6 +569,31 @@ describe("useGoogleAuth — detection", () => {
   })
 })
 
+describe("useGoogleAuth — the hint after a failed sign-in", () => {
+  it("says the sign-in failed rather than that no credentials were found", async () => {
+    installApi({
+      "google:env-credentials": () => ({ found: false }),
+      "google:validate-credentials": () => ({
+        valid: false,
+        error: "These credentials are missing required OAuth scopes: x.",
+      }),
+    })
+
+    const { result } = renderGoogleAuth({ id: "gcp", detectCredentials: ["env"] })
+    await waitFor(() => expect(result.current.detectionStatus).toBe("done"))
+    expect(result.current.manualHint).toBe("No existing credentials found. Sign in below.")
+
+    act(() => result.current.setServiceAccountKey('{"type":"service_account"}'))
+    await act(async () => {
+      result.current.handleServiceAccountSubmit()
+    })
+    await waitFor(() => expect(result.current.authStatus).toBe("failed"))
+    expect(result.current.manualHint).toBe(
+      "Sign-in failed. Fix what the error above says, or sign in again below.",
+    )
+  })
+})
+
 // ---------------------------------------------------------------------------
 // Tab 1 — service account key
 // ---------------------------------------------------------------------------
