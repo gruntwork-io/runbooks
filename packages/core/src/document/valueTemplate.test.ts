@@ -2,11 +2,14 @@ import { describe, expect, it } from "bun:test"
 import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
+import { bigOverSmall } from "../test-utils/linear.ts"
+import { allStrings } from "../test-utils/allStrings.ts"
 import {
   type ActionSpan,
   actionSpans,
   blankConstants,
   renderValueTemplate,
+  type UnclosedAction,
   type ValueSources,
 } from "./valueTemplate.ts"
 
@@ -152,6 +155,145 @@ describe("the actions of a template", () => {
       "Action",
       "Unclosed",
     ])
+  })
+})
+
+/**
+ * Texts of `{{` that nothing closes, which a scan from each `{{` read in time
+ * that grew with the square of their length: each `{{` met a quote or a
+ * comment it could not end, as the one before it had. `make(n)` has n units.
+ */
+const LONG_TEXTS: Record<string, { make: (units: number) => string; unitLength: number }> = {
+  "a stray quote": { make: (n) => "{{ ".repeat(n) + '"}}', unitLength: 3 },
+  "a trim marker and a stray quote": { make: (n) => "{{- ".repeat(n) + '"}}', unitLength: 4 },
+  "a quote escaped inside a constant left open": {
+    make: (n) => '{{ "' + '{{ \\"'.repeat(n) + "}}",
+    unitLength: 5,
+  },
+  "a comment never closed": { make: (n) => "{{/*".repeat(n) + "}}", unitLength: 4 },
+  "a comment closed after the last `}}`": { make: (n) => "{{/*".repeat(n) + "}}*/", unitLength: 4 },
+}
+
+describe("the actions of a template, in one pass over a long text", () => {
+  for (const [name, { make, unitLength }] of Object.entries(LONG_TEXTS)) {
+    const units = Math.floor(160_000 / unitLength)
+
+    it(`finds each \`{{\` of 160 KB of ${name} unclosed in under 2 s`, () => {
+      const text = make(units)
+      const began = performance.now()
+      const found = [...actionSpans(text)]
+      const millis = performance.now() - began
+      expect(found.length).toBeGreaterThanOrEqual(units)
+      expect(found.every((span) => span._tag === "Unclosed")).toBe(true)
+      // Far above what it takes, and far below what it took.
+      expect(millis).toBeLessThan(2_000)
+    }, 300_000)
+
+    it(`takes time in proportion to the length of ${name}`, () => {
+      const run = (text: string) => [...actionSpans(text)].length
+      // About 1 when it is linear in the text, and about 16 when it is quadratic.
+      expect(bigOverSmall(run, make, 1_000, 1)).toBeLessThan(4)
+    }, 300_000)
+  }
+})
+
+/**
+ * The actions of a text as `actionSpans` found them when it scanned for a
+ * `}}` from each `{{`, which no text may be read differently from.
+ */
+function* actionSpansByScanning(text: string): Generator<ActionSpan | UnclosedAction> {
+  const space = (char: string | undefined) =>
+    char === " " || char === "\t" || char === "\r" || char === "\n"
+  const constantEnd = (from: number): number => {
+    const quote = text[from]
+    let at = from + 1
+    while (at < text.length) {
+      const char = text[at]
+      if (char === quote) return at + 1
+      if (quote !== "`" && char === "\\") at++
+      else if (quote !== "`" && char === "\n") return -1
+      at++
+    }
+    return -1
+  }
+  const actionEnd = (from: number): number => {
+    let at = from
+    while (at < text.length && space(text[at])) at++
+    if (text.startsWith("/*", at)) {
+      const end = text.indexOf("*/", at + 2)
+      return end < 0 ? -1 : text.indexOf("}}", end + 2)
+    }
+    while (at < text.length) {
+      const char = text[at]
+      if (char === "`" || char === '"' || char === "'") {
+        at = constantEnd(at)
+        if (at < 0) return -1
+      } else if (text.startsWith("}}", at)) return at
+      else at++
+    }
+    return -1
+  }
+  let at = 0
+  while (true) {
+    const start = text.indexOf("{{", at)
+    if (start < 0) return
+    const trimBefore = text[start + 2] === "-" && space(text[start + 3])
+    const codeStart = start + (trimBefore ? 3 : 2)
+    const close = actionEnd(codeStart)
+    if (close < 0) {
+      yield { _tag: "Unclosed", start }
+      at = start + 2
+      continue
+    }
+    const trimAfter = text[close - 1] === "-" && space(text[close - 2])
+    at = close + 2
+    yield {
+      _tag: "Action",
+      start,
+      codeStart,
+      codeEnd: trimAfter ? close - 1 : close,
+      end: at,
+      trimBefore,
+      trimAfter,
+    }
+  }
+}
+
+describe("the actions of a template, where a scan from each `{{` found them", () => {
+  const written = (spans: Iterable<ActionSpan | UnclosedAction>) =>
+    Array.from(spans, (span) =>
+      span._tag === "Unclosed"
+        ? `unclosed ${span.start}`
+        : `${span.start} ${span.codeStart}-${span.codeEnd} ${span.end} ${span.trimBefore} ${span.trimAfter}`,
+    ).join("; ")
+
+  /** The texts among `texts` whose actions are not the ones a scan from each `{{` finds. */
+  const readDifferently = (texts: Iterable<string>) =>
+    [...texts].filter((text) => written(actionSpans(text)) !== written(actionSpansByScanning(text)))
+
+  it('are the same in each text of up to 7 characters of `{ } " ` space, a line break and `-`', () => {
+    expect(readDifferently(allStrings(["{", "}", '"', "`", " ", "\n", "-"], 7))).toEqual([])
+  })
+
+  it("are the same in each text of up to 7 characters of `{ } ' \"`, a backslash and a line break", () => {
+    expect(readDifferently(allStrings(["{", "}", "'", '"', "\\", "\n"], 7))).toEqual([])
+  })
+
+  it("are the same in each text of up to 10 characters of `{ } / *`", () => {
+    expect(readDifferently(allStrings(["{", "}", "/", "*"], 10))).toEqual([])
+  })
+
+  it("are the same in 300,000 texts of up to 40 characters of all of them, the same each run", () => {
+    const alphabet = ["{", "{", "}", "}", '"', "'", "`", "\\", "/", "*", "-", " ", " ", "\n"]
+    let seed = 11
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+      return seed
+    }
+    const texts = Array.from({ length: 300_000 }, () =>
+      Array.from({ length: next() % 40 }, () => alphabet[next() % alphabet.length]).join(""),
+    )
+    expect(readDifferently(texts)).toEqual([])
   })
 })
 
