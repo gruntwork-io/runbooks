@@ -1489,6 +1489,116 @@ describe("GitCliClientLive.configValue's deadline", () => {
   })
 })
 
+/**
+ * Starts `operation` on a repository, answers git's config read with no entry
+ * and its index with no gitlink, and gives what `then` gives once the
+ * operation's own git is running, on the test's clock. The operation's first
+ * git is the one it runs.
+ */
+const whileGitRuns = <A, E>(
+  operation: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
+  then: (
+    run: Fiber.Fiber<unknown, unknown>,
+    running: ControlledProcess,
+  ) => Effect.Effect<A, E, never>,
+) => {
+  const spawner = makeControlledSpawner()
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const client = yield* GitClient
+      const run = yield* Effect.forkChild(operation(client))
+      yield* waitFor(() => spawner.processes.length === 1)
+      expect(spawner.processes[0]!.args[0]).toBe("config")
+      spawner.processes[0]!.finish(0)
+      yield* waitFor(() => spawner.processes.length === 2)
+      expect(spawner.processes[1]!.args[0]).toBe("ls-files")
+      spawner.processes[1]!.finish(0)
+      yield* waitFor(() => spawner.processes.length === 3)
+      return yield* then(run, spawner.processes[2]!)
+    }).pipe(
+      Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+      Effect.provide(TestClock.layer()),
+    ),
+  )
+}
+
+/** How `run` ended within a second of real time, or "still running". */
+const endOfRun = (run: Fiber.Fiber<unknown, unknown>) =>
+  Effect.gen(function* () {
+    yield* Effect.promise(async () => {
+      const deadline = Date.now() + 1_000
+      while (run.pollUnsafe() === undefined && Date.now() < deadline)
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 10)
+        })
+    })
+    return run.pollUnsafe() === undefined ? "still running" : yield* Effect.result(Fiber.join(run))
+  })
+
+describe("GitCliClientLive's deadlines for the gits it runs in a repository", () => {
+  // The limits are literals here, not the constants the code names: they are
+  // what a caller is promised.
+  const SECOND = 1_000
+  const MINUTE = 60 * SECOND
+
+  /** Whether `outcome` is a GitError that Runbooks stopped, and whether it names `limit`. */
+  const stoppedFor = (outcome: unknown, limit: string) => {
+    if (typeof outcome !== "object" || outcome === null || !Result.isResult(outcome)) return false
+    const error = Result.isFailure(outcome) ? outcome.failure : undefined
+    return (
+      error instanceof GitError && error.stoppedByRunbooks === true && error.stderr.includes(limit)
+    )
+  }
+
+  it("stops a git that reads, such as rev-parse, still running at 60 seconds, and not before", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.getCurrentBranch(os.tmpdir()),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE - 1)
+          const before = run.pollUnsafe()
+          yield* TestClock.adjust(1)
+          return {
+            args: running.args,
+            before,
+            after: yield* endOfRun(run),
+            killed: running.killed(),
+          }
+        }),
+    )
+    expect(outcome.args).toEqual(["rev-parse", "--abbrev-ref", "HEAD"])
+    expect(outcome.before).toBeUndefined()
+    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
+    expect(outcome.killed).toBe(true)
+  })
+
+  it("stops a git that writes, such as commit, at 10 minutes, and keeps it running past a minute", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.commit(os.tmpdir(), "a message"),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE)
+          const atAMinute = run.pollUnsafe()
+          yield* TestClock.adjust(9 * MINUTE - 1)
+          const before = run.pollUnsafe()
+          yield* TestClock.adjust(1)
+          return {
+            args: running.args.slice(0, 1),
+            atAMinute,
+            before,
+            after: yield* endOfRun(run),
+            killed: running.killed(),
+          }
+        }),
+    )
+    expect(outcome.args).toEqual(["commit"])
+    expect(outcome.atAMinute).toBeUndefined()
+    expect(outcome.before).toBeUndefined()
+    expect(stoppedFor(outcome.after, "10 minutes")).toBe(true)
+    expect(outcome.killed).toBe(true)
+  })
+})
+
 describe("GitCliClientLive.cloneSimple's bounds", () => {
   // git is a process the test ends (makeControlledSpawner); the folder is
   // real, and the test fills it with sparse files, whose size is counted
