@@ -4,6 +4,7 @@ import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type {
@@ -1358,5 +1359,51 @@ describe("AwsAuth's title", () => {
     expect(seen.before.credential?._tag).toBe("SignedOut")
     const filled = "Signed in to 111111111111"
     expect(seen.shown).toEqual([{ index: 0, title: filled }])
+  })
+})
+
+describe("the AWS fake, refusing the settings it was configured with", () => {
+  /** What the fake answers `configure` with `settings`: accepted, or the plugin's refusal. */
+  const configuredWith = (settings: Record<string, string>) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const providers = yield* CredentialProviders
+          const provider = yield* providers.open("aws", {
+            stateDir: "/state/s1/aws",
+            environment: new Map(),
+            caBundleFile: Option.none(),
+            proxy: Option.none(),
+            settings,
+          })
+          yield* provider.describe
+          return "accepted"
+        }),
+      ).pipe(
+        Effect.match({ onFailure: (error) => error.message, onSuccess: (answer) => answer }),
+        Effect.provide(fakeCredentialProviders({ aws: AWS_FAKE })),
+        Effect.provide(Layer.succeed(FileSystem, testFileSystem({}, ["/state/s1/aws"]))),
+      ),
+    )
+  const hasNo = (names: string) => `AWS has no setting ${names}: its only setting is defaultRegion`
+  const notAnIdentifier = "(a name that is not an identifier)"
+
+  it("names a setting it hasn't once, sorted by byte, and shows only an identifier of 64 bytes or fewer", async () => {
+    expect(await configuredWith({ zone: "a", cloud: "b" })).toBe(hasNo("cloud, zone"))
+    // The plugin keeps the names it shows in a set, so two it can't show are one name.
+    expect(await configuredWith({ "a b": "x", "c d": "y", zone: "z" })).toBe(
+      hasNo(`${notAnIdentifier}, zone`),
+    )
+    expect(await configuredWith({ [`n${"_".repeat(63)}`]: "x", [`n${"_".repeat(64)}`]: "y" })).toBe(
+      hasNo(`${notAnIdentifier}, n${"_".repeat(63)}`),
+    )
+  })
+
+  it("shows the empty name, which is an identifier of no bytes", async () => {
+    expect(await configuredWith({ "": "x" })).toBe(hasNo(""))
+  })
+
+  it("takes the block's Default Region alone", async () => {
+    expect(await configuredWith({ defaultRegion: "eu-west-1" })).toBe("accepted")
   })
 })

@@ -2287,6 +2287,29 @@ describe("the Google fake, reading a region or zone trimmed as Rust's trim does"
   })
 })
 
+describe("the Google fake, refusing a setting it hasn't", () => {
+  const hasNo = (names: string) =>
+    `settings has no ${names}; this plugin's settings are defaultRegion and defaultZone`
+  const notAnIdentifier = "(a name that is not an identifier)"
+  const asSettings = (settings: Record<string, string>) =>
+    onGoogleFake({ settings }, (provider) => Effect.as(provider.describe, "accepted"))
+
+  it("names each, sorted by byte, and shows only an identifier of 64 bytes or fewer", async () => {
+    expect(await asSettings({ zone: "a", cloud: "b" })).toBe(hasNo("cloud, zone"))
+    // The plugin lists each name it can't show: a list, not a set.
+    expect(await asSettings({ "a b": "x", "c d": "y", zone: "z" })).toBe(
+      hasNo(`${notAnIdentifier}, ${notAnIdentifier}, zone`),
+    )
+    expect(await asSettings({ [`n${"_".repeat(63)}`]: "x", [`n${"_".repeat(64)}`]: "y" })).toBe(
+      hasNo(`${notAnIdentifier}, n${"_".repeat(63)}`),
+    )
+  })
+
+  it("shows the empty name, which is an identifier of no bytes", async () => {
+    expect(await asSettings({ "": "x" })).toBe(hasNo(""))
+  })
+})
+
 describe("the Google fake, reading a sign-in's fields trimmed as Rust's trim does", () => {
   const SERVICE_ACCOUNT = "fake-deployer@fake-project-prod.iam.gserviceaccount.com"
   const STALE = { environment: { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" } }
