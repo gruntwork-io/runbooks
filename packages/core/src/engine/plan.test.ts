@@ -12,6 +12,7 @@ import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestSpawner } from "../test-utils/TestSpawner.ts"
 import { asTask } from "../test-utils/views.ts"
 import { LIMITS } from "./protocol.ts"
+import { MAX_SAVED_PLAN_CHARS } from "./sessionStore.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 
@@ -125,6 +126,10 @@ describe("a run's plan", () => {
         expect(asTask(yield* rb.view("p"))).not.toHaveProperty("plan")
       }),
     )
+  })
+
+  it("is held to 1 MiB of JSON on the block's view, and 256 KiB in the saved run", () => {
+    expect([LIMITS.maxPlanChars, MAX_SAVED_PLAN_CHARS]).toEqual([1_048_576, 262_144])
   })
 
   it("is cut to LIMITS.maxPlanChars of JSON from its last unit back, its totals whole", async () => {
