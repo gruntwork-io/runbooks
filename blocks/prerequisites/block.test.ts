@@ -854,6 +854,17 @@ tools:
   })
 })
 
+describe("the parts of its frame it folds", () => {
+  it("folds its log and its outputs: the window keeps both closed until they are opened", async () => {
+    const document = await withSession(block('id="tools" title="Tools"', TOOLS), (s) =>
+      s.client.GetDocument({ session: s.session }),
+    )
+    expect(document.blocks.map((one) => ("folds" in one ? one.folds : undefined))).toEqual([
+      ["log", "outputs"],
+    ])
+  })
+})
+
 describe("a Prerequisites that cannot run", () => {
   const errorsOf = (runbook: string) =>
     configErrors(parseRunbook(runbook, REGISTRY, { file: RUNBOOK, appVersion: "0.31.0" }))
