@@ -474,7 +474,12 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         return neverRejects("the stop of a process group", () => started)
       })
 
-      const spawned: SpawnedProcess = { output, exitCode, kill }
+      const spawned: SpawnedProcess = {
+        output,
+        exitCode,
+        overMemoryLimit: Effect.succeed(false),
+        kill,
+      }
       // Whichever fires first wins; Effect.callback ignores later resumes, so a
       // post-spawn "error" event is handled by exitPromise above instead.
       proc.once("spawn", () => {

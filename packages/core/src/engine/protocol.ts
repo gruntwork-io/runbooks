@@ -447,6 +447,17 @@ export const LIMITS = {
    */
   maxRenderedBytes: 67_108_864,
   /**
+   * The resident memory of the CLI that renders a task's output
+   * (`TaskBlock.renderOutput`), 1 GiB: the boilerplate CLI holds a file
+   * whole while it renders it, about four times its size, so a render
+   * within `maxRenderedBytes` takes about a quarter of this. A render that
+   * passes it is stopped, and fails its run and its diff, naming this
+   * limit: a template that repeats its text takes 3.7 GB in under a second,
+   * before the render's folder is measured (`maxRenderedBytes`) or its
+   * time is up (`previewTimeLimitMillis`).
+   */
+  maxRenderMemoryBytes: 1_073_741_824,
+  /**
    * The changed files a task's next files list (`NextFiles.files`), in path
    * order, as the Files panel lists a repository's first 500.
    */

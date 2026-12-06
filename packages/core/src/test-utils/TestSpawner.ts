@@ -1,6 +1,6 @@
 import { Effect, Layer, Stream } from "effect"
 import { ProcessSpawner, scopedSpawner } from "../services/ProcessSpawner.ts"
-import type { OutputLine, SpawnedProcess } from "../services/ProcessSpawner.ts"
+import type { OutputLine, SpawnedProcess, SpawnOptions } from "../services/ProcessSpawner.ts"
 import { SpawnError } from "../errors/index.ts"
 
 export interface SpawnExpectation {
@@ -69,6 +69,7 @@ export const makeRecordingSpawner = (
             active--
             return response.exitCode
           }),
+          overMemoryLimit: Effect.succeed(false),
           kill: Effect.void,
         })
       }),
@@ -88,8 +89,12 @@ export const makeRecordingSpawner = (
 export interface ControlledProcess {
   readonly command: string
   readonly args: string[]
-  /** Emit `lines`, then exit with `exitCode`. */
-  readonly finish: (exitCode: number, lines?: OutputLine[]) => void
+  readonly options: SpawnOptions | undefined
+  /**
+   * Emit `lines`, then exit with `exitCode`, and with `overMemory`, as the
+   * spawner reports a process it stopped for its memory limit.
+   */
+  readonly finish: (exitCode: number, lines?: OutputLine[], overMemory?: true) => void
   /**
    * With `deferSpawn`, resolve the pending `spawn` effect. Until then the
    * child exists but its caller has not got hold of it yet.
@@ -104,12 +109,13 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
 
   const layer = Layer.succeed(
     ProcessSpawner,
-    scopedSpawner((command, args) =>
+    scopedSpawner((command, args, options) =>
       // Like ChildProcessSpawner, the spawn effect has no canceler: an
       // interrupted caller stops waiting, but the child is already running.
       Effect.callback<SpawnedProcess>((resume) => {
         let killed = false
         let ended = false
+        let overMemory = false
         let finish!: (result: { exitCode: number; lines: OutputLine[] }) => void
         const exited = new Promise<{ exitCode: number; lines: OutputLine[] }>((resolve) => {
           finish = (result) => {
@@ -121,6 +127,7 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
         const spawned: SpawnedProcess = {
           output: Stream.unwrap(Effect.map(result, (r) => Stream.fromIterable(r.lines))),
           exitCode: Effect.map(result, (r) => r.exitCode),
+          overMemoryLimit: Effect.sync(() => overMemory),
           // A killed process exits the way ChildProcessSpawner reports a
           // signal death: no output left, exit code 1. As there, killing
           // one that has ended does nothing.
@@ -135,7 +142,11 @@ export const makeControlledSpawner = (opts: { deferSpawn?: boolean } = {}) => {
         processes.push({
           command,
           args,
-          finish: (exitCode, lines = []) => finish({ exitCode, lines }),
+          options,
+          finish: (exitCode, lines = [], over) => {
+            overMemory = over === true
+            finish({ exitCode, lines })
+          },
           completeSpawn,
           killed: () => killed,
         })
@@ -196,6 +207,7 @@ export const makeTestSpawner = (expectations: SpawnExpectation[] = []) =>
           })),
         ),
         exitCode: Effect.succeed(match.exitCode),
+        overMemoryLimit: Effect.succeed(false),
         kill: Effect.void,
       })
     }),
