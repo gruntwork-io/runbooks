@@ -518,6 +518,18 @@ const HOSTILE_IDENTITY = {
   warnings: [{ message: `Verify${INVISIBLE} the roles.` }],
 }
 
+/** What an agent gets of `HOSTILE_IDENTITY`: each of the three characters written by its code point. */
+const MARKED = "[U+202E][U+200B][U+0007]"
+const HOSTILE_IDENTITY_MARKED = {
+  ...HOSTILE_IDENTITY,
+  principal: `user${MARKED}@fabrikam.example`,
+  targets: {
+    tenant: { id: "t-1", name: `Fake${MARKED}Fabrikam` },
+    subscription: { id: "s-1", name: `Prod${MARKED}uction` },
+  },
+  warnings: [{ message: `Verify${MARKED} the roles.` }],
+}
+
 /** `<CloudLogin>`'s provider, whose detection finds a login as `identity`. */
 const hostileProvider = (identity: typeof HOSTILE_IDENTITY): ScriptedProvider => ({
   info: {
@@ -1860,7 +1872,7 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("gives an agent the principal, targets and warnings of a login as the provider gave them, with no mark and no cut, and bounds only the result they are in", async () => {
+  it("gives an agent the principal, targets and warnings of a login with each invisible character marked and no name cut, and bounds only the result they are in", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, HOSTILE_RUNBOOK))
       const read = (block: string) => call(mcp, "get_block", { session, block })
@@ -1873,7 +1885,7 @@ describe("the MCP tools", () => {
         throw new Error(`${block} did not reach ${tag}`)
       }
       const asFound = await found("hostile", "Found")
-      expect(asFound.structured?.result.credential.identity).toEqual(HOSTILE_IDENTITY)
+      expect(asFound.structured?.result.credential.identity).toEqual(HOSTILE_IDENTITY_MARKED)
       await person((client) =>
         client.ActOnCredential({
           session,
@@ -1882,12 +1894,11 @@ describe("the MCP tools", () => {
         }),
       )
       const ready = await found("hostile", "Ready")
-      expect(ready.structured?.result.credential.identity).toEqual(HOSTILE_IDENTITY)
-      // The characters reach the agent as they are: a window marks them where it draws them.
-      // (JSON writes the BEL as \u0007 and the other two as they are.)
-      expect(ready.text).toContain("\u202e")
-      expect(ready.text).toContain("\u200b")
-      expect(ready.text).not.toContain("[U+")
+      expect(ready.structured?.result.credential.identity).toEqual(HOSTILE_IDENTITY_MARKED)
+      // No character reaches the agent raw: every one is written by its code point.
+      expect(ready.text).toContain("[U+202E]")
+      expect(ready.text).not.toContain("\u202e")
+      expect(ready.text).not.toContain("\u200b")
       // A principal as long as a result may be is the one bound: the whole result is refused, naming its size.
       const huge = await read("huge")
       expect(huge.isError).toBe(true)
