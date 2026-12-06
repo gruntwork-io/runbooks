@@ -1954,13 +1954,30 @@ describe("gcloud Config's list of configurations", () => {
     )
   const ANA = String.raw`(another account: "ana@example.com")`
 
-  it("lists the active configuration first, then No configuration, then the rest, marking one set up for another account", async () => {
+  it("lists the active configuration first, then No configuration, then the rest sorted by name, marking one set up for another account", async () => {
     expect(await choicesOn(machine())).toEqual([
       ["default", "default (active)"],
       ["", "No configuration"],
-      ["other", `other ${ANA}`],
       ["dev", "dev"],
+      ["other", `other ${ANA}`],
     ])
+  })
+
+  it("sorts the rest by name in byte order, whatever order the machine holds them in, and the active one first wherever it falls", async () => {
+    const unsorted = machine({
+      configurations: ["zeta", "default", "alpha10", "beta", "alpha-2", "alpha"].map((name) => ({
+        name,
+      })),
+    })
+    const sorted = ["alpha", "alpha-2", "alpha10", "beta", "default", "zeta"]
+    for (const active of ["default", "beta", "zeta", "gone"]) {
+      const rest = sorted.filter((name) => name !== active)
+      expect(await choicesOn(unsorted, { CLOUDSDK_ACTIVE_CONFIG_NAME: active })).toEqual([
+        ...(active === "gone" ? [] : [[active, `${active} (active)`]]),
+        ["", "No configuration"],
+        ...rest.map((name) => [name, name]),
+      ])
+    }
   })
 
   it("marks the active configuration too, when it is set up for another account", async () => {
@@ -1984,8 +2001,8 @@ describe("gcloud Config's list of configurations", () => {
     expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "\ufeffother" })).toEqual([
       ["", "No configuration"],
       ["default", "default"],
-      ["other", `other ${ANA}`],
       ["dev", "dev"],
+      ["other", `other ${ANA}`],
     ])
   })
 
@@ -1993,8 +2010,8 @@ describe("gcloud Config's list of configurations", () => {
     expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })).toEqual([
       ["", "No configuration"],
       ["default", "default"],
-      ["other", `other ${ANA}`],
       ["dev", "dev"],
+      ["other", `other ${ANA}`],
     ])
   })
 
@@ -2017,8 +2034,8 @@ describe("gcloud Config's list of configurations", () => {
       expect(await choicesOn(machine({ adc }))).toEqual([
         ["default", "default (active)"],
         ["", "No configuration"],
-        ["other", "other"],
         ["dev", "dev"],
+        ["other", "other"],
       ])
   })
 
@@ -2033,8 +2050,8 @@ describe("gcloud Config's list of configurations", () => {
     expect(await choicesOn(odd)).toEqual([
       ["default", "default (active)"],
       ["", "No configuration"],
-      ["q", String.raw`q (another account: "a\"b\u{202e}@example.com")`],
       ["long", `long (another account: "${"n".repeat(256)}…")`],
+      ["q", String.raw`q (another account: "a\"b\u{202e}@example.com")`],
     ])
   })
 })
