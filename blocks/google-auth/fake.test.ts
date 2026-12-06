@@ -86,3 +86,44 @@ describe("the Google fake's refusal of detection sources", () => {
     )
   })
 })
+
+describe("the Google fake's refusal of a sign-in's fields", () => {
+  const lacks = (method: string, names: string, fields: string) =>
+    invalid(`${method} has no field ${names}; its fields are ${fields}`)
+
+  it("names every field its method lacks, sorted and shown only as an identifier, with the method's own", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    expect(await refused(session.signIn("service_account", { zz: "1", aa: "2" }))).toEqual(
+      lacks("service_account", "aa, zz", "key, keyFile, project, defaultRegion"),
+    )
+    expect(await refused(session.signIn("oauth", { zz: "1", aa: "2" }))).toEqual(
+      lacks("oauth", "aa, zz", "clientId, clientSecret, clientFile, defaultRegion"),
+    )
+    expect(await refused(session.signIn("gcloud", { "a b": "1", "c d": "2" }))).toEqual(
+      lacks(
+        "gcloud",
+        "(a name that is not an identifier), (a name that is not an identifier)",
+        "configuration, defaultRegion",
+      ),
+    )
+  })
+
+  it("says what a service account needs of its key and key file, once the region is read", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    const needs = invalid(
+      "service_account needs key (the key's JSON) or keyFile (the key file's path).",
+    )
+    expect(await refused(session.signIn("service_account", {}))).toEqual(needs)
+    expect(await refused(session.signIn("service_account", { key: " ", keyFile: "\t" }))).toEqual(
+      needs,
+    )
+    expect(
+      await refused(session.signIn("service_account", { key: "k", keyFile: "/key.json" })),
+    ).toEqual(invalid("Give key or keyFile, not both."))
+    expect(await refused(session.signIn("service_account", { defaultRegion: "BAD" }))).toEqual(
+      invalid(
+        "The defaultRegion field must be empty or a Google Cloud region, such as us-central1: up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit",
+      ),
+    )
+  })
+})
