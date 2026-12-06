@@ -425,7 +425,12 @@ describe("Template's contract", () => {
       step: true,
       effects: ["files"],
     })
-    expect(asTask(view).labels).toEqual({ run: "Generate", running: "Generating", again: "Update" })
+    expect(asTask(view).labels).toEqual({
+      run: "Generate",
+      running: "Generating",
+      again: "Update",
+      done: "Up to date",
+    })
   })
 
   it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {

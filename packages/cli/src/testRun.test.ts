@@ -124,6 +124,7 @@ const caseReport = (
         verbose: false,
         stop: stop ?? (yield* Deferred.make<void>()),
         fuzzSeed: "race",
+        log: () => Effect.void,
       },
       loaded,
       loaded.testFile.tests[0]!,
@@ -348,7 +349,7 @@ describe("a sign-in step, as the engine answers", () => {
 
   /** A client that shows the block as `look` gives it, never running, and answers ReadEvents with `readEvents`. */
   const startingOverClient = (
-    look: Effect.Effect<BlockView>,
+    look: Effect.Effect<BlockView, UnknownSession>,
     readEvents: CaseClient["ReadEvents"],
   ): CaseClient => ({
     GetBlock: () => look,
@@ -485,6 +486,28 @@ describe("a sign-in step, as the engine answers", () => {
       ["cloud", "idle", CLOSED],
     ])
     expect(asked).toEqual([5])
+  })
+
+  it("ends, saying the session closed, when the engine has forgotten the session by the time the step's end is reported", async () => {
+    let closed = false
+    const client = startingOverClient(
+      // The last look is the one before the close: after it, the session is not found.
+      Effect.suspend(() =>
+        closed
+          ? Effect.fail(new UnknownSession({ session: SESSION }))
+          : Effect.succeed(startingOver),
+      ),
+      ({ after }) => {
+        if ((after ?? 0) >= 6) return Effect.succeed(pageOf(after ?? 0))
+        closed = true
+        return Effect.succeed(pageOf(6, [6, { _tag: "SessionClosed" }]))
+      },
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.message).not.toContain("could not run it")
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", CLOSED],
+    ])
   })
 
   it("ends, saying the session closed, when the look that shows the block starting over came after it closed", async () => {
@@ -1254,5 +1277,43 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       closedAt: 6500,
       sessionClosed: true,
     })
+  })
+})
+
+describe("a test case the engine's answer ends", () => {
+  /** A client that sends no command but those in `commands`, and finds no block misconfigured. */
+  const clientOf = (commands: Partial<CaseClient>): CaseClient => ({
+    GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+    GetBlock: unsent("GetBlock"),
+    SetValues: unsent("SetValues"),
+    RunBlock: unsent("RunBlock"),
+    WaitForBlock: unsent("WaitForBlock"),
+    CancelBlock: unsent("CancelBlock"),
+    GetOutputs: unsent("GetOutputs"),
+    ActOnCredential: unsent("ActOnCredential"),
+    ReadEvents: unsent("ReadEvents"),
+    ...commands,
+  })
+
+  it("reports how long it ran when the engine fails it, not 0", async () => {
+    let nanos = 0n
+    const report = await caseReport(
+      '<Run id="fix" command="fix" />',
+      "fix",
+      // 7 ms pass, then the engine dies.
+      clientOf({
+        GetDocument: () =>
+          Effect.suspend(() => {
+            nanos = 7_000_000n
+            return Effect.die("the engine died")
+          }),
+      }),
+      clockOf(
+        () => nanos,
+        () => Effect.never,
+      ),
+    )
+    expect([report.outcome, report.durationMillis]).toEqual(["failed", 7])
+    expect(report.message).toStartWith("runbooks test could not run it: ")
   })
 })

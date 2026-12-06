@@ -219,6 +219,23 @@ describe("reading a repository's changed files", () => {
     ])
   })
 
+  it("gives a file whose committed text git's diff held none of, for its length, as too large, with git's counts", async () => {
+    const changes = await read({
+      files: { "long.log": "x\n" },
+      status: [{ path: "long.log", status: "M" }],
+      diff: () =>
+        Effect.succeed([{ ...tracked("long.log", undefined, [3, 2]), originalTooLarge: true }]),
+    })
+    expect(
+      changes.files.map(({ path, diff, additions, deletions }) => [
+        path,
+        diff._tag,
+        additions,
+        deletions,
+      ]),
+    ).toEqual([["long.log", "TooLarge", 3, 2]])
+  })
+
   it("counts a version's bytes, not its characters, against the bound", async () => {
     // Two bytes a character in UTF-8: half the bound in characters is the bound in bytes.
     const wide = "é".repeat(LIMITS.maxRepositoryFileBytes / 2 + 1)

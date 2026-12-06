@@ -173,6 +173,33 @@ describe("wasmBoilerplate's renderTemplate", () => {
     }
   })
 
+  // boilerplate prints nothing on success, and nothing reads what it prints
+  // on standard output: a CLI that prints without end holds memory for good.
+  it("stops a CLI that prints more than 65,536 characters on standard output, and fails the render saying so", async () => {
+    const { spawner, renderer } = makeRenderer()
+
+    const render = Effect.runPromise(Effect.result(renderer.renderTemplate("/tpl", "/out", {})))
+    await until(() => spawner.processes.length === 1)
+    spawner.processes[0]!.finish(0, [{ line: "x".repeat(65_537), source: "stdout" }])
+
+    const result = await render
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) {
+      expect(result.failure).toBeInstanceOf(RenderError)
+      expect(result.failure.message).toContain("65,536 characters")
+    }
+  })
+
+  it("takes a CLI that prints 65,536 characters, as a render that succeeds", async () => {
+    const { spawner, renderer } = makeRenderer()
+
+    const render = Effect.runPromise(Effect.result(renderer.renderTemplate("/tpl", "/out", {})))
+    await until(() => spawner.processes.length === 1)
+    spawner.processes[0]!.finish(0, [{ line: "x".repeat(65_535), source: "stdout" }])
+
+    expect(Result.isSuccess(await render)).toBe(true)
+  })
+
   it("writes nothing to stdout, a value least of all: the MCP server's transport is stdout", async () => {
     const files: Record<string, string> = {}
     const { spawner, renderer } = makeRenderer(files)

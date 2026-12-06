@@ -159,7 +159,7 @@ function describe(part: Part): string {
     case "Rendering":
       return "Being worked out."
     case "Failed":
-      return "It can't be worked out: the field's error says why."
+      return "It has no value: the field's error says why."
   }
 }
 

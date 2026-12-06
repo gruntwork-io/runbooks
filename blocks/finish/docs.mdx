@@ -66,6 +66,8 @@ The final check is a script like a Check's. It runs as written, with the logging
 
 Above its **Finish** button, a block with a final check shows what the check would run, as a Command does: its environment variables with their values, its script with its language and number of lines, and any invisible characters in it. **Finish** runs what it shows: if the block's run was drawn again since you read it, the block doesn't run, and shows the run as it is now. See [Before a run](/authoring/blocks/command/#before-a-run).
 
+A resumed session gives the outputs of a final check that read a sign-in or a repository, with `envFrom` or `repository`, the badge **From an earlier run: run again to refresh**, as it does a Command's. See [Outputs from an earlier run](/authoring/inputs-and-outputs/#outputs-from-an-earlier-run).
+
 ## Finishing the session
 
 Finishing the runbook marks the session it runs in as finished. A final check that ends in a warning or a failure doesn't finish the runbook, so it leaves the session as it was. A session is marked finished once: running the block again, or a later final check that fails, changes nothing.

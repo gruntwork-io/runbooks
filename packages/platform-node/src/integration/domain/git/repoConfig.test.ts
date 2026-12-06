@@ -543,6 +543,21 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("key-command")).toBe(false)
   })
 
+  /**
+   * `op`, run with the process's own folder set to `folder`: where a git
+   * Runbooks starts with no folder of its own runs, as when it is started
+   * from a shell in a checkout.
+   */
+  async function startedIn<A>(folder: string, op: () => Promise<A>): Promise<A> {
+    const before = process.cwd()
+    process.chdir(folder)
+    try {
+      return await op()
+    } finally {
+      process.chdir(before)
+    }
+  }
+
   describe("over http, to a server that asks for a login", () => {
     let server: http.Server
     let url: string
@@ -630,6 +645,32 @@ describe("a checkout's own git config and hooks (real git)", () => {
       expect(ran("repo-askpass")).toBe(false)
       expect(ran("user-helper")).toBe(true)
     })
+
+    it("lists a remote's refs with no credential helper of the checkout Runbooks was started in, and the user's still", async () => {
+      plain(repo, ["config", "credential.helper", `!${marker("repo-helper")}`])
+      await plainMayFailAsync(repo, ["ls-remote", "--refs", url])
+      expect(ran("repo-helper")).toBe(true)
+      clearMarks()
+
+      fs.appendFileSync(globalConfig, `[credential]\n\thelper = !${marker("user-helper")}\n`)
+      const listed = await startedIn(repo, () => run((git) => git.listRemoteRefs(url)))
+      expect(listed._tag).toBe("Failure")
+      expect(ran("repo-helper")).toBe(false)
+      expect(ran("user-helper")).toBe(true)
+    })
+  })
+
+  it("reads a config value where Runbooks runs, not in the checkout it was started in", async () => {
+    plain(repo, ["config", "http.sslBackend", "schannel"])
+    expect(plain(repo, ["config", "--get", "http.sslBackend"]).trim()).toBe("schannel")
+    expect(await startedIn(repo, () => run((git) => git.configValue("http.sslBackend")))).toEqual(
+      Result.succeed(undefined),
+    )
+
+    fs.appendFileSync(globalConfig, "[http]\n\tsslBackend = openssl\n")
+    expect(await startedIn(repo, () => run((git) => git.configValue("http.sslBackend")))).toEqual(
+      Result.succeed("openssl"),
+    )
   })
 
   it("pushes over ssh with the user's core.sshCommand, not the checkout's", async () => {
