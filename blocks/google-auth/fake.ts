@@ -20,10 +20,10 @@
  *   names fake-project-dev, with every scope here.
  *   Its machine has the configurations default, dev and production. When
  *   CLOUDSDK_ACTIVE_CONFIG_NAME in the environment names another and the
- *   sign-in names none, it signs in as the ADC login alone and the identity
- *   warns, naming it, in words that are a placeholder until the plugin's
- *   release gives its own (`staleConfigurationWarning`). It reads no
- *   active_config file.
+ *   sign-in names none, or "" for No configuration, it signs in as the ADC
+ *   login alone and the identity warns in the plugin's words, naming the
+ *   configuration as Rust's `{:?}` shows it (`staleConfigurationWarning`). A
+ *   choice of a project keeps the warning. It reads no active_config file.
  * - The `adc` source: a user with gcloud's default scopes only, and no
  *   project, so a block that requires the admin scope goes past it.
  * - The token `fake-google-locked-0001` in GOOGLE_CREDENTIALS: a user whose
@@ -151,12 +151,36 @@ const clientRefusal = (
 /** The gcloud configurations the fake's machine has. Any other name is one that is gone. */
 const GCLOUD_CONFIGURATIONS = ["default", "dev", "production"]
 
+/** The most characters of a configuration's name the plugin's warning holds, before its ellipsis. */
+const MAX_WARNED_NAME = 256
+
 /**
- * PLACEHOLDER words: the plugin's exact ones for an active configuration that
- * is gone come from the plugins' release, and replace this constant's.
+ * `name` quoted and escaped as Rust's `{:?}` writes a string: a quote, a
+ * backslash, and a line break, tab or other control character as an escape,
+ * after it is cut to MAX_WARNED_NAME characters and an ellipsis.
  */
+const quotedName = (name: string): string => {
+  const chars = Array.from(name)
+  const shown =
+    chars.length > MAX_WARNED_NAME ? `${chars.slice(0, MAX_WARNED_NAME).join("")}…` : name
+  const escaped = Array.from(shown)
+    .map((char) => {
+      const code = char.codePointAt(0) ?? 0
+      if (char === '"') return '\\"'
+      if (char === "\\") return "\\\\"
+      if (char === "\n") return "\\n"
+      if (char === "\r") return "\\r"
+      if (char === "\t") return "\\t"
+      if (code === 0) return "\\0"
+      return code < 0x20 || code === 0x7f ? `\\u{${code.toString(16)}}` : char
+    })
+    .join("")
+  return `"${escaped}"`
+}
+
+/** The plugin's warning for an active gcloud configuration that doesn't exist. */
 const staleConfigurationWarning = (name: string): string =>
-  `gcloud's active configuration "${name}" does not exist: signed in with the Application Default Credentials alone.`
+  `gcloud's active configuration ${quotedName(name)} doesn't exist, so this sign-in uses the Application Default Credentials with no configuration.`
 
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]

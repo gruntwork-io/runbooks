@@ -1833,11 +1833,23 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
       environment,
     ).then((view) => (view.credential?._tag === "Ready" ? view.credential.identity : undefined))
 
-  it("signs in with the Application Default Credentials alone, and warns, naming the configuration that is gone", async () => {
-    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" })
-    expect(identity?.principal).toBe("fake-adc@example.com")
-    expect(identity?.warnings).toHaveLength(1)
-    expect(identity?.warnings?.[0]?.message).toContain("gone-9999")
+  const gone = (name: string) =>
+    `gcloud's active configuration "${name}" doesn't exist, so this sign-in uses the Application Default Credentials with no configuration.`
+
+  it("signs in with the Application Default Credentials alone, and warns, naming the configuration that is gone, whether the sign-in names none or No configuration, and the choice of a project keeps the warning", async () => {
+    for (const fields of [{}, { configuration: "" }]) {
+      const identity = await throughGcloud(fields, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })
+      expect(identity?.principal).toBe("fake-adc@example.com")
+      expect(identity?.warnings).toEqual([{ message: gone("gone") }])
+    }
+  })
+
+  it("names the configuration as Rust's debug form shows it: quoted, escaped, and cut to 256 characters and an ellipsis", async () => {
+    const named = async (active: string) =>
+      (await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: active }))?.warnings
+    expect(await named("dev\nfoo")).toEqual([{ message: gone(String.raw`dev\nfoo`) }])
+    expect(await named('say "hi"')).toEqual([{ message: gone(String.raw`say \"hi\"`) }])
+    expect(await named("n".repeat(400))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
   })
 
   it("signs in as gcloud's configuration, with no warning, when the active one exists, or none is named, or the person names one", async () => {
