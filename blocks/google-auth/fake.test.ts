@@ -463,3 +463,24 @@ describe("the Google fake's project, region and zone from a gcloud configuration
     ).toMatchObject({ region: asia.region })
   })
 })
+
+describe("the Google fake's refusal of a pin to a project the login can't read", () => {
+  it("says a service account key can't read the project the block pins, as the plugin says Google refuses the read", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    expect(
+      await refused(
+        session.signIn(
+          "service_account",
+          { key: "fake-google-key-0001" },
+          {
+            pins: { project: "fake-project-dev" },
+          },
+        ),
+      ),
+    ).toEqual({
+      kind: "pinMismatch",
+      message:
+        "The block uses project fake-project-dev, which fake-deployer@fake-project-prod.iam.gserviceaccount.com can't read. Sign in as an identity with access to it.",
+    })
+  })
+})
