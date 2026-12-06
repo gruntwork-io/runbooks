@@ -51,6 +51,7 @@ export const LIMITATIONS = [
   "skip_block refuses auth blocks, Inputs blocks and blocks that already completed.",
   "DirPicker blocks can't run headless; a block that reads their output stays blocked.",
   "Iframe blocks can't show their page; pass the outputs the page would set with set_outputs.",
+  "A gated Admonition asks a person to confirm something outside the runbook. run_all stops before it; ask the user, then run_block it to give their confirmation.",
   "Prerequisites blocks check tools on the PATH the server started with; they don't reread your login shell's PATH.",
   "A block's timeoutMs prop is ignored; every script gets the session's timeout.",
 ]
@@ -75,6 +76,8 @@ const BLOCK_TYPE_NOTES: Record<string, string> = {
   GitLabMergeRequest:
     "Can't run headless: it would push a branch and open a merge request. Skip it.",
   Iframe: "The page can't be shown; pass set_outputs with the values it would set.",
+  Admonition:
+    "A gated Admonition (one with an id and confirmationText) stands for a person's check. run_all stops before it; run_block it only once the user has confirmed.",
   Template:
     "Renders with the runner's renderer. File and directory names aren't rendered, dotfiles aren't written, and boilerplate.yml settings other than variables are ignored.",
   TemplateInline:
@@ -528,6 +531,7 @@ export class RunbookSession {
     const ran: Array<{ id: string; type: string; status: BlockStatus; error?: string }> = []
     let stoppedAt: string | undefined
     let review: ReturnType<RunbookSession["reviewNeeded"]>
+    let needsConfirmation: { block_id: string; confirmation_text: string; next: string } | undefined
     for (const block of blocks.slice(start)) {
       const rec = this.record(block.id)
       if (!opts.rerun && ["success", "warn", "valid", "skipped"].includes(rec.status)) continue
@@ -535,6 +539,17 @@ export class RunbookSession {
         this.store(block.id, { status: "unsupported", error: BLOCK_TYPE_NOTES[block.type] })
         ran.push({ id: block.id, type: block.type, status: "unsupported" })
         continue
+      }
+      // A person's confirmation isn't the agent's to give in passing.
+      if (block.type === "Admonition") {
+        stoppedAt = block.id
+        needsConfirmation = {
+          block_id: block.id,
+          confirmation_text:
+            typeof block.props.confirmationText === "string" ? block.props.confirmationText : "",
+          next: "Ask the user to confirm, then run_block this block.",
+        }
+        break
       }
       const view = this.runBlock(block.id)
       const err = view.last_run?.error
@@ -558,6 +573,7 @@ export class RunbookSession {
       ran,
       stopped_at: stoppedAt,
       ...(review ? { needs_review: review } : {}),
+      ...(needsConfirmation ? { needs_confirmation: needsConfirmation } : {}),
       next_step: review
         ? `Stopped before form "${review.form}": ${review.message}`
         : stoppedAt

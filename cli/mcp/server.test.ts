@@ -270,6 +270,29 @@ describe("blocked blocks", () => {
   })
 })
 
+describe("a gated Admonition", () => {
+  it("stops run_all before it, and confirms only on run_block", async () => {
+    const dir = path.join(tmp, "gate")
+    fs.mkdirSync(dir)
+    fs.writeFileSync(
+      path.join(dir, "runbook.mdx"),
+      `# Gate\n\n<Admonition id="mail" type="info" title="Check the inbox" confirmationText="The email arrived" />\n\n<Command id="after" command="echo after" />\n`,
+    )
+    const opened = await call("open_runbook", { path: dir, working_dir: dir })
+    const all = await call("run_all", { session_id: opened.session_id })
+    expect(all.stopped_at).toBe("mail")
+    expect(all.needs_confirmation).toMatchObject({
+      block_id: "mail",
+      confirmation_text: "The email arrived",
+    })
+    expect(all.ran.map((r: { id: string }) => r.id)).not.toContain("after")
+
+    await call("run_block", { session_id: opened.session_id, block_id: "mail" })
+    const rest = await call("run_all", { session_id: opened.session_id })
+    expect(rest.ran.map((r: { id: string }) => r.id)).toEqual(["after"])
+  })
+})
+
 describe("a block with two auth blocks", () => {
   it("lists both, and waits for each", async () => {
     const dir = path.join(tmp, "two-auth")
