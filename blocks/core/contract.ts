@@ -1795,7 +1795,11 @@ export interface MethodLook {
  * and a field the provider lists `choices` for keeps the provider's.
  */
 export interface FieldPicker {
-  /** The values, in the order shown, each with the name shown beside it. */
+  /**
+   * The values, in the order shown, each with the name shown beside it. At
+   * most 1,000: a block that lists more is Unavailable, with a
+   * `providerFailed` error that names the field.
+   */
   readonly choices: ReadonlyArray<{ readonly value: string; readonly label: string }>
   /** The search box's placeholder. */
   readonly search: string

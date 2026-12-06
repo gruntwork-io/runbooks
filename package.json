@@ -16,7 +16,7 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "knip": "knip && knip --production --files --no-config-hints",
-    "test": "bun scripts/no-nested-node-modules.ts && bun scripts/boilerplate/lock.ts fetch && bun test --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'"
+    "test": "bun scripts/no-nested-node-modules.ts && bun scripts/boilerplate/lock.ts fetch && bun test --isolate --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
@@ -24,6 +24,7 @@
     "chokidar": "^6.0.0",
     "effect": "^4.1.5",
     "electron-updater": "^6.8.11",
+    "re2js": "2.10.0",
     "remark-gfm": "^4.0.1",
     "remark-mdx": "^3.1.1",
     "remark-parse": "^11.0.0",
@@ -70,6 +71,7 @@
     "oxlint-tsgolint": "^7.0.2007",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "refractor": "^5.0.0",
     "tailwind-merge": "^3.7.1",
     "tailwindcss": "^4.3.5",
     "tw-animate-css": "^1.3.8",

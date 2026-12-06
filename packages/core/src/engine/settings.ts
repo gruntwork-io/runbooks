@@ -49,6 +49,8 @@ import {
   Caller,
   type ChangeSettingsResult,
   Forbidden,
+  HIDDEN_LIMITS,
+  HiddenKey,
   type Settings,
   SettingsChange,
   SettingsNotSaved,
@@ -88,6 +90,17 @@ export interface SettingsStoreShape {
    */
   readonly change: (
     changes: SettingsChange,
+  ) => Effect.Effect<ChangeSettingsResult, Forbidden | SettingsNotSaved, Caller>
+  /**
+   * `HideInRunbook`, person only: keeps `key` hidden in `runbook`, merged
+   * into the settings the store holds, so of two windows hiding at once
+   * neither undoes the other. The runbook goes first and the key first in
+   * it (`withHidden`). Past the most the setting or the file's size keeps,
+   * the runbooks hidden in longest ago are forgotten, never this hide.
+   */
+  readonly hide: (
+    runbook: string,
+    key: string,
   ) => Effect.Effect<ChangeSettingsResult, Forbidden | SettingsNotSaved, Caller>
   /**
    * `WatchSettings`: the settings now, then again after each change, the
@@ -265,12 +278,17 @@ const make = <R>(
         problems: held.problems,
       })
 
+      /** The file's text with `changes` saved. */
+      const textWith = (changes: SettingsChange) =>
+        textOf({ ...held.stored, ...Schema.encodeSync(SettingsChange)(changes) })
+      const fits = (text: string) => new TextEncoder().encode(text).length <= MAX_SETTINGS_BYTES
+
       const save = (changes: SettingsChange) =>
         Effect.gen(function* () {
           const named = Object.keys(changes)
           const stored = { ...held.stored, ...Schema.encodeSync(SettingsChange)(changes) }
           const text = textOf(stored)
-          if (new TextEncoder().encode(text).length > MAX_SETTINGS_BYTES)
+          if (!fits(text))
             return yield* new SettingsNotSaved({
               file: file.path,
               message: `The settings would be larger than ${MAX_SETTINGS_BYTES} bytes.`,
@@ -324,6 +342,41 @@ const make = <R>(
             )
           }),
 
+        hide: (runbook, key) =>
+          Effect.gen(function* () {
+            const { origin } = yield* Caller
+            if (origin !== "person")
+              return yield* new Forbidden({
+                command: "HideInRunbook",
+                origin,
+                reason: "personOnly",
+              })
+            if (runbook.length > HIDDEN_LIMITS.runbookPath)
+              return yield* new SettingsNotSaved({
+                file: file.path,
+                message: `The runbook's path is longer than the ${HIDDEN_LIMITS.runbookPath} characters the settings keep.`,
+              })
+            // A transport decoded `key`; an in-process caller may not have. The
+            // type holds it, so one that does not decode is a bug in Runbooks.
+            const decoded = yield* Schema.decodeUnknownEffect(HiddenKey)(key).pipe(
+              Effect.catch(() => bugInRunbooks("a hidden key does not match its schema")),
+            )
+            return yield* lock.withPermit(
+              Effect.gen(function* () {
+                if (Option.isSome(held.readOnly))
+                  return { _tag: "ReadOnly", problem: held.readOnly.value } as const
+                const now = view().settings.hiddenInRunbooks
+                let next = withHidden(now, runbook, decoded)
+                if (next === now) return { _tag: "Changed", settings: view() } as const
+                // The newest stays: it alone is far smaller than the file may be.
+                while (next.length > 1 && !fits(textWith({ hiddenInRunbooks: next })))
+                  next = next.slice(0, -1)
+                yield* save({ hiddenInRunbooks: next })
+                return { _tag: "Changed", settings: view() } as const
+              }),
+            )
+          }),
+
         watch: Stream.unwrap(
           Effect.map(PubSub.subscribe(changed), (wake) =>
             Stream.paginate(true, (first: boolean) =>
@@ -337,6 +390,31 @@ const make = <R>(
       })
     }),
   )
+
+type HiddenInRunbooks = Settings["hiddenInRunbooks"]
+
+/**
+ * `hidden` with `key` hidden in `runbook`: that runbook first, and the key
+ * first in it, keeping at most `HIDDEN_LIMITS.runbooks` runbooks and
+ * `HIDDEN_LIMITS.keys` keys in each. `hidden` itself when the key is
+ * hidden there already.
+ */
+export function withHidden(
+  hidden: HiddenInRunbooks,
+  runbook: string,
+  key: string,
+): HiddenInRunbooks {
+  const keys: ReadonlyArray<string> = hidden.find((entry) => entry.runbook === runbook)?.keys ?? []
+  if (keys.includes(key)) return hidden
+  const first: HiddenInRunbooks[number] = {
+    runbook,
+    keys: [key, ...keys.slice(0, HIDDEN_LIMITS.keys - 1)],
+  }
+  return [first, ...hidden.filter((entry) => entry.runbook !== runbook)].slice(
+    0,
+    HIDDEN_LIMITS.runbooks,
+  )
+}
 
 export class SettingsStore extends Context.Service<SettingsStore, SettingsStoreShape>()(
   "@runbooks/core/engine/SettingsStore",

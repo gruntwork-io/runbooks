@@ -271,7 +271,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_settings",
       title: "Show settings",
       description:
-        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing).",
+        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing). `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
       hints: READ,
     },
   }
