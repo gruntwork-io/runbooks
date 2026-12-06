@@ -85,12 +85,12 @@ export const readPlanDir = (
       }
       const relativePath = entry.relativePath.split("\\").join("/")
       if (entry.size > READ_LIMITS.fileBytes) {
-        const size = Math.round(entry.size / MiB)
+        const size = Math.ceil(entry.size / MiB)
         parts.push(
           summarizeFile({
             relativePath,
             content: {
-              error: `The plan file is ${size} MiB, over the ${READ_LIMITS.fileBytes / MiB} MiB Runbooks reads.`,
+              error: `The plan file is ${size} MiB, more than the ${READ_LIMITS.fileBytes / MiB} MiB Runbooks reads.`,
             },
           }),
         )
