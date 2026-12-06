@@ -3236,6 +3236,47 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(Option.getOrUndefined(seen)).toEqual({ started: "Started", cancelled: "cancelled" })
   })
 
+  it("says the sign-in finished when the plugin asks for the same tenant again after two sign-ins to it, and not before", async () => {
+    const stubborn: FakeScript = {
+      ...AZURE_FAKE,
+      refuse: {
+        select: {
+          kind: "interactionRequired",
+          message: "Sign in to Fake Fabrikam to use it.",
+          data: { kind: "interactionRequired", level: "tenant", id: FABRIKAM },
+        },
+      },
+    }
+    const seen = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${FABRIKAM_PROD}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* chooseFabrikam(s)
+          const messages: Array<string | undefined> = []
+          for (let asked = 0; asked < 3; asked++) {
+            const view = yield* needing(s)
+            messages.push(
+              view.credential?._tag === "ChoosingTarget"
+                ? view.credential.needsSignIn?.message
+                : undefined,
+            )
+            if (asked < 2)
+              yield* act(s, "azure", { _tag: "SignInTo", level: "tenant", id: FABRIKAM })
+          }
+          return messages
+        }),
+      {},
+      undefined,
+      stubborn,
+    )
+    const provider = "Sign in to Fake Fabrikam to use it."
+    expect(seen[0]).toBe(provider)
+    expect(seen[1]).toBe(provider)
+    expect(seen[2]).toBe(
+      `${provider} The sign-in to it finished, and the plugin asks for it again.`,
+    )
+  })
+
   it("keeps the choice open the same way when the subscription is pinned and the commit is what the plugin refuses", async () => {
     const seen = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${FABRIKAM_PROD}" />`,
