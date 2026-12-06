@@ -28,13 +28,14 @@ import {
 import {
   type ControlledProcess,
   makeControlledSpawner,
+  makeRecordingSpawner,
 } from "@runbooks/core/test-utils/TestSpawner"
 import {
   COLLECTED_OUTPUT_BOUNDS,
   ERROR_TEXT_BOUNDS,
   ProcessSpawner,
 } from "@runbooks/core/services/ProcessSpawner"
-import type { SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
+import type { OutputLine, SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
 import {
   CHECK_IGNORE_DEADLINE_MS,
@@ -1612,6 +1613,104 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     expect(outcome.args).toContain("push")
     expect(outcome.atAMinute).toBeUndefined()
     expect(stoppedFor(outcome.after, "10 minutes")).toBe(true)
+  })
+})
+
+describe("GitCliClientLive's bounds on what a git prints", () => {
+  // The limits are literals here, not the constants the code names: they are
+  // what a caller is promised.
+  const line = (text: string): OutputLine => ({ line: text, source: "stdout" })
+
+  /**
+   * `operation`, over a git that prints what `said` gives for its arguments
+   * (nothing, for the config and index reads that come first) and exits 0.
+   */
+  const printing = <A>(
+    operation: (client: GitClientShape) => Effect.Effect<A, unknown>,
+    said: (args: string[]) => OutputLine[],
+  ) => {
+    const spawner = makeRecordingSpawner((_command, args) => ({
+      lines: ["config", "ls-files"].includes(args[0]!) ? [] : said(args),
+      exitCode: 0,
+    }))
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* operation(yield* GitClient)
+      }).pipe(Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))), Effect.result),
+    )
+  }
+
+  /** Whether `outcome` is a GitError that Runbooks stopped, and its message names `limit`. */
+  const stoppedFor = (outcome: Result.Result<unknown, unknown>, limit: string) => {
+    const error = Result.isFailure(outcome) ? outcome.failure : undefined
+    return (
+      error instanceof GitError && error.stoppedByRunbooks === true && error.stderr.includes(limit)
+    )
+  }
+
+  it("stops a git that answers with more than 65,536 characters, such as rev-parse, with a GitError", async () => {
+    const outcome = await printing(
+      (client) => client.getCurrentBranch(os.tmpdir()),
+      () => [line("a".repeat(65_537))],
+    )
+    expect(stoppedFor(outcome, "65,536 characters")).toBe(true)
+    expect(
+      await printing(
+        (client) => client.getCurrentBranch(os.tmpdir()),
+        () => [line("a".repeat(65_535))],
+      ),
+    ).toEqual(Result.succeed("a".repeat(65_535)))
+  })
+
+  it("takes a status longer than an answer may be, and a commit's summary of up to 1,000,000 lines", async () => {
+    const lists = await printing(
+      (client) => client.status(os.tmpdir()),
+      () => [line(`?? ${"a".repeat(100_000)}\0`)],
+    )
+    expect(lists).toEqual(Result.succeed([{ path: "a".repeat(100_000), status: "??" }]))
+
+    const summary = (count: number) => Array.from({ length: count }, () => line("create mode"))
+    expect(
+      await printing(
+        (client) => client.commit(os.tmpdir(), "a message"),
+        () => summary(1_000_000),
+      ),
+    ).toEqual(Result.succeed(undefined))
+    expect(
+      stoppedFor(
+        await printing(
+          (client) => client.commit(os.tmpdir(), "a message"),
+          () => summary(1_000_001),
+        ),
+        "1,000,000 lines",
+      ),
+    ).toBe(true)
+  })
+
+  it("gives no committed text for a file longer than 1,048,576 characters, and the text of the others", async () => {
+    const SHA = "a".repeat(40)
+    const record = (status: string, file: string) =>
+      `:100644 100644 ${SHA} ${SHA} ${status}\0${file}\0`
+    const outcome = await printing(
+      (client) => client.diff(os.tmpdir()),
+      (args) => {
+        if (args[0] === "rev-parse") return [line(SHA)]
+        if (args[0] === "diff")
+          return [
+            line(
+              `${record("M", "small.txt")}${record("M", "big.txt")}1\t1\tsmall.txt\0` +
+                "2\t2\tbig.txt\0",
+            ),
+          ]
+        return [line(args.at(-1)!.endsWith("big.txt") ? "b".repeat(1_048_577) : "committed")]
+      },
+    )
+    expect(Result.isSuccess(outcome)).toBe(true)
+    const entries = Result.isSuccess(outcome) ? outcome.success : []
+    expect(entries.map(({ path: at, originalContent }) => [at, originalContent])).toEqual([
+      ["small.txt", "committed"],
+      ["big.txt", undefined],
+    ])
   })
 })
 
