@@ -18,6 +18,8 @@ import {
 } from "@aws-sdk/client-sso-oidc"
 import { AccountClient, GetRegionOptStatusCommand } from "@aws-sdk/client-account"
 import { parseKnownFiles } from "@smithy/core/config"
+import { Hash } from "@smithy/core/serde"
+import { SignatureV4 } from "@smithy/signature-v4"
 import { AwsClient } from "../services/AwsClient.ts"
 import type {
   AwsClientShape,
@@ -34,6 +36,7 @@ import type {
 import { AwsAuthError, AwsConfigError, AwsSsoError } from "../errors/index.ts"
 import { errorMessage } from "../errors/message.ts"
 import { partitionHomeRegion } from "./AwsPartition.ts"
+import { sendHttp } from "./sendHttp.ts"
 
 /**
  * The CreateToken failures a user causes get a message that says what to do;
@@ -326,6 +329,82 @@ const impl: AwsClientShape = {
       // "region is not enabled" warning on the success card.
       Effect.orElseSucceed(() => true),
     ),
+
+  sendSigned: (creds, signing, request) =>
+    Effect.tryPromise({
+      try: async () => {
+        const url = new URL(request.url)
+        const signer = new SignatureV4({
+          service: signing.service,
+          region: signing.region,
+          credentials: {
+            accessKeyId: creds.accessKeyId,
+            secretAccessKey: creds.secretAccessKey,
+            ...(creds.sessionToken ? { sessionToken: creds.sessionToken } : {}),
+          },
+          sha256: Sha256,
+        })
+        const signed = await signer.sign({
+          method: request.method,
+          protocol: url.protocol,
+          hostname: url.hostname,
+          path: url.pathname,
+          query: queryOf(url),
+          headers: { ...request.headers, host: url.hostname },
+          body: request.body,
+        })
+        // fetch sets Host itself, to the same value, and refuses one passed in.
+        const { host: _host, ...headers } = signed.headers
+        return sendHttp(request, headers)
+      },
+      catch: (err) =>
+        new AwsAuthError({
+          message: `Couldn't send the request to ${hostOf(request.url)}: ${errorMessage(err)}`,
+          cause: err,
+        }),
+    }),
+}
+
+/** SHA-256 for SigV4, from the SDK's own Node hash. */
+class Sha256 extends Hash {
+  constructor(secret?: ConstructorParameters<typeof Hash>[1]) {
+    super("sha256", secret)
+  }
+}
+
+/**
+ * A URL's query string as SigV4 reads it: each name with its value, or its
+ * values when repeated. Only percent-escapes are decoded, as AWS decodes
+ * them: a `+` is a plus, not a space, as it is in the URL that's sent.
+ */
+export function queryOf(url: URL): Record<string, string | string[]> {
+  const query: Record<string, string | string[]> = {}
+  for (const pair of url.search.slice(1).split("&")) {
+    if (!pair) continue
+    const at = pair.indexOf("=")
+    const name = decodeQueryPart(at === -1 ? pair : pair.slice(0, at))
+    const value = at === -1 ? "" : decodeQueryPart(pair.slice(at + 1))
+    const seen = query[name]
+    query[name] = seen === undefined ? value : [...(Array.isArray(seen) ? seen : [seen]), value]
+  }
+  return query
+}
+
+function decodeQueryPart(part: string): string {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+/** The host a URL names, or the URL itself when it isn't one, for a message. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return url
+  }
 }
 
 function classifyProfile(name: string, block: Record<string, string | undefined>): ProfileInfo {

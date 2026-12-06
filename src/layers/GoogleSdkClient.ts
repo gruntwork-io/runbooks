@@ -52,6 +52,7 @@ import {
 } from "../domain/google/gcloud-config.ts"
 import { OAUTH_NOT_CONFIGURED } from "../domain/google/oauth-client.ts"
 import { assertFederatedCredentialAllowed } from "../domain/google/credential-policy.ts"
+import { sendHttp } from "./sendHttp.ts"
 
 const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 const CRM_BASE = "https://cloudresourcemanager.googleapis.com/v3"
@@ -735,6 +736,46 @@ export function describeCredentialFailure(
   return undefined
 }
 
+/** The credential kind `describeCredentialFailure` words its advice for. */
+type FailureKind = "adc" | "service_account" | "access_token"
+
+function failureKindOf(creds: GoogleCredentialRef, client?: AuthClient): FailureKind {
+  if (creds.kind === "service_account" || creds.kind === "access_token") return creds.kind
+  // A credentials file can hold a service account key as well as a user's sign-in.
+  if (client instanceof JWT) return "service_account"
+  return "adc"
+}
+
+/** The host of `url`, for a message; the URL itself when it doesn't parse. */
+function hostForMessage(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return url
+  }
+}
+
+/**
+ * Why a request sent as the signed-in user failed, at the step that failed.
+ * When getting a token failed, an expired sign-in says how to sign in again,
+ * rather than `invalid_grant`. When the request itself failed, the message
+ * names the host it was sent to.
+ */
+export function sendFailureMessage(
+  err: unknown,
+  step: "token" | "request",
+  kind: FailureKind,
+  url: string,
+): string {
+  if (step === "token") {
+    const described = describeCredentialFailure(err, kind)
+    return described
+      ? `${described} Then authenticate again in the block that signed you in.`
+      : `Couldn't get a token for the request: ${errorMessage(err)}`
+  }
+  return `Couldn't send the request to ${hostForMessage(url)}: ${errorMessage(err)}`
+}
+
 /**
  * Turn a failed `projects.get` into a verdict.
  *
@@ -1149,6 +1190,45 @@ const impl: GoogleClientShape = {
           message: `Failed to check project: ${errorMessage(err)}`,
           cause: err,
         }),
+    }),
+
+  sendAuthorized: (creds: GoogleCredentialRef, request, quotaProjectId?: string) =>
+    Effect.gen(function* () {
+      let authClient: AuthClient | undefined
+      const authorized = yield* Effect.tryPromise({
+        try: async () => {
+          authClient = await authClientFor(creds)
+          const headers: Record<string, string> = { ...request.headers }
+          for (const [name, value] of await authClient.getRequestHeaders(request.url)) {
+            headers[name] = value
+          }
+          // Google bills a user's requests to a quota project. A service account
+          // or a bare token bills its own project, and the header would need
+          // serviceusage.services.use on the named one.
+          if (quotaProjectId && authClient instanceof UserRefreshClient) {
+            headers["x-goog-user-project"] = quotaProjectId
+          }
+          return { headers, kind: failureKindOf(creds, authClient) }
+        },
+        catch: (err) =>
+          new GoogleAuthError({
+            message: sendFailureMessage(
+              err,
+              "token",
+              failureKindOf(creds, authClient),
+              request.url,
+            ),
+            cause: err,
+          }),
+      })
+      return yield* Effect.tryPromise({
+        try: () => sendHttp(request, authorized.headers),
+        catch: (err) =>
+          new GoogleAuthError({
+            message: sendFailureMessage(err, "request", authorized.kind, request.url),
+            cause: err,
+          }),
+      })
     }),
 }
 

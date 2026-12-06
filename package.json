@@ -38,6 +38,7 @@
     "@aws-sdk/util-endpoints": "^3.996.57",
     "@modelcontextprotocol/server": "^2.4.0",
     "@smithy/core": "^3.41.0",
+    "@smithy/signature-v4": "^5.7.5",
     "chokidar": "^6.0.0",
     "commander": "^15.1.0",
     "effect": "^4.1.5",
