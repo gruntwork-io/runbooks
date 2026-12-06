@@ -2495,7 +2495,7 @@ describe("the Google fake, reading a sign-in's fields trimmed as Rust's trim doe
 
   it("reads a key of only U+0085 as absent, so the sign-in gives neither key nor key file", async () => {
     expect(await signedInWith("service_account", { key: "\u0085" })).toBe(
-      "Give exactly one of key, keyFile.",
+      "service_account needs key (the key's JSON) or keyFile (the key file's path).",
     )
   })
 

@@ -379,6 +379,10 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   settingChecks,
   constraintsCheck,
   sourcesCheck,
+  fieldProblems: ({ method, unknown, known }) =>
+    unknown.length === 0
+      ? undefined
+      : `${method} has no field ${unknown.join(", ")}; its fields are ${known.join(", ")}`,
   methods: [
     {
       name: "service_account",
@@ -391,6 +395,10 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
         field("defaultRegion", "Default Region"),
       ],
       oneOf: [["key", "keyFile"]],
+      oneOfWords: (_group, filled) =>
+        filled.length === 0
+          ? "service_account needs key (the key's JSON) or keyFile (the key file's path)."
+          : "Give key or keyFile, not both.",
     },
     {
       name: "oauth",

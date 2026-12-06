@@ -141,6 +141,12 @@ export interface FakeMethod {
    */
   readonly tokenField?: string | ReadonlyArray<string>
   readonly oneOf?: ReadonlyArray<ReadonlyArray<string>>
+  /**
+   * The words of the plugin's refusal of a sign-in that fills none or more
+   * than one field of a `oneOf` group, with the names of those it fills. Absent:
+   * "Give exactly one of <the group>."
+   */
+  readonly oneOfWords?: (group: ReadonlyArray<string>, filled: ReadonlyArray<string>) => string
   /** Why it cannot be used: signing in with it answers this. */
   readonly unavailable?: { readonly kind: Wire.ErrorKind; readonly message: string }
   /**
@@ -1016,9 +1022,13 @@ export const fakeCredentialPlugin =
                   }) ?? `${field.label} is not one of its choices.`,
                 )
           }
-          for (const group of method.oneOf ?? [])
-            if (group.filter((name) => (fields[name] ?? "") !== "").length !== 1)
-              return yield* invalid(`Give exactly one of ${group.join(", ")}.`)
+          for (const group of method.oneOf ?? []) {
+            const filled = group.filter((name) => (fields[name] ?? "") !== "")
+            if (filled.length !== 1)
+              return yield* invalid(
+                method.oneOfWords?.(group, filled) ?? `Give exactly one of ${group.join(", ")}.`,
+              )
+          }
           const unaccepted = method.refusal?.(
             Object.fromEntries(Object.entries(fields).filter(([, text]) => text !== "")),
             environment,
