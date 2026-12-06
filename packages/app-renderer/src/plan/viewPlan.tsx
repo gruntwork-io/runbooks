@@ -1,7 +1,14 @@
 import { ChevronRight, FileDiff, History } from "lucide-react"
-import { useId, useRef, useState, type ReactElement } from "react"
-import type { PlanAction, PlanCounts, PlanUnit, PlanView } from "@runbooks/core/protocol"
+import { Fragment, useId, useRef, useState, type ReactElement } from "react"
+import {
+  markedOneLine,
+  type PlanAction,
+  type PlanCounts,
+  type PlanUnit,
+  type PlanView,
+} from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
+import { ScriptText } from "../scriptText.tsx"
 import { NoneMark, ResultIcon, SegmentFill } from "./actionMarks.tsx"
 import {
   barPhrases,
@@ -161,7 +168,7 @@ export function ViewPlan({
             }}
             aria-expanded={isOpen}
             aria-controls={isOpen ? detailId : undefined}
-            aria-label={noteSaysMore ? `${label}. ${note}` : label}
+            aria-label={markedOneLine(noteSaysMore ? `${label}. ${note}` : label)}
             onClick={() => setChosen(isOpen ? null : unit.name)}
             className={cn(
               ROW_GRID,
@@ -184,7 +191,9 @@ export function ViewPlan({
               " / " go and the leaf has the cell. */}
               {parent && (
                 <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground [direction:rtl] @max-[5.5rem]/crumb:hidden">
-                  <bdi>{parent}</bdi>
+                  <bdi>
+                    <ScriptText text={parent} oneLine />
+                  </bdi>
                 </span>
               )}
               <span
@@ -200,7 +209,9 @@ export function ViewPlan({
                     /{" "}
                   </span>
                 )}
-                <span className="font-semibold text-foreground">{crumb.leaf}</span>
+                <span className="font-semibold text-foreground">
+                  <ScriptText text={crumb.leaf} oneLine />
+                </span>
               </span>
             </span>
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
@@ -211,7 +222,7 @@ export function ViewPlan({
               // Under the unit's name, across the row, where the bar's column is
               // too narrow for it. In the wide layout it's in the bar's column.
               <span className="col-[1/-1] line-clamp-3 text-xs whitespace-normal text-foreground [overflow-wrap:anywhere] @2xl:col-[3/-1] @2xl:block @2xl:text-ellipsis @2xl:whitespace-nowrap">
-                {note}
+                <ScriptText text={note} oneLine />
               </span>
             )}
           </button>
@@ -227,14 +238,14 @@ export function ViewPlan({
               move along its segments. */}
               <span
                 role="toolbar"
-                aria-label={`Changes in ${unit.name}`}
+                aria-label={`Changes in ${markedOneLine(unit.name)}`}
                 className="col-start-3 flex h-9 gap-px"
                 style={{
                   width: `max(${segments.length * (SEGMENT_MIN + 1) - 1}px, ${(barTotal(unit.counts) / scale) * 100}%)`,
                 }}
               >
                 {segments.map(({ action, count, text }, index) => {
-                  const says = `${text} in ${unit.name}`
+                  const says = `${text} in ${markedOneLine(unit.name)}`
                   return (
                     <BarTip key={action} text={says} side="top" sideOffset={UNIT_BAR_TIP_OFFSET}>
                       <button
@@ -423,7 +434,12 @@ export function ViewPlan({
                     {quiet.length === 1 ? "1 unit has" : `${quiet.length} units have`} no changes
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-panel-muted-foreground">
-                    {quiet.map((u) => u.name).join(", ")}
+                    {quiet.map((u, i) => (
+                      <Fragment key={u.name}>
+                        {i > 0 && ", "}
+                        <ScriptText text={u.name} oneLine />
+                      </Fragment>
+                    ))}
                   </span>
                 </button>
               </div>
