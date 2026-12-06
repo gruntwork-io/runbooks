@@ -212,6 +212,15 @@ export interface FakeScript {
    */
   readonly settings?: { readonly [setting: string]: ReadonlyArray<string> }
   /**
+   * The plugin trims each sign-in field as Rust's `str::trim` does
+   * (`trimLikeRust`), as the Google plugin does: a field that trims to
+   * nothing is empty, and any other is used without the white space at its
+   * ends, as a required field, a one-of group, a refusal, a token and the
+   * value a run gets read it. Absent, a field is read as written, as the
+   * AWS plugin reads it.
+   */
+  readonly trimmedFields?: true
+  /**
    * By the name of a sign-in field that is not secret: the name or names
    * `env` gives what the sign-in held in it, as the AWS plugin gives a run
    * its Default Region as AWS_REGION and the Google plugin gives its as
@@ -751,8 +760,9 @@ export const fakeCredentialPlugin =
           for (const name of Object.keys(wire.fields))
             if (!method.fields.some((field) => field.name === name))
               return yield* invalid(`${method.name} has no field ${name}.`)
+          const fields = script.trimmedFields === true ? trimmedFieldsOf(wire.fields) : wire.fields
           for (const field of method.fields) {
-            const value = wire.fields[field.name]
+            const value = fields[field.name]
             if (field.required && (value === undefined || value === ""))
               return yield* invalid(`${field.label} is required.`)
             if (value !== undefined && field.choices !== undefined)
@@ -765,17 +775,17 @@ export const fakeCredentialPlugin =
             if (refused !== undefined) return yield* invalid(refused)
           }
           for (const group of method.oneOf ?? [])
-            if (group.filter((name) => (wire.fields[name] ?? "") !== "").length !== 1)
+            if (group.filter((name) => (fields[name] ?? "") !== "").length !== 1)
               return yield* invalid(`Give exactly one of ${group.join(", ")}.`)
           const unaccepted = method.refusal?.(
-            Object.fromEntries(Object.entries(wire.fields).filter(([, text]) => text !== "")),
+            Object.fromEntries(Object.entries(fields).filter(([, text]) => text !== "")),
             environment,
           )
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
           yield* checkConstraints(script, wire.pins, wire.requirements)
 
-          const gone = staleOf(method, wire.fields, environment)
-          const token = gone === undefined ? tokenOf(method, wire.fields) : gone.signsInAs
+          const gone = staleOf(method, fields, environment)
+          const token = gone === undefined ? tokenOf(method, fields) : gone.signsInAs
           for (const kind of method.prompts ?? []) {
             const code = faulty("secretInPrompt") ? token : "FAKE-CODE"
             yield* notify(
@@ -804,7 +814,7 @@ export const fakeCredentialPlugin =
           const selected = yield* accept(script, login, wire.pins, wire.requirements)
           const held = new Map(
             method.fields.flatMap(({ name, secret }) => {
-              const value = wire.fields[name] ?? ""
+              const value = fields[name] ?? ""
               return secret || value === "" || !Object.hasOwn(script.fieldNames ?? {}, name)
                 ? []
                 : [[name, value] as const]
@@ -1022,6 +1032,10 @@ export const trimLikeRust = (text: string): string => {
   while (end > start && WHITE_SPACE.test(text.charAt(end - 1))) end -= 1
   return text.slice(start, end)
 }
+
+/** A sign-in's fields as a plugin that trims them reads them (`FakeScript.trimmedFields`). */
+const trimmedFieldsOf = (fields: { readonly [name: string]: string }) =>
+  Object.fromEntries(Object.entries(fields).map(([name, text]) => [name, trimLikeRust(text)]))
 
 /**
  * What a setting the machine holds that names what it lacks gives the

@@ -43,7 +43,10 @@
  * of its names. A sign-in that gives it empty gets none, which the plugin
  * reads as "no region from the runbook". A Default Region that is no name,
  * and a block setting other than `defaultRegion` and `defaultZone`, or one
- * of those that is no name, are refused in the plugin's words.
+ * of those that is no name, are refused in the plugin's words. As the plugin
+ * does, it trims each sign-in field and each setting as Rust's `str::trim`
+ * does: one of only white space is empty, the others are used without the
+ * white space at their ends.
  *
  * Google Sign-In needs an OAuth client: the plugin refuses a sign-in with
  * none, half of one, or a file and an id, and marks the method notConfigured
@@ -281,6 +284,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
     authType: "GOOGLE_AUTH_TYPE",
     defaultZone: ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
   },
+  trimmedFields: true,
   fieldNames: { defaultRegion: REGION_NAMES },
   fieldChecks: { defaultRegion: regionCheck },
   settingChecks,
