@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "bun:test"
 import { MAX_ERRORS } from "./configError.ts"
+import { PEAK_MIB_SOURCE } from "../test-utils/peakMemory.ts"
 import { RUNBOOK_FILE_LIMITS } from "./files.ts"
 
 const DOCUMENT = import.meta.dirname
@@ -21,6 +22,7 @@ const DOCUMENT = import.meta.dirname
  */
 const CHILD = `
 import { createHash } from "node:crypto"
+${PEAK_MIB_SOURCE}
 const { parseRunbook } = await import("${DOCUMENT}/parse.ts")
 const { TOY_REGISTRY } = await import("${DOCUMENT}/../test-utils/toyRegistry.ts")
 const { configErrors } = await import("${DOCUMENT}/document.ts")
@@ -40,7 +42,7 @@ const result = parseRunbook(
 )
 const listed = configErrors(result)
 console.log(JSON.stringify({
-  peakMiB: Math.round(process.resourceUsage().maxRSS / 1024),
+  peakMiB: peakMiB(),
   listed: listed.length,
   last: listed.at(-1)?.message,
 }))
