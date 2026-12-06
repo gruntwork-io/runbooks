@@ -140,6 +140,66 @@ const sourcesCheck = (
   return problems.length === 0 ? undefined : `detect: ${problems.join("; ")}`
 }
 
+/** The plugin's refusal of a tenant field that is none of a GUID and a domain, or none when it is blank or one. */
+const badTenant = (value: string): string | undefined =>
+  value === "" || isTenantRef(value)
+    ? undefined
+    : `fields.tenantId must be ${TENANT_EXPECTED}, not ${debugQuoted(value)}`
+
+/** Whether a certificate's file name ends in what the Azure CLI doesn't read: `.pfx` or `.p12`. */
+const isPkcs12 = (path: string): boolean => /[^/]\.(pfx|p12)$/i.test(path)
+
+/**
+ * The plugin's refusal of a sign-in's fields that its method has no field
+ * for, and of a tenant that is none; for a service principal, every
+ * problem of its client, tenant and credential at once. A field is read
+ * without the white space around it, but for the secret, which counts as
+ * left out when it is only white space.
+ */
+const fieldProblems = ({
+  method,
+  fields,
+  unknown,
+  known,
+}: {
+  readonly method: string
+  readonly fields: { readonly [name: string]: string }
+  readonly unknown: ReadonlyArray<string>
+  readonly known: ReadonlyArray<string>
+}): string | undefined => {
+  if (unknown.length > 0)
+    return `signIn: the ${method} method has no field ${unknown.join(", ")}; its fields are ${known.join(", ")}`
+  const tenant = trimLikeRust(fields["tenantId"] ?? "")
+  const refusedTenant = badTenant(tenant)
+  if (refusedTenant !== undefined) return `signIn: ${refusedTenant}`
+  if (method !== "service_principal") return undefined
+  const clientId = trimLikeRust(fields["clientId"] ?? "")
+  const secret = fields["clientSecret"] ?? ""
+  const certificate = trimLikeRust(fields["clientCertificatePath"] ?? "")
+  const token = trimLikeRust(fields["federatedToken"] ?? "")
+  const credentials = [trimLikeRust(secret) !== "" ? secret : "", certificate, token].filter(
+    (given) => given !== "",
+  )
+  const problems = [
+    clientId === ""
+      ? "fields.clientId is required"
+      : isGuid(clientId)
+        ? undefined
+        : `fields.clientId must be the app's client ID, a GUID, not ${debugQuoted(clientId)}`,
+    tenant === "" ? "fields.tenantId is required for a service principal" : undefined,
+    credentials.length === 0
+      ? "a service principal needs fields.clientSecret, fields.clientCertificatePath or fields.federatedToken"
+      : credentials.length > 1
+        ? "fill in only one of fields.clientSecret, fields.clientCertificatePath and fields.federatedToken"
+        : certificate !== "" && isPkcs12(certificate)
+          ? `fields.clientCertificatePath: The Azure CLI takes a PEM certificate, not ${certificate}. Convert it with openssl pkcs12 -in <file> -out <file>.pem -nodes.`
+          : certificate !== "" && !certificate.startsWith("/")
+            ? `fields.clientCertificatePath must be an absolute path, not ${certificate}`
+            : undefined,
+  ].filter((problem) => problem !== undefined)
+  return problems.length === 0 ? undefined : `signIn: ${problems.join("; ")}`
+}
+
 const TENANT_ID = { name: "tenantId", label: "Tenant ID", required: false, secret: false }
 
 export const AZURE_FAKE: FakeScript = {
@@ -153,6 +213,7 @@ export const AZURE_FAKE: FakeScript = {
   settings: { cloud: ["public", "usgovernment"] },
   constraintsCheck,
   sourcesCheck,
+  fieldProblems,
   methods: [
     {
       name: "cli",
