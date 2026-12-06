@@ -538,6 +538,32 @@ const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyAr
     }
   })
 
+/**
+ * `methods` with the field the block names for the level of the target the
+ * provider says the person must sign in to (`CredentialRequest.levelFields`)
+ * filled in with its id, in each method that has it, in place of the block's
+ * own default. A secret field is left alone: a view shows none.
+ */
+const withTargetFilled = (
+  methods: ReadonlyArray<MethodView>,
+  request: CredentialRequest,
+  error: CredentialError | undefined,
+): ReadonlyArray<MethodView> => {
+  const interaction = error?.kind === "interactionRequired" ? error.interaction : undefined
+  const field =
+    interaction === undefined ||
+    request.levelFields === undefined ||
+    !Object.hasOwn(request.levelFields, interaction.level)
+      ? undefined
+      : request.levelFields[interaction.level]
+  if (interaction === undefined || field === undefined) return methods
+  return methods.map((method) =>
+    method.fields.some((each) => each.name === field && !each.secret)
+      ? { ...method, defaults: { ...method.defaults, [field]: interaction.id } }
+      : method,
+  )
+}
+
 /** A sign-in's fields: the method's defaults as the view shows them, then what the client sent. */
 const signInFields = (method: MethodView, given: Fields): Fields => ({
   ...Object.fromEntries(
@@ -929,6 +955,14 @@ const shownError = (error: CredentialError, secrets: ReadonlyArray<string>): Cre
   withWords(error, {
     message: shownWords(error.message, secrets),
     ...(error.unmet === undefined ? {} : shownUnmet(error.unmet, secrets)),
+    ...(error.interaction?.name === undefined
+      ? {}
+      : {
+          interaction: {
+            ...error.interaction,
+            name: shownTargetName(redactSecrets(error.interaction.name, secrets)),
+          },
+        }),
   })
 
 /**
@@ -1440,7 +1474,7 @@ export function makeCredentials(
     )
     return {
       _tag: "SignedOut",
-      methods: opened.methods,
+      methods: withTargetFilled(opened.methods, request, lastError),
       ...Option.match(preferred, {
         onNone: () => ({}),
         onSome: (defaultMethod) => ({ defaultMethod }),

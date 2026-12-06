@@ -254,6 +254,8 @@ A guest is a user signed in to a tenant that isn't their home tenant (Microsoft 
 
 A guest tenant often requires its own multi-factor authentication, so `az login` can't always get a token for it without asking. If a tenant is missing from the list, or choosing it fails, sign in to it directly: set `tenantId`, or enter it in the **Tenant ID** field.
 
+If the login Runbooks finds, such as your own `az` login, is in a tenant that wants multi-factor authentication, the block doesn't use it. It says the tenant needs you to sign in, names it, and fills in its ID as the **Tenant ID** of each tab, so you sign in there, multi-factor authentication included. When `tenantId` names the tenant by domain, the block fills in that domain and names no tenant.
+
 ## Tenants the runbook uses
 
 A runbook can act in more than one tenant: the landing zone's, and another that holds a billing account. `tenants` names each by what the runbook uses it for, and the block checks the sign-in can get a token there before a step that needs it runs.

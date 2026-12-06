@@ -212,6 +212,13 @@ export function AuthView({
               <ProviderText text={state.lastError.message} />
             </p>
           )}
+          {state.lastError?.interaction?.name === undefined ? null : (
+            <p className="block-status">
+              {"Sign in to "}
+              <ProviderText text={state.lastError.interaction.name} />
+              {" below."}
+            </p>
+          )}
           {reloads && state.nothingFound !== true ? null : (
             <div className="auth-check-again">
               {state.nothingFound === true ? (

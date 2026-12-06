@@ -504,11 +504,13 @@ const decodeError = Schema.decodeSync(CredentialError)
 
 /**
  * `error` with the provider's words in place of its own: `message`, and
- * `unmet` and `unmetMore` when given; every other field as it was.
+ * `unmet`, `unmetMore` and `interaction` when given; every other field as it
+ * was.
  */
 export const withWords = (
   error: CredentialError,
-  words: Pick<CredentialError, "message"> & Partial<Pick<CredentialError, "unmet" | "unmetMore">>,
+  words: Pick<CredentialError, "message"> &
+    Partial<Pick<CredentialError, "unmet" | "unmetMore" | "interaction">>,
 ): CredentialError => decodeError({ ...encodeError(error), ...words })
 
 /** What a RequirementNotMet's status says in the engine's own words. */

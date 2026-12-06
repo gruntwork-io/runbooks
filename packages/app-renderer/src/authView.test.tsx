@@ -967,22 +967,29 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["CheckAgain"])
   })
 
-  it("names the target a failed detection wants the person to sign in to, each invisible character in its name marked", () => {
-    const wanting = (name: string) => ({
+  it("names the target a failed detection wants the person to sign in to, each invisible character in its name marked, and names none the provider gives none", () => {
+    const wanting = (interaction: Record<string, unknown>) => ({
       _tag: "SignedOut",
       methods: METHODS,
       lastError: {
         _tag: "CredentialError",
         kind: "interactionRequired",
         message: "It wants multi-factor authentication.",
-        interaction: { level: "tenant", id: "T-2", name },
+        interaction,
       },
     })
-    drawn(wanting("Fake Fabrikam"))
-    expect(screen.getByText("Sign in to Fake Fabrikam below.")).toBeDefined()
+    const said = () =>
+      Array.from(document.querySelectorAll("p.block-status"), (line) => line.textContent)
+    drawn(wanting({ level: "tenant", id: "T-2", name: "Fake Fabrikam" }))
+    expect(said()).toEqual(["Sign in to Fake Fabrikam below."])
     cleanup()
-    drawn(wanting("Fake\u202eFabrikam"))
-    expect(screen.getByText("Sign in to Fake[U+202E]Fabrikam below.")).toBeDefined()
+    drawn(wanting({ level: "tenant", id: "T-2", name: "Fake\u202eFabrikam" }))
+    // The window draws a mark's brackets in its style sheet: the mark's text is the code point.
+    expect(said()).toEqual(["Sign in to FakeU+202EFabrikam below."])
+    expect(document.querySelector("p.block-status mark")?.textContent).toBe("U+202E")
+    cleanup()
+    drawn(wanting({ level: "tenant", id: "contoso.example" }))
+    expect(said()).toEqual([])
   })
 
   it("shows a sign-in's page and code while it waits, and offers Cancel", async () => {
