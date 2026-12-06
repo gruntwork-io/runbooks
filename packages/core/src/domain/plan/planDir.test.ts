@@ -321,8 +321,8 @@ describe("readPlanDir's bounds on a folder", () => {
 
 describe("readPlanDir's memory", () => {
   it("holds one file's parse at a time, however many files it reads", async () => {
-    // A million objects parse to about 70 MiB of heap: the eight files of them read here, held at once, are over 500.
-    const text = `[${"{},".repeat(1_000_000)}0]`
+    // 600,000 objects parse to about 42 MiB of heap: held at once, three of the eight files read here are 126.
+    const text = `[${"{},".repeat(600_000)}0]`
     const heaps: number[] = []
     const fs: FileSystemShape = {
       ...testFileSystem(),
@@ -339,8 +339,8 @@ describe("readPlanDir's memory", () => {
     const [first = 0] = heaps
     const last = heaps.at(-1) ?? 0
     // What the eighth read still holds of the seven files before it. The collector scans the stack
-    // conservatively, so it may keep the last of them, or a few, but not all.
-    expect(Math.round((last - first) / MiB)).toBeLessThan(250)
+    // conservatively, so it may keep the last of them, or two, but not three.
+    expect(Math.round((last - first) / MiB)).toBeLessThan(100)
   })
 })
 
