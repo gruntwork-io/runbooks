@@ -316,11 +316,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * runs. A run sends the version of the next run its frame drew
    * (`RunBlock.nextRunVersion`), and the engine refuses one renewed since
    * (`NextRunChanged`). Today's ScriptBlock.tsx ran with the values at the
-   * click, and its EnvVars.tsx printed each value, a sensitive one too.
+   * click, and its EnvVars.tsx printed each value, a sensitive input field's too,
+   * where a sensitive output showed as `<redacted>`
+   * (web/src/components/mdx/_shared/lib/outputOverrides.ts).
    */
   commandPreview: {
     before:
-      "Run runs with the values at the click, whatever the block showed; the env list prints a sensitive value in clear",
+      "Run runs with the values at the click, whatever the block showed; the env list prints a sensitive input field's value in clear",
     after:
       "Run runs the run the block drew, or doesn't run and shows it again; a sensitive value shows by its name only",
     unpinned:
