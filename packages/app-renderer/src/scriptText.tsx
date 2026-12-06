@@ -88,8 +88,8 @@ export function ScriptText({
   readonly oneLine?: boolean
   /**
    * The text in parts, each drawn in a span with its classes, none for the
-   * classes "": the parts, joined, are `text`. Parts that aren't, are not
-   * drawn: `text` is, with no classes.
+   * classes "": the parts, joined, are `text`. Parts that aren't, whatever
+   * their length, are ignored, and `text` is drawn as plain text.
    */
   readonly classed?: ReadonlyArray<ClassedRun> | undefined
 }): ReactNode {
@@ -105,10 +105,7 @@ function partDrawer(
   text: string,
   classed: ReadonlyArray<ClassedRun> | undefined,
 ): (drawn: ReactNode[], from: number, to: number) => void {
-  if (
-    classed === undefined ||
-    classed.reduce((sum, [, run]) => sum + run.length, 0) !== text.length
-  )
+  if (classed === undefined || classed.map(([, run]) => run).join("") !== text)
     return (drawn, from, to) => {
       drawn.push(text.slice(from, to))
     }
