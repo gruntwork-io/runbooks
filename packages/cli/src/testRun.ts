@@ -967,12 +967,12 @@ const inputLines = (
             : "<redacted>",
         ])
     }
-    const prefix = markedInvisible(label)
+    const prefix = markedOneLine(label)
     return [
-      `${prefix} --- Test Inputs: ${markedInvisible(testName)} ---`,
+      `${prefix} --- Test Inputs: ${markedOneLine(testName)} ---`,
       ...entries
         .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([key, value]) => `${prefix}   ${markedInvisible(key)} = ${value}`),
+        .map(([key, value]) => `${prefix}   ${markedOneLine(key)} = ${value}`),
     ]
   })
 
@@ -1683,7 +1683,7 @@ const openInProcess =
       const logs = options.verbose
         ? yield* streamLogs(client, session, (block, text) =>
             // A terminal draws these lines: the report's marks, and its colors kept, as for a failed step's log.
-            options.log(`${markedInvisible(loaded.label)} ${block} | ${markedKeepingColour(text)}`),
+            options.log(`${markedOneLine(loaded.label)} ${block} | ${markedKeepingColour(text)}`),
           )
         : undefined
       yield* Effect.addFinalizer(() =>
