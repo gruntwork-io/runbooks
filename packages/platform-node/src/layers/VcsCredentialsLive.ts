@@ -45,7 +45,6 @@ import {
   mayAutoSendEnvToken,
   mayAutoSendGlabToken,
   envTokenHost,
-  DEFAULT_GITLAB_HOST,
   GLAB_ENV_OVERRIDES,
 } from "@runbooks/core/domain/gitlab/auth"
 import type { GlabCliRead } from "@runbooks/core/domain/gitlab/auth"
@@ -56,7 +55,11 @@ import {
 } from "@runbooks/core/domain/vcs/cli-status"
 import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
 import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
-import { isGitLabHost, tryNormalizeGitLabBaseUrl } from "@runbooks/core/domain/git/gitlab-host"
+import {
+  DEFAULT_GITLAB_HOST,
+  isGitLabHost,
+  tryNormalizeGitLabBaseUrl,
+} from "@runbooks/core/domain/git/gitlab-host"
 import {
   DEFAULT_GITHUB_HOST,
   isGitHubHost,

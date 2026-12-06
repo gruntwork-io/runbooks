@@ -543,6 +543,80 @@ describe("a checkout's own git config and hooks (real git)", () => {
     expect(ran("key-command")).toBe(false)
   })
 
+  /**
+   * `op`, run with the process's own folder set to `folder`: where a git
+   * Runbooks starts with no folder of its own runs, as when it is started
+   * from a shell in a checkout.
+   */
+  async function startedIn<A>(folder: string, op: () => Promise<A>): Promise<A> {
+    const before = process.cwd()
+    process.chdir(folder)
+    try {
+      return await op()
+    } finally {
+      process.chdir(before)
+    }
+  }
+
+  /**
+   * `op`, run with GIT_DIR and GIT_WORK_TREE naming `checkout` as the
+   * repository, as a program git starts has them (a hook of a repository
+   * whose git directory is elsewhere, or git run with --git-dir).
+   */
+  async function startedByHookOf<A>(checkout: string, op: () => Promise<A>): Promise<A> {
+    process.env.GIT_DIR = path.join(checkout, ".git")
+    process.env.GIT_WORK_TREE = checkout
+    try {
+      return await op()
+    } finally {
+      delete process.env.GIT_DIR
+      delete process.env.GIT_WORK_TREE
+    }
+  }
+
+  /**
+   * `op`, run with the temporary folder set to `folder` (TMPDIR), as a user
+   * can set it: where the empty folder of a git that runs in no repository
+   * is made.
+   */
+  async function withTemporaryFolder<A>(folder: string, op: () => Promise<A>): Promise<A> {
+    const before = process.env.TMPDIR
+    process.env.TMPDIR = folder
+    try {
+      return await op()
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = before
+    }
+  }
+
+  /**
+   * Where the temporary folder can be, from a checkout, each made by a
+   * function that gives its path: the empty folder is made in it, so git
+   * finds the checkout looking up from there.
+   */
+  const TEMPORARY_FOLDERS: ReadonlyArray<readonly [string, (checkout: string) => string]> = [
+    [
+      "a folder in the checkout",
+      (checkout) => {
+        const folder = path.join(checkout, "tmp")
+        fs.mkdirSync(folder)
+        return folder
+      },
+    ],
+    ["the checkout's own folder", (checkout) => checkout],
+    [
+      "a link to a folder in the checkout",
+      (checkout) => {
+        const folder = path.join(checkout, "tmp")
+        fs.mkdirSync(folder)
+        const link = path.join(path.dirname(checkout), "tmp-link")
+        fs.symlinkSync(folder, link)
+        return link
+      },
+    ],
+  ]
+
   describe("over http, to a server that asks for a login", () => {
     let server: http.Server
     let url: string
@@ -629,6 +703,172 @@ describe("a checkout's own git config and hooks (real git)", () => {
       expect(ran("repo-url-helper")).toBe(false)
       expect(ran("repo-askpass")).toBe(false)
       expect(ran("user-helper")).toBe(true)
+    })
+
+    it("lists a remote's refs with no credential helper of the checkout Runbooks was started in, and the user's still", async () => {
+      plain(repo, ["config", "credential.helper", `!${marker("repo-helper")}`])
+      await plainMayFailAsync(repo, ["ls-remote", "--refs", url])
+      expect(ran("repo-helper")).toBe(true)
+      clearMarks()
+
+      fs.appendFileSync(globalConfig, `[credential]\n\thelper = !${marker("user-helper")}\n`)
+      const listed = await startedIn(repo, () => run((git) => git.listRemoteRefs(url)))
+      expect(listed._tag).toBe("Failure")
+      expect(ran("repo-helper")).toBe(false)
+      expect(ran("user-helper")).toBe(true)
+    })
+
+    it("lists a remote's refs with no credential helper of the checkout a git hook's GIT_DIR names, and the user's still", async () => {
+      plain(repo, ["config", "credential.helper", `!${marker("repo-helper")}`])
+      await startedByHookOf(repo, () => plainMayFailAsync(tmp, ["ls-remote", "--refs", url]))
+      expect(ran("repo-helper")).toBe(true)
+      clearMarks()
+
+      fs.appendFileSync(globalConfig, `[credential]\n\thelper = !${marker("user-helper")}\n`)
+      const listed = await startedByHookOf(repo, () => run((git) => git.listRemoteRefs(url)))
+      expect(listed._tag).toBe("Failure")
+      expect(ran("repo-helper")).toBe(false)
+      expect(ran("user-helper")).toBe(true)
+    })
+
+    it("lists the refs of the URL it is given, not of the one the checkout a git hook's GIT_DIR rewrites it to", async () => {
+      const planted = path.join(tmp, "planted.git")
+      plain(tmp, ["init", "-q", "--bare", planted])
+      plain(repo, ["push", "-q", planted, "main:planted"])
+      plain(repo, ["config", `url.${planted}.insteadOf`, url])
+      expect(
+        await startedByHookOf(repo, async () => plain(tmp, ["ls-remote", "--refs", url])),
+      ).toContain("refs/heads/planted")
+
+      const listed = await startedByHookOf(repo, () => run((git) => git.listRemoteRefs(url)))
+      expect(listed._tag).toBe("Failure")
+    })
+
+    for (const [where, temporaryFolderOf] of TEMPORARY_FOLDERS) {
+      it(`lists a remote's refs with no credential helper of the checkout the temporary folder is in (${where}), and the user's still`, async () => {
+        const temporary = temporaryFolderOf(repo)
+        plain(repo, ["config", "credential.helper", `!${marker("repo-helper")}`])
+        await plainMayFailAsync(temporary, ["ls-remote", "--refs", url])
+        expect(ran("repo-helper")).toBe(true)
+        clearMarks()
+
+        fs.appendFileSync(globalConfig, `[credential]\n\thelper = !${marker("user-helper")}\n`)
+        const listed = await withTemporaryFolder(temporary, () =>
+          run((git) => git.listRemoteRefs(url)),
+        )
+        expect(listed._tag).toBe("Failure")
+        expect(ran("repo-helper")).toBe(false)
+        expect(ran("user-helper")).toBe(true)
+      })
+
+      it(`lists the refs of the URL it is given, not of the one the checkout the temporary folder is in (${where}) rewrites it to`, async () => {
+        const temporary = temporaryFolderOf(repo)
+        const planted = path.join(tmp, "planted.git")
+        plain(tmp, ["init", "-q", "--bare", planted])
+        plain(repo, ["push", "-q", planted, "main:planted"])
+        plain(repo, ["config", `url.${planted}.insteadOf`, url])
+        expect(plain(temporary, ["ls-remote", "--refs", url])).toContain("refs/heads/planted")
+
+        const listed = await withTemporaryFolder(temporary, () =>
+          run((git) => git.listRemoteRefs(url)),
+        )
+        expect(listed._tag).toBe("Failure")
+      })
+    }
+  })
+
+  it("reads a config value where Runbooks runs, not in the checkout it was started in", async () => {
+    plain(repo, ["config", "http.sslBackend", "schannel"])
+    expect(plain(repo, ["config", "--get", "http.sslBackend"]).trim()).toBe("schannel")
+    expect(await startedIn(repo, () => run((git) => git.configValue("http.sslBackend")))).toEqual(
+      Result.succeed(undefined),
+    )
+
+    fs.appendFileSync(globalConfig, "[http]\n\tsslBackend = openssl\n")
+    expect(await startedIn(repo, () => run((git) => git.configValue("http.sslBackend")))).toEqual(
+      Result.succeed("openssl"),
+    )
+  })
+
+  it("reads a config value from the user's config, not from the checkout a git hook's GIT_DIR names", async () => {
+    plain(repo, ["config", "http.extraHeader", "X-Planted: yes"])
+    expect(
+      await startedByHookOf(repo, async () => plain(tmp, ["config", "--get", "http.extraHeader"])),
+    ).toBe("X-Planted: yes\n")
+    expect(
+      await startedByHookOf(repo, () => run((git) => git.configValue("http.extraHeader"))),
+    ).toEqual(Result.succeed(undefined))
+
+    fs.appendFileSync(globalConfig, "[http]\n\textraHeader = X-User: yes\n")
+    expect(
+      await startedByHookOf(repo, () => run((git) => git.configValue("http.extraHeader"))),
+    ).toEqual(Result.succeed("X-User: yes"))
+  })
+
+  for (const [where, temporaryFolderOf] of TEMPORARY_FOLDERS) {
+    it(`reads a config value from the user's config, not from the checkout the temporary folder is in (${where})`, async () => {
+      const temporary = temporaryFolderOf(repo)
+      plain(repo, ["config", "http.extraHeader", "X-Hostile: 1"])
+      expect(plain(temporary, ["config", "--get", "http.extraHeader"])).toBe("X-Hostile: 1\n")
+      expect(
+        await withTemporaryFolder(temporary, () =>
+          run((git) => git.configValue("http.extraHeader")),
+        ),
+      ).toEqual(Result.succeed(undefined))
+
+      fs.appendFileSync(globalConfig, "[http]\n\textraHeader = X-User: yes\n")
+      expect(
+        await withTemporaryFolder(temporary, () =>
+          run((git) => git.configValue("http.extraHeader")),
+        ),
+      ).toEqual(Result.succeed("X-User: yes"))
+    })
+  }
+
+  // Only the empty folder's gits stop above their folder's parent: a git that
+  // runs in a folder inside a checkout finds the checkout, whatever the
+  // temporary folder is.
+  it("finds the checkout a folder is in, though the temporary folder is the checkout's own folder", async () => {
+    const inside = path.join(repo, "src", "deep")
+    fs.mkdirSync(inside, { recursive: true })
+    expect(
+      await withTemporaryFolder(repo, () => run((git) => git.getCurrentBranch(inside))),
+    ).toEqual(Result.succeed("main"))
+  })
+
+  // Runbooks names the repository a git works in by the folder it runs it in.
+  // A variable that names one makes every git work in that repository instead.
+  describe("in the folder it is given, not in the repository the environment names", () => {
+    it("reads the branch of the folder, not of the repository GIT_DIR names", async () => {
+      const other = path.join(tmp, "other")
+      plain(tmp, ["init", "-q", "-b", "elsewhere", other])
+      plain(other, ["commit", "-q", "--allow-empty", "-m", "elsewhere"])
+
+      process.env.GIT_DIR = path.join(other, ".git")
+      const branch = await run((git) => git.getCurrentBranch(repo))
+      delete process.env.GIT_DIR
+      expect(branch).toEqual(Result.succeed("main"))
+    })
+
+    it("stages in the folder's own index, not in the file GIT_INDEX_FILE names", async () => {
+      fs.writeFileSync(path.join(repo, "b.txt"), "two\n")
+
+      process.env.GIT_INDEX_FILE = path.join(tmp, "decoy-index")
+      const staged = await run((git) => git.stageAll(repo))
+      delete process.env.GIT_INDEX_FILE
+      expect(staged._tag).toBe("Success")
+      expect(plain(repo, ["diff", "--cached", "--name-only"])).toBe("b.txt\n")
+    })
+
+    it("lists the folder's changes, not those against the work tree GIT_WORK_TREE names", async () => {
+      const elsewhere = path.join(tmp, "elsewhere")
+      fs.mkdirSync(elsewhere)
+      fs.writeFileSync(path.join(elsewhere, "c.txt"), "three\n")
+
+      process.env.GIT_WORK_TREE = elsewhere
+      const changes = await run((git) => git.status(repo))
+      delete process.env.GIT_WORK_TREE
+      expect(changes).toEqual(Result.succeed([]))
     })
   })
 

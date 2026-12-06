@@ -775,6 +775,18 @@ describe("GitPullRequest's run", () => {
     expect(result.logs.join("\n")).not.toContain(GITHUB)
   })
 
+  it("sends the GitHub token to github.com when GITHUB_HOST is empty, as when it is not set", async () => {
+    const result = await run(
+      {},
+      { repo: github() },
+      { env: { GITHUB_HOST: "" }, values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.pushes).toEqual([
+      { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
+    ])
+  })
+
   describe("with a login gitAuthId names", () => {
     const NAMED = "fake-named-token-3c9a"
 

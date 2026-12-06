@@ -173,6 +173,50 @@ describe("wasmBoilerplate's renderTemplate", () => {
     }
   })
 
+  // boilerplate prints nothing on success, and nothing reads what it prints
+  // on standard output: a CLI that prints without end holds memory for good.
+  it("stops a CLI that prints more than 65,536 characters on standard output, and fails the render saying so", async () => {
+    const { spawner, renderer } = makeRenderer()
+
+    const render = Effect.runPromise(Effect.result(renderer.renderTemplate("/tpl", "/out", {})))
+    await until(() => spawner.processes.length === 1)
+    spawner.processes[0]!.finish(0, [{ line: "x".repeat(65_537), source: "stdout" }])
+
+    const result = await render
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) {
+      expect(result.failure).toBeInstanceOf(RenderError)
+      expect(result.failure.message).toContain("65,536 characters")
+    }
+  })
+
+  it("stops a CLI that prints more than 1,000 lines on standard output, and takes one that prints 1,000", async () => {
+    const rendering = async (count: number) => {
+      const { spawner, renderer } = makeRenderer()
+      const render = Effect.runPromise(Effect.result(renderer.renderTemplate("/tpl", "/out", {})))
+      await until(() => spawner.processes.length === 1)
+      spawner.processes[0]!.finish(
+        0,
+        Array.from({ length: count }, (): OutputLine => ({ line: "", source: "stdout" })),
+      )
+      return render
+    }
+    expect(Result.isSuccess(await rendering(1_000))).toBe(true)
+    const stopped = await rendering(1_001)
+    expect(Result.isFailure(stopped)).toBe(true)
+    if (Result.isFailure(stopped)) expect(stopped.failure.message).toContain("1,000 lines")
+  })
+
+  it("takes a CLI that prints 65,536 characters, as a render that succeeds", async () => {
+    const { spawner, renderer } = makeRenderer()
+
+    const render = Effect.runPromise(Effect.result(renderer.renderTemplate("/tpl", "/out", {})))
+    await until(() => spawner.processes.length === 1)
+    spawner.processes[0]!.finish(0, [{ line: "x".repeat(65_535), source: "stdout" }])
+
+    expect(Result.isSuccess(await render)).toBe(true)
+  })
+
   it("writes nothing to stdout, a value least of all: the MCP server's transport is stdout", async () => {
     const files: Record<string, string> = {}
     const { spawner, renderer } = makeRenderer(files)

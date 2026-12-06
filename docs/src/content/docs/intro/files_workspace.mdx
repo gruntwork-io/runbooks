@@ -144,7 +144,7 @@ The workspace reads the changes again after each block runs, and every 3 seconds
 
 #### What the workspace shows of a change
 
-The workspace lists the first 500 changed files, in path order, and says when the repository has more. It shows a file's diff when both its committed version and the file now are text of at most 512 KB, and it shows at most 4 MB of diffs at once: a file whose diff would go past that is listed without it. A binary file is listed without a diff, and so is a symlink that leads outside the repository, which Runbooks doesn't read. A folder that git doesn't track and that is a repository of its own is listed as one entry.
+The workspace lists the first 500 changed files, in path order, and says when the repository has more. It shows a file's diff when both its committed version and the file now are text of at most 512 KB, and it shows at most 4 MB of diffs at once: a file whose diff would go past that is listed without it. A binary file is listed without a diff, and so is a symlink that leads outside the repository, which Runbooks doesn't read. A folder that git doesn't track and that is a repository of its own is listed as one entry. The git that lists the changes stops after 60 seconds, or when it prints more than 134,217,728 characters or 1,000,000 lines, and the workspace shows the error where the changes would be.
 
 ### Multiple repositories
 

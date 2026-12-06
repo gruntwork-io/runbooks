@@ -17,7 +17,11 @@ import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 import { buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
-import { tryNormalizeGitLabBaseUrl, tryNormalizeGitLabHost } from "../git/gitlab-host.ts"
+import {
+  DEFAULT_GITLAB_HOST,
+  tryNormalizeGitLabBaseUrl,
+  tryNormalizeGitLabHost,
+} from "../git/gitlab-host.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { errorMessage } from "../../errors/message.ts"
 
@@ -290,16 +294,6 @@ export const readGlabTokenForHost = (
 // ---------------------------------------------------------------------------
 // glab CLI config file (config.yml)
 // ---------------------------------------------------------------------------
-
-/**
- * The GitLab host used when a caller does not name one. The renderer resolves
- * an explicit host (an authored `host` prop, the user's pick from the host
- * picker, or a manually-entered instance URL) and threads it through; this is
- * only the fallback for single-host setups and backward compatibility. glab's
- * config.yml stores tokens per host (`hosts: { <host>: ... }`), so a self-hosted
- * instance is read by passing its host instead.
- */
-export const DEFAULT_GITLAB_HOST = "gitlab.com"
 
 /**
  * binding: the env token is bound to exactly ONE host —
