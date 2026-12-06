@@ -875,17 +875,19 @@ const signInWithKey = (s: Opened, block: string) =>
   })
 
 /**
- * What `use` answers of the fake Google provider opened with `settings` and
- * `environment`, or the message of the refusal that ends it first. The
- * provider reads its settings at its first call, `describe`.
+ * What `use` answers of the fake Google provider (`script`, the fake's own
+ * by default) opened with `settings` and `environment`, or the message of
+ * the refusal that ends it first. The provider reads its settings at its
+ * first call, `describe`.
  */
-const onGoogleFake = (
+const onGoogleFake = <A = string>(
   config: {
+    readonly script?: FakeScript
     readonly settings?: Record<string, string>
     readonly environment?: Record<string, string>
   },
-  use: (provider: CredentialProvider) => Effect.Effect<string, CredentialError>,
-) =>
+  use: (provider: CredentialProvider) => Effect.Effect<A, CredentialError>,
+): Promise<A | string> =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -906,9 +908,40 @@ const onGoogleFake = (
       }),
     ).pipe(
       Effect.match({ onFailure: (error) => error.message, onSuccess: (answer) => answer }),
-      Effect.provide(fakeCredentialProviders({ google: GOOGLE_FAKE })),
+      Effect.provide(fakeCredentialProviders({ google: config.script ?? GOOGLE_FAKE })),
       Effect.provide(Layer.succeed(FileSystem, testFileSystem({}, ["/state/s1/google"]))),
     ),
+  )
+
+/** What a sign-in left: who is signed in, what they were warned of, and the region a run gets. */
+const signedInWith = (
+  method: string,
+  fields: Record<string, string>,
+  config: Parameters<typeof onGoogleFake>[0] = {},
+) =>
+  onGoogleFake(config, (provider) =>
+    Effect.gen(function* () {
+      yield* provider.describe
+      const events = yield* Stream.runCollect(
+        provider.signIn(
+          method,
+          Object.fromEntries(
+            Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+          ),
+          { pins: {}, requirements: [] },
+        ),
+      )
+      const identity = Array.from(events).flatMap((event) =>
+        event._tag === "SignedIn" ? [event.identity] : [],
+      )[0]
+      const env = yield* provider.env
+      const region = env.values.find((value) => value.name === "GOOGLE_CLOUD_REGION")
+      return {
+        principal: identity?.principal,
+        warnings: (identity?.warnings ?? []).map((warning) => warning.message),
+        region: region === undefined ? undefined : Redacted.value(region.value),
+      }
+    }),
   )
 
 describe("GoogleAuth against the fake", () => {
@@ -1191,6 +1224,26 @@ describe("GoogleAuth against the fake", () => {
     it("reads a client variable that is only U+FEFF as set, as Rust's trim does", async () => {
       expect(await tab({ GOOGLE_OAUTH_CLIENT_CREDENTIALS: "\ufeff" })).toBe("available")
       expect(await tab({ [ID]: "\ufeff", [SECRET]: "\ufeff" })).toBe("available")
+    })
+
+    const FILE = "/home/someone/fake-client.json"
+
+    it("reads a typed id and secret of only U+0085 as no client", async () => {
+      expect(await signedInWith("oauth", { clientId: "\u0085", clientSecret: "\u0085" })).toBe(
+        NO_CLIENT,
+      )
+    })
+
+    it("reads a typed id of only U+0085 beside a client file as the file alone", async () => {
+      expect(await signedInWith("oauth", { clientId: "\u0085", clientFile: FILE })).toMatchObject({
+        principal: "fake-user@example.com",
+      })
+    })
+
+    it("reads a typed client field of only U+FEFF as given, as Rust's trim does", async () => {
+      expect(await signedInWith("oauth", { clientId: "\ufeff", clientFile: FILE })).toBe(
+        "Give clientId and clientSecret, or clientFile, not both.",
+      )
     })
 
     it("signs in with the client the block gives, with none in the environment", async () => {
@@ -2176,6 +2229,84 @@ describe("the Google fake, reading a region or zone trimmed as Rust's trim does"
 
   it("refuses a Default Region with U+FEFF at either end, or alone, as not a name", async () => {
     for (const value of kept("us-central1")) expect(await asField(value)).toBe(refusedField)
+  })
+})
+
+describe("the Google fake, reading a sign-in's fields trimmed as Rust's trim does", () => {
+  const SERVICE_ACCOUNT = "fake-deployer@fake-project-prod.iam.gserviceaccount.com"
+  const STALE = { environment: { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" } }
+  /** The script with the Default Region a field every sign-in must give. */
+  const regionRequired: FakeScript = {
+    ...GOOGLE_FAKE,
+    methods: GOOGLE_FAKE.methods.map((method) => ({
+      ...method,
+      fields: method.fields.map((field) =>
+        field.name === "defaultRegion" ? { ...field, required: true } : field,
+      ),
+    })),
+  }
+
+  it("reads a key of only U+0085 as absent, so the sign-in gives neither key nor key file", async () => {
+    expect(await signedInWith("service_account", { key: "\u0085" })).toBe(
+      "Give exactly one of key, keyFile.",
+    )
+  })
+
+  it("uses a key with U+0085 at its ends without them", async () => {
+    expect(await signedInWith("service_account", { key: `\u0085${KEY}\u0085` })).toMatchObject({
+      principal: SERVICE_ACCOUNT,
+    })
+  })
+
+  it("gives a run the Default Region without U+0085 at its ends", async () => {
+    expect(
+      await signedInWith("service_account", {
+        key: KEY,
+        defaultRegion: "\u0085europe-west1\u0085",
+      }),
+    ).toMatchObject({ region: "europe-west1" })
+  })
+
+  it("gives a run no region for a Default Region of only U+0085", async () => {
+    expect(
+      await signedInWith("service_account", { key: KEY, defaultRegion: "\u0085" }),
+    ).toMatchObject({ principal: SERVICE_ACCOUNT, region: undefined })
+  })
+
+  it("reads a gcloud configuration of only U+0085 as none, so a stale active configuration warns", async () => {
+    expect(await signedInWith("gcloud", { configuration: "\u0085" }, STALE)).toMatchObject({
+      principal: "fake-adc@example.com",
+      warnings: [
+        `gcloud's active configuration "gone" doesn't exist, so this sign-in uses the Application Default Credentials with no configuration.`,
+      ],
+    })
+  })
+
+  it("takes a required field of only U+0085 as missing", async () => {
+    expect(
+      await signedInWith(
+        "service_account",
+        { key: KEY, defaultRegion: "\u0085" },
+        { script: regionRequired },
+      ),
+    ).toBe("Default Region is required.")
+  })
+
+  it("reads a field of only U+FEFF as given: a key, a configuration that names one, a required field", async () => {
+    expect(await signedInWith("service_account", { key: "\ufeff" })).toBe(
+      "The token is not one the fake knows.",
+    )
+    expect(await signedInWith("gcloud", { configuration: "\ufeff" }, STALE)).toMatchObject({
+      principal: "fake-gcloud@example.com",
+      warnings: [],
+    })
+    expect(
+      await signedInWith(
+        "service_account",
+        { key: KEY, defaultRegion: "\ufeff" },
+        { script: regionRequired },
+      ),
+    ).toMatch(/^The defaultRegion field must be empty or a Google Cloud region/)
   })
 })
 
