@@ -2,7 +2,12 @@ import { describe, expect, it } from "bun:test"
 import { Redacted, Result, Schema } from "effect"
 import { BlockId, type BlockOutputs } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
-import { blankConstants, renderValueTemplate, type ValueSources } from "./valueTemplate.ts"
+import {
+  actionSpans,
+  blankConstants,
+  renderValueTemplate,
+  type ValueSources,
+} from "./valueTemplate.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
@@ -123,6 +128,29 @@ describe("a value template refused, where its problem starts", () => {
       at: 0,
       message: "`{{ .outputs.s.other }}` names an output block s has not given.",
     })
+  })
+})
+
+describe("the actions of a template", () => {
+  it("are found with one pass over a text where no `}}` follows a `{{`, as a title is read at open", () => {
+    // 160 KB of `{{`: each one scanned the rest of the text for a `}}`, about 40 s.
+    const text = "{{".repeat(80_000)
+    const began = performance.now()
+    const found = [...actionSpans(text)]
+    const millis = performance.now() - began
+    expect(found).toHaveLength(80_000)
+    expect(found.every((span) => span._tag === "Unclosed")).toBe(true)
+    // Far above what it takes, and far below what it took.
+    expect(millis).toBeLessThan(2_000)
+  })
+
+  it("end at the first `}}` outside a string constant, with a `{{` before it left unclosed", () => {
+    expect([...actionSpans('{{ "x" {{ .a }}')].map((span) => span._tag)).toEqual(["Action"])
+    expect([...actionSpans("{{ {{ .a }}")].map((span) => span._tag)).toEqual(["Action"])
+    expect([...actionSpans("{{ .a }} {{ .b")].map((span) => span._tag)).toEqual([
+      "Action",
+      "Unclosed",
+    ])
   })
 })
 
