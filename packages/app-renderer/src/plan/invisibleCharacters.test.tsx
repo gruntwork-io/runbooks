@@ -51,7 +51,7 @@ const HIDDEN = new RegExp(`${INVISIBLE_CHARACTER.source}|${LINE_BREAKS.source}`,
 
 /** `text` with each hidden character written as its code point, so a failure can be read. */
 const readable = (text: string): string =>
-  [...text]
+  Array.from(text)
     .map((character) =>
       HIDDEN.test(character) ? `<${codePointName(character.codePointAt(0)!)}>` : character,
     )
