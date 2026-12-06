@@ -12,7 +12,7 @@ const NONE = { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, 
 const summaryOf = (addresses: ReadonlyArray<string>) => ({
   units: [
     {
-      name: "u‮",
+      name: "u\u202e",
       planned: true,
       counts: { ...NONE, add: addresses.length },
       resources: addresses.map((address) => ({ address, action: "create", attributes: [] })),
@@ -28,7 +28,7 @@ const summaryOf = (addresses: ReadonlyArray<string>) => ({
  * characters, the last one as long as it takes.
  */
 const summaryMarkedAt = (marked: number) => {
-  const target = marked - "[U+202E]".length + "‮".length
+  const target = marked - "[U+202E]".length + "\u202e".length
   const addresses: string[] = []
   const lengthWith = (last: string) => JSON.stringify(summaryOf([...addresses, last])).length
   while (lengthWith("a".repeat(4_000)) < target) addresses.push("a".repeat(4_000))
