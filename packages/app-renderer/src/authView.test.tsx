@@ -2291,7 +2291,7 @@ describe("the tenant rows of a service principal", () => {
 })
 
 describe("names and words a provider gives, drawn in the card", () => {
-  const HOSTILE = "‮​\u0007"
+  const HOSTILE = "\u202e\u200b\u0007"
   /** Fake Fabrikam, with each of the three characters a reader can't see in its name. */
   const TENANT = { id: "00000000-0000-0000-0000-0000000fab01", name: `Fake${HOSTILE}Fabrikam` }
   const IDENTITY_OF = {
