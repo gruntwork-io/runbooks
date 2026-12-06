@@ -17,7 +17,15 @@ import { gitRemoteWebHost } from "./remote-url.ts"
 /** The default GitLab instance when no self-hosted instance is specified. */
 export const DEFAULT_GITLAB_BASE_URL = "https://gitlab.com"
 
-/** The host of DEFAULT_GITLAB_BASE_URL. */
+/**
+ * The host of DEFAULT_GITLAB_BASE_URL: the GitLab host used when a caller
+ * does not name one. The renderer resolves an explicit host (an authored
+ * `host` prop, the user's pick from the host picker, or a manually-entered
+ * instance URL) and threads it through; this is only the fallback for
+ * single-host setups and backward compatibility. glab's config.yml stores
+ * tokens per host (`hosts: { <host>: ... }`), so a self-hosted instance is
+ * read by passing its host instead.
+ */
 export const DEFAULT_GITLAB_HOST = new URL(DEFAULT_GITLAB_BASE_URL).host
 
 /**

@@ -28,7 +28,7 @@ import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
-import { markdownTree } from "./markdown.ts"
+import { drawsAsMarkdown, markdownTree } from "./markdown.ts"
 import {
   type ActionHolds,
   type Condition,
@@ -104,12 +104,39 @@ export function fillWithin(
 }
 
 /**
+ * The tree `fillMarkdown` made last of each text it was given, by the text
+ * as written, and what it made it from: the text it parsed, which is the
+ * written text with a hole for each reference, and each value put in. A
+ * caller that fills the same texts again and again keeps one, so a text
+ * that fills to the same is neither parsed nor put together again, and its
+ * tree is the same one.
+ */
+export type FilledMarkdown = Map<
+  string,
+  {
+    readonly source: string
+    readonly values: ReadonlyArray<string>
+    readonly tree: TreeNode | undefined
+  }
+>
+
+/**
  * `text`, the author's markdown, filled from `sources` as the tree the
  * window walks (`markdownTree`), each value text in it: a value is never
- * parsed. Undefined where the tree nests too deep to draw, or the text
- * holds more references than there are holes.
+ * parsed. Undefined where the tree nests too deep to draw, the text is too
+ * long to draw as markdown (`drawsAsMarkdown`), as written, or it holds more
+ * references than there are holes.
+ *
+ * What is parsed is the text with a hole for each reference, which changes
+ * only with the text the author's conditionals choose. With `kept`, a fill
+ * of `text` that parses the same and has the same values gives the tree the
+ * last one made.
  */
-export function fillMarkdown(text: string, sources: FillSources): Filled<TreeNode | undefined> {
+export function fillMarkdown(
+  text: string,
+  sources: FillSources,
+  kept?: FilledMarkdown,
+): Filled<TreeNode | undefined> {
   const taken = new Set(Array.from(text.matchAll(HOLES), ([hole]) => hole))
   const values = new Map<string, string>()
   let next = HOLE_FIRST
@@ -125,8 +152,7 @@ export function fillMarkdown(text: string, sources: FillSources): Filled<TreeNod
     return at
   }
   const { value, missing } = filledWith(text, sources, hole, "inputs", Number.POSITIVE_INFINITY)
-  const tree = short ? undefined : markdownTree(value)
-  if (tree === undefined) return { value: undefined, missing }
+  if (short || !drawsAsMarkdown(text)) return { value: undefined, missing }
   const put = (node: TreeNode): TreeNode =>
     Object.fromEntries(
       Object.entries(node).map(([key, at]) => [
@@ -138,7 +164,18 @@ export function fillMarkdown(text: string, sources: FillSources): Filled<TreeNod
             : at,
       ]),
     ) as TreeNode
-  return { value: put(tree), missing }
+  const held = Array.from(values.values())
+  const last = kept?.get(text)
+  if (
+    last?.source === value &&
+    last.values.length === held.length &&
+    last.values.every((one, at) => one === held[at])
+  )
+    return { value: last.tree, missing }
+  const parsed = markdownTree(value)
+  const tree = parsed === undefined ? undefined : put(parsed)
+  kept?.set(text, { source: value, values: held, tree })
+  return { value: tree, missing }
 }
 
 /**

@@ -63,6 +63,10 @@ Runbook tests use IDs too: each step in `runbook_test.yml` names the block it ru
 
 In Runbooks, most blocks show a small **ID** badge in their top-right corner. `<TemplateInline>` doesn't, and neither does an `<Inputs>` block nested inside another block. Hover over the badge (or Tab to it) to see the block's ID, and click it to copy the ID to your clipboard.
 
+## Long text in a block
+
+A block's `description` is inline markdown, as is each text prop that says so in its table, such as an `<Admonition>`'s `title` or a `<Command>`'s `successMessage`. Each text is drawn as markdown up to 1,000 characters. A longer one is drawn as plain text, its markdown marks as you wrote them. The count is of the text as written, so a `{{ .inputs.name }}` counts as its 18 characters, whatever its value is. To say more, split the text over blocks, or write it as markdown in the runbook around them.
+
 ## Progress
 
 The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count next to the session name, such as "2 of 5 steps done", says how many steps are done. Until every step is done, clicking the count scrolls to the next step that isn't. Each click goes on to the one after the last it went to, and from the last back to the first. A step in a hidden [chapter](/authoring/blocks/chapter) shows its chapter first. A window narrower than 1250 pixels, or zoomed in until its page is, shows only the bar. After a jump, by the count, **Jump to section**, a chapter's bar, Contents or links, or a link to a block, a screen reader hears where the user is among the steps, such as "At step 3 of 5", "Before step 3 of 5" or "After step 5 of 5", at any width.

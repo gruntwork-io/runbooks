@@ -107,15 +107,15 @@ export const GIT_WRITE_DEADLINE_MS = 10 * 60_000
 export const GIT_ANSWER_BOUNDS: OutputBounds = { chars: 65_536, lines: 1_000 }
 
 /**
- * How much of its stdout a git that lists holds (status, diff, ls-files
- * and the summary of a commit, which names each file it adds): 134,217,728
- * characters (128 MiB) and 1,000,000 lines. On an Apple M4 Max with Git
- * 2.54, `status` of 200,000 untracked files printed 7.2 MB (36 characters a
- * path), `ls-files -t -z` of 200,000 files 7.0 MB, and a commit of 20,000
- * new files 1.1 MB in 20,002 lines (57 characters a file), one run each. So
- * 128 MiB holds the listing of a million files at 120 characters a path,
- * and a million lines a commit that adds a million files. A repository
- * with more fails the call that lists it, naming this limit.
+ * How much of its stdout a git that lists holds (status, diff, ls-files):
+ * 134,217,728 characters (128 MiB) and 1,000,000 lines. On an Apple M4 Max
+ * with Git 2.54, `status` of 200,000 untracked files printed 7.2 MB (36
+ * characters a path) and `ls-files -t -z` of 200,000 files 7.0 MB, one run
+ * each. So 128 MiB holds the listing of a million files at 120 characters a
+ * path. A repository with more fails the call that lists it, naming this
+ * limit. A git that writes (add, update-index, commit) has none: nothing
+ * reads what it prints, and a commit prints its summary, which names each
+ * file it adds, after it moves the branch.
  */
 export const GIT_LISTING_BOUNDS: OutputBounds = { chars: 128 * 1024 ** 2, lines: 1_000_000 }
 

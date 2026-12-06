@@ -803,6 +803,17 @@ describe("resolveRef", () => {
       expect(result).toEqual(Result.succeed({ ref: "main", path: "runbooks/x" }))
     })
 
+    it("counts a character past U+FFFF, such as an emoji, once, not as the two UTF-16 units it takes", async () => {
+      // 9,999,892 emoji after the 52 characters of an id and `refs/heads/`:
+      // the same 10,000,000 characters as above, in 19,999,836 UTF-16 units.
+      const emoji: OutputLine = {
+        line: `${SHA}\trefs/heads/${"\u{1f600}".repeat(REF_LIST_MAX_CHARS - 56 - 52)}`,
+        source: "stdout",
+      }
+      const result = await resolveWith([emoji, WARNING, MAIN])
+      expect(result).toEqual(Result.succeed({ ref: "main", path: "runbooks/x" }))
+    })
+
     it("fails on one character more, saying the remote lists more than Runbooks reads", async () => {
       const result = await resolveWith([branchOf(REF_LIST_MAX_CHARS - 55), WARNING, MAIN])
       expect(result).toEqual(
