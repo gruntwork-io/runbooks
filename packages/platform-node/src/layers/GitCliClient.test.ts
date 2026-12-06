@@ -1787,6 +1787,25 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     ).toEqual(Result.succeed("a".repeat(65_535)))
   })
 
+  it("holds an answer of 1,000 lines, and stops one of 1,001, naming 1,000 lines", async () => {
+    const answered = (count: number) =>
+      printing(
+        (client) => client.getCurrentBranch(os.tmpdir()),
+        () => Array.from({ length: count }, () => line("main")),
+      )
+    expect(await answered(1_000)).toEqual(Result.succeed("main"))
+    expect(stoppedFor(await answered(1_001), "1,000 lines")).toBe(true)
+  })
+
+  it("stops a listing of more than 134,217,728 characters, its last line's break counted", async () => {
+    const listed = (characters: number) =>
+      printing(
+        (client) => client.status(os.tmpdir()),
+        () => [line("a".repeat(characters))],
+      )
+    expect(stoppedFor(await listed(134_217_728), "134,217,728 characters")).toBe(true)
+  })
+
   it("counts a character as one however many bytes or UTF-16 units it takes, so 65,535 emoji are an answer", async () => {
     const answered = (count: number, character: string) =>
       printing(
@@ -1850,6 +1869,29 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     expect(error.stderr).toContain("printed 0\n")
     expect(error.stderr).toContain("printed 1000000")
     expect(error.stderr).not.toContain("printed 500000")
+  })
+
+  it("gives the committed text of a file of 1,048,576 characters, its last line break counted, and none of one character more", async () => {
+    const SHA = "a".repeat(40)
+    const entriesFor = (length: number) =>
+      printing(
+        (client) => client.diff(os.tmpdir()),
+        (args) => {
+          if (args[0] === "rev-parse") return [line(SHA)]
+          if (args[0] === "diff")
+            return [line(`:100644 100644 ${SHA} ${SHA} M\0f.txt\0` + "1\t1\tf.txt\0")]
+          return [line("t".repeat(length))]
+        },
+      )
+    const shown = (outcome: Awaited<ReturnType<typeof entriesFor>>) =>
+      Result.isSuccess(outcome)
+        ? outcome.success.map(({ originalContent, originalTooLarge }) => [
+            originalContent?.length,
+            originalTooLarge,
+          ])
+        : outcome
+    expect(shown(await entriesFor(1_048_575))).toEqual([[1_048_575, undefined]])
+    expect(shown(await entriesFor(1_048_576))).toEqual([[undefined, true]])
   })
 
   it("gives no committed text for a file longer than 1,048,576 characters, and the text of the others, one longer than an answer too", async () => {
