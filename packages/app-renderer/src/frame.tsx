@@ -593,6 +593,13 @@ export function BlockFrame({
     setWasDone(done)
     setOpened(false)
   }
+  // What it said of an answer is of the run before once the block starts over.
+  const idle = status?._tag === "Idle"
+  const [wasIdle, setWasIdle] = useState(idle)
+  if (wasIdle !== idle) {
+    setWasIdle(idle)
+    if (idle) setSaid(undefined)
+  }
   // An agent's Update waits for the person to approve the changes the block shows: they stay in sight.
   const folded =
     folds &&
