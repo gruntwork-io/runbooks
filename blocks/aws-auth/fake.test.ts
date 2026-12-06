@@ -135,3 +135,63 @@ describe("the AWS fake's refusal of detection sources", () => {
     ).toEqual({ result: { found: false } })
   })
 })
+
+describe("the AWS fake's refusal of a sign-in's fields", () => {
+  const fields = (method: string, names: string) =>
+    `the ${method} method has no field ${names}: its fields are ${
+      {
+        credentials: "accessKeyId, secretAccessKey, sessionToken, defaultRegion",
+        sso: "ssoStartUrl, ssoRegion, defaultRegion",
+        profile: "profile, defaultRegion",
+      }[method]
+    }`
+
+  it("names every field its method lacks, sorted and shown only as an identifier, with the method's own", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    expect(await refused(session.signIn("credentials", { ...KEYS, zzz: "1", aaa: "2" }))).toEqual(
+      invalid(fields("credentials", "aaa, zzz")),
+    )
+    expect(
+      await refused(session.signIn("credentials", { ...KEYS, "a b": "1", "c d": "2" })),
+    ).toEqual(
+      invalid(
+        fields(
+          "credentials",
+          "(a name that is not an identifier), (a name that is not an identifier)",
+        ),
+      ),
+    )
+    expect(await refused(session.signIn("profile", { profile: "fake-dev", x: "1" }))).toEqual(
+      invalid(fields("profile", "x")),
+    )
+  })
+
+  it("names the fields it lacks with the ones it needs, the needed first, joined by a semicolon", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    expect(await refused(session.signIn("sso", { zzz: "1", ssoStartUrl: "" }))).toEqual(
+      invalid(`the sso method needs ssoStartUrl; ${fields("sso", "zzz")}`),
+    )
+    expect(await refused(session.signIn("credentials", { zzz: "1", aaa: "2" }))).toEqual(
+      invalid(
+        `the credentials method needs accessKeyId, secretAccessKey; ${fields("credentials", "aaa, zzz")}`,
+      ),
+    )
+  })
+
+  it("refuses a profile it doesn't list by the files that would hold it, after the region, naming the profiles", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    const none = (shown: string) =>
+      invalid(
+        `there is no AWS profile ${shown} in ~/.aws/config or ~/.aws/credentials: the profiles are fake-dev`,
+      )
+    expect(await refused(session.signIn("profile", { profile: "nope" }))).toEqual(none('"nope"'))
+    expect(await refused(session.signIn("profile", { profile: 'n"o\n' }))).toEqual(
+      none('"n\\"o\\n"'),
+    )
+    expect(
+      await refused(session.signIn("profile", { profile: "nope", defaultRegion: "bad" })),
+    ).toEqual(
+      invalid('the defaultRegion field is invalid: "bad" is not an AWS region name like us-east-1'),
+    )
+  })
+})
