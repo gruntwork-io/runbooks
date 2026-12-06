@@ -25,6 +25,30 @@ describe("tooMuchMarkdown", () => {
     })
   })
 
+  describe("a fenced block indented under a list item", () => {
+    /** A numbered step with a script of `count` lines of marks under it, indented by `spaces`. */
+    const step = (spaces: number, count: number) => {
+      const indent = " ".repeat(spaces)
+      return `1. Run it\n${indent}\`\`\`sh\n${`${indent}[[ -f a ]] | b *\n`.repeat(count)}${indent}\`\`\`\n`
+    }
+
+    it.each([2, 3, 4, 8])(
+      "holds code, whose marks are not counted, indented by %d spaces",
+      (spaces) => {
+        expect(tooMuchMarkdown(repeated(step(spaces, 3_000), 1))).toBeUndefined()
+      },
+    )
+
+    it("ends at a closing fence of any indentation, and the items after it count again", () => {
+      // The step is the first item, so the last of the 5,000 after the fence is the one past the limit.
+      const closed = `1. Run it\n    \`\`\`sh\n${"    - a\n".repeat(6_000)}         \`\`\`\n${"- a\n".repeat(MAX_LIST_ITEMS)}`
+      expect(tooMuchMarkdown(repeated(closed, 1))).toEqual({
+        of: "listItems",
+        at: { line: FIRST + 2 + 6_000 + 1 + MAX_LIST_ITEMS - 1, column: 1 },
+      })
+    })
+  })
+
   describe("a fenced block in a quote", () => {
     /** A fenced block in a quote of `count` lines of marks. */
     const quotedCode = (count: number) => `> \`\`\`sh\n${"> * a | [b]\n".repeat(count)}> \`\`\`\n`
