@@ -10,14 +10,16 @@ import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services
 import { unreadablePlanText } from "./jsonLimits.ts"
 import {
   emptyCounts,
-  type FileSummary,
-  mergeFileSummaries,
+  HELD_PLAN_CHARS,
+  mergingFileSummaries,
   type PlanDirFile,
   type PlanSummary,
   summarizeFile,
 } from "./summary.ts"
 
 const MiB = 1024 * 1024
+
+const COUNT = new Intl.NumberFormat("en-US")
 
 /**
  * What reading a plan folder reads at most. OpenTofu writes a plan of
@@ -64,7 +66,8 @@ const readJson = (fs: FileSystemShape, entry: WalkEntry): Effect.Effect<PlanDirF
  * link is not followed: the walk lists it as neither a file nor a folder.
  * Past a bound in READ_LIMITS it reads no more, and the summary says some
  * was left unread (`unread`). Each file is summarized as it is read, and
- * its parse dropped, so the folder holds one file's parse at a time.
+ * its parse dropped, so the folder holds one file's parse at a time, and
+ * the units it holds are cut to `HELD_PLAN_CHARS` as they come.
  */
 export const readPlanDir = (
   dir: string,
@@ -75,22 +78,23 @@ export const readPlanDir = (
       fs.walk(dir).pipe(Stream.take(READ_LIMITS.entries + 1)),
     )
     let unread = entries.length > READ_LIMITS.entries
-    const parts: FileSummary[] = []
+    const merge = mergingFileSummaries(HELD_PLAN_CHARS)
+    let files = 0
     let totalBytes = 0
     for (const entry of entries.slice(0, READ_LIMITS.entries)) {
       if (!isJsonFile(entry)) continue
-      if (parts.length === READ_LIMITS.files) {
+      if (files === READ_LIMITS.files) {
         unread = true
         break
       }
       const relativePath = entry.relativePath.split("\\").join("/")
       if (entry.size > READ_LIMITS.fileBytes) {
-        const size = Math.ceil(entry.size / MiB)
-        parts.push(
+        files++
+        merge.add(
           summarizeFile({
             relativePath,
             content: {
-              error: `The plan file is ${size} MiB, more than the ${READ_LIMITS.fileBytes / MiB} MiB Runbooks reads.`,
+              error: `The plan file is ${COUNT.format(entry.size)} bytes, more than the ${COUNT.format(READ_LIMITS.fileBytes)} (${READ_LIMITS.fileBytes / MiB} MiB) Runbooks reads.`,
             },
           }),
         )
@@ -101,9 +105,10 @@ export const readPlanDir = (
         continue
       }
       totalBytes += entry.size
-      parts.push(summarizeFile({ relativePath, content: yield* readJson(fs, entry) }))
+      files++
+      merge.add(summarizeFile({ relativePath, content: yield* readJson(fs, entry) }))
     }
-    const summary = mergeFileSummaries(parts)
+    const summary = merge.finish()
     if (summary === null) {
       return unread
         ? Option.some<PlanSummary>({ units: [], totals: emptyCounts(), unread: true })

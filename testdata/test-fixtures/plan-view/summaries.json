@@ -15828,7 +15828,7 @@
       {
         "relativePath": "live/huge/tfplan.json",
         "content": {
-          "error": "The plan file is 65 MiB, over the 64 MiB Runbooks reads."
+          "error": "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads."
         }
       }
     ],
@@ -15853,7 +15853,7 @@
         {
           "name": "live/huge",
           "planned": false,
-          "error": "The plan file is 65 MiB, over the 64 MiB Runbooks reads.",
+          "error": "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
           "counts": {
             "add": 0,
             "change": 0,

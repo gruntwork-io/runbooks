@@ -837,41 +837,132 @@ export function summarizeFile(file: PlanDirFile): FileSummary {
   return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
 }
 
+/** A unit, and the length of its JSON. */
+interface Sized {
+  readonly unit: PlanUnit
+  readonly size: number
+}
+
+const sized = (unit: PlanUnit): Sized => ({ unit, size: JSON.stringify(unit).length })
+
+/** `a` and `b` by name, as a summary lists its units. */
+const byName = (a: PlanUnit, b: PlanUnit): number => a.name.localeCompare(b.name)
+
+/**
+ * The most JSON a folder's units hold while its files are read
+ * (`mergingFileSummaries`): 4 MiB, four times the 1 MiB a run keeps
+ * (`LIMITS.maxPlanChars`). A unit of 500 resources of 100 short attributes
+ * is 1.6 MB of JSON and some 11 MB of heap, so a folder of 400 of them held
+ * whole is 630 MB of JSON, more than a string can be (512 Mi characters),
+ * and 4 GB of heap. What is cut at 4 MiB is what `fitPlan` cuts at 1 MiB,
+ * made sooner and never more of it, so nothing is lost by it.
+ */
+export const HELD_PLAN_CHARS = 4 * 1024 * 1024
+
+/** What a folder's files give, joined a file at a time (`mergingFileSummaries`). */
+export interface FileMerge {
+  /** Joins what one more file gave. */
+  readonly add: (part: FileSummary) => void
+  /** The summary of every file added, or null when none gave a plan or a report. */
+  readonly finish: () => PlanSummary | null
+}
+
 /**
  * The summary of every plan and report in the plan folder, as each file
- * gave it, or null when there's neither. A unit a later file names again
+ * gave it: `add` each, then `finish`. A unit a later file names again
  * takes its place; a report gives each unit it names its result, and a unit
  * of its own where no plan was written.
+ *
+ * The units held are cut to `heldChars` of JSON as they come: from the
+ * last unit back, as `fitPlan` cuts, each unit's attributes, then its
+ * resources and outputs, then whole units. A unit left out is counted
+ * (`omittedUnits`), and its changes are in the totals. A cut is made only
+ * when what is held is past `heldChars`, a size `fitPlan` cuts to as well,
+ * and more units never un-cut a unit: so `fitPlan` of the result, to any
+ * size of at most `heldChars`, is `fitPlan` of the whole.
  */
-export function mergeFileSummaries(parts: Iterable<FileSummary>): PlanSummary | null {
-  const units = new Map<string, PlanUnit>()
+export function mergingFileSummaries(heldChars: number): FileMerge {
+  /** The units held, in order by name. */
+  const held: Sized[] = []
+  /** The length of the held units' JSON. */
+  let size = 0
+  /** What each unit counted, those left out among them, by name: the totals are their sum. */
+  const counts = new Map<string, PlanCounts>()
+  const omitted = new Set<string>()
   const reports: ReportEntry[] = []
 
-  for (const part of parts) {
-    if (part._tag === "Unit") units.set(part.unit.name, part.unit)
-    // Not `push(...part.entries)`: V8 refuses a call with a few hundred thousand arguments.
-    else if (part._tag === "Report") for (const entry of part.entries) reports.push(entry)
-  }
-
-  for (const entry of reports) {
-    const unit = units.get(entry.name)
-    const fromReport = {
-      result: entry.result,
-      ...(entry.reason ? { reason: entry.reason } : {}),
-      ...(entry.cause ? { cause: entry.cause } : {}),
+  /** Where a unit named `name` goes: after the held units that sort before it or with it. */
+  const placeOf = (name: string): number => {
+    let low = 0
+    let high = held.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if ((held[middle]?.unit.name ?? "").localeCompare(name) <= 0) low = middle + 1
+      else high = middle
     }
-    units.set(
-      entry.name,
-      unit ? { ...unit, ...fromReport } : { ...unplannedUnit(entry.name), ...fromReport },
-    )
+    return low
   }
 
-  if (units.size === 0) return null
-  const sorted = [...units.values()].sort((a, b) => a.name.localeCompare(b.name))
-  return {
-    units: sorted,
-    totals: sorted.reduce<PlanCounts>((sum, unit) => addCounts(sum, unit.counts), emptyCounts()),
+  /** Cuts the held units as `fitPlan` cuts them, until what is held is `heldChars` or less. */
+  const shrink = (): void => {
+    size = cutDetail(held, size, heldChars)
+    while (size > heldChars) {
+      const last = held.pop()
+      if (last === undefined) return
+      size -= last.size
+      omitted.add(last.unit.name)
+    }
   }
+
+  const addUnit = (unit: PlanUnit): void => {
+    const earlier = held.findIndex((entry) => entry.unit.name === unit.name)
+    if (earlier >= 0) size -= held.splice(earlier, 1)[0]?.size ?? 0
+    omitted.delete(unit.name)
+    counts.set(unit.name, unit.counts)
+    const entry = sized(unit)
+    held.splice(placeOf(unit.name), 0, entry)
+    size += entry.size
+    if (size > heldChars) shrink()
+  }
+
+  return {
+    add: (part) => {
+      if (part._tag === "Unit") addUnit(part.unit)
+      // Not `push(...part.entries)`: V8 refuses a call with a few hundred thousand arguments.
+      else if (part._tag === "Report") for (const entry of part.entries) reports.push(entry)
+    },
+    finish: () => {
+      const units = new Map(held.map((entry) => [entry.unit.name, entry.unit]))
+      for (const entry of reports) {
+        const unit = units.get(entry.name)
+        // A unit left out has no detail to give a result to.
+        if (unit === undefined && omitted.has(entry.name)) continue
+        const fromReport = {
+          result: entry.result,
+          ...(entry.reason ? { reason: entry.reason } : {}),
+          ...(entry.cause ? { cause: entry.cause } : {}),
+        }
+        units.set(
+          entry.name,
+          unit ? { ...unit, ...fromReport } : { ...unplannedUnit(entry.name), ...fromReport },
+        )
+        if (!counts.has(entry.name)) counts.set(entry.name, emptyCounts())
+      }
+      if (counts.size === 0) return null
+      return {
+        units: [...units.values()].sort(byName),
+        totals: [...counts.values()].reduce<PlanCounts>(addCounts, emptyCounts()),
+        ...(omitted.size > 0 ? { omittedUnits: omitted.size } : {}),
+      }
+    },
+  }
+}
+
+/** The summary of the files `parts` give, all held (`mergingFileSummaries`). */
+export function mergeFileSummaries(parts: Iterable<FileSummary>): PlanSummary | null {
+  const merge = mergingFileSummaries(Number.POSITIVE_INFINITY)
+  for (const part of parts) merge.add(part)
+  return merge.finish()
 }
 
 /**
@@ -884,8 +975,6 @@ export const summarizePlanDir = (files: readonly PlanDirFile[]): PlanSummary | n
 // ---------------------------------------------------------------------------
 // The size the summary is held at
 // ---------------------------------------------------------------------------
-
-const sizeOf = (value: PlanSummary | PlanUnit): number => JSON.stringify(value).length
 
 /** `unit` with no resource's attributes listed, each counted. */
 function withoutAttributes(unit: PlanUnit): PlanUnit {
@@ -919,6 +1008,40 @@ function withoutResources(unit: PlanUnit): PlanUnit {
 }
 
 /**
+ * Cuts the detail of `units`, the length of whose JSON is `size`, from the
+ * last unit back until it is `maxChars` or less: each unit's attributes
+ * first, then, if that is not enough, each unit's resources and outputs.
+ * Gives the length they come to. Each unit is measured again only when it is
+ * cut.
+ */
+function cutDetail(units: Sized[], size: number, maxChars: number): number {
+  for (const cut of [withoutAttributes, withoutResources]) {
+    for (let i = units.length - 1; i >= 0 && size > maxChars; i--) {
+      const entry = units[i]
+      if (entry === undefined) continue
+      const unit = cut(entry.unit)
+      if (unit === entry.unit) continue
+      const next = sized(unit)
+      size += next.size - entry.size
+      units[i] = next
+    }
+  }
+  return size
+}
+
+/**
+ * What stands for a summary that couldn't be measured or cut, because its
+ * JSON was longer than a string can be: one unit that says so, the totals
+ * whole, and each unit counted as left out.
+ */
+const unfitted = (summary: PlanSummary): PlanSummary => ({
+  units: [unreadUnit("(all units)", "The plans are too large for Runbooks to summarize.")],
+  totals: summary.totals,
+  omittedUnits: summary.units.length + (summary.omittedUnits ?? 0),
+  ...(summary.unread === true ? { unread: true as const } : {}),
+})
+
+/**
  * `summary`, its JSON at most `maxChars` characters long, as a run's view
  * and its saved run hold it. Past that, it leaves out detail from the last
  * unit back, least first: each resource's attributes, then the resources
@@ -929,23 +1052,25 @@ function withoutResources(unit: PlanUnit): PlanUnit {
  * and no unit.
  *
  * Each unit's JSON is measured once, and again only when it is cut: the
- * summary's size changes by what that unit's does.
+ * summary's size is theirs and the rest's, so no string is longer than one
+ * unit's. A summary too large for even that gives `unfitted`.
  */
 export function fitPlan(summary: PlanSummary, maxChars: number): PlanSummary {
-  let size = sizeOf(summary)
-  if (size <= maxChars) return summary
-  const units = summary.units.map((unit) => ({ unit, size: sizeOf(unit) }))
-  for (const cut of [withoutAttributes, withoutResources]) {
-    for (let i = units.length - 1; i >= 0 && size > maxChars; i--) {
-      const entry = units[i]
-      if (entry === undefined) continue
-      const unit = cut(entry.unit)
-      if (unit === entry.unit) continue
-      const next = sizeOf(unit)
-      size += next - entry.size
-      units[i] = { unit, size: next }
-    }
+  try {
+    return fitted(summary, maxChars)
+  } catch (error) {
+    // JSON.stringify refuses a string past the engine's limit.
+    if (error instanceof RangeError) return unfitted(summary)
+    throw error
   }
+}
+
+function fitted(summary: PlanSummary, maxChars: number): PlanSummary {
+  const units = summary.units.map(sized)
+  const rest = JSON.stringify({ ...summary, units: [] }).length
+  let size = units.reduce((sum, entry) => sum + entry.size, rest) + Math.max(units.length - 1, 0)
+  if (size <= maxChars) return summary
+  size = cutDetail(units, size, maxChars)
   if (size <= maxChars) return { ...summary, units: units.map((entry) => entry.unit) }
 
   // Whole units, from the end: each takes its JSON and a comma with it.

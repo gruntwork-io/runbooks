@@ -2814,20 +2814,23 @@ describe("ViewPlan", () => {
           },
           {
             relativePath: "live/huge/tfplan.json",
-            content: { error: "The plan file is 65 MiB, over the 64 MiB Runbooks reads." },
+            content: {
+              error:
+                "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
+            },
           },
         ])!,
       )
       expect(nameOf(unitRow("live/broken"))).toBe("live/broken: Failed. The file isn't valid JSON.")
       expect(nameOf(unitRow("live/huge"))).toBe(
-        "live/huge: Failed. The plan file is 65 MiB, over the 64 MiB Runbooks reads.",
+        "live/huge: Failed. The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
       )
       const results = screen.getByRole("group", { name: "Units by result" })
       expect(within(results).getByRole("button", { name: /2 failed/ }).isConnected).toBe(true)
 
       await user.click(unitRow("live/huge"))
       expect(textOf(detail("live/huge"))).toContain(
-        "The plan file could not be read: The plan file is 65 MiB, over the 64 MiB Runbooks reads.",
+        "The plan file could not be read: The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
       )
     })
 

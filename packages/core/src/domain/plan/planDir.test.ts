@@ -108,7 +108,7 @@ describe("readPlanDir", () => {
     expect(broken.resources).toEqual([])
   })
 
-  it("doesn't read a file over the size limit, and says how big it is, in whole MiB", async () => {
+  it("doesn't read a file over the size limit, and says how many bytes it is, and the limit in bytes", async () => {
     const { fs, reads } = sized([
       ["live/huge/tfplan.json", 65 * MiB],
       ["live/more/tfplan.json", 200 * MiB],
@@ -116,18 +116,18 @@ describe("readPlanDir", () => {
     const summary = await readSome(fs)
     expect(unitIn(summary, "live/huge")).toMatchObject({
       planned: false,
-      error: "The plan file is 65 MiB, more than the 64 MiB Runbooks reads.",
+      error: "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
     })
     expect(unitIn(summary, "live/more").error).toBe(
-      "The plan file is 200 MiB, more than the 64 MiB Runbooks reads.",
+      "The plan file is 209,715,200 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
     )
     expect(reads).toEqual([])
   })
 
-  it("says a file one byte over the size limit is more than 64 MiB, not 64 MiB", async () => {
+  it("says a file one byte over the size limit is that many bytes, not 64 MiB or 65", async () => {
     const { fs } = sized([["live/edge/tfplan.json", 64 * MiB + 1]])
     expect(unitIn(await readSome(fs), "live/edge").error).toBe(
-      "The plan file is 65 MiB, more than the 64 MiB Runbooks reads.",
+      "The plan file is 67,108,865 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
     )
   })
 
@@ -321,8 +321,8 @@ describe("readPlanDir's bounds on a folder", () => {
 
 describe("readPlanDir's memory", () => {
   it("holds one file's parse at a time, however many files it reads", async () => {
-    // A million objects parse to about 70 MiB of heap: the eight files of them read here, held at once, are over 500.
-    const text = `[${"{},".repeat(1_000_000)}0]`
+    // 600,000 objects parse to about 42 MiB of heap: held at once, three of the eight files read here are 126.
+    const text = `[${"{},".repeat(600_000)}0]`
     const heaps: number[] = []
     const fs: FileSystemShape = {
       ...testFileSystem(),
@@ -339,9 +339,49 @@ describe("readPlanDir's memory", () => {
     const [first = 0] = heaps
     const last = heaps.at(-1) ?? 0
     // What the eighth read still holds of the seven files before it. The collector scans the stack
-    // conservatively, so it may keep the last of them, or a few, but not all.
-    expect(Math.round((last - first) / MiB)).toBeLessThan(250)
+    // conservatively, so it may keep the last of them, or two, but not three.
+    expect(Math.round((last - first) / MiB)).toBeLessThan(100)
   })
+})
+
+describe("readPlanDir's bounds on what the files hold together", () => {
+  /** A plan of 500 resources of 100 short attributes each: 0.6 MB, and 1.6 MB of JSON as a unit. */
+  const dense = JSON.stringify({
+    format_version: "1.2",
+    resource_changes: Array.from({ length: 500 }, (_, i) => ({
+      address: `aws_x.r${i}`,
+      change: {
+        actions: ["create"],
+        before: null,
+        after: Object.fromEntries(
+          Array.from({ length: 100 }, (_unused, k) => [`a${k}`, `${i % 10}`]),
+        ),
+      },
+    })),
+  })
+
+  it("holds at most 4 MiB of the units of 400 files of dense plans, with every unit counted", async () => {
+    const files = Array.from(
+      { length: 400 },
+      (_, i) => [`u${String(i).padStart(4, "0")}/tfplan.json`, dense.length] as const,
+    )
+    const fs: FileSystemShape = {
+      ...testFileSystem(),
+      walk: () => walkOf(files),
+      readFileUpTo: () => Effect.succeed({ text: dense, truncated: false }),
+    }
+    const summary = await readSome(fs)
+    // Kept whole, they are 20 million attributes and 630 MB of JSON.
+    const attributes = summary.units
+      .flatMap((u) => u.resources)
+      .reduce((sum, r) => sum + r.attributes.length, 0)
+    expect(attributes).toBeLessThan(100_000)
+    expect(JSON.stringify(summary).length).toBeLessThanOrEqual(4_194_304)
+    // Counted whole: what is left out is counted, and its changes are in the totals.
+    expect(summary.units.length + (summary.omittedUnits ?? 0)).toBe(400)
+    expect(summary.totals.add).toBe(200_000)
+    expect(summary.units.every((u) => u.counts.add === 500)).toBe(true)
+  }, 120_000)
 })
 
 describe("readPlanDir's bounds on what a file holds", () => {
