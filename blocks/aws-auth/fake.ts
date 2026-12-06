@@ -6,11 +6,11 @@
  * detection source finds a login under that name. A run gets the Default
  * Region a sign-in held as AWS_REGION, as the plugin gives it, and the
  * block's own, else us-east-1, when the sign-in held none or the login was
- * found. It refuses what the plugin
- * refuses, in the plugin's words: a Default Region or SSO Region that is no
- * region name, a setting other than the block's Default Region, an env
- * source's prefix that is not upper-case letters, digits and underscores
- * ending in one, and an account pin that is not 12 digits. Its logins:
+ * found. It refuses what the plugin refuses, in the plugin's words: a
+ * Default Region or SSO Region that is no region name, a setting other than
+ * the block's Default Region, an env source's prefix that is not upper-case
+ * letters, digits and underscores ending in one, an account pin that is not
+ * 12 digits, and an SSO Start URL that is not an https:// URL. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
  *   user in account 111111111111, which it comes with, and with no role, as
@@ -122,6 +122,21 @@ const accountPinCheck = (id: string): string | undefined =>
     ? undefined
     : `the account pin is invalid: ${quoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
 
+/** The longest SSO Start URL the plugin takes, in bytes. */
+const MAX_START_URL_BYTES = 2048
+
+/**
+ * The plugin's check of the SSO Start URL: `https://` and a host, at most 2048
+ * bytes, and no white space (Unicode's, as Rust's `char::is_whitespace`).
+ */
+const startUrlCheck = (value: string): string | undefined =>
+  value.length > "https://".length &&
+  value.startsWith("https://") &&
+  new TextEncoder().encode(value).length <= MAX_START_URL_BYTES &&
+  !/\p{White_Space}/u.test(value)
+    ? undefined
+    : "the ssoStartUrl field should be your AWS access portal's https:// URL, like https://my-org.awsapps.com/start"
+
 /** The field every method has: the region a run gets when the credential names none. */
 const DEFAULT_REGION = {
   name: "defaultRegion",
@@ -135,7 +150,11 @@ export const AWS_FAKE: FakeScript = {
   names: { token: "AWS_SECRET_ACCESS_KEY" },
   fieldNames: { defaultRegion: "AWS_REGION" },
   fieldDefaults: { defaultRegion: { otherwise: "us-east-1" } },
-  fieldChecks: { defaultRegion: regionCheck("defaultRegion"), ssoRegion: regionCheck("ssoRegion") },
+  fieldChecks: {
+    defaultRegion: regionCheck("defaultRegion"),
+    ssoRegion: regionCheck("ssoRegion"),
+    ssoStartUrl: startUrlCheck,
+  },
   settingChecks,
   prefixCheck,
   pinChecks: {
