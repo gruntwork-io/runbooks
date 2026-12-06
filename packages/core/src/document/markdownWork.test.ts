@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS, tooMuchMarkdown } from "./markdownWork.ts"
+import { MAX_NESTING } from "./mdx.ts"
 
 /** A runbook of `lines` repeated `count` times, after a heading and a blank line. */
 const repeated = (lines: string, count: number) => `# Deploy\n\n${lines.repeat(count)}`
@@ -173,6 +174,93 @@ describe("tooMuchMarkdown", () => {
       expect(tooMuchMarkdown(repeated(text, MAX_INLINE_MARKS + 1))?.of).toBe(
         counts ? "marks" : undefined,
       )
+    })
+  })
+
+  describe("the quotes and list items a line opens", () => {
+    /** What a line holds too much of, after a heading and a blank line. */
+    const crowded = (line: string): unknown => tooMuchMarkdown(repeated(`${line}\n`, 1))
+
+    it.each([
+      ["`>`", ">", 1],
+      ["`> `", "> ", 1],
+      ["`- `, each a list and its item", "- ", 2],
+      ["`1. `, each a list and its item", "1. ", 2],
+      ["`* `, each a list and its item", "* ", 2],
+    ])(
+      "refuses a line of %s nested past the limit, at the one past it",
+      (_what, marker, levels) => {
+        const most = Math.floor(MAX_NESTING / levels)
+        expect(crowded(`${marker.repeat(most)}a`)).toBeUndefined()
+        expect(crowded(`${marker.repeat(most + 1)}a`)).toEqual({
+          tooDeep: { line: FIRST, column: marker.length * most + 1 },
+        })
+      },
+    )
+
+    it("counts a quote and a list item each line opens, in any order", () => {
+      // Each `> - ` three levels: 33 of them 99, a quote 100, its list item past the limit.
+      expect(crowded(`${"> - ".repeat(33)}>a`)).toBeUndefined()
+      expect(crowded(`${"> - ".repeat(34)}a`)).toEqual({
+        tooDeep: { line: FIRST, column: 4 * 33 + 3 },
+      })
+      // A line inside quotes, then a list.
+      expect(crowded(`${"> ".repeat(MAX_NESTING - 1)}- a`)).toEqual({
+        tooDeep: { line: FIRST, column: 2 * (MAX_NESTING - 1) + 1 },
+      })
+    })
+
+    it("refuses a line of 120,000 `>` and of 120,000 `- `, under the 256 KiB a runbook may be", () => {
+      expect(crowded(">".repeat(120_000))).toEqual({
+        tooDeep: { line: FIRST, column: MAX_NESTING + 1 },
+      })
+      expect(crowded("- ".repeat(120_000))).toEqual({
+        tooDeep: { line: FIRST, column: MAX_NESTING + 1 },
+      })
+    })
+
+    it("counts each list item a line opens as an item", () => {
+      expect(tooMuchMarkdown(repeated("- - a\n", MAX_LIST_ITEMS / 2))).toBeUndefined()
+      expect(tooMuchMarkdown(repeated("- - a\n", MAX_LIST_ITEMS / 2 + 1))).toEqual({
+        of: "listItems",
+        // The second item of the line past the limit.
+        at: { line: FIRST + MAX_LIST_ITEMS / 2, column: 3 },
+      })
+    })
+
+    it.each([
+      ["`- - -`", "- - -"],
+      ["`* * *`", "* * *"],
+      ["`- - -` indented", "   - - -"],
+      ["`-` and spaces past the limit", "- ".repeat(MAX_NESTING)],
+    ])("reads %s as a thematic break, with no list item", (_what, line) => {
+      expect(tooMuchMarkdown(repeated(`${line}\n`, MAX_LIST_ITEMS + 1))).toBeUndefined()
+    })
+
+    it.each([
+      ["`- * * *`", "- * * *"],
+      ["`1. - - -`", "1. - - -"],
+      ["`- _ _ _`", "- _ _ _"],
+    ])("reads %s as one list item holding a thematic break", (_what, line) => {
+      expect(tooMuchMarkdown(repeated(`${line}\n`, MAX_LIST_ITEMS))?.of).not.toBe("listItems")
+      expect(tooMuchMarkdown(repeated(`${line}\n`, MAX_LIST_ITEMS + 1))?.of).toBe("listItems")
+    })
+
+    it.each([
+      ["`- - a`", "- - a", 2],
+      ["`- -`", "- -", 2],
+      ["`* * * a`", "* * * a", 3],
+      ["`- - - -a`", "- - - -a", 3],
+    ])("reads %s as list items, not a thematic break", (_what, line, items) => {
+      const lines = Math.floor(MAX_LIST_ITEMS / items)
+      expect(tooMuchMarkdown(repeated(`${line}\n`, lines))?.of).not.toBe("listItems")
+      expect(tooMuchMarkdown(repeated(`${line}\n`, lines + 1))?.of).toBe("listItems")
+    })
+
+    it("reads a fenced block's lines as code, however many markers they start with", () => {
+      expect(
+        crowded(`\`\`\`\n${"- ".repeat(MAX_NESTING)}a\n${">".repeat(MAX_NESTING + 1)}\n\`\`\``),
+      ).toBeUndefined()
     })
   })
 })

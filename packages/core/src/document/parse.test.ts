@@ -1220,6 +1220,20 @@ describe("parseRunbook", () => {
       expect(millis).toBeLessThan(MOST_MILLIS)
     })
 
+    it.each([
+      // micromark took 18.5 s to read these and refuse them, and more than twice that at 256 KiB.
+      ["16,000 `- `", "- ".repeat(16_000)],
+      ["120,000 `>`", ">".repeat(120_000)],
+    ])(
+      "refuses a line of %s as nested too deep, within a moment",
+      (_what, line) => {
+        const { codes, millis } = timed(`# Deploy\n\n${line}a\n`)
+        expect(codes).toEqual(["tooDeep"])
+        expect(millis).toBeLessThan(MOST_MILLIS)
+      },
+      90_000,
+    )
+
     it("names the item or mark where a runbook passed the limit, and what the limit is", () => {
       const [item] = errors(`# Deploy\n\n${"- x\n".repeat(6_000)}`)
       expect(item?.code).toBe("tooSlow")
