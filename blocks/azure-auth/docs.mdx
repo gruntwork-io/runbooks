@@ -328,12 +328,11 @@ The plugin sorts Entra's refusals by the error code in `az`'s text, and by a few
 
 - **Needs MFA:** a tenant that wants MFA.
 - **Needs sign-in:** a tenant that wants consent or a new sign-in, as `AADSTS50132` and `AADSTS500133` say, or text that says "Please run 'az login'" or "not logged in". **Sign in to** fixes this and Needs MFA.
-- **No access:** an account that isn't in the tenant, or is disabled or locked there, or that conditional access blocks, as `AADSTS50059`, `AADSTS530003` and `AADSTS530032` say. So does a tenant ID `az` has never heard of, as `AADSTS90002` says, and text that says "does not exist in tenant" or "not found in the directory". Signing in doesn't fix it.
+- **No access:** an account that isn't in the tenant, or is disabled or locked there, or that conditional access blocks, as `AADSTS50059`, `AADSTS530003` and `AADSTS530032` say. So does a tenant ID or a domain `az` has never heard of, as `AADSTS90002` says, and text that says "does not exist in tenant" or "not found in the directory". Signing in doesn't fix it.
 
 For a service principal, every refusal is **No access**: it has no user to sign in again. Any refusal of a user's login with another code is **Couldn't check**, with the plugin's words, cut at 1,024 characters. So is:
 
 - text that is neither a tenant's ID nor a domain, such as `ids[2] is neither a tenant id nor a domain`, which names the place in the list and not its text;
-- a domain no tenant in the sign-in has, as "no tenant in this sign-in has the domain *domain*";
 - a tenant with no answer in 30 seconds, as "no answer within 30s".
 
 A role's `id` can be a tenant's domain, which the plugin checks as it checks an ID. The row shows the ID or domain as you wrote it, with the tenant's name only once `az` gave a token for a domain, and **Sign in to** passes it to `az login --tenant`. IDs are asked as you wrote them, without spaces at either end. A block lists at most 20 roles, which the plugin takes in one check; it takes up to 100.

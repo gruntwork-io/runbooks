@@ -32,8 +32,8 @@
  * to it, and any other tenant ID is one the account cannot reach. A tenant
  * may be asked by its domain, which has its name in the answer only when it
  * was reachable. An ID that is neither a tenant ID nor a domain is
- * `unknown`, a domain no tenant has is `unknown`, and a service
- * principal's refusal is `noAccess`. A person's sign-in to Fake Fabrikam
+ * `unknown`, a tenant ID or a domain it does not list is `noAccess`, and a
+ * service principal's refusal is `noAccess`. A person's sign-in to Fake Fabrikam
  * ends that and leaves the tenant it chose as it was. Listing the
  * subscriptions of a tenant that wants the person answers
  * `interactionRequired`, naming the tenant, until they sign in to it.

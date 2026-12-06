@@ -175,10 +175,9 @@ export interface FakeScript {
    * has the tenant's only once az gave a token for it.
    *
    * What it answers for what is not listed or refused, as the plugin does:
-   * an id the level does not list is `noAccess` (az says it has never
-   * heard of the tenant), a domain no target has is `unknown`, and a
-   * service principal's refusal is `noAccess`, for it has no person to sign
-   * in again.
+   * an id or a domain the level does not list is `noAccess` (az says it has
+   * never heard of the tenant), and a service principal's refusal is
+   * `noAccess`, for it has no person to sign in again.
    *
    * Unlike the plugin, it answers at once: no concurrency limit, no
    * overall deadline, and no `az` to ask, so it sorts no text az gives.
@@ -775,14 +774,7 @@ export const fakeCredentialPlugin =
                   message: `ids[${at}] is neither a ${wire.level} id nor a domain`,
                 }
               const target = namedTarget(script, wire.level, id)
-              // A domain no tenant of the sign-in has, which no refusal says more about.
-              if (target === undefined && id.includes("."))
-                return {
-                  id,
-                  status: "unknown",
-                  message: `no tenant in this sign-in has the domain ${id}`,
-                }
-              // An id az has never heard of, as AADSTS90002 says: the sign-in has no access to it.
+              // An id or a domain az has never heard of, as AADSTS90002 says: the sign-in has no access to it.
               if (target === undefined)
                 return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
               // An id asked by its domain maps to a tenant, and so to a name, only once az gave a token.
