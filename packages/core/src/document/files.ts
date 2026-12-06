@@ -96,8 +96,8 @@ export const RUNBOOK_FILE_LIMITS = {
    * between them, which the parse makes of the files, not the loader. A
    * file holds tens of thousands, each its own, and a runbook any number
    * of blocks. The most a template folder in testdata/ reads is 10, and the
-   * most variables a boilerplate.yml there declares is 52, so this is
-   * nearly 20 times the larger.
+   * most entries under `variables:` in a boilerplate.yml there is 39
+   * (demo2/_infra-live-root), so this is over 25 times the larger.
    */
   inputs: 1000,
 } as const
