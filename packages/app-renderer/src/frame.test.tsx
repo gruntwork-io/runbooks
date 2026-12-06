@@ -844,6 +844,18 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  it("says its block's own word for a run done with a pass, and keeps the frame's for a warning", () => {
+    const labels = { run: "Generate", running: "Generating", again: "Update", done: "Up to date" }
+    const said = (outcome: string) =>
+      /<p class="block-status">(.*?)<\/p>/.exec(
+        page(
+          followingViews(view("setup", { _tag: "Done", outcome }, { labels })),
+          placed({ id: "setup" }),
+        ),
+      )?.[1]
+    expect([said("success"), said("warning")]).toEqual(["Up to date", "Done, with warnings"])
+  })
+
   // A cancelled rerun of a done block is no longer done, and nothing is known
   // of what it changed.
   it("says a block cancelled after a done run still gives that run's outputs to the blocks that read it, and may have changed things", () => {
