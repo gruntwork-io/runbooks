@@ -74,7 +74,13 @@
  *
  * Unlike the plugin, it reads no key file or client file.
  */
-import { type FakeMachine, type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import {
+  type DetectFailure,
+  type FakeMachine,
+  type FakeScript,
+  shownName,
+} from "@runbooks/core/credential/fake"
+import type { PluginRefusal } from "@runbooks/core/plugin/memory"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
@@ -443,6 +449,19 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   constraintsCheck,
   sourcesCheck,
   choiceRefusal: (chosen) => anotherAccount(machine, chosen),
+  // A login that lacks a required scope is answered by itself, ahead of the other refusals.
+  // Each is led by the variable its credential was read from.
+  detectFailure: (failures) => {
+    const led = ({ refusal, variable }: DetectFailure): PluginRefusal =>
+      variable === undefined ? refusal : { ...refusal, message: `${variable}: ${refusal.message}` }
+    const unmet = failures.find(({ refusal }) => refusal.kind === "requirementNotMet")
+    return unmet !== undefined
+      ? led(unmet)
+      : {
+          kind: failures[0]?.refusal.kind ?? "internal",
+          message: `Credentials were found but can't be used: ${failures.map((failure) => led(failure).message).join("; ")}`,
+        }
+  },
   fieldProblems: ({ method, unknown, known }) =>
     unknown.length === 0
       ? undefined

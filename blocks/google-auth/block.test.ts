@@ -2126,8 +2126,9 @@ describe("a project Google won't let the account read", () => {
       _tag: "SignedOut",
       lastError: {
         kind: "pinMismatch",
+        // Every refusal of a source is joined, led by the variable the login was read from.
         message:
-          "The block uses project locked-9999, which fake-locked@example.com can't read. Sign in as an identity with access to it.",
+          "Credentials were found but can't be used: GOOGLE_CREDENTIALS: The block uses project locked-9999, which fake-locked@example.com can't read. Sign in as an identity with access to it.",
       },
     })
   })

@@ -23,7 +23,7 @@
  * field lists, and what a sign-in's fields are refused for.
  */
 import path from "node:path"
-import { Clock, Effect, Layer, Option, Schema } from "effect"
+import { Clock, Effect, Layer, Option, Result, Schema } from "effect"
 import { MAX_REACH_ID } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
@@ -288,6 +288,12 @@ export interface FakeMachine {
   ) => PluginRefusal | undefined
 }
 
+/** A source's login the plugin refused: its refusal, and the variable the credential was read from. */
+export interface DetectFailure {
+  readonly refusal: PluginRefusal
+  readonly variable: string | undefined
+}
+
 /** A way to break the secret rules or the declared names, for the credential client's tests. */
 export type FakeFault =
   /** `env` returns a name `configure` did not list. */
@@ -454,6 +460,13 @@ export interface FakeScript {
    * `invalidParams` with them. Absent: a named source the script lacks is
    * refused in the fake's own words, and every prefix is read.
    */
+  /**
+   * The words of the plugin's refusal of a `detect` whose every source that
+   * held a login was refused, from the refusals in the order the sources gave
+   * them: a plugin that names them all, as the Google plugin does. Absent: the
+   * first, as it was given, as the AWS plugin answers.
+   */
+  readonly detectFailure?: (failures: ReadonlyArray<DetectFailure>) => PluginRefusal
   readonly sourcesCheck?: (sources: ReadonlyArray<Wire.Source>) => string | undefined
   /**
    * What the plugin finds on its machine, from its process's environment
@@ -1113,7 +1126,7 @@ export const fakeCredentialPlugin =
           ].filter((name): name is string => name !== undefined)
           const trim = script.trimmedFields === true
           let unreadableRegion: string | undefined
-          const failures: Array<{ readonly kind: Wire.ErrorKind; readonly message: string }> = []
+          const failures: Array<DetectFailure> = []
           for (const source of wire.sources) {
             const named = script.named ?? {}
             if (source.kind === "named" && !Object.hasOwn(named, source.name))
@@ -1125,6 +1138,7 @@ export const fakeCredentialPlugin =
                     Effect.map(fromEnv(`${source.prefix ?? ""}${name}`, trim), (found) => ({
                       ...found,
                       source: "env",
+                      variable: `${source.prefix ?? ""}${name}`,
                     })),
                   )
                 : source.kind === "values"
@@ -1138,10 +1152,18 @@ export const fakeCredentialPlugin =
                           token,
                           source: source.from,
                           method: signedInWith?.name ?? source.from,
+                          variable: name,
                         }
                       }),
                     )
-                  : [{ token: named[source.name], source: source.name, method: source.name }]
+                  : [
+                      {
+                        token: named[source.name],
+                        source: source.name,
+                        method: source.name,
+                        variable: undefined,
+                      },
+                    ]
             const set = held.filter((candidate) => candidate.token !== undefined)
             const found = set.find(
               (candidate) => loginOf(script, candidate.token ?? "") !== undefined,
@@ -1155,11 +1177,16 @@ export const fakeCredentialPlugin =
               continue
             }
             const login = loginOf(script, found.token)
-            if (login === undefined)
-              return yield* refusal(
-                "accessDenied",
-                `The token in ${found.source} is not one the fake knows.`,
-              )
+            if (login === undefined) {
+              failures.push({
+                refusal: {
+                  kind: "accessDenied",
+                  message: `The token in ${found.source} is not one the fake knows.`,
+                },
+                variable: found.variable,
+              })
+              continue
+            }
             const chosen =
               source.kind === "named" && Object.hasOwn(script.namedChooses ?? {}, source.name)
                 ? script.namedChooses?.[source.name]?.(environment)
@@ -1167,10 +1194,17 @@ export const fakeCredentialPlugin =
             if (chosen === undefined) continue
             const unusable = script.choiceRefusal?.(chosen, environment)
             if (unusable !== undefined) {
-              failures.push(unusable)
+              failures.push({ refusal: unusable, variable: found.variable })
               continue
             }
-            const selected = yield* accept(script, login, wire.pins, wire.requirements)
+            const accepted = yield* Effect.result(
+              accept(script, login, wire.pins, wire.requirements),
+            )
+            if (Result.isFailure(accepted)) {
+              failures.push({ refusal: accepted.failure, variable: found.variable })
+              continue
+            }
+            const selected = accepted.success
             const state = yield* signInWith(
               login,
               found.method,
@@ -1188,11 +1222,9 @@ export const fakeCredentialPlugin =
             return { found: true, identity: identityOf(state), source: found.source }
           }
           const [first] = failures
-          if (first !== undefined)
-            return yield* refusal(
-              first.kind,
-              `Credentials were found but can't be used: ${failures.map(({ message }) => message).join("; ")}`,
-            )
+          if (first !== undefined) {
+            return yield* Effect.fail(script.detectFailure?.(failures) ?? first.refusal)
+          }
           if (unreadableRegion !== undefined) return yield* invalid(unreadableRegion)
           return { found: false }
         })
