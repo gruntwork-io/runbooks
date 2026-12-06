@@ -1675,6 +1675,105 @@ describe("GoogleAuth against the fake", () => {
   })
 })
 
+describe("a project Google won't let the account read", () => {
+  const LOCKED = "fake-google-locked-0001"
+  const FLAKY = "fake-google-flaky-0001"
+  /** The block detects a login in the environment, as a machine that holds `token` as GOOGLE_CREDENTIALS does. */
+  const detected = <A>(
+    token: string,
+    attributes: string,
+    use: (s: Opened) => Effect.Effect<A, unknown>,
+  ) =>
+    trusted(
+      `<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={["env"]}${attributes} />`,
+      use,
+      { GOOGLE_CREDENTIALS: token },
+    )
+  /** The block once it is Ready, or has gone back to signed out, which it does when it finds no login. */
+  const readyOrNot = (s: Opened) =>
+    viewWhen(
+      s,
+      "google",
+      asCredential,
+      (view) => view.credential?._tag === "Ready" || view.credential?._tag === "SignedOut",
+    )
+  const identityOf = (view: BlockView) => {
+    const { credential } = asCredential(view)
+    return credential?._tag === "Ready" ? credential.identity : undefined
+  }
+
+  it("uses the project a login comes with, and the card says the account can't read it", async () => {
+    const found = await detected(LOCKED, "", (s) =>
+      Effect.gen(function* () {
+        yield* viewWhen(
+          s,
+          "google",
+          asCredential,
+          (view) => view.credential?._tag === "Found" || view.credential?._tag === "SignedOut",
+        )
+        yield* act(s, "google", { _tag: "Confirm" })
+        return yield* readyOrNot(s)
+      }),
+    )
+    expect(identityOf(found)).toMatchObject({
+      principal: "fake-locked@example.com",
+      targets: { project: { id: "locked-9999" } },
+      warnings: [
+        {
+          message:
+            'fake-locked@example.com can\'t read project "locked-9999": commands that use it may be refused.',
+        },
+      ],
+    })
+    expect(found.outputs).toMatchObject({ GOOGLE_CLOUD_PROJECT: { value: "locked-9999" } })
+  })
+
+  it("refuses a login whose pinned project it can't read, naming the account and the project", async () => {
+    const refused = await detected(LOCKED, ' project="locked-9999"', readyOrNot)
+    expect(refused.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "pinMismatch",
+        message:
+          "The block uses project locked-9999, which fake-locked@example.com can't read. Sign in as an identity with access to it.",
+      },
+    })
+  })
+
+  it("gives no warning when Google answers that it can't say, and the project is still used", async () => {
+    const ready = await detected(FLAKY, ' project="flaky-9999"', readyOrNot)
+    expect(identityOf(ready)).toMatchObject({ targets: { project: { id: "flaky-9999" } } })
+    expect(identityOf(ready)?.warnings ?? []).toEqual([])
+  })
+
+  it("drops the warning once the person chooses another project", async () => {
+    const { before, after } = await detected(LOCKED, "", (s) =>
+      Effect.gen(function* () {
+        const found = yield* viewWhen(
+          s,
+          "google",
+          asCredential,
+          (view) => view.credential?._tag === "Found" || view.credential?._tag === "SignedOut",
+        )
+        expect(found.credential?._tag).toBe("Found")
+        yield* act(s, "google", { _tag: "Confirm" })
+        const ready = yield* readyOrNot(s)
+        expect(identityOf(ready)?.targets["project"]?.id).toBe("locked-9999")
+        yield* act(s, "google", { _tag: "ChooseTarget", level: "project", id: "fake-project-dev" })
+        const changed = yield* viewWhen(
+          s,
+          "google",
+          asCredential,
+          (view) => identityOf(view)?.targets["project"]?.id === "fake-project-dev",
+        )
+        return { before: ready, after: changed }
+      }),
+    )
+    expect(identityOf(before)?.warnings).toHaveLength(1)
+    expect(identityOf(after)?.warnings ?? []).toEqual([])
+  })
+})
+
 /** The sign-in methods a SignedOut view offers. */
 const offeredMethods = (view: BlockView) => {
   const { credential } = asCredential(view)
