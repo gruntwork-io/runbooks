@@ -54,6 +54,24 @@ describe("AwsAuth agent adapter", () => {
     })
   })
 
+  it("refuses to sign in while a sign-in prop waits for an output", async () => {
+    const api = renderWithAgent(
+      <AwsAuth
+        id="aws"
+        detectCredentials={false}
+        ssoStartUrl="https://acme.awsapps.com/start"
+        ssoAccountId="{{ .outputs.apply_account.account_id }}"
+      />,
+      { "aws:profiles": (() => ({ profiles: [] })) as never },
+    )
+    await vi.waitFor(async () => {
+      const detail = await askAgent(api, { op: "get_block", blockId: "aws" })
+      expect(detail.blockedBy).toContain('Waiting for outputs of "apply_account": account_id')
+      expect(availableActions(detail)).not.toContain("start_sso_sign_in")
+      expect(availableActions(detail)).not.toContain("sign_in_with_profile")
+    })
+  })
+
   it("signs in with a profile it picks from ~/.aws/config", async () => {
     const api = renderWithAgent(<AwsAuth id="aws" detectCredentials={false} />, {
       "aws:profiles": (() => ({ profiles: [{ name: "dev", authType: "static" }] })) as never,
