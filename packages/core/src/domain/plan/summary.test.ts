@@ -1021,6 +1021,56 @@ describe("summarizePlanDir", () => {
   })
 })
 
+describe("a plan nested too deeply for Runbooks to read", () => {
+  /** A plan whose JSON is `depth` levels deep: its object, resource_changes, a resource, its change, `after`, and what `after` nests. */
+  const nestedTo = (depth: number): { readonly [key: string]: unknown } => {
+    const levels = depth - 4
+    return JSON.parse(
+      `{"format_version":"1.2","resource_changes":[{"address":"x.y","change":{"actions":["create"],"before":null,"after":${'{"a":'.repeat(levels)}1${"}".repeat(levels)}}}]}`,
+    ) as { readonly [key: string]: unknown }
+  }
+
+  it("is summarized at 100 levels, and a unit with an error at 101, as summarizePlan gives it", () => {
+    expect(summarizePlan("ok", nestedTo(100))).toMatchObject({ planned: true })
+    expect(summarizePlan("ok", nestedTo(100)).resources).toHaveLength(1)
+    expect(summarizePlan("deep", nestedTo(101))).toEqual({
+      name: "deep",
+      planned: false,
+      error: "The plan file nests deeper than 100 levels, more than Runbooks reads.",
+      counts: { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
+      resources: [],
+      outputs: [],
+    })
+  })
+
+  it("is a unit with an error at 20,000 levels, where its summary would overflow the stack", () => {
+    const summary = summarizePlanDir([
+      { relativePath: "app/tfplan.json", content: { json: nestedTo(20_000) } },
+      fixture("subscriptions/dev/tfplan.json"),
+    ])
+    expect(summary?.units.map((u) => [u.name, u.planned])).toEqual([
+      ["app", false],
+      ["subscriptions/dev", true],
+    ])
+    expect(unitNamed(summary?.units ?? [], "app").error).toContain("nests deeper than 100 levels")
+  })
+
+  it("counts a value nested in a mask, as it counts one nested in a value", () => {
+    const masked = (levels: number) =>
+      plan([
+        change("a.b", {
+          actions: ["create"],
+          before: null,
+          after: { v: 1 },
+          after_sensitive: JSON.parse(`${'{"a":'.repeat(levels)}true${"}".repeat(levels)}`),
+        }),
+      ])
+    // The mask is at depth 5 (the file, resource_changes, a resource, its change, the mask) and nests on from there.
+    expect(summarizePlan("ok", masked(96))).toMatchObject({ planned: true })
+    expect(summarizePlan("deep", masked(97))).toMatchObject({ planned: false })
+  })
+})
+
 describe("unitNameOf", () => {
   it("is the directory Terragrunt mirrors the unit to, or a top-level file's name", () => {
     expect(unitNameOf("live/prod/vpc/tfplan.json")).toBe("live/prod/vpc")
