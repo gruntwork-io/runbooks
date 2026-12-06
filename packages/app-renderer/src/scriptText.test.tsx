@@ -9,7 +9,7 @@ import { installDom } from "./testDom.ts"
 // copy is checked against the script itself.
 const uninstall = installDom()
 afterAll(uninstall)
-const { ScriptCode } = await import("./scriptText.tsx")
+const { ScriptCode, ScriptText } = await import("./scriptText.tsx")
 const { cleanup, fireEvent, render } = await import("@testing-library/react")
 afterEach(() => {
   cleanup()
@@ -264,5 +264,101 @@ describe("a copy of a script's box", () => {
     expect(script.endsWith(tail)).toBe(true)
     // None of the characters were drawn, past the marks or among them.
     expect(code.innerHTML.match(INVISIBLE_EACH)).toBeNull()
+  })
+})
+
+describe("a text drawn in colours", () => {
+  /** `text` in `classed`'s parts, drawn: its box. */
+  const coloured = (text: string, classed: ReadonlyArray<readonly [string, string]> | undefined) =>
+    render(<ScriptText text={text} classed={classed} />).container
+
+  /** What a reader is told of each mark, in order: what it says, and where it is. */
+  const marksOf = (box: Element) =>
+    Array.from(box.querySelectorAll("mark"), (mark) => [mark.textContent, mark.title])
+
+  it("marks a run the colours split as one mark, where it is in the whole text, between the parts it was in", () => {
+    const box = coloured("ab\u200B\u200Bcd\n\u200Bef", [
+      ["x", "ab\u200B"],
+      ["y", "\u200Bcd\n"],
+      ["", "\u200Bef"],
+    ])
+    expect(marksOf(box)).toEqual([
+      ["U+200B ×2", "2 invisible characters, each U+200B, from line 1, column 3"],
+      ["U+200B", "An invisible character, U+200B, at line 2, column 1"],
+    ])
+    expect(
+      Array.from(box.querySelectorAll("span"), (part) => [part.className, part.textContent]),
+    ).toEqual([
+      ["x", "ab"],
+      ["y", "cd\n"],
+    ])
+    // The text outside the parts is no element, and no element is in another.
+    expect(box.lastChild?.textContent).toBe("ef")
+    expect(box.querySelectorAll("span span, span mark, mark span")).toHaveLength(0)
+    expect(box.innerHTML.match(INVISIBLE_EACH)).toBeNull()
+  })
+
+  it("draws a text that holds nothing to mark as its parts, and a part of no classes as text", () => {
+    const box = coloured("a = 1\n", [
+      ["", "a "],
+      ["op", "="],
+      ["", " "],
+      ["num", "1"],
+      ["", "\n"],
+    ])
+    expect(
+      Array.from(box.childNodes, (node) => [node.nodeName, (node as Element).className ?? ""]),
+    ).toEqual([
+      ["#text", ""],
+      ["SPAN", "op"],
+      ["#text", ""],
+      ["SPAN", "num"],
+      ["#text", ""],
+    ])
+    expect(box.textContent).toBe("a = 1\n")
+  })
+
+  it("says what it says drawn plain, for any colours split any text anywhere", () => {
+    for (let seed = 1; seed <= 60; seed++) {
+      const random = generator(seed)
+      const text = scriptOf(random, 40)
+      // Cut at random places, into parts of random classes.
+      const classed: Array<readonly [string, string]> = []
+      for (let at = 0; at < text.length;) {
+        const end = Math.min(text.length, at + 1 + Math.floor(random() * 6))
+        classed.push([["", "a", "b"][Math.floor(random() * 3)] ?? "", text.slice(at, end)])
+        at = end
+      }
+      const plain = coloured(text, undefined)
+      const split = coloured(text, classed)
+      expect([seed, split.textContent, marksOf(split)]).toEqual([
+        seed,
+        plain.textContent,
+        marksOf(plain),
+      ])
+      expect(split.innerHTML.match(INVISIBLE_EACH)).toBeNull()
+    }
+  })
+
+  it("stops at as many marks as any text does, and says the rest isn't drawn", () => {
+    const text = "a\u200B".repeat(MAX_MARKS + 5)
+    const half = text.length / 2
+    const box = coloured(text, [
+      ["x", text.slice(0, half)],
+      ["", text.slice(half)],
+    ])
+    expect(box.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
+    expect(box.querySelector(".next-run-cut")).not.toBeNull()
+    expect(box.innerHTML.match(INVISIBLE_EACH)).toBeNull()
+    expect(box.textContent).toBe(coloured(text, undefined).textContent)
+  })
+
+  it("draws the text, in no classes, for parts that don't make it", () => {
+    const box = coloured("ab\u200Bc", [["x", "ab"]])
+    expect(box.querySelectorAll("span")).toHaveLength(0)
+    expect(box.textContent).toBe("abU+200Bc")
+    expect(marksOf(box)).toEqual([
+      ["U+200B", "An invisible character, U+200B, at line 1, column 3"],
+    ])
   })
 })
