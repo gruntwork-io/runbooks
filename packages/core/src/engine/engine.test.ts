@@ -5292,6 +5292,81 @@ describe("what a block shows, filled", () => {
     )
   })
 
+  it("gives a description of more than 1,000 characters no tree, written or filled, so the window draws its text and the event stays the size of the text", async () => {
+    // 100,000 characters of emphasis: its tree comes to over 2 MB.
+    const long = `${"*a* ".repeat(25_000)}{{ .inputs.name }}`
+    await withEngine(
+      withFields(`<Form id="config" description="${long}">`, ["- name: name", "  type: string"]),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        expect(blocks[0]?.description).toBe(long)
+        expect(blocks[0]?.descriptionTree !== undefined).toBe(false)
+        yield* rb.set("config", { name: "Grace" })
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        yield* rb.close
+        const [shown] = shownOf(Array.from(yield* Fiber.join(recording)), 0).slice(-1)
+        expect(shown?.description).toBe(`${long.slice(0, -"{{ .inputs.name }}".length)}Grace`)
+        expect(shown?.descriptionTree !== undefined).toBe(false)
+        expect(JSON.stringify(shown).length).toBeLessThan(110_000)
+      }),
+    )
+  })
+
+  it("draws a description as markdown up to 1,000 characters as written, a reference counted as written, and as text past it", async () => {
+    const reference = "{{ .inputs.name }}"
+    const written = (length: number) => `${"a".repeat(length - reference.length)}${reference}`
+    await withEngine(
+      [1_000, 1_001]
+        .map((length, at) =>
+          withFields(`<Form id="f${at}" description="${written(length)}">`, [
+            "- name: name",
+            "  type: string",
+            "  default: Ada",
+          ]),
+        )
+        .join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        const view = yield* rb.view
+        // At 1,000 the tree is there, in the document and filled; at 1,001, neither is.
+        expect(blocks.map((block) => block.descriptionTree !== undefined)).toEqual([true, false])
+        expect(view.shown.map((one) => one.descriptionTree !== undefined)).toEqual([true, false])
+        expect(view.shown.map((one) => one.description?.length)).toEqual([
+          1_000 - reference.length + "Ada".length,
+          1_001 - reference.length + "Ada".length,
+        ])
+      }),
+    )
+  })
+
+  it("gives a display block's markdown prop of more than 1,000 characters no tree either, so its view draws the text", async () => {
+    const long = "*a* ".repeat(251)
+    const LONG_NOTE = `<Note id="long" title="**Hi** {{ .inputs.name }}" description="${long}" inputsId="config" />`
+    await withEngine(
+      [FORM, LONG_NOTE].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        const [shown] = (yield* rb.view).shown
+        // The title, as short as it is, keeps its tree.
+        expect(
+          Object.keys(blocks[1]?._tag === "Configured" ? (blocks[1].markdown ?? {}) : {}),
+        ).toEqual(["title"])
+        expect(Object.keys(shown?.markdown ?? {})).toEqual(["title"])
+        expect(shown?.props).toMatchObject({ description: long })
+      }),
+    )
+  })
+
   it("fills a display block's props and every block's title from the forms it reads and the outputs given, and logs each change", async () => {
     const strong: TreeNode = { type: "strong", children: [{ type: "text", value: "Hi" }] }
     const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
