@@ -444,7 +444,7 @@ const runOverMcp = (folder: string) =>
     )
     const loaded: Loaded = { file, label: file, document: parsed.document, targets, testFile }
     const stop = yield* Deferred.make<void>()
-    const options = { registry, verbose: false, stop, fuzzSeed: "step-3" }
+    const options = { registry, verbose: false, stop, fuzzSeed: "step-3", log: () => Effect.void }
     const reports = yield* Effect.forEach(testFile.tests, (test) =>
       runCase(options, loaded, test, openOverMcp(folder)),
     )

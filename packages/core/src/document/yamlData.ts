@@ -146,6 +146,19 @@ export function yamlData(doc: Document): Result.Result<unknown, YamlDataProblem>
   return Result.succeed(data)
 }
 
+/**
+ * The data `text` holds as one YAML document, or why it cannot be read, as
+ * a sentence naming the line of a syntax problem. For a reader that needs
+ * the data and no problem's place: the form's reader (`readBoilerplateFile`)
+ * places each problem itself.
+ */
+export function readYamlData(text: string): Result.Result<unknown, string> {
+  const { doc, problems } = parseYaml(text)
+  const [first] = problems
+  if (first !== undefined) return Result.fail(`Line ${first.line}: ${first.reason}.`)
+  return Result.mapError(yamlData(doc), ({ message }) => message)
+}
+
 /** Where the first alias `matches` starts, or the document's start if none does. */
 function aliasOffset(
   doc: Document,

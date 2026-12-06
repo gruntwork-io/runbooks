@@ -104,7 +104,7 @@ echo '{}' > "$GENERATED_FILES/config/app.json"
 
 Repository files come from a git repository that a [GitClone](/authoring/blocks/gitclone/) block cloned, or from a local checkout the user selected in one. When the block is done, the workspace switches to the **Repository** tab, on its **All files** tab. The first time a change appears in the repository, the workspace switches to its **Changed files** tab, even from **Generated files**. If the block is reset or runs again, the repository leaves the workspace until the block is done again.
 
-The clone is stored at the local path set in the GitClone block, relative to the working directory. The working directory starts as the runbook's [session directory](/commands/sessions/), and it [follows any `cd`](/authoring/blocks/command/#execution-context) that an earlier script made.
+The clone is stored at the local path set in the GitClone block, relative to the working directory. The working directory is the runbook's [session directory](/commands/sessions/). A `cd` in a script [ends with that script](/authoring/blocks/command/#execution-context), so it never moves.
 
 Later changes to the repository come from blocks that name it with `repository`, set to the GitClone block's `id`: a [Template](/authoring/blocks/template/) or [TemplateInline](/authoring/blocks/templateinline/) block with `target="worktree"`, or a [Command](/authoring/blocks/command/), [Check](/authoring/blocks/check/) or [Finish](/authoring/blocks/finish/) block, whose script starts in the repository and finds its path in `$REPO_FILES`.
 
@@ -144,7 +144,7 @@ The workspace reads the changes again after each block runs, and every 3 seconds
 
 #### What the workspace shows of a change
 
-The workspace lists the first 500 changed files, in path order, and says when the repository has more. It shows a file's diff when both its committed version and the file now are text of at most 512 KB, and it shows at most 4 MB of diffs at once: a file whose diff would go past that is listed without it. A binary file is listed without a diff, and so is a symlink that leads outside the repository, which Runbooks doesn't read. A folder that git doesn't track and that is a repository of its own is listed as one entry.
+The workspace lists the first 500 changed files, in path order, and says when the repository has more. It shows a file's diff when both its committed version and the file now are text of at most 512 KB, and it shows at most 4 MB of diffs at once: a file whose diff would go past that is listed without it. A binary file is listed without a diff, and so is a symlink that leads outside the repository, which Runbooks doesn't read. A folder that git doesn't track and that is a repository of its own is listed as one entry. The git that lists the changes stops after 60 seconds, or when it prints more than 134,217,728 characters or 1,000,000 lines, and the workspace shows the error where the changes would be.
 
 ### Multiple repositories
 

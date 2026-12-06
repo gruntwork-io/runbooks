@@ -4,7 +4,11 @@
  * and JUnit keep today's shapes.
  */
 import path from "node:path"
-import { markedInvisible, markedKeepingColour } from "@runbooks/core/document/invisible"
+import {
+  markedInvisible,
+  markedKeepingColour,
+  markedOneLine,
+} from "@runbooks/core/document/invisible"
 import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { Schema } from "effect"
 import { describeFailure } from "./cliFailure.ts"
@@ -39,7 +43,9 @@ interface Line {
 const plain = (words: string): Line => ({ text: words, colour: false })
 
 function testLines(test: TestCaseReport, verbose: boolean): Line[] {
-  const lines = [plain(`  ${ICON[test.outcome]} ${test.name} (${seconds(test.durationMillis)})`)]
+  const lines = [
+    plain(`  ${ICON[test.outcome]} ${markedOneLine(test.name)} (${seconds(test.durationMillis)})`),
+  ]
   if (test.message !== undefined) lines.push(plain(indented(`Error: ${test.message}`, "    ")))
   for (const step of test.steps) {
     if (verbose || !step.passed) {

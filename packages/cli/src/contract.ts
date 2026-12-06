@@ -58,10 +58,29 @@ export const EXIT = {
 // Flags and arguments
 // ---------------------------------------------------------------------------
 
+/** The variable each flag falls back to, by the flag's name. A flag that sets no behavior has none. */
+const FLAG_VARIABLES = {
+  verbose: "RUNBOOKS_VERBOSE",
+  output: "RUNBOOKS_OUTPUT",
+  "max-parallel": "RUNBOOKS_MAX_PARALLEL",
+  "fuzz-seed": "RUNBOOKS_FUZZ_SEED",
+  app: "RUNBOOKS_APP",
+  "user-data-dir": "RUNBOOKS_USER_DATA_DIR",
+} as const
+
+type FlagWithVariable = keyof typeof FLAG_VARIABLES
+
+const hasVariable = (flag: string): flag is FlagWithVariable => Object.hasOwn(FLAG_VARIABLES, flag)
+
+/** The variable the flag `--flag` falls back to, if it has one. */
+export const variableOf = (flag: string): string | undefined =>
+  hasVariable(flag) ? FLAG_VARIABLES[flag] : undefined
+
+/** The flag `--flag` falls back to its variable, which `config` reads. */
 const withEnv =
-  <A>(config: Config.Config<A>) =>
-  (flag: Flag.Flag<A>) =>
-    flag.pipe(Flag.withFallbackConfig(config))
+  <A>(flag: FlagWithVariable, config: (variable: string) => Config.Config<A>) =>
+  (self: Flag.Flag<A>) =>
+    self.pipe(Flag.withFallbackConfig(config(FLAG_VARIABLES[flag])))
 
 const paths = Argument.String("paths").pipe(
   Argument.withDescription(
@@ -73,7 +92,7 @@ const paths = Argument.String("paths").pipe(
 const verbose = Flag.Boolean("verbose").pipe(
   Flag.withAlias("v"),
   Flag.withDescription("Print every step's log, not only a failed one's"),
-  withEnv(Config.Boolean("RUNBOOKS_VERBOSE")),
+  withEnv("verbose", Config.Boolean),
   Flag.withDefault(false),
 )
 
@@ -82,7 +101,7 @@ export type TestOutputFormat = typeof TestOutputFormat.Type
 
 const testOutput = Flag.Literals("output", TestOutputFormat.literals).pipe(
   Flag.withDescription("text for people, junit for CI test reports, json for scripts"),
-  withEnv(Config.Literals(TestOutputFormat.literals, "RUNBOOKS_OUTPUT")),
+  withEnv("output", (variable) => Config.Literals(TestOutputFormat.literals, variable)),
   Flag.withDefault("text"),
 )
 
@@ -98,8 +117,8 @@ export type ValidateOutputFormat = typeof ValidateOutputFormat.Type
  */
 const validateOutput = Flag.Literals("output", ValidateOutputFormat.literals).pipe(
   Flag.withDescription("text for people, json for scripts"),
-  withEnv(
-    Config.Literals(TestOutputFormat.literals, "RUNBOOKS_OUTPUT").pipe(
+  withEnv("output", (variable) =>
+    Config.Literals(TestOutputFormat.literals, variable).pipe(
       Config.map((format): ValidateOutputFormat => (format === "junit" ? "text" : format)),
     ),
   ),
@@ -120,7 +139,7 @@ const testCase = Flag.String("test").pipe(
 
 const maxParallel = Flag.Int("max-parallel").pipe(
   Flag.withDescription("Runbooks tested at once. Each runbook's tests still run in order."),
-  withEnv(Config.Int("RUNBOOKS_MAX_PARALLEL")),
+  withEnv("max-parallel", Config.Int),
   // After the variable, so it is held to the bound too: below 1, the
   // runbooks would be tested one at a time, whatever it said.
   Flag.filter(
@@ -141,7 +160,7 @@ const fuzzSeed = Flag.String("fuzz-seed").pipe(
     // After the parser's "Missing value for flag --fuzz-seed. Expected: ".
     () => "a seed a report named; leave --fuzz-seed out to draw a new one",
   ),
-  withEnv(Config.String("RUNBOOKS_FUZZ_SEED")),
+  withEnv("fuzz-seed", Config.String),
   Flag.optional,
 )
 
@@ -213,14 +232,14 @@ export const mcpConfig = {
     Flag.withDescription(
       "Attach to the running app's session instead of starting a headless one. The same tools either way.",
     ),
-    withEnv(Config.Boolean("RUNBOOKS_APP")),
+    withEnv("app", Config.Boolean),
     Flag.withDefault(false),
   ),
   userDataDir: Flag.String("user-data-dir").pipe(
     Flag.withDescription(
       "With --app: the app's user data folder, when the app was started with --user-data-dir",
     ),
-    withEnv(Config.String("RUNBOOKS_USER_DATA_DIR")),
+    withEnv("user-data-dir", Config.String),
     Flag.optional,
   ),
 }

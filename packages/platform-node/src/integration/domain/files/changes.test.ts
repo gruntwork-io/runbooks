@@ -163,6 +163,29 @@ describe("reading a repository's changed files with real git", () => {
     expect(spawned.length).toBeLessThan(LIMITS.maxRepositoryChanges + 20)
   }, 120_000)
 
+  it("reads a modified file whose committed text is more than a mebibyte as too large, with git's counts, not as a git failure", async () => {
+    // Past the 1,048,576 characters of a file's committed text that GitClient's diff holds.
+    const big = `${"x".repeat(1_200_000)}\n`
+    nodeFs.writeFileSync(at("repo", "big.log"), big)
+    git("add", ".")
+    git("commit", "-q", "-m", "big")
+    nodeFs.writeFileSync(at("repo", "big.log"), `${big}one more line\n`)
+    nodeFs.writeFileSync(at("repo", "main.tf"), MAIN_TF.replace("us-east-1", "eu-west-1"))
+
+    const changes = await read()
+    expect(
+      changes.files.map(({ path, diff, additions, deletions }) => [
+        path,
+        diff._tag,
+        additions,
+        deletions,
+      ]),
+    ).toEqual([
+      ["big.log", "TooLarge", 1, 0],
+      ["main.tf", "Lines", 1, 1],
+    ])
+  })
+
   it("is empty for a repository with nothing changed", async () => {
     expect(await read()).toEqual({ folder: at("repo"), files: [], total: 0 })
   })
