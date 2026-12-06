@@ -1798,6 +1798,61 @@ describe("a project Google won't let the account read", () => {
   })
 })
 
+describe("gcloud Config, when gcloud's active configuration is gone", () => {
+  const BLOCK =
+    '<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} />'
+  /** Signs in with the gcloud tab, typing `fields`, on a machine whose environment is `environment`, choosing a project if asked. */
+  const throughGcloud = (fields: Record<string, string>, environment: Record<string, string>) =>
+    trusted(
+      BLOCK,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", {
+            _tag: "SignIn",
+            method: "gcloud",
+            fields: Object.fromEntries(
+              Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+            ),
+          })
+          const next = yield* viewWhen(
+            s,
+            "google",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "Ready" || view.credential?._tag === "ChoosingTarget",
+          )
+          if (next.credential?._tag === "ChoosingTarget")
+            yield* act(s, "google", {
+              _tag: "ChooseTarget",
+              level: "project",
+              id: "fake-project-dev",
+            })
+          return yield* once(s, "google", "Ready")
+        }),
+      environment,
+    ).then((view) => (view.credential?._tag === "Ready" ? view.credential.identity : undefined))
+
+  it("signs in with the Application Default Credentials alone, and warns, naming the configuration that is gone", async () => {
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" })
+    expect(identity?.principal).toBe("fake-adc@example.com")
+    expect(identity?.warnings).toHaveLength(1)
+    expect(identity?.warnings?.[0]?.message).toContain("gone-9999")
+  })
+
+  it("signs in as gcloud's configuration, with no warning, when the active one exists, or none is named, or the person names one", async () => {
+    for (const [fields, environment] of [
+      [{}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "default" }],
+      [{}, {}],
+      [{ configuration: "production" }, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" }],
+    ] as const) {
+      const identity = await throughGcloud(fields, environment)
+      expect(identity?.principal).toBe("fake-gcloud@example.com")
+      expect(identity?.warnings ?? []).toEqual([])
+    }
+  })
+})
+
 /** The sign-in methods a SignedOut view offers. */
 const offeredMethods = (view: BlockView) => {
   const { credential } = asCredential(view)
