@@ -46,6 +46,14 @@ describe("TemplateInline's view", () => {
   })
 
   // Instruction mode asks for no trust: no prompt on the page offers it.
+  it("draws its bar on the panel's tint, in the panel's gray, as today's CodeFileHeader does, so a dark theme darkens it", () => {
+    const html = drawn({ _tag: "Rendered", file: "a.txt", text: "a" })
+    const bar = /<div class="([^"]*)"><div class="flex min-w-0/.exec(html)?.[1]?.split(" ") ?? []
+    expect(bar).toContain("bg-panel")
+    expect(bar).toContain("text-panel-muted-foreground")
+    expect(bar).not.toContain("bg-muted")
+  })
+
   it("in instruction mode, before any view data, says the file renders only in a session trusted before, and draws its template as written", () => {
     const html = renderToStaticMarkup(
       <TemplateInlineView

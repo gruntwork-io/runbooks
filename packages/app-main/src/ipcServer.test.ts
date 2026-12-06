@@ -38,6 +38,7 @@ import {
   type Launch,
   type Launches,
   makeLaterLaunches,
+  MAX_NOTICE_LINE,
   MAX_WAITING_LAUNCHES,
   serveLaunch,
   waitToOpen,
@@ -1150,6 +1151,34 @@ describe("a runbook a later launch names", () => {
     const cut = Number(/\(([\d,]+) characters cut\)$/.exec(line ?? "")?.[1]?.replaceAll(",", ""))
     expect(300 + cut).toBe(whole.length - "  ".length)
   })
+
+  // A line of a notice is its path, where, and the message, and the window cuts it at 300
+  // characters: the message says what to do first, and fits below a path of 200.
+  it.each([
+    ["list items", `# T\n\n${"- a\n".repeat(5_001)}`, "Split the runbook"],
+    ["link, emphasis and table characters", `# T\n\n${"*a ".repeat(3_001)}`, "Split the runbook"],
+    ["expressions", `<Run id="a" args={[\n${"1,\n".repeat(16_000)}1]} />\n`, "Move the values"],
+  ])(
+    "tells the window, of a runbook of too many %s, what to do, uncut below a path of 200",
+    async (_what, source, remedy) => {
+      const file = path.join(folder, `${"r".repeat(200 - folder.length - "/.mdx".length)}.mdx`)
+      expect(file).toHaveLength(200)
+      writeFileSync(file, source)
+      await serveLater(
+        FIXTURE,
+        [{ argument: file, startedIn: folder, inPlace: true }],
+        () => told.length === 1,
+      )
+      const line = told[0]?.detail ?? ""
+      expect(line).toStartWith(`${file}:`)
+      expect(line).not.toContain("characters cut")
+      expect(line.length).toBeLessThanOrEqual(MAX_NOTICE_LINE)
+      const said = line.slice(file.length).replace(/^:\d+:\d+: /, "")
+      expect(said).toStartWith(remedy)
+      // A runbook holds at most 256 KiB, so its place is at most 6 digits and 6 digits.
+      expect(said.length).toBeLessThanOrEqual(MAX_NOTICE_LINE - 200 - ":262144:262144: ".length)
+    },
+  )
 
   it("tells the window a path and its errors with each invisible character, tab and line break marked", async () => {
     const refused = path.join(folder, "re\u202Efused\tbook.mdx")

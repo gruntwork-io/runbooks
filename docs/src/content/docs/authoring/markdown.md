@@ -103,6 +103,8 @@ console.log("Hello, world!");
 
 Supported languages include bash, sh, shell, python, javascript, typescript, go, rust, java, terraform, hcl, yaml and json.
 
+Point at a code block and a **Copy code** button shows at its top right. It copies the code with a line break after its last line. A character that draws as nothing, such as a zero-width joiner, shows as its code point in the block, and copying the block still copies the character.
+
 ### Blockquotes
 
 ```markdown

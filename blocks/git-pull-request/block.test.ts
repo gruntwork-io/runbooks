@@ -235,6 +235,13 @@ describe("GitPullRequest's form", () => {
     expect(form.sections).toEqual([{ name: "Customize commit", collapsed: true }])
   })
 
+  it("shows each field's help behind an (i) beside its label, as today's form does", () => {
+    const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
+    expect(form.fields.map((f) => [f.name, f.descriptionAsTip])).toEqual(
+      form.fields.map((f) => [f.name, true]),
+    )
+  })
+
   it("starts with no default where no prop gives one", () => {
     const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
     expect(form.fields.filter((f) => "default" in f)).toEqual([])
@@ -766,6 +773,18 @@ describe("GitPullRequest's run", () => {
     )
     expect(result.logs.at(-1)).toBe("Opened pull request #7: https://github.com/acme/infra/pull/7")
     expect(result.logs.join("\n")).not.toContain(GITHUB)
+  })
+
+  it("sends the GitHub token to github.com when GITHUB_HOST is empty, as when it is not set", async () => {
+    const result = await run(
+      {},
+      { repo: github() },
+      { env: { GITHUB_HOST: "" }, values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.pushes).toEqual([
+      { branch: "add-vpc", token: GITHUB, username: "x-access-token" },
+    ])
   })
 
   describe("with a login gitAuthId names", () => {

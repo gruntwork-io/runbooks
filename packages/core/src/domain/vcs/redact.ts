@@ -215,37 +215,48 @@ export function redactSecrets(input: string, values: Iterable<string> = []): str
  * SSL_CERT_DIR), which a TLS error shows, and a certificate is public.
  */
 export const SECRET_WORDS: ReadonlySet<string> = new Set([
-  "APIKEY",
   "AUTH",
   "BEARER",
   "CERTIFICATE",
   "COOKIE",
+  "COOKIES",
   "CRED",
   "CREDENTIAL",
   "CREDENTIALS",
   "CREDS",
+  "HMAC",
   "JWT",
   "KEY",
   "KEYS",
   "PASS",
   "PASSPHRASE",
   "PASSWD",
-  "PASSWORDS",
   "PAT",
   "PRIVATE",
   "PWD",
   "SAS",
-  "SECRETS",
   "SESSION",
   "SIGNATURE",
-  "TOKENS",
+  "SIGNATURES",
 ])
 
 /**
  * The endings that make a word a secret's, the word alone among them, so a
- * name that fuses one to another word is a secret's: PGPASSWORD, NPMTOKEN.
+ * name that fuses one to another word is a secret's: PGPASSWORD, NPMTOKENS,
+ * MYSECRETS, STRIPEAPIKEY. None is a bare KEY: it would take MONKEY and
+ * TURKEY.
  */
-export const SECRET_ENDINGS: ReadonlyArray<string> = ["PASSWORD", "SECRET", "TOKEN"]
+export const SECRET_ENDINGS: ReadonlyArray<string> = [
+  "APIKEY",
+  "PASSWORD",
+  "PASSWORDS",
+  "PRIVATEKEY",
+  "SECRET",
+  "SECRETKEY",
+  "SECRETS",
+  "TOKEN",
+  "TOKENS",
+]
 
 /**
  * Whether a variable named `name` holds a secret: one of its words, its

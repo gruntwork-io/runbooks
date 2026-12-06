@@ -79,4 +79,17 @@ describe("a template's dependency folders", () => {
     ).toEqual(["shared"])
     expect(named("u", { "u/boilerplate.yml": "dependencies: [\n" })).toEqual([])
   })
+
+  it("name nothing from a config whose alias names a node that holds it, which the form can't read", () => {
+    const holdingItself = [
+      "variables: []",
+      "dependencies:",
+      "  - &dependency",
+      "    name: a",
+      '    template-url: "../src"',
+      '    output-folder: "./a"',
+      "    again: *dependency",
+    ].join("\n")
+    expect(named("templates/unit", { "templates/unit/boilerplate.yml": holdingItself })).toEqual([])
+  })
 })

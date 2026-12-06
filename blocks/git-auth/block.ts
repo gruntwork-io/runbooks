@@ -597,7 +597,7 @@ const GitAuthProps = Schema.Struct({
   instanceUrl: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        "The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`.",
+        "The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`. Only its scheme, host and port count: a path after them, as in `https://example.com/gitlab`, is dropped, and every API call goes to the host, so a GitLab installed under a path isn't supported.",
     }),
   ),
   allowPlainHttp: Schema.optionalKey(

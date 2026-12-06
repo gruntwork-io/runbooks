@@ -34,6 +34,8 @@ export interface Trusting {
   }
   /** Why nothing was trusted, when the ask failed. */
   readonly failed?: string
+  /** An ask the engine has not answered: a second is not sent, and the prompt's button waits. */
+  readonly asking?: true
 }
 
 /** What came of the last ask, for React to read (`useSyncExternalStore`). */

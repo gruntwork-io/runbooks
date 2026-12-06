@@ -8,6 +8,11 @@ import * as path from "node:path"
 import { type Cause, Effect, Layer, Option, Stream } from "effect"
 import {
   CLONE_DEADLINE_MS,
+  GIT_ANSWER_BOUNDS,
+  GIT_FILE_BOUNDS,
+  GIT_LISTING_BOUNDS,
+  GIT_READ_DEADLINE_MS,
+  GIT_WRITE_DEADLINE_MS,
   GitClient,
   PUSH_DEADLINE_MS,
   REF_LIST_DEADLINE_MS,
@@ -25,16 +30,20 @@ import type {
   CommitOptions,
 } from "../../services/GitClient.ts"
 import {
+  characterCount,
   collectOutput,
   drainOutput,
+  drainQuoted,
+  type OutputBounds,
   ProcessSpawner,
   type ProcessSpawnerShape,
   quoteLines,
   type SpawnedProcess,
+  stdoutWithin,
 } from "../../services/ProcessSpawner.ts"
 import { Environment, type EnvironmentShape } from "../../services/Environment.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
-import { GitError, type OutputTooLarge, type SpawnError } from "../../errors/index.ts"
+import { GitError, type OutputTooLarge, SpawnError } from "../../errors/index.ts"
 import { sameHttpOrigin, stripUrlCredentials, withGitConfig, withGitHttpAuth } from "./url.ts"
 import {
   CONFIG_READ_TIMEOUT_MS,
@@ -67,17 +76,16 @@ import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } fro
 // ---------------------------------------------------------------------------
 
 /**
- * git with `args` in `cwd` (or the process's own cwd), run with `env`
- * and read by `read`. A SpawnError when git can't start there,
- * a GitError when `read` runs past its deadline or past a bound. `command`
- * names it in the error. git is stopped as the scope `read` runs in
- * closes.
+ * git with `args` in `cwd`, run with `env` and read by `read`. A
+ * SpawnError when git can't start there, a GitError when `read` runs past
+ * its deadline or past a bound. `command` names it in the error. git is
+ * stopped as the scope `read` runs in closes.
  */
 const withGit = <A>(
   env: Record<string, string | undefined>,
   args: ReadonlyArray<string>,
   command: string,
-  cwd: string | undefined,
+  cwd: string,
   read: (proc: SpawnedProcess) => Effect.Effect<A, GitError | Cause.TimeoutError | OutputTooLarge>,
 ): Effect.Effect<A, GitError | SpawnError, ProcessSpawner> =>
   Effect.gen(function* () {
@@ -99,16 +107,16 @@ const withGit = <A>(
   )
 
 /**
- * The exit code and output of git with `args` in `cwd` (or the process's
- * own cwd), as withGit runs it with gitSpawnEnv: its stdout, within COLLECTED_OUTPUT_BOUNDS,
- * and its stderr as a failure quotes it (collectOutput). Fails as withGit
- * does, past CONFIG_READ_TIMEOUT_MS.
+ * The exit code and output of git with `args` in `cwd`, as withGit runs it
+ * with gitSpawnEnv: its stdout, within COLLECTED_OUTPUT_BOUNDS, and its
+ * stderr as a failure quotes it (collectOutput). Fails as withGit does,
+ * past CONFIG_READ_TIMEOUT_MS.
  */
 const readGit = (
   inherited: Readonly<Record<string, string | undefined>>,
   args: ReadonlyArray<string>,
   command: string,
-  cwd?: string,
+  cwd: string,
 ) =>
   withGit(gitSpawnEnv(inherited), args, command, cwd, (proc) =>
     Effect.map(collectOutput(proc, CONFIG_READ_TIMEOUT_MS), ({ exitCode, stdout, stderr }) => ({
@@ -148,7 +156,7 @@ const gitStdout = (
   inherited: Readonly<Record<string, string | undefined>>,
   args: ReadonlyArray<string>,
   command: string,
-  cwd?: string,
+  cwd: string,
 ) =>
   Effect.flatMap(readGit(inherited, args, command, cwd), ({ exitCode, stdout, stderr }) =>
     exitCode === 0
@@ -156,8 +164,8 @@ const gitStdout = (
       : Effect.fail(new GitError({ command, stderr, exitCode })),
   )
 
-/** Every config entry git reads in `cwd` (or the process's own cwd), with its scope. Fails as gitStdout does. */
-const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd?: string) =>
+/** Every config entry git reads in `cwd`, with its scope. Fails as gitStdout does. */
+const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
   Effect.map(gitStdout(inherited, LIST_CONFIG, "git config --list", cwd), parseConfigList)
 
 /**
@@ -281,15 +289,15 @@ const readSubmoduleConfig = (
  * The user's core.sshCommand as git resolves it in `cwd`, includeIf rules
  * included, from every scope but the repository's own: a checkout's config
  * can't choose the command Runbooks starts ssh with. Undefined when it is
- * unset or cannot be read. Without `cwd` the lookup runs in the process's own
- * cwd, like a git spawned without one.
+ * unset or cannot be read.
  *
  * For a git that runs in a repository, gitSpawnEnvIn reads it. A caller with
- * no repository (ls-remote of a URL) passes this to gitSpawnEnv.
+ * no repository (ls-remote of a URL) passes this to gitSpawnEnv, with the
+ * folder that git runs in (`emptyFolder`).
  */
 export const resolveSshCommand = (
   inherited: Readonly<Record<string, string | undefined>>,
-  cwd?: string,
+  cwd: string,
 ) =>
   readConfig(inherited, cwd).pipe(
     Effect.map((entries) => userValue(entries, "core.sshcommand")),
@@ -366,22 +374,122 @@ function repoEnv(deps: Deps, cwd: string) {
 }
 
 /**
+ * `inherited`, the environment a git inherits, for a git that runs in
+ * `folder`, an empty folder of Runbooks' own made in the temporary folder:
+ * with git told not to look for a repository above it.
+ *
+ * git looks for a repository in the folder it runs in, then in each folder
+ * above it, so a temporary folder in a checkout (TMPDIR set to a folder in
+ * one, or to a checkout's own folder) puts that checkout's config in reach:
+ * its credential helper runs, its `url.<base>.insteadOf` rewrites a remote's
+ * URL, and its `http.extraHeader` comes back as the user's value.
+ * GIT_CEILING_DIRECTORIES names folders git does not go up into: the
+ * folder's parent is one, so git stops there, before it reads it. It
+ * replaces the app's own value, which git's stop at the parent leaves
+ * nothing to add to. gitSpawnEnv keeps it. git splits the value at `:` and
+ * has no escape for it, so a parent whose path holds one is not bound.
+ *
+ * Only for a git that runs in no repository. A git that runs in a checkout,
+ * or in a folder inside one, must find its repository above its folder.
+ */
+const withNoRepositoryAbove = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  folder: string,
+): Record<string, string | undefined> => ({
+  ...inherited,
+  GIT_CEILING_DIRECTORIES: path.dirname(folder),
+})
+
+/**
+ * An empty folder of Runbooks' own, made in the scope it runs in and removed
+ * as the scope closes, and the environment git inherits there: where a git
+ * that runs in no repository of Runbooks' runs (the ls-remote of a URL, a
+ * read of the user's config). In the process's own folder, which is the
+ * shell's when `runbooks open` is run in a checkout, git would read that
+ * checkout's config, and run the credential helper it names. So would a
+ * repository the process's environment names (GIT_DIR, which git sets for a
+ * hook): gitSpawnEnv leaves those out. So would one the temporary folder is
+ * in, which git finds looking up from the empty folder: the environment
+ * stops it there (withNoRepositoryAbove). Fails with a SpawnError when the
+ * folder can't be made, since git can't start without one.
+ */
+const emptyFolder = (deps: Deps) =>
+  Effect.gen(function* () {
+    const folder = yield* Effect.acquireRelease(
+      Effect.mapError(
+        deps.files.mkdtemp("runbooks-git-"),
+        (cause) => new SpawnError({ command: "git", cause }),
+      ),
+      (made) => Effect.ignore(deps.files.rm(made, { recursive: true, force: true })),
+    )
+    return { folder, inherited: withNoRepositoryAbove(yield* deps.environment.getAll(), folder) }
+  })
+
+/** What runGit holds a git to. */
+interface GitLimits {
+  /** How long git may run, or undefined where the caller's own deadline holds. */
+  readonly deadlineMs: number | undefined
+  /**
+   * How much of its stdout is held, as an answer. Undefined where none of it
+   * is one: only a failure quotes it (drainQuoted), so no amount of it fails
+   * the call.
+   */
+  readonly stdout: OutputBounds | undefined
+}
+
+/** A git that answers a question about the repository: refs, config, a remote's URL. */
+const READING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS, stdout: GIT_ANSWER_BOUNDS }
+
+/** A git that lists the repository's files or changes. */
+const LISTING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS, stdout: GIT_LISTING_BOUNDS }
+
+/** A git that gives one file's committed text. */
+const SHOWING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS, stdout: GIT_FILE_BOUNDS }
+
+/**
+ * A git that writes the index or objects. Nothing reads what it prints, and a
+ * commit prints its summary, which names each file it adds, after it moves
+ * the branch: a bound there would fail a call whose commit exists.
+ */
+const WRITING: GitLimits = { deadlineMs: GIT_WRITE_DEADLINE_MS, stdout: undefined }
+
+/**
+ * A git that talks to a remote, in a call that has its own deadline
+ * (CLONE_DEADLINE_MS, PUSH_DEADLINE_MS), which the remote's slowness may
+ * take.
+ */
+const REMOTE: GitLimits = { deadlineMs: undefined, stdout: GIT_ANSWER_BOUNDS }
+
+/** The git command in `args`, as a failure names it, with its options and `-c key=value` pairs left out. */
+const subcommandOf = (args: ReadonlyArray<string>): string =>
+  args.find((arg, at) => !arg.startsWith("-") && args[at - 1] !== "-c") ?? "git"
+
+/** A duration as a failure says it: seconds under 2 minutes, minutes after. */
+const durationText = (ms: number): string =>
+  ms < 120_000 ? `${ms / 1_000} seconds` : `${ms / 60_000} minutes`
+
+/**
  * Run a git command, collect all output, and return stdout lines.
- * Fails with GitError if the exit code is non-zero.
+ * Fails with GitError if the exit code is non-zero, and with a GitError
+ * Runbooks stopped (`stoppedByRunbooks`), git killed, if it runs past
+ * `limits.deadlineMs`, and with OutputTooLarge, git killed, if it prints past
+ * `limits.stdout` (none where that is undefined): a caller that takes that
+ * for an answer of its own uses this, and the rest use runGit.
  *
  * `env` overrides the spawn environment; defaults to `repoEnv(deps, cwd)`.
  * Callers that need extra variables (e.g. a fallback committer identity, a
  * token) build on top of repoEnv, so PATH/HOME/SSH_AUTH_SOCK, the no-prompt
  * guards and the repository-config guards survive.
  */
-function runGit(
+function gitOutput(
   deps: Deps,
   args: string[],
   cwd: string,
   stdin?: string,
   env?: Record<string, string | undefined>,
+  limits: GitLimits = READING,
 ) {
-  return Effect.gen(function* () {
+  const run = Effect.gen(function* () {
     const proc = yield* deps.spawner.spawn("git", args, {
       cwd,
       stdin,
@@ -389,7 +497,9 @@ function runGit(
     })
     // stderr as a failure quotes it: a remote's `remote:` lines reach it,
     // as many as the remote sends.
-    const { stdout, stderr } = yield* drainOutput(proc.output)
+    const { stdout, stderr } = yield* limits.stdout === undefined
+      ? drainQuoted(proc.output)
+      : drainOutput(stdoutWithin(proc.output, limits.stdout))
     const code = yield* proc.exitCode
 
     if (code !== 0) {
@@ -398,13 +508,57 @@ function runGit(
       // stdout so the real reason surfaces instead of a bare "exit 1".
       return yield* new GitError({
         command: `git ${args.join(" ")}`,
-        stderr: stderr.join("\n") || quoteLines(stdout).join("\n"),
+        stderr:
+          stderr.join("\n") ||
+          (limits.stdout === undefined ? stdout : quoteLines(stdout)).join("\n"),
         exitCode: code,
       })
     }
 
     return stdout
-  }).pipe(Effect.scoped)
+  }).pipe(
+    // Ending the scope stops git.
+    Effect.scoped,
+  )
+  const { deadlineMs } = limits
+  return deadlineMs === undefined
+    ? run
+    : run.pipe(
+        Effect.timeoutOrElse({
+          duration: deadlineMs,
+          orElse: () =>
+            Effect.fail(
+              stopped(
+                `git ${args.join(" ")}`,
+                `Runbooks stopped git ${subcommandOf(args)}: it was still running after ${durationText(deadlineMs)}`,
+              ),
+            ),
+        }),
+      )
+}
+
+/**
+ * gitOutput, with a git that prints past `limits.stdout` failing as a git
+ * Runbooks stopped (`stoppedByRunbooks`), naming the bound.
+ */
+function runGit(
+  deps: Deps,
+  args: string[],
+  cwd: string,
+  stdin?: string,
+  env?: Record<string, string | undefined>,
+  limits: GitLimits = READING,
+) {
+  return gitOutput(deps, args, cwd, stdin, env, limits).pipe(
+    Effect.catchTag("OutputTooLarge", (error) =>
+      Effect.fail(
+        stopped(
+          `git ${args.join(" ")}`,
+          `Runbooks stopped git ${subcommandOf(args)}: ${error.message}.`,
+        ),
+      ),
+    ),
+  )
 }
 
 /**
@@ -571,7 +725,14 @@ function clearSkipWorktreeOfPresentFiles(deps: Deps, repoPath: string) {
     // leaves paths unquoted. The spawner splits output at line breaks, so the
     // lines are joined back with "\n". (A path with a carriage return comes
     // back altered, is not found on disk, and keeps its bit.)
-    const listed = (yield* runGit(deps, ["ls-files", "-t", "-z"], repoPath)).join("\n")
+    const listed = (yield* runGit(
+      deps,
+      ["ls-files", "-t", "-z"],
+      repoPath,
+      undefined,
+      undefined,
+      LISTING,
+    )).join("\n")
     const skipped = listed
       .split("\0")
       .filter((entry) => entry.startsWith("S "))
@@ -584,6 +745,8 @@ function clearSkipWorktreeOfPresentFiles(deps: Deps, repoPath: string) {
       ["update-index", "--no-skip-worktree", "-z", "--stdin"],
       repoPath,
       present.map((p) => `${p}\0`).join(""),
+      undefined,
+      WRITING,
     )
   })
 }
@@ -666,7 +829,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         if (ref && !commit) cloneArgs.push("--branch", ref)
         // `--` so a URL starting with `-` can never read as an option.
         cloneArgs.push("--", url, dest)
-        yield* runGit(deps, cloneArgs, options?.repoPath ?? ".", undefined, env)
+        yield* runGit(deps, cloneArgs, options?.repoPath ?? ".", undefined, env, REMOTE)
 
         let rev = "HEAD"
         if (commit) {
@@ -685,13 +848,13 @@ function makeGitClient(deps: Deps): GitClientShape {
           } else {
             // Not reachable from anything the clone fetched (e.g. a pull
             // request head): ask for it by id.
-            yield* runGit(deps, ["fetch", "origin", commit], dest, undefined, env)
+            yield* runGit(deps, ["fetch", "origin", commit], dest, undefined, env, REMOTE)
             rev = "FETCH_HEAD"
           }
         }
 
         if (commit) {
-          yield* runGit(deps, ["checkout", "--detach", rev], dest, undefined, env)
+          yield* runGit(deps, ["checkout", "--detach", rev], dest, undefined, env, REMOTE)
         }
         // A clone that ends between two measures is measured once more.
         yield* refuseOverSize(deps, dest)
@@ -733,27 +896,30 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     configValue: (key: string) =>
       Effect.gen(function* () {
-        // In no repository of Runbooks': config as git reads it where
-        // Runbooks runs.
+        // In no repository of Runbooks': config as git reads it for the
+        // user, in a folder no checkout's config comes with.
+        const { folder, inherited } = yield* emptyFolder(deps)
         const { exitCode, stdout, stderr } = yield* readGit(
-          yield* deps.environment.getAll(),
+          inherited,
           ["config", "--get", key],
           "git config --get",
+          folder,
         )
         // `git config --get` exits 1 for a key that isn't set.
         if (exitCode === 1) return undefined
         if (exitCode !== 0)
           return yield* new GitError({ command: "git config --get", stderr, exitCode })
         return stdout
-      }).pipe(Effect.provideService(ProcessSpawner, deps.spawner)),
+      }).pipe(Effect.scoped, Effect.provideService(ProcessSpawner, deps.spawner)),
 
     listRemoteRefs: (url: string, auth?: RemoteAuth) =>
       Effect.gen(function* () {
-        // No repository: the user's core.sshCommand as git reads it where it
-        // runs, and ssh kept non-interactive, so an unknown ssh host fails
+        // No repository: git runs in a folder of its own, so no checkout's
+        // config comes with it. The user's core.sshCommand as git reads it
+        // there, and ssh kept non-interactive, so an unknown ssh host fails
         // fast instead of waiting on its host-key prompt.
-        const inherited = yield* deps.environment.getAll()
-        const sshCommand = yield* resolveSshCommand(inherited).pipe(
+        const { folder, inherited } = yield* emptyFolder(deps)
+        const sshCommand = yield* resolveSshCommand(inherited, folder).pipe(
           Effect.provideService(ProcessSpawner, deps.spawner),
         )
         const env = withGitHttpAuth(
@@ -770,11 +936,11 @@ function makeGitClient(deps: Deps): GitClientShape {
             const proc = yield* deps.spawner.spawn(
               "git",
               ["ls-remote", "--refs", "--heads", "--tags", "--", url],
-              { env },
+              { cwd: folder, env },
             )
             let listed = 0
             const bounded = Stream.mapEffect(proc.output, (piece) => {
-              if (piece.source === "stdout") listed += piece.line.length
+              if (piece.source === "stdout") listed += characterCount(piece.line)
               return listed > REF_LIST_MAX_CHARS
                 ? Effect.fail(
                     stoppedListing(
@@ -802,7 +968,8 @@ function makeGitClient(deps: Deps): GitClientShape {
         })
       }).pipe(
         // The ssh command's read too, as push's deadline covers its config's. Ending
-        // the run stops git.
+        // the run stops git, then removes its folder.
+        Effect.scoped,
         Effect.timeoutOrElse({
           duration: REF_LIST_DEADLINE_MS,
           orElse: () =>
@@ -861,12 +1028,12 @@ function makeGitClient(deps: Deps): GitClientShape {
           const [fetchUrl = ""] = yield* runGit(deps, ["remote", "get-url", remote], repoPath)
           if (sameHttpOrigin(pushUrl, fetchUrl)) {
             const authEnv = withGitHttpAuth(env, pushUrl, options.token, options.username)
-            yield* runGit(deps, args, repoPath, undefined, authEnv)
+            yield* runGit(deps, args, repoPath, undefined, authEnv, REMOTE)
             return
           }
         }
 
-        yield* runGit(deps, args, repoPath, undefined, env)
+        yield* runGit(deps, args, repoPath, undefined, env, REMOTE)
       }).pipe(
         // Ending the push stops git and its process group, its ssh with it.
         Effect.timeoutOrElse({
@@ -991,7 +1158,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         const env = yield* repoEnv(deps, repoPath)
         const diffEnv = paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS }
         const outputs = yield* Effect.forEach(paths === undefined ? [[]] : pathRuns(paths), (run) =>
-          runGit(deps, [...diffArgs, ...run], repoPath, undefined, diffEnv),
+          runGit(deps, [...diffArgs, ...run], repoPath, undefined, diffEnv, LISTING),
         )
         const fields = outputs.flatMap(nulFields)
         const asked = paths === undefined ? undefined : new Set(paths)
@@ -1031,20 +1198,25 @@ function makeGitClient(deps: Deps): GitClientShape {
               // for modified files. A path added relative to HEAD (a staged new
               // file, the new side of a staged rename) has none, so it isn't
               // read. Should `git show` still fail, treat that as "no original"
-              // rather than an error so the rest of the diff still renders.
+              // rather than an error so the rest of the diff still renders,
+              // and a text past GIT_FILE_BOUNDS as too large to hold.
               // --no-textconv: the blob as committed, never through a textconv
               // the checkout's config names.
-              const originalContent =
+              const committed =
                 isBinary || !head || addedPaths.has(diffPath)
                   ? undefined
-                  : yield* runGit(
+                  : yield* gitOutput(
                       deps,
                       ["show", "--no-textconv", `${head}:${diffPath}`],
                       repoPath,
                       undefined,
                       env,
+                      SHOWING,
                     ).pipe(
-                      Effect.map((lines): string | undefined => lines.join("\n")),
+                      Effect.map((lines) => ({ text: lines.join("\n") }) as const),
+                      Effect.catchTag("OutputTooLarge", () =>
+                        Effect.succeed({ tooLarge: true } as const),
+                      ),
                       Effect.orElseSucceed(() => undefined),
                     )
 
@@ -1053,7 +1225,11 @@ function makeGitClient(deps: Deps): GitClientShape {
                 changeType: "modified",
                 additions: isBinary ? 0 : parseInt(addStr, 10),
                 deletions: isBinary ? 0 : parseInt(delStr, 10),
-                originalContent,
+                originalContent:
+                  committed !== undefined && "text" in committed ? committed.text : undefined,
+                ...(committed !== undefined && "tooLarge" in committed
+                  ? { originalTooLarge: true as const }
+                  : {}),
                 isBinary,
               } satisfies DiffEntry
             }),
@@ -1069,6 +1245,9 @@ function makeGitClient(deps: Deps): GitClientShape {
           deps,
           ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
           repoPath,
+          undefined,
+          undefined,
+          LISTING,
         )
         const fields = nulFields(lines)
         const entries: StatusEntry[] = []
@@ -1171,7 +1350,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         // they aren't staged as broken submodule gitlinks.
         const excludes = excludePaths.map((p) => `:(exclude)${p.replace(/\/+$/, "")}`)
         const args = excludes.length === 0 ? add : [...add, "--", ".", ...excludes]
-        yield* runGit(deps, args, repoPath).pipe(
+        yield* runGit(deps, args, repoPath, undefined, undefined, WRITING).pipe(
           // git before 2.34 has no `--sparse`. How a git that old stages a
           // sparse checkout without it is not tested here, so say what is
           // needed rather than risk committing only part of what the blocks
@@ -1216,7 +1395,7 @@ function makeGitClient(deps: Deps): GitClientShape {
           }
         }
 
-        yield* runGit(deps, args, repoPath, undefined, env)
+        yield* runGit(deps, args, repoPath, undefined, env, WRITING)
       }),
   }
 }

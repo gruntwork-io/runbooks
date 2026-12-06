@@ -50,6 +50,12 @@ const WIDEST = SPLIT - 432
 const LAYOUT = 600
 /** Where each press starts. */
 const PRESS_X = 600
+/**
+ * How far past its last move a release is reported: the pointer can go on
+ * between the last move the divider heard and the button coming up. The
+ * divider keeps the width of its last drag, as today's does.
+ */
+const RELEASE_PAST = 40
 const clamp = (width: number) => Math.round(Math.max(NARROWEST, Math.min(width, WIDEST)))
 
 /** How far a move goes from its press: within the threshold, just past it, and to either bound. */
@@ -319,7 +325,7 @@ async function play(seed: number): Promise<Played> {
       }
       case "Release": {
         if (press === undefined) throw new Error("A release with no press.")
-        fireEvent.pointerUp(divider, { pointerId: 1, clientX: PRESS_X + press.dx })
+        fireEvent.pointerUp(divider, { pointerId: 1, clientX: PRESS_X + press.dx + RELEASE_PAST })
         const { dragged } = press
         press = undefined
         return dragged === undefined ? "release" : `release, ${ask(dragged)}`

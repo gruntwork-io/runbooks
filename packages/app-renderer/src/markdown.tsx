@@ -40,6 +40,7 @@
  *   another block.
  */
 import { Option, Schema } from "effect"
+import { Check, Copy } from "lucide-react"
 import { createElement, Fragment, type Key, type ReactNode } from "react"
 import {
   assetUrl,
@@ -48,9 +49,10 @@ import {
   markedInvisible,
   markedOneLine,
 } from "@runbooks/core/protocol"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { BlockFrame } from "./frame.tsx"
 import { useInstructionMode, useShownViews } from "./following.ts"
-import { ScriptText } from "./scriptText.tsx"
+import { ScriptCode, ScriptText } from "./scriptText.tsx"
 
 type TreeNode = DocumentView["tree"]
 
@@ -506,6 +508,39 @@ export function CodeMarkdown({
   return render(tree, 0, walk)
 }
 
+/**
+ * Fenced code, as today's CodeBlock draws it: in a box that copies as the
+ * script it holds (`ScriptCode`), with a Copy code button that shows while
+ * the pointer is over the code. The button copies the code and the line
+ * break its last line ends in, as a copy of a fenced block does today.
+ */
+function FencedCode({
+  value,
+  lang,
+}: {
+  readonly value: string
+  readonly lang: string | null | undefined
+}) {
+  const { result, copy } = useCopyToClipboard()
+  const copied = result?._tag === "Copied"
+  const label = copied ? "Copied!" : "Copy code"
+  const Icon = copied ? Check : Copy
+  return (
+    <div className="code-block">
+      <ScriptCode text={value} language={lang ?? undefined} />
+      <button
+        type="button"
+        className="code-block-copy"
+        title={label}
+        aria-label={label}
+        onClick={() => void copy(`${value}\n`)}
+      >
+        <Icon aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
 /** `url`'s runbook-asset URL in the walk's session: undefined when it names no asset, or the walk has no session. */
 function assetOf(url: string, walk: Walk): string | undefined {
   return walk.session === undefined ? undefined : assetUrl(url, walk.session)
@@ -560,13 +595,7 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
         </code>
       )
     case "code":
-      return (
-        <pre key={key}>
-          <code data-language={part.lang ?? undefined}>
-            <ScriptText text={part.value} />
-          </code>
-        </pre>
-      )
+      return <FencedCode key={key} value={part.value} lang={part.lang} />
     case "list":
       return list(tree, part, key, walk)
     case "listItem":

@@ -17,6 +17,7 @@ import { NO_SCRIPT_FILES, type ScriptFilesShown, type ScriptFilesStore } from ".
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
+import { copyFired } from "./test-utils/copy.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
@@ -27,7 +28,14 @@ afterAll(uninstall)
 const { FollowingContext } = await import("./following.ts")
 const { Markdown } = await import("./markdown.tsx")
 const { ScriptText } = await import("./scriptText.tsx")
-const { act: inReact, cleanup, render, screen, within } = await import("@testing-library/react")
+const {
+  act: inReact,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -444,6 +452,29 @@ describe("the invisible characters in a next run's script", () => {
     )
   })
 
+  it("copies the script's own characters from its box, a ZWJ or a BOM it holds too, as a script in a box does anywhere", () => {
+    const text = "echo a\u200Db\uFEFFc"
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [
+              inline(1, [
+                { line: 1, column: 7, codePoint: 0x200d },
+                { line: 1, column: 9, codePoint: 0xfeff },
+              ]),
+            ],
+          }),
+        ],
+      ),
+      placed({ id: "greet", props: { command: text } }),
+    )
+    const box = screen.getByLabelText("Script")
+    globalThis.document.getSelection()?.selectAllChildren(box)
+    expect(copyFired((init) => fireEvent.copy(box, init))).toEqual({ text, leftToBrowser: false })
+  })
+
   // The window marked only the engine's 100, and drew the
   // rest raw, so 100 fillers before a U+202E let it reverse the line.
   it.each([100, 10_000])(
@@ -557,7 +588,49 @@ describe("the invisible characters in a next run's script", () => {
     expect(script.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
     expect(rawIn(script)).toEqual([])
     expect(script.textContent).toBe(
-      `${"xU+200B".repeat(MAX_MARKS)}x[The rest isn't drawn: it holds more invisible characters than the window marks, 1,000. The text itself is whole.]`,
+      `${"xU+200B".repeat(MAX_MARKS)}x[The rest isn't drawn: 6 more invisible characters, past the first 1,000 marks. The text itself is whole.]`,
+    )
+  })
+
+  it("says how many characters the cut leaves out, one as one", () => {
+    render(
+      <pre aria-label="Script">
+        <ScriptText text={`${"x\u200B".repeat(MAX_MARKS)}\u202E`} />
+      </pre>,
+    )
+    expect(screen.getByLabelText("Script").textContent).toEndWith(
+      "[The rest isn't drawn: 1 more invisible character, past the first 1,000 marks. The text itself is whole.]",
+    )
+  })
+
+  it("says in the note how many are not drawn when a script holds more marks than the window draws, and keeps 'each' for one that doesn't", () => {
+    const text = `${"x\u200B".repeat(MAX_MARKS + 5)}\u202E end`
+    const listed = Array.from({ length: 100 }, (_, at) => ({
+      line: 1,
+      column: 2 * at + 2,
+      codePoint: 0x200b,
+    }))
+    drawn(
+      following(
+        [view("greet", READY)],
+        [shownAt(0, { scripts: [inline(1, listed, MAX_MARKS + 6 - 100)] })],
+      ),
+      placed({ id: "greet", props: { command: text } }),
+    )
+    expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
+      "The script holds 1,006 invisible characters, which draw as nothing or change how the text around them reads. The first 1,000 marks are drawn below by code point, such as U+200B. 6 more invisible characters aren't drawn.",
+    )
+    cleanup()
+    // A script of as many characters in few runs is marked whole.
+    drawn(
+      following(
+        [view("greet", READY)],
+        [shownAt(0, { scripts: [inline(1, listed, MAX_MARKS + 6 - 100)] })],
+      ),
+      placed({ id: "greet", props: { command: "\u200B".repeat(MAX_MARKS + 6) } }),
+    )
+    expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toContain(
+      "Each is marked below by its code point, such as U+200B.",
     )
   })
 

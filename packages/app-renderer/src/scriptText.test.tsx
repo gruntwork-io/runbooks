@@ -1,5 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { INVISIBLE_CHARACTER, MAX_MARKS } from "@runbooks/core/protocol"
+import { Schema } from "effect"
+import { INVISIBLE_CHARACTER, MAX_MARKS, ScriptFiles } from "@runbooks/core/protocol"
+import { copyFired } from "./test-utils/copy.ts"
 import { installDom } from "./testDom.ts"
 
 // A script in a box to copy (`ScriptCode`), in a jsdom page (testDom.ts): a
@@ -10,6 +12,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { ScriptCode, ScriptText } = await import("./scriptText.tsx")
+const { SourceCode } = await import("./sourceView.tsx")
 const { cleanup, fireEvent, render } = await import("@testing-library/react")
 afterEach(() => {
   cleanup()
@@ -405,5 +408,23 @@ describe("a text drawn in colours", () => {
     expect(marksOf(box)).toEqual([
       ["U+200B", "An invisible character, U+200B, at line 1, column 3"],
     ])
+  })
+})
+
+describe("a script's source view", () => {
+  it("copies the script's own characters from its box, a ZWJ or a BOM it holds too", () => {
+    const text = "echo a\u200Db\uFEFFc\n"
+    const { files } = Schema.decodeUnknownSync(ScriptFiles)({
+      document: `sha256:${"1".repeat(64)}`,
+      files: [{ path: "greet.sh", language: "bash", text }],
+    })
+    const [file] = files
+    if (file === undefined) throw new Error("one file")
+    const view = render(
+      <SourceCode path={file.path} open shown={{ _tag: "Read", files }} onToggle={() => {}} />,
+    )
+    const box = view.getByLabelText("Source code")
+    globalThis.document.getSelection()?.selectAllChildren(box)
+    expect(copyFired((init) => fireEvent.copy(box, init))).toEqual({ text, leftToBrowser: false })
   })
 })
