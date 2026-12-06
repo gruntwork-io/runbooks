@@ -713,6 +713,8 @@ interface SignedIn {
   readonly read?: {
     readonly parts: ReadonlyMap<string, string>
     readonly expiresAt?: number
+    /** The expiry as the plugin writes it: the source's own offset and fraction. */
+    readonly expiresText?: string
   }
   /** What the sign-in method, or the named source the login was found in, chose: by part. */
   readonly chosen?: { readonly [part: string]: string }
@@ -1033,7 +1035,7 @@ export const fakeCredentialPlugin =
           targets: Object.fromEntries(state.selected),
           ...Option.match(expiryOf(state), {
             onNone: () => ({}),
-            onSome: (expiresAt) => ({ expiresAt: new Date(expiresAt).toISOString() }),
+            onSome: (expiresAt) => ({ expiresAt: expiryTextOf(state, expiresAt) }),
           }),
           ...(warnings.length === 0 ? {} : { warnings }),
         }
@@ -1177,7 +1179,9 @@ export const fakeCredentialPlugin =
               [],
               {
                 parts: read.parts,
-                ...(read.expiresAt === undefined ? {} : { expiresAt: read.expiresAt }),
+                ...(read.expiresAt === undefined || read.expiresText === undefined
+                  ? {}
+                  : { expiresAt: read.expiresAt, expiresText: read.expiresText }),
               },
               chosen,
             )
@@ -1596,7 +1600,7 @@ export const fakeCredentialPlugin =
               for (const name of fakeName(script, "expiresAt"))
                 values.push({
                   name,
-                  value: rfc3339(expiresAt.value),
+                  value: state.read?.expiresText ?? rfc3339(expiresAt.value),
                   sensitive: false,
                   to: ["env", "output"],
                   file: false,
@@ -1634,7 +1638,7 @@ export const fakeCredentialPlugin =
             values,
             ...Option.match(expiryOf(state), {
               onNone: () => ({}),
-              onSome: (expiresAt) => ({ expiresAt: new Date(expiresAt).toISOString() }),
+              onSome: (expiresAt) => ({ expiresAt: expiryTextOf(state, expiresAt) }),
             }),
           } satisfies Wire.EnvResult
         })
@@ -1719,6 +1723,7 @@ const readSource = (
       readonly parts: ReadonlyMap<string, string>
       readonly fields: ReadonlyMap<string, string>
       readonly expiresAt?: number
+      readonly expiresText?: string
       readonly unreadable?: string
     }
   | undefined => {
@@ -1738,8 +1743,11 @@ const readSource = (
   }
   const dated =
     script.readsExpiry === true ? holds(fakeName(script, "expiresAt")[0] ?? "") : undefined
-  const expiresAt = dated !== undefined && RFC_3339.test(dated) ? Date.parse(dated) : Number.NaN
-  const read = { parts, ...(Number.isNaN(expiresAt) ? {} : { expiresAt }) }
+  const expiry = dated === undefined ? undefined : parseRfc3339(dated)
+  const read = {
+    parts,
+    ...(expiry === undefined ? {} : { expiresAt: expiry.millis, expiresText: expiry.text }),
+  }
   const region = script.sourceRegion
   if (region === undefined) return { ...read, fields: new Map() }
   const variable = (source.kind === "env" ? region.env : region.values).find(
@@ -1762,8 +1770,57 @@ const rfc3339 = (millis: number): string =>
     .replace(/\.000Z$/, "Z")
     .replace(/(\.\d*[1-9])0+Z$/, "$1Z")
 
-/** A date and time as RFC 3339 writes it: `T`, seconds, optional fraction, and `Z` or an offset. */
-const RFC_3339 = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/
+/** A date and time as the `time` crate's RFC 3339 reads it: `T`, `t` or a space, seconds, a fraction, `Z` or an offset. */
+const RFC_3339 =
+  /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/
+
+/**
+ * `text` as the plugin reads and writes an RFC 3339 date and time: the
+ * instant in epoch milliseconds, and the text with its offset kept (`Z` for
+ * none), its fraction cut to nine digits and without trailing zeros. None for
+ * what the plugin ignores: a date or time that doesn't exist, an offset of 24
+ * hours or more, a second of 60.
+ */
+const parseRfc3339 = (
+  text: string,
+): { readonly millis: number; readonly text: string } | undefined => {
+  const found = RFC_3339.exec(text)
+  if (found === null) return undefined
+  const [, year, month, day, hour, minute, second, fraction = "", sign, offsetHour, offsetMinute] =
+    found
+  const numbers = [year, month, day, hour, minute, second].map(Number)
+  const [y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0] = numbers
+  const offsetMinutes =
+    sign === undefined
+      ? 0
+      : (sign === "-" ? -1 : 1) * (Number(offsetHour) * 60 + Number(offsetMinute))
+  const date = new Date(0)
+  date.setUTCFullYear(y, mo - 1, d)
+  date.setUTCHours(h, mi, s, 0)
+  if (
+    mo < 1 ||
+    mo > 12 ||
+    date.getUTCMonth() !== mo - 1 ||
+    date.getUTCDate() !== d ||
+    h > 23 ||
+    mi > 59 ||
+    s > 59 ||
+    Number(offsetHour ?? 0) > 23 ||
+    Number(offsetMinute ?? 0) > 59
+  )
+    return undefined
+  const digits = fraction.slice(0, 9).replace(/0+$/, "")
+  const millis =
+    date.getTime() - offsetMinutes * 60_000 + Number(fraction.slice(0, 3).padEnd(3, "0"))
+  const offset =
+    offsetMinutes === 0
+      ? "Z"
+      : `${offsetMinutes < 0 ? "-" : "+"}${String(Math.floor(Math.abs(offsetMinutes) / 60)).padStart(2, "0")}:${String(Math.abs(offsetMinutes) % 60).padStart(2, "0")}`
+  return {
+    millis,
+    text: `${year}-${month}-${day}T${hour}:${minute}:${second}${digits === "" ? "" : `.${digits}`}${offset}`,
+  }
+}
 
 /**
  * What a run gets under the names of sign-in field `field`: what the sign-in
@@ -1854,6 +1911,10 @@ const tokenOf = (method: FakeMethod, fields: { readonly [name: string]: string }
  */
 const expiryOf = (state: SignedIn): Option.Option<number> =>
   state.read?.expiresAt !== undefined ? Option.some(state.read.expiresAt) : lifetimeExpiryOf(state)
+
+/** The expiry as the plugin writes it: a source's own text, else the instant in UTC to the millisecond. */
+const expiryTextOf = (state: SignedIn, millis: number): string =>
+  state.read?.expiresText ?? new Date(millis).toISOString()
 
 const lifetimeExpiryOf = (state: SignedIn): Option.Option<number> =>
   state.login.lifetimeMillis === undefined
