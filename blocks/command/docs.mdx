@@ -665,11 +665,11 @@ terragrunt show -json tfplan > "$RUNBOOK_PLAN_DIR/vpc.json"
 
 The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A run that the block's time limit stops shows the plans its script wrote by then. A run you stop shows none. The panel goes when the block runs again or is reset. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one. The panel keeps each value to 300 characters, and says so where it cut one. Where a long value changes past that, it keeps the 300 characters around the first change, and says when it changes again past them.
 
-
 Runbooks bounds what it reads and holds of a plan, so a large stack can't stall the app:
 
 - It reads plan files of up to 64 MiB. A larger one shows as a unit with an error that says how big it is. It reads at most 1,000 `.json` files, 256 MiB in all, from the first 10,000 entries in the directory. Past those, the header says **Some units may be missing: the plan folder held more than Runbooks reads.**
-- A unit lists at most 500 resources and 500 outputs, and a resource at most 100 changed attributes. Names and addresses are kept to 4,096 characters.
+- It reads a file one at a time, and doesn't read one that nests deeper than 100 levels or holds more than 4,000,000 objects and lists, which no plan does: a plan of 3,000 resources of 60 attributes each nests 9 levels and holds about 25,000. Such a file shows as a unit with an error that says so.
+- A unit lists at most 500 resources and 500 outputs, and a resource at most 100 changed attributes. Names and addresses are kept to 4,096 characters, ending in … where one is cut.
 - The panel holds at most 1 MiB of a plan. Past that, it leaves out detail from the last unit back: first the attributes each change lists, then resources and outputs, then whole units. Each says how many it left out, such as **3 more units aren't listed. The log has the full plan.** The counts in the header and in each unit's row stay whole.
 
 ## Viewing logs

@@ -500,5 +500,6 @@ See [Admonition](/authoring/blocks/admonition/).
 - A runbook file over 256 KiB is refused. Move long scripts and templates into files its blocks name, or split the runbook.
 - A file a block names can hold at most 1 MiB. A folder a block names can hold at most 8 MiB, 2,000 files and folders, and 16 levels.
 - A remote runbook's repository doesn't open when its clone takes over 10 minutes, or holds over 2 GiB, over 100,000 files and folders, or a path longer than the system opens. Earlier versions set no limit.
+- A run's plans are read from at most 10,000 entries of its plan folder, and 1,000 `.json` files of up to 64 MiB each and 256 MiB in all. A file that nests deeper than 100 levels or holds over 4,000,000 objects and lists, and a plan file over 64 MiB, show as a unit with an error. A unit lists at most 500 outputs, and a name or an address is cut to 4,096 characters, ending in …. The panel holds at most 1 MiB of a plan. Earlier versions set no limit on the folder, a unit's outputs or these texts, and only the 64 MiB on a file. See [Showing a plan](/authoring/blocks/command/#showing-a-plan).
 - A prop a block doesn't take shows a warning. Earlier versions ignored it without one.
 - Earlier versions let you enter by hand an output a block's environment variable waits for, in place of its chip, and reset it. This version doesn't yet.
