@@ -2175,13 +2175,11 @@ export function makeCredentials(
     field: Extract<ActResult, { _tag: "NotOffered" }>["field"],
     value: string | null,
     offered: ReadonlyArray<string>,
-    message?: string,
   ): ActResult => ({
     _tag: "NotOffered",
     field,
     value: value === null ? null : namedWord(value, MAX_TYPED_TARGET),
     offered,
-    ...(message === undefined ? {} : { message }),
   })
 
   const accepted: ActResult = { _tag: "Accepted" }
