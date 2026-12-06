@@ -23,7 +23,7 @@ import {
 } from "effect"
 import {
   CliConfig,
-  type CliError,
+  CliError,
   CliOutput,
   Command,
   GlobalFlag,
@@ -35,8 +35,16 @@ import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRen
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StdioStreams } from "@runbooks/platform-node/mcp/stdio"
+import { markedOneLine } from "@runbooks/core/document/invisible"
 import { describeFailure } from "./cliFailure.ts"
-import { type CliFailure, EXIT, makeCli, TestReport, ValidateReport } from "./contract.ts"
+import {
+  type CliFailure,
+  EXIT,
+  makeCli,
+  TestReport,
+  ValidateReport,
+  variableOf,
+} from "./contract.ts"
 import { mcp, type McpEnd } from "./mcp.ts"
 import { test } from "./testCommand.ts"
 import { validate } from "./validate.ts"
@@ -102,8 +110,50 @@ const mcpEnded = (end: McpEnd): Effect.Effect<void, CommandFailed | McpMessageTo
   }
 }
 
+/** The arguments before `--`, where the parser reads flags. */
+const flagsIn = (argv: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const end = argv.indexOf("--")
+  return end === -1 ? argv : argv.slice(0, end)
+}
+
+/** What effect writes of a schema's refusal, as its `expected`: `SchemaError(<what it expected> at ["VARIABLE"])`. */
+const SCHEMA_REFUSAL = /^SchemaError\(([\s\S]*?)\s+at \[[^\]]*\]\)$/u
+
+/**
+ * A refused variable, said of the variable. effect reads a flag's variable
+ * only when the flag is not on the command line, and when the variable's
+ * value is refused it words that as `Invalid value for flag --output:
+ * "config"`, with "config" for the value and "flag" for what it is, and not
+ * the value. `undefined` for any other refusal.
+ */
+function ofVariable(
+  error: CliError.CliError,
+  argv: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>>,
+): { readonly variable: string; readonly refusal: CliError.CliError } | undefined {
+  if (error._tag !== "InvalidValue" || error.kind !== "flag" || error.value !== "config")
+    return undefined
+  const variable = variableOf(error.option)
+  const value = variable === undefined ? undefined : env[variable]
+  const given = flagsIn(argv).some(
+    (arg) => arg === `--${error.option}` || arg.startsWith(`--${error.option}=`),
+  )
+  if (variable === undefined || value === undefined || given) return undefined
+  const expected = SCHEMA_REFUSAL.exec(error.expected)?.[1] ?? error.expected
+  const wanted = expected.startsWith("Expected") ? expected : `Expected: ${expected}`
+  return {
+    variable,
+    refusal: new CliError.ValidationError({
+      message: `Invalid value for ${variable}: "${markedOneLine(value)}". ${wanted}`,
+    }),
+  }
+}
+
 /** Help a person asked for on stdout, anything else the parser presents on stderr. */
-const presenter: CliOutput.Presenter = {
+const presenterFor = (
+  argv: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>>,
+): CliOutput.Presenter => ({
   present: (event) =>
     Effect.gen(function* () {
       if (event._tag === "Version" || (event._tag === "Help" && event.reason === "Requested"))
@@ -112,9 +162,13 @@ const presenter: CliOutput.Presenter = {
       const formatter = CliOutput.defaultFormatter({ colors: canColor })
       yield* Console.error(formatter.formatHelpDoc(event.helpDoc))
       if (event._tag === "InvalidInvocation")
-        yield* Console.error(formatter.formatErrors(event.errors))
+        yield* Console.error(
+          formatter.formatErrors(
+            event.errors.map((error) => ofVariable(error, argv, env)?.refusal ?? error),
+          ),
+        )
     }),
-}
+})
 
 /**
  * The machine-format command a refused command line asked for: the command
@@ -130,8 +184,7 @@ function jsonCommand(
 ): "test" | "validate" | undefined {
   const command = commandPath[1]
   if (command !== "test" && command !== "validate") return undefined
-  const end = argv.indexOf("--")
-  const flags = end === -1 ? argv : argv.slice(0, end)
+  const flags = flagsIn(argv)
   let output = env.RUNBOOKS_OUTPUT
   flags.forEach((arg, i) => {
     if (arg === "--output") output = flags[i + 1]
@@ -163,12 +216,17 @@ export function refusedName(error: CliError.CliError): string {
   }
 }
 
-function badFlag(errors: ReadonlyArray<CliError.CliError>): CliFailure {
+function badFlag(
+  errors: ReadonlyArray<CliError.CliError>,
+  argv: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>>,
+): CliFailure {
   const first = errors[0]
+  const variable = first === undefined ? undefined : ofVariable(first, argv, env)
   return {
     _tag: "BadFlag",
-    flag: first === undefined ? "" : refusedName(first),
-    message: first?.message ?? "The command line was refused.",
+    flag: variable?.variable ?? (first === undefined ? "" : refusedName(first)),
+    message: (variable?.refusal ?? first)?.message ?? "The command line was refused.",
   }
 }
 
@@ -254,7 +312,7 @@ export const runCli = <R extends Registry>(
         Effect.gen(function* () {
           const command = jsonCommand(commandPath, argv, options.env)
           if (command !== undefined && errors.length > 0) {
-            const failure = badFlag(errors)
+            const failure = badFlag(errors, argv, options.env)
             yield* Console.error(describeFailure(failure))
             yield* Console.log(JSON.stringify(refusedReport(command, failure), null, 2))
           }
@@ -264,7 +322,7 @@ export const runCli = <R extends Registry>(
     Effect.catch((error) => Console.error(error.message).pipe(Effect.as(EXIT.failure))),
     Effect.provide(
       Layer.mergeAll(
-        CliOutput.layerPresenter(presenter),
+        CliOutput.layerPresenter(presenterFor(argv, options.env)),
         CliConfig.layer({ builtIns: BUILT_IN_FLAGS }),
         ConfigProvider.layer(ConfigProvider.fromEnvRecord(options.env)),
         Logger.layer([Logger.withConsoleError(Logger.formatSimple)]),
