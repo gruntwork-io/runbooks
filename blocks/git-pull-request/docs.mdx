@@ -54,7 +54,7 @@ The block's form has these fields. The `prefilled*` props set their starting val
 - In **Customize commit**, folded until the user opens it:
   - **Branch Name**: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, such as `runbook/1764400000`, a new one each run.
   - **Commit Message**: Empty: "Changes from runbook".
-  - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out: the repository's default branch for a GitClone that names no **Ref**, the branch its **Ref** names, or the branch a local checkout was on. When that block checked out a tag or a commit, the run fails and asks for it, and so it does when the block's git is older than 2.22, which can't say which branch is checked out.
+  - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out. For a GitClone that clones from **Git URL**, that is the branch its **Ref** names, or the repository's default branch with no **Ref**. For a clone of an adopted checkout, it is **Ref**, or else the branch the checkout was on. For a local checkout and for **Use existing**, it is the branch the checkout is on, whatever **Ref** says, as **Use existing** doesn't check **Ref** out. When that block checked out a tag or a commit, the run fails and asks for it, and so it does when the block's git is older than 2.22, which can't say which branch is checked out.
   - **Replace Existing Branch**: delete a local branch of the same name, if there is one, before making the branch. See [Running it again](#running-it-again).
 
 A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` starts a new line.
