@@ -1137,6 +1137,52 @@ describe("parseRunbook", () => {
     })
   })
 
+  describe("the time its expressions take to read", () => {
+    /** The most a runbook that is refused may take to be, in milliseconds: far past what it takes, far below what it took. */
+    const MOST_MILLIS = 3_000
+    /** `source` parsed, and the codes of its errors, with how long that took. */
+    const timed = (source: string) => {
+      const began = performance.now()
+      const found = configErrors(parse(source))
+      return { codes: found.map((error) => String(error.code)), millis: performance.now() - began }
+    }
+
+    it("refuses a chain of template literals that reads minutes, at the expression, within a moment", () => {
+      // MDX reads the expression so far at each `}`: 80 KB of this took 40 s.
+      const chain = '<Run id="a" env={{ A: ' + "`${x}`+".repeat(12_000) + "`x` }} />\n"
+      expect(chain.length).toBeGreaterThan(80_000)
+      const { codes, millis } = timed(`# Deploy\n\n${chain}`)
+      expect(codes).toEqual(["tooSlow"])
+      expect(millis).toBeLessThan(MOST_MILLIS)
+      const [error] = errors(`# Deploy\n\n${chain}`)
+      // At the `{` of the expression, in the prop `env`.
+      expect(error?.location.span.start).toEqual({ line: 3, column: 18 })
+    }, 90_000)
+
+    it("refuses an env of thousands of references, 130 KB, and braces nested thousands deep", () => {
+      const keys = Array.from({ length: 4_000 }, (_, i) => `K${i}: "{{ .outputs.b.v${i} }}"`)
+      expect(timed(`<Run id="a" env={{ ${keys.join(", ")} }} />\n`).codes).toEqual(["tooSlow"])
+      const nested = `<Run id="a" env={{ A: ${"{a:".repeat(8_000)}1${"}".repeat(8_000)} }} />\n`
+      const { codes, millis } = timed(nested)
+      expect(codes).toEqual(["tooSlow"])
+      expect(millis).toBeLessThan(MOST_MILLIS)
+    }, 90_000)
+
+    it("refuses an expression of many nodes over many lines, whose positions each take a walk of its lines", () => {
+      const lines = `<Run id="a" args={[\n${"1,\n".repeat(16_000)}1]} />\n`
+      expect(timed(lines).codes).toEqual(["tooSlow"])
+    })
+
+    it("reads an env of 300 references, and a list of 500 options, as a runbook may write them", () => {
+      const keys = Array.from({ length: 300 }, (_, i) => `K${i}: "{{ .outputs.b.v${i} }}"`)
+      expect(timed(`<Run id="a" env={{ ${keys.join(", ")} }} />\n`).codes).not.toContain("tooSlow")
+      const options = Array.from({ length: 500 }, (_, i) => `{ value: "v${i}", label: "L${i}" }`)
+      expect(timed(`<Run id="a" args={[\n${options.join(",\n")}\n]} />\n`).codes).not.toContain(
+        "tooSlow",
+      )
+    })
+  })
+
   describe("scripts", () => {
     /** A task whose `command` prop or `path` file is its script, as Command's is. */
     const SCRIPT_REGISTRY = {
