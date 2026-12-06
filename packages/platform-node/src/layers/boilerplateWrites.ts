@@ -29,8 +29,8 @@
  * each query value redacted (`redactedUrl`), where a credential may be.
  */
 import path from "node:path"
-import { Effect, Predicate, Stream } from "effect"
-import { parse } from "yaml"
+import { Effect, Predicate, Result, Stream } from "effect"
+import { readYamlData } from "@runbooks/core/document/yamlData"
 import { OutputFolderNotEmptyError, RenderError } from "@runbooks/core/errors"
 import type { FileSystemShape } from "@runbooks/core/services/FileSystem"
 
@@ -381,11 +381,10 @@ export const checkWrites = (
       const text = yield* fs
         .readFile(config)
         .pipe(Effect.mapError(() => refused(`Runbooks could not read ${config}.`)))
-      const parsed: unknown = yield* Effect.try({
-        try: () => parse(text) as unknown,
-        catch: () => refused(`${config} is not YAML Runbooks can read.`),
-      })
-      const fields = Predicate.isObject(parsed) ? parsed : {}
+      const parsed = readYamlData(text)
+      if (Result.isFailure(parsed))
+        return yield* refused(`${config} is not YAML Runbooks can read. ${parsed.failure}`)
+      const fields = Predicate.isObject(parsed.success) ? parsed.success : {}
       const own = variablesOf(fields["variables"])
       if (typeof own === "string") return yield* refused(`${config}: ${own}.`)
       const values =
