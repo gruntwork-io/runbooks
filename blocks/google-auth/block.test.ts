@@ -663,7 +663,8 @@ const mintKey = defineTask({
 /**
  * The names a run of it gets that a Google tool reads, the project and
  * account it gets, the region under each of its three names, joined by `|`,
- * and whether the two variables that name the credentials file hold one path.
+ * the gcloud configuration it gets, and whether the two variables that name
+ * the credentials file hold one path.
  */
 const probe = defineTask({
   name: "Probe",
@@ -680,6 +681,7 @@ const probe = defineTask({
     PROJECT: { sensitive: false },
     ACCOUNT: { sensitive: false },
     REGION: { sensitive: false },
+    CONFIGURATION: { sensitive: false },
     ONE_FILE: { sensitive: false },
   }),
   run: (_, { env }) =>
@@ -708,6 +710,11 @@ const probe = defineTask({
         value: ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
           .map((name) => Redacted.value(env[name] ?? Redacted.make("")))
           .join("|"),
+      },
+      {
+        _tag: "Output",
+        key: "CONFIGURATION",
+        value: Redacted.value(env["CLOUDSDK_ACTIVE_CONFIG_NAME"] ?? Redacted.make("")),
       },
       {
         _tag: "Output",
@@ -1461,6 +1468,7 @@ describe("GoogleAuth against the fake", () => {
         PROJECT: "fake-project-prod",
         ACCOUNT: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
         REGION: "||",
+        CONFIGURATION: "",
         ONE_FILE: "true",
       }),
     )
@@ -1471,6 +1479,7 @@ describe("GoogleAuth against the fake", () => {
         PROJECT: "",
         ACCOUNT: "",
         REGION: "||",
+        CONFIGURATION: "",
         ONE_FILE: "false",
       }),
     )
@@ -1521,6 +1530,68 @@ describe("GoogleAuth against the fake", () => {
     expect(await withRegion("")).toEqual({
       found: all("europe-west1"),
       signedIn: { _tag: "Shown", value: "||" } as const,
+    })
+  })
+
+  it("gives a run the gcloud configuration the plugin chose, and none for No configuration or a login that has none", async () => {
+    const ofRun = (environment: Record<string, string>) =>
+      trusted(
+        [
+          '<GoogleAuth id="typed" title="Typed" detectCredentials={false} />',
+          '<GoogleAuth id="none" title="No configuration" detectCredentials={false} />',
+          '<GoogleAuth id="active" title="Active" detectCredentials={false} />',
+          '<GoogleAuth id="gcloud" title="From gcloud" detectCredentials={["gcloud"]} project="fake-project-dev" />',
+          '<GoogleAuth id="found" title="Found" detectCredentials={[{ env: { prefix: "PROD_" } }]} project="fake-project-prod" />',
+          ...["typed", "none", "active", "gcloud", "found"].map(
+            (id) => `<Probe id="from_${id}" envFrom={["${id}"]} />`,
+          ),
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            for (const [id, configuration] of [
+              ["typed", "production"],
+              ["none", ""],
+            ] as const) {
+              yield* once(s, id, "SignedOut")
+              yield* act(s, id, {
+                _tag: "SignIn",
+                method: "gcloud",
+                fields: { configuration: Redacted.make(configuration) },
+              })
+            }
+            yield* once(s, "active", "SignedOut")
+            yield* act(s, "active", { _tag: "SignIn", method: "gcloud", fields: {} })
+            const configurations: Record<string, unknown> = {}
+            for (const id of ["typed", "none", "active", "gcloud", "found"]) {
+              yield* once(s, id, "Ready")
+              configurations[id] = (yield* ran(s, `from_${id}`)).outputs["CONFIGURATION"]
+            }
+            return configurations
+          }),
+        environment,
+      )
+    const shownConfiguration = (value: string) => ({ _tag: "Shown", value }) as const
+    // gcloud's active configuration is the one the machine's environment names.
+    expect(
+      await ofRun({
+        CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
+        PROD_GOOGLE_CREDENTIALS: KEY,
+        PROD_CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
+      }),
+    ).toEqual({
+      typed: shownConfiguration("production"),
+      none: shownConfiguration(""),
+      active: shownConfiguration("dev"),
+      gcloud: shownConfiguration("dev"),
+      found: shownConfiguration("dev"),
+    })
+    // Without one, it is default; and a source that names none gives none.
+    expect(await ofRun({ PROD_GOOGLE_CREDENTIALS: KEY })).toEqual({
+      typed: shownConfiguration("production"),
+      none: shownConfiguration(""),
+      active: shownConfiguration("default"),
+      gcloud: shownConfiguration("default"),
+      found: shownConfiguration(""),
     })
   })
 
