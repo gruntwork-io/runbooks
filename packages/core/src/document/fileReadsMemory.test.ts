@@ -9,7 +9,6 @@
 import { describe, expect, it } from "bun:test"
 import { MAX_ERRORS } from "./configError.ts"
 import { PEAK_MIB_SOURCE } from "../test-utils/peakMemory.ts"
-import { RUNBOOK_FILE_LIMITS } from "./files.ts"
 
 const DOCUMENT = import.meta.dirname
 
@@ -92,6 +91,6 @@ describe("what a runbook's Template files hold of the outputs and inputs they re
     const read = parseInChild(blocks, 8, 40_000, "inputs")
     expect(read.peakMiB).toBeLessThan(500)
     expect(read.listed).toBe(blocks)
-    expect(read.last).toContain(`${RUNBOOK_FILE_LIMITS.inputs} distinct inputs`)
+    expect(read.last).toContain("1,000 distinct inputs")
   }, 120_000)
 })
