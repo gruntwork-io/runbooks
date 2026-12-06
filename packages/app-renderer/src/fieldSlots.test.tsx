@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
+import { useEffect } from "react"
 import { FieldView } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
 
@@ -79,6 +80,30 @@ describe("a view's slot in its block's form", () => {
     expect(placeholderOf("Git URL")).toBe("https://gitlab.acme.dev/group/project.git")
     rerender(view(undefined))
     expect(placeholderOf("Git URL")).toBe("https://github.com/org/repo.git")
+  })
+
+  it("stops drawing the view's node when its field leaves the form, and draws it again where the field comes back", () => {
+    const events: Array<string> = []
+    const Probe = () => {
+      useEffect(() => {
+        events.push("drawn")
+        return () => void events.push("gone")
+      }, [])
+      return <p>probe</p>
+    }
+    const view = (withForm: boolean) => (
+      <FieldSlots>
+        <FieldSlot field="gitUrl" node={<Probe />} />
+        {withForm ? form : null}
+      </FieldSlots>
+    )
+    const { rerender } = render(view(true))
+    expect(events).toEqual(["drawn"])
+    rerender(view(false))
+    expect(events).toEqual(["drawn", "gone"])
+    rerender(view(true))
+    expect(events).toEqual(["drawn", "gone", "drawn"])
+    expect(screen.getByText("probe").closest('[data-testid="field-gitUrl"]')).not.toBeNull()
   })
 
   it("draws nothing for a field the form doesn't have, nor without the frame's provider", () => {
