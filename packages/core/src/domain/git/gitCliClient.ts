@@ -377,8 +377,10 @@ function repoEnv(deps: Deps, cwd: string) {
  * runs (the ls-remote of a URL, a read of the user's config). In the
  * process's own folder, which is the shell's when `runbooks open` is run in
  * a checkout, git would read that checkout's config, and run the credential
- * helper it names. Fails with a SpawnError when the folder can't be made,
- * since git can't start without one.
+ * helper it names. So would a repository the process's environment names
+ * (GIT_DIR, which git sets for a hook): gitSpawnEnv leaves those out. Fails
+ * with a SpawnError when the folder can't be made, since git can't start
+ * without one.
  */
 const emptyFolder = (deps: Deps) =>
   Effect.acquireRelease(
