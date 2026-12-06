@@ -1203,6 +1203,14 @@ describe("parseRunbook", () => {
     })
 
     it.each([
+      ["a list in a quote", "> - a\n"],
+      ["a numbered list in a quote", "> 1. a\n"],
+      ["a list in a quote in a quote", "> > - a\n"],
+    ])("refuses %s of 6,000 items, as one outside a quote", (_what, line) => {
+      expect(timed(`# Deploy\n\n${line.repeat(6_000)}`).codes).toEqual(["tooSlow"])
+    })
+
+    it.each([
       ["links nested 16,000 deep", "[".repeat(16_000) + "]".repeat(16_000)],
       ["emphasis opened and closed 8,000 times", "**a ".repeat(4_000) + "a** ".repeat(4_000)],
       ["a table of 16,000 rows", `| a |\n|---|\n${"| 1 |\n".repeat(16_000)}`],

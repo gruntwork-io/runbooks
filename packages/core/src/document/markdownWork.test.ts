@@ -1,0 +1,56 @@
+import { describe, expect, it } from "bun:test"
+import { MAX_LIST_ITEMS, tooMuchMarkdown } from "./markdownWork.ts"
+
+/** A runbook of `lines` repeated `count` times, after a heading and a blank line. */
+const repeated = (lines: string, count: number) => `# Deploy\n\n${lines.repeat(count)}`
+
+/** The first line of what `repeated` adds: the third. */
+const FIRST = 3
+
+describe("tooMuchMarkdown", () => {
+  describe("the list items a quote holds", () => {
+    it.each([
+      ["a list in a quote", "> - a\n", 3],
+      ["a numbered list in a quote", "> 1. a\n", 3],
+      ["a list in a quote with no space after its mark", ">- a\n", 2],
+      ["a list in a quote in a quote", "> > - a\n", 5],
+      ["a list in quotes with no space between them", ">> - a\n", 4],
+      ["a list in a quote that a space opens", "  > - a\n", 5],
+    ])("counts the items of %s, and names the one past the limit", (_what, line, column) => {
+      expect(tooMuchMarkdown(repeated(line, MAX_LIST_ITEMS))).toBeUndefined()
+      expect(tooMuchMarkdown(repeated(line, MAX_LIST_ITEMS + 1))).toEqual({
+        of: "listItems",
+        at: { line: FIRST + MAX_LIST_ITEMS, column },
+      })
+    })
+  })
+
+  describe("a fenced block in a quote", () => {
+    /** A fenced block in a quote of `count` lines of marks. */
+    const quotedCode = (count: number) => `> \`\`\`sh\n${"> * a | [b]\n".repeat(count)}> \`\`\`\n`
+
+    it("holds code, whose marks and list-like lines are not counted", () => {
+      expect(tooMuchMarkdown(repeated(quotedCode(4_000), 1))).toBeUndefined()
+      expect(
+        tooMuchMarkdown(repeated(`> \`\`\`\n${"> - a\n".repeat(MAX_LIST_ITEMS + 1)}> \`\`\`\n`, 1)),
+      ).toBeUndefined()
+    })
+
+    it("ends where the quote does, as a line without its marker is no part of it", () => {
+      const unclosed = `> \`\`\`sh\n> a\n\n${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`
+      expect(tooMuchMarkdown(repeated(unclosed, 1))).toEqual({
+        of: "listItems",
+        at: { line: FIRST + 3 + MAX_LIST_ITEMS, column: 1 },
+      })
+    })
+
+    it("ends only at a closing fence at its own depth: a deeper one is its code", () => {
+      // The quote's `> ```` is code in the fence, and `> * a | [b]` stays in it.
+      const deeper = `> \`\`\`sh\n> > \`\`\`\n${"> * a | [b]\n".repeat(4_000)}> \`\`\`\n`
+      expect(tooMuchMarkdown(repeated(deeper, 1))).toBeUndefined()
+      // Closed, the lines after it count again.
+      const after = `${deeper}${"- a\n".repeat(MAX_LIST_ITEMS + 1)}`
+      expect(tooMuchMarkdown(repeated(after, 1))?.of).toBe("listItems")
+    })
+  })
+})
