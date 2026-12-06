@@ -1,0 +1,32 @@
+import { describe, expect, it } from "bun:test"
+import { trimLikeRust } from "./trimLikeRust.ts"
+
+/**
+ * The 25 code points Rust's `char::is_whitespace` holds, and so `str::trim`
+ * removes: those with the Unicode White_Space property.
+ */
+const RUST_WHITE_SPACE = [
+  0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
+  0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+]
+
+describe("trimLikeRust", () => {
+  it("removes from each end exactly the code points Rust's trim removes, of every one up to U+FFFF", () => {
+    const trimmed: Array<number> = []
+    for (let code = 0; code <= 0xffff; code++) {
+      const c = String.fromCharCode(code)
+      if (trimLikeRust(`${c}${c}x${c}`) === "x") trimmed.push(code)
+    }
+    expect(trimmed).toEqual(RUST_WHITE_SPACE)
+  })
+
+  it("keeps what JavaScript's trim removes and Rust's doesn't, and what neither removes", () => {
+    for (const kept of ["﻿", "​", "᠎", "‍"]) {
+      expect(trimLikeRust(`${kept}x${kept}`)).toBe(`${kept}x${kept}`)
+    }
+  })
+
+  it("keeps white space inside the value", () => {
+    expect(trimLikeRust(" \u0085a b　c\t")).toBe("a b　c")
+  })
+})
