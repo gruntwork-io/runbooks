@@ -156,7 +156,7 @@ import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
-import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
+import { templateExpressionAt } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import { blockName } from "../document/graph.ts"
@@ -356,7 +356,7 @@ const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER
  * as written or from an answer no form marks sensitive. A value's
  * template quotes nothing of an action either (valueTemplate.ts).
  */
-const templateAt = (text: string): number => (TEMPLATE_EXPR_RE.exec(text)?.index ?? 0) + 1
+const templateAt = (text: string): number => Math.max(templateExpressionAt(text), 0) + 1
 
 /**
  * The renders of values' templates a session keeps (`valueRenders`) at

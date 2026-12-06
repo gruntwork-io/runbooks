@@ -1,9 +1,40 @@
 import { describe, expect, it } from "bun:test"
 import { allStrings } from "../../test-utils/allStrings.ts"
-import { isTemplateString } from "./templateString.ts"
+import { isTemplateString, templateExpressionAt } from "./templateString.ts"
 
 /** What a template string is: a `{{`, and a `}}` after it, across lines too. */
 const READING = /\{\{.*?\}\}/s
+
+/** The two alphabets the tests below read every short text of. */
+const BRACES_AND_QUOTES = ["{", "}", '"', "`", " ", "\n", "-"]
+const BRACES = ["{", "}", "\n"]
+
+describe("templateExpressionAt", () => {
+  it("is the index of the first `{{` a `}}` follows, which may be on a later line, or -1", () => {
+    expect(templateExpressionAt("a {{ .b }} c")).toBe(2)
+    expect(templateExpressionAt("{{}}")).toBe(0)
+    expect(templateExpressionAt("{{ .a\n.b }}")).toBe(0)
+    expect(templateExpressionAt("{{ {{ }}")).toBe(0)
+    expect(templateExpressionAt("}} {{ .a }}")).toBe(3)
+    expect(templateExpressionAt("}} {{")).toBe(-1)
+    expect(templateExpressionAt("{{}")).toBe(-1)
+    expect(templateExpressionAt("")).toBe(-1)
+  })
+
+  it('answers as the pattern does for each text of up to 7 characters of `{ } " ` space, a line break and `-`', () => {
+    const differing = [...allStrings(BRACES_AND_QUOTES, 7)].filter(
+      (text) => templateExpressionAt(text) !== (READING.exec(text)?.index ?? -1),
+    )
+    expect(differing).toEqual([])
+  })
+
+  it("answers as the pattern does for each text of up to 12 characters of `{`, `}` and a line break", () => {
+    const differing = [...allStrings(BRACES, 12)].filter(
+      (text) => templateExpressionAt(text) !== (READING.exec(text)?.index ?? -1),
+    )
+    expect(differing).toEqual([])
+  })
+})
 
 describe("isTemplateString", () => {
   it("is true of a text with a `}}` after a `{{`, across lines too, and of nothing else", () => {
@@ -19,15 +50,14 @@ describe("isTemplateString", () => {
   })
 
   it('answers as the pattern `{{ ... }}` does for each text of up to 7 characters of `{ } " ` space, a line break and `-`', () => {
-    const alphabet = ["{", "}", '"', "`", " ", "\n", "-"]
-    const differing = [...allStrings(alphabet, 7)].filter(
+    const differing = [...allStrings(BRACES_AND_QUOTES, 7)].filter(
       (text) => isTemplateString(text) !== READING.test(text),
     )
     expect(differing).toEqual([])
   })
 
   it("answers as the pattern does for each text of up to 12 characters of `{`, `}` and a line break", () => {
-    const differing = [...allStrings(["{", "}", "\n"], 12)].filter(
+    const differing = [...allStrings(BRACES, 12)].filter(
       (text) => isTemplateString(text) !== READING.test(text),
     )
     expect(differing).toEqual([])
