@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { procStatusBytes, psBytes, residentBytes } from "./residentMemory.ts"
 
 describe("what each platform's tool says of a process's memory", () => {
@@ -43,6 +46,26 @@ describe("residentBytes, on this platform", () => {
       expect(read).toBeLessThan(400 * MIB)
     } finally {
       child.kill()
+    }
+  })
+
+  // A `ps` first on PATH is the program of whoever put it there, and it
+  // runs as the person does, every 20 ms.
+  it("reads a process's memory with /bin/ps, never a ps first on PATH", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "resident-ps-"))
+    const ran = path.join(dir, "ran")
+    writeFileSync(path.join(dir, "ps"), `#!/bin/sh\ntouch '${ran}'\necho 1\n`, { mode: 0o755 })
+    const before = process.env["PATH"]
+    process.env["PATH"] = `${dir}${path.delimiter}${before ?? ""}`
+    try {
+      // The platform is named, so the Linux runner reads with ps too.
+      const read = await residentBytes(process.pid, "darwin")
+      expect(existsSync(ran)).toBe(false)
+      if (existsSync("/bin/ps")) expect(read).toBeGreaterThan(1024 * 1024)
+    } finally {
+      if (before === undefined) delete process.env["PATH"]
+      else process.env["PATH"] = before
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
