@@ -5294,8 +5294,9 @@ describe("what a block shows, filled", () => {
   })
 
   it("gives a description of more than 1,000 characters no tree, written or filled, so the window draws its text and the event stays the size of the text", async () => {
-    // 100,000 characters of emphasis: its tree comes to over 2 MB.
-    const long = `${"*a* ".repeat(25_000)}{{ .inputs.name }}`
+    // 5,600 characters of emphasis, 2,800 marks, under the 3,000 a runbook may hold: its tree
+    // would come to over 100 KB.
+    const long = `${"*a* ".repeat(1_400)}{{ .inputs.name }}`
     await withEngine(
       withFields(`<Form id="config" description="${long}">`, ["- name: name", "  type: string"]),
       {},
@@ -5312,7 +5313,7 @@ describe("what a block shows, filled", () => {
         const [shown] = shownOf(Array.from(yield* Fiber.join(recording)), 0).slice(-1)
         expect(shown?.description).toBe(`${long.slice(0, -"{{ .inputs.name }}".length)}Grace`)
         expect(shown?.descriptionTree !== undefined).toBe(false)
-        expect(JSON.stringify(shown).length).toBeLessThan(110_000)
+        expect(JSON.stringify(shown).length).toBeLessThan(long.length + 10_000)
       }),
     )
   })
