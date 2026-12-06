@@ -202,6 +202,22 @@ describe("mergingFileSummaries", () => {
     expect(summary?.omittedUnits).toBe(4 + 3)
   })
 
+  it("counts a unit only a report names each time it is left out: held from one report, cut by a plan, and named by a second", () => {
+    // At 400 characters, a unit of the report fits (159), and with two units of plans, cut to their names (159 each), does not.
+    const merge = mergingFileSummaries(400)
+    merge.add(reportFile(["m", "failed"]))
+    expect(merge.finish()?.units.map((u) => u.name)).toEqual(["m"])
+    merge.add(unitFile("a", 0, 0))
+    merge.add(unitFile("b", 0, 0))
+    const cut = merge.finish()
+    // Left out by the plans' units, counted once.
+    expect(cut?.units.map((u) => u.name)).toEqual(["a", "b"])
+    expect(cut?.omittedUnits).toBe(1)
+    // Named again by a second report, and left out again, counted again.
+    merge.add(reportFile(["m", "failed"]))
+    expect(merge.finish()?.omittedUnits).toBe(2)
+  })
+
   it("gives a unit a plan names later the result a report gave it first, held or not", () => {
     for (const held of [1_000_000, 1_200]) {
       const merge = mergingFileSummaries(held)

@@ -794,15 +794,18 @@ const entryOf = ({ Name, Result, Reason, Cause }: ReportItem): ReportEntry => ({
 /**
  * The entries of a Terragrunt run report in JSON (schema run/report), made
  * one at a time as they are read, or null when `items` aren't one: each
- * is checked before the first is made, and none is kept.
+ * is read before the first is made, and none is kept.
  */
 function reportEntries(items: () => Iterable<unknown>): Iterable<ReportEntry> | null {
   let any = false
+  let allEntries = true
+  // Every item is read, a chunk at a time, though one that isn't an entry settles it: a list
+  // that isn't JSON past it throws, and is shown as not JSON, as one parsed whole is.
   for (const item of items()) {
-    if (!isReportItem(item)) return null
+    if (!isReportItem(item)) allEntries = false
     any = true
   }
-  if (!any) return null
+  if (!any || !allEntries) return null
   return {
     *[Symbol.iterator]() {
       for (const item of items()) if (isReportItem(item)) yield entryOf(item)

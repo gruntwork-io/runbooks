@@ -140,6 +140,24 @@ describe("readPlanDir", () => {
     ])
   })
 
+  it("shows a list that isn't a run report as a unit with an error where it is corrupt past its first chunk", async () => {
+    const entry = '{"Name":"a","Result":"failed"}'
+    const summary = await readSome(
+      testFileSystem({
+        // Numbers for 200 KB, and then two with no comma between.
+        [`${DIR}/numbers.json`]: `[${"0,".repeat(100_000)}1 2]`,
+        // Not an entry first, then an entry cut short past the first chunk.
+        [`${DIR}/entries.json`]: `[1,${`${entry},`.repeat(5_000)}{"Name":"x" "Result":"failed"}]`,
+        // The same lists, whole.
+        [`${DIR}/whole.json`]: `[${"0,".repeat(100_000)}0]`,
+      }),
+    )
+    expect(summary.units.map((u) => [u.name, u.planned, u.error])).toEqual([
+      ["entries", false, "The file isn't valid JSON."],
+      ["numbers", false, "The file isn't valid JSON."],
+    ])
+  })
+
   it("leaves out a list that isn't a run report, however long", async () => {
     const files = {
       [`${DIR}/numbers.json`]: `[${"0,".repeat(100_000)}0]`,
