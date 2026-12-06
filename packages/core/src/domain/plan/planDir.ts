@@ -19,6 +19,8 @@ import {
 
 const MiB = 1024 * 1024
 
+const COUNT = new Intl.NumberFormat("en-US")
+
 /**
  * What reading a plan folder reads at most. OpenTofu writes a plan of
  * 2,500 resources of 60 attributes each in 50 MB, which Node parses in
@@ -87,13 +89,12 @@ export const readPlanDir = (
       }
       const relativePath = entry.relativePath.split("\\").join("/")
       if (entry.size > READ_LIMITS.fileBytes) {
-        const size = Math.ceil(entry.size / MiB)
         files++
         merge.add(
           summarizeFile({
             relativePath,
             content: {
-              error: `The plan file is ${size} MiB, more than the ${READ_LIMITS.fileBytes / MiB} MiB Runbooks reads.`,
+              error: `The plan file is ${COUNT.format(entry.size)} bytes, more than the ${COUNT.format(READ_LIMITS.fileBytes)} (${READ_LIMITS.fileBytes / MiB} MiB) Runbooks reads.`,
             },
           }),
         )
