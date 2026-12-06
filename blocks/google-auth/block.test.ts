@@ -2003,7 +2003,15 @@ describe("GoogleAuth against the fake", () => {
       current: "fake-project-dev",
     })
     expect(seen.cancelled.credential).toEqual(seen.before.credential)
-    expect(seen.after.outputs).toEqual(shown({ GOOGLE_CLOUD_PROJECT: "fake-project-prod" }))
+    expect(seen.after.outputs).toEqual(
+      shown({
+        GOOGLE_CLOUD_PROJECT: "fake-project-prod",
+        CLOUDSDK_CORE_PROJECT: "fake-project-prod",
+        GOOGLE_PROJECT: "fake-project-prod",
+        CLOUDSDK_CORE_ACCOUNT: "fake-user@example.com",
+        GOOGLE_AUTH_TYPE: "authorized_user",
+      }),
+    )
   })
 
   it("shows only the tabs it offers, in its order, and without gcloud Config doesn't look for gcloud's own login", async () => {
@@ -2585,10 +2593,10 @@ describe("the Google fake, reading a sign-in's fields trimmed as Rust's trim doe
     expect(await signedInWith("service_account", { key: "\ufeff" })).toBe(
       "The token is not one the fake knows.",
     )
-    expect(await signedInWith("gcloud", { configuration: "\ufeff" }, STALE)).toMatchObject({
-      principal: "fake-gcloud@example.com",
-      warnings: [],
-    })
+    // Rust's trim keeps it, so it is a name, which gcloud would not accept.
+    expect(await signedInWith("gcloud", { configuration: "\ufeff" }, STALE)).toBe(
+      "The configuration field must be a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter.",
+    )
     expect(
       await signedInWith(
         "service_account",
@@ -2608,48 +2616,9 @@ const offeredMethods = (view: BlockView) => {
 describe("GoogleAuth's gcloud configuration, against the fake's machine", () => {
   const gcloudTab = (attributes = "") =>
     `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} ${attributes} />`
-  const NONE = { value: "", label: "No configuration" }
-  /** The fake machine's configurations: `fake-dev` is active unless the environment names one. */
-  const FAKE_DEV = { value: "fake-dev", label: "fake-dev" }
-  const DEFAULT = { value: "default", label: "default" }
-  const active = (choice: { readonly value: string }) => ({
-    ...choice,
-    label: `${choice.value} (active)`,
-  })
-  const choicesOf = (view: BlockView) =>
-    offeredMethods(view)
-      .find((method) => method.name === "gcloud")
-      ?.fields.find((field) => field.name === "configuration")?.choices
-
-  it("lists the configuration an absent field uses first, then none, then the rest sorted, and none first when the active one is missing or not a name gcloud takes", async () => {
-    const listed = (environment: Record<string, string>) =>
-      trusted(
-        gcloudTab(),
-        (s) => Effect.map(once(s, "google", "SignedOut"), choicesOf),
-        environment,
-      )
-    expect(await listed({})).toEqual([active(FAKE_DEV), NONE, DEFAULT])
-    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "default" })).toEqual([
-      active(DEFAULT),
-      NONE,
-      FAKE_DEV,
-    ])
-    // A blank variable names nothing, as gcloud reads it.
-    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: " " })).toEqual([
-      active(FAKE_DEV),
-      NONE,
-      DEFAULT,
-    ])
-    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })).toEqual([NONE, DEFAULT, FAKE_DEV])
-    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "Not A Name" })).toEqual([
-      NONE,
-      DEFAULT,
-      FAKE_DEV,
-    ])
-  })
 
   /** What the tab's sign-in with `fields` leaves: the view it comes to, and the fields the provider got. */
-  const signedInWith = (
+  const gcloudSignedIn = (
     fields: Record<string, string>,
     environment: Record<string, string> = {},
     attributes = "",
@@ -2684,60 +2653,46 @@ describe("GoogleAuth's gcloud configuration, against the fake's machine", () => 
 
   it("signs in with an untouched field, a configuration the machine has, and none present and empty", async () => {
     for (const fields of [{}, { configuration: "default" }, { configuration: "" }])
-      expect((await signedInWith(fields)).credential).toMatchObject({
+      expect((await gcloudSignedIn(fields)).credential).toMatchObject({
         _tag: "Ready",
         identity: { principal: "fake-gcloud@example.com" },
       })
   })
 
-  it("refuses an untouched field when the active configuration is missing, saying which and what the machine has, and signs in with none", async () => {
-    const missing = { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" }
-    expect((await signedInWith({}, missing)).credential).toMatchObject({
-      _tag: "SignedOut",
-      lastError: {
-        kind: "notSignedIn",
-        message:
-          "gcloud's active configuration gone doesn't exist; its configurations are default, fake-dev",
-      },
-    })
-    expect((await signedInWith({ configuration: "" }, missing)).credential).toMatchObject({
-      _tag: "Ready",
-    })
-    expect((await signedInWith({ configuration: "default" }, missing)).credential).toMatchObject({
-      _tag: "Ready",
-    })
-  })
-
   it("refuses a configuration a block names that the machine lacks, saying which and what the machine has", async () => {
-    const named = await signedInWith({}, {}, 'gcloudConfiguration="prod"')
+    const named = await gcloudSignedIn({}, {}, 'gcloudConfiguration="prod"')
     expect(named.sent).toEqual({ configuration: "prod" })
     expect(named.credential).toMatchObject({
       _tag: "SignedOut",
       lastError: {
         kind: "invalidParams",
-        message: "gcloud has no configuration prod; its configurations are default, fake-dev",
+        message:
+          "gcloud has no configuration prod; its configurations are default, dev, production",
       },
     })
     // One the machine has signs in.
-    expect((await signedInWith({}, {}, 'gcloudConfiguration="default"')).credential).toMatchObject({
+    expect(
+      (await gcloudSignedIn({}, {}, 'gcloudConfiguration="default"')).credential,
+    ).toMatchObject({
       _tag: "Ready",
     })
   })
 
-  it("refuses a name gcloud would not accept, as the field's or as the active configuration's", async () => {
+  it("refuses a name gcloud would not accept as the field's, one over 248 characters among them", async () => {
     const rule =
       "a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter"
-    expect((await signedInWith({ configuration: "Prod" })).credential).toMatchObject({
-      _tag: "SignedOut",
-      lastError: { kind: "invalidParams", message: `The configuration field must be ${rule}.` },
-    })
-    expect(
-      (await signedInWith({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "Not A Name" })).credential,
-    ).toMatchObject({
+    for (const name of ["Prod", "a".repeat(249)])
+      expect((await gcloudSignedIn({ configuration: name })).credential).toMatchObject({
+        _tag: "SignedOut",
+        lastError: { kind: "invalidParams", message: `The configuration field must be ${rule}.` },
+      })
+    // One of 248 is a name, which the machine lacks.
+    const longest = "a".repeat(248)
+    expect((await gcloudSignedIn({ configuration: longest })).credential).toMatchObject({
       _tag: "SignedOut",
       lastError: {
         kind: "invalidParams",
-        message: `gcloud's active configuration, from CLOUDSDK_ACTIVE_CONFIG_NAME or active_config, must be ${rule}.`,
+        message: `gcloud has no configuration ${longest}; its configurations are default, dev, production`,
       },
     })
   })
