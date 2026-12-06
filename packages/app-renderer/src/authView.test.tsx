@@ -2344,4 +2344,27 @@ describe("names and words a provider gives, drawn in the card", () => {
     // The card's four, the option's, the sentence's and the button's.
     marked(7)
   })
+
+  it.each([
+    ["a role's tenant", { _tag: "Role", role: "billing" }],
+    ["the tenant a choice waits on", { _tag: "Choice", level: "tenant", target: TENANT }],
+  ])(
+    "marks them in the name of %s, in the sentence that says the sign-in to it is under way",
+    (_which, purpose) => {
+      drawn({
+        _tag: "SigningInTo",
+        identity: IDENTITY,
+        source: "env",
+        purpose,
+        code: "FAKE-CODE",
+        waiting: true,
+        reach: [{ role: "billing", ...TENANT, status: "needsMfa" }],
+      })
+      const sentence = screen.getByText(/^Signing in to /)
+      expect(Array.from(sentence.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual(
+        MARKS,
+      )
+      marked(1)
+    },
+  )
 })
