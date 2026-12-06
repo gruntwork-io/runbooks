@@ -11,15 +11,9 @@
 import { CheckIcon, Copy } from "lucide-react"
 import { useState } from "react"
 import { markedOneLine } from "@runbooks/core/protocol"
-import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { COPY_TOOLTIP_FEEDBACK, useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { cn } from "@runbooks/ui/cn"
 import { Tip } from "./tooltip.tsx"
-
-/**
- * How long the button says what a click came to: as long as today's says it
- * copied, and long enough to read a sentence that says why it did not.
- */
-const SAID_FOR = { copiedForMs: 1500, notCopiedForMs: 6000 }
 
 /** The most characters of a value its tooltip says, a cut's ellipsis and the marks of its invisible characters counted. */
 const MAX_SHOWN = 100
@@ -55,7 +49,7 @@ export function CopyButton({
   readonly className?: string
 }) {
   const [hovered, setHovered] = useState(false)
-  const { result: said, copy } = useCopyToClipboard(SAID_FOR)
+  const { result: said, copy } = useCopyToClipboard(COPY_TOOLTIP_FEEDBACK)
   const shown = shownOf(value)
   // The button's name says all of the value, for a screen reader; its tooltip says as much as fits.
   const label = `Copy ${what} ${markedOneLine(value)}`
