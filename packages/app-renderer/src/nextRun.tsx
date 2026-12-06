@@ -38,12 +38,13 @@ import { Fragment, type ReactNode, useId } from "react"
 import {
   codePointName,
   type DocumentBlock,
+  MAX_MARKS,
   markedOneLine,
   type NextRun,
 } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
-import { ScriptText } from "./scriptText.tsx"
+import { ScriptText, undrawnCharacters } from "./scriptText.tsx"
 import { ScriptFacts } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -273,7 +274,7 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
       const text = propText(block, source.prop)
       return (
         <div className="next-run-script">
-          <InvisibleNote script={script} where="below" />
+          <InvisibleNote script={script} where="below" text={text} />
           {text === undefined ? null : (
             <pre className="next-run-code" aria-label="Script">
               <code className={`language-${language}`}>
@@ -302,10 +303,13 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
 function InvisibleNote({
   script,
   where,
+  text,
 }: {
   readonly script: Script
   /** Where the marks are: under the note, or in the file's source view. */
   readonly where: "below" | "in its source"
+  /** The script's text, when the window draws it here: a file's is read only once opened. */
+  readonly text?: string | undefined
 }) {
   const [first] = script.invisible
   if (first === undefined) return null
@@ -314,10 +318,19 @@ function InvisibleNote({
     total === 1
       ? "The script holds 1 invisible character, which draws as nothing or changes how the text around it reads."
       : `The script holds ${COUNT.format(total)} invisible characters, which draw as nothing or change how the text around them reads.`
+  // More characters than marks can be drawn may still be marked whole: a run of one is one mark.
+  const undrawn = total > MAX_MARKS && text !== undefined ? undrawnCharacters(text) : 0
+  const upTo =
+    total > MAX_MARKS && text === undefined
+      ? `, up to the first ${COUNT.format(MAX_MARKS)} marks`
+      : ""
+  const name = codePointName(first.codePoint)
   const marked =
     total === 1
-      ? `It is marked ${where} by its code point, ${codePointName(first.codePoint)}.`
-      : `Each is marked ${where} by its code point, such as ${codePointName(first.codePoint)}.`
+      ? `It is marked ${where} by its code point, ${name}.`
+      : undrawn > 0
+        ? `The first ${COUNT.format(MAX_MARKS)} marks are drawn ${where} by code point, such as ${name}. ${COUNT.format(undrawn)} more invisible ${undrawn === 1 ? "character" : "characters"} aren't drawn.`
+        : `Each is marked ${where} by its code point, such as ${name}${upTo}.`
   return (
     <p className="next-run-invisible-note">
       <AlertTriangle aria-hidden="true" />
