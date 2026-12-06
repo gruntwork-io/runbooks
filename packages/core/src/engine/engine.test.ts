@@ -30,6 +30,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
+import * as markdownModule from "../document/markdown.ts"
 import * as showWhenModule from "../domain/boilerplate/showWhen.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
@@ -5386,6 +5387,55 @@ describe("what a block shows, filled", () => {
         })
       }),
     )
+  })
+
+  // Every step looks at what each block shows. A description parsed each time costs a step as many
+  // parses as there are blocks that read a value, 1,000 of them 100 ms.
+  it("parses a description again only when what it fills to changes, however many blocks read a value", async () => {
+    const parsesFor = async (blocks: number) => {
+      const runbook = [
+        ...Array.from({ length: blocks }, (_, at) =>
+          withFields(`<Form id="f${at}" description="**Hi** {{ .inputs.name }}">`, [
+            "- name: name",
+            "  type: string",
+            "  default: Ada",
+          ]),
+        ),
+        withFields(
+          `<Form id="flip" description='{{ if eq .inputs.mode "a" }}*one*{{ else }}**two**{{ end }}'>`,
+          ["- name: mode", "  type: string", "  default: a"],
+        ),
+      ].join("\n\n")
+      const parses = spyOn(markdownModule, "markdownTree")
+      try {
+        return await withEngine(
+          runbook,
+          {},
+          Effect.gen(function* () {
+            const rb = yield* commandsFor(yield* open)
+            yield* rb.trust
+            // The step changes the one description that reads the value.
+            yield* rb.set("f0", { name: "Grace" })
+            parses.mockClear()
+            expect(yield* rb.run("f0")).toEqual({ _tag: "Submitted" })
+            const values = parses.mock.calls.length
+            const shown = (yield* rb.view).shown.find(({ index }) => index === 0)
+            expect(shown?.description).toBe("**Hi** Grace")
+            // And this one, whose conditional chooses the other text.
+            yield* rb.set("flip", { mode: "b" })
+            parses.mockClear()
+            expect(yield* rb.run("flip")).toEqual({ _tag: "Submitted" })
+            return { values, flipped: parses.mock.calls.length }
+          }),
+        )
+      } finally {
+        parses.mockRestore()
+      }
+    }
+    expect([await parsesFor(5), await parsesFor(25)]).toEqual([
+      { values: 1, flipped: 1 },
+      { values: 1, flipped: 1 },
+    ])
   })
 
   it("fills a display block's props and every block's title from the forms it reads and the outputs given, and logs each change", async () => {
