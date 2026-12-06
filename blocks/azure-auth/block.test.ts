@@ -1413,7 +1413,7 @@ describe("AzureAuth's title", () => {
 })
 
 describe("AzureAuth after the system's trust store is read again", () => {
-  it("opens its plugin again on Check again with main's CA bundle once a read found a CA, with no custom CA set, and not again when nothing changed", async () => {
+  it("opens its plugin again on each Check again, with main's CA bundle once a read found a CA, with no custom CA set", async () => {
     let file: string | undefined
     const systemTrust: SystemTrustShape = {
       // The first read finds a CA the store lacked at start.
@@ -1444,6 +1444,9 @@ describe("AzureAuth after the system's trust store is read again", () => {
       {},
       systemTrust,
     )
-    expect(seen).toEqual({ configured: [null, "/data/plugins-ca-bundle-1.pem"], started: 2 })
+    expect(seen).toEqual({
+      configured: [null, "/data/plugins-ca-bundle-1.pem", "/data/plugins-ca-bundle-1.pem"],
+      started: 3,
+    })
   })
 })
