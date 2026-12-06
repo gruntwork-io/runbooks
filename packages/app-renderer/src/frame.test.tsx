@@ -3227,7 +3227,9 @@ describe("a task's default view", () => {
   })
 
   it("draws a task's buttons under a rule, as today's script blocks do", () => {
-    expect(appliedBy('.block[data-class="task"] .block-actions')).toContain(" border-t ")
+    expect(appliedBy('.block[data-class="task"] > .block-body > .block-actions')).toContain(
+      " border-t ",
+    )
   })
 
   it("draws its outputs and its source's text on the panel's tint, in the panel's gray", () => {

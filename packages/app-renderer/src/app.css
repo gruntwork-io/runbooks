@@ -594,11 +594,12 @@
     @apply rounded bg-warning-muted px-1 text-xs;
   }
 
-  /* The buttons are today's (frame.tsx's Actions); a form's sit under a rule, as today's Submit. */
+  /* The buttons are today's (frame.tsx's Actions); a form's and a task's sit under a rule, as today's Submit and script blocks. */
   .block-actions {
     @apply flex flex-wrap items-center gap-2;
   }
-  .block[data-class="form"] .block-actions {
+  .block[data-class="form"] .block-actions,
+  .block[data-class="task"] > .block-body > .block-actions {
     @apply mt-6 border-t border-border pt-4;
   }
   .block .block-said,
