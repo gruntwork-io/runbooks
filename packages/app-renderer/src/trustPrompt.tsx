@@ -43,6 +43,7 @@ import {
   useTrust,
   useTrusting,
 } from "./following.ts"
+import { ScriptText } from "./scriptText.tsx"
 import { changeOver } from "./trust.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -209,7 +210,14 @@ export function TrustPrompt({
               <li key={block.index}>
                 <code>{`<${block.tag}>`}</code>
                 {block.id === undefined ? "" : ` ${block.idAsWritten ?? block.id}`}
-                {block.title === undefined ? "" : ` (${block.title})`}
+                {block.title === undefined ? null : (
+                  <>
+                    {" "}
+                    <q>
+                      <ScriptText text={block.title} oneLine />
+                    </q>
+                  </>
+                )}
                 {` may ${joined(allowsOf(block))}.`}
               </li>
             ))}
@@ -217,7 +225,11 @@ export function TrustPrompt({
         )}
         <p>Trust it only if you trust its author and have reviewed its code.</p>
         {failed === undefined ? null : <p className="trust-failed">{failed}</p>}
-        <button type="button" onClick={() => Effect.runFork(following.trust(remember && !remote))}>
+        <button
+          type="button"
+          disabled={trusting.asking === true}
+          onClick={() => Effect.runFork(following.trust(remember && !remote))}
+        >
           I trust this runbook
         </button>
         {remote ? null : (

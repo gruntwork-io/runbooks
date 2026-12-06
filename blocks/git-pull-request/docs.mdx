@@ -54,7 +54,7 @@ The block's form has these fields. The `prefilled*` props set their starting val
 - In **Customize commit**, folded until the user opens it:
   - **Branch Name**: the new branch the changes are committed to and pushed. Empty: `runbook/<the time, in seconds>`, such as `runbook/1764400000`, a new one each run.
   - **Commit Message**: Empty: "Changes from runbook".
-  - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out: the repository's default branch for a GitClone that names no **Ref**, the branch its **Ref** names, or the branch a local checkout was on. When that block checked out a tag or a commit, the run fails and asks for it, and so it does when the block's git is older than 2.22, which can't say which branch is checked out.
+  - **Base Branch**: the branch the request asks to merge into. Empty: the branch the block `repository` names checked out. For a GitClone that clones from **Git URL**, that is the branch its **Ref** names, or the repository's default branch with no **Ref**. For a clone of an adopted checkout, it is **Ref**, or else the branch the checkout was on. For a local checkout and for **Use existing**, it is the branch the checkout is on, whatever **Ref** says, as **Use existing** doesn't check **Ref** out. When that block checked out a tag or a commit, the run fails and asks for it, and so it does when the block's git is older than 2.22, which can't say which branch is checked out.
   - **Replace Existing Branch**: delete a local branch of the same name, if there is one, before making the branch. See [Running it again](#running-it-again).
 
 A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` starts a new line.
@@ -202,6 +202,7 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 
 - The block needs a `title`. Before, it defaulted to "Create Pull Request" or "Create Merge Request". The aliases need one too.
 - A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Before, the block used `gitAuthId`.
+- `awsAuthId`, `googleAuthId` and `azureAuthId` work as more `envFrom` sources, each with a warning that gives the `envFrom` to write. Before, the block took only `gitAuthId` and `githubAuthId`.
 - The block needs `repository`, naming the block whose repository it opens the request from. Before, it used the workspace's active repository, the first one a GitClone added until the user picked another.
 - Without `provider`, the provider is the `gitAuthId` login's, or else the one whose token the block has, and with both tokens or none the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
 - The token is the `gitAuthId` login's, or else the provider's from the block's variables, as GitClone's is. A login of another provider fails the run. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.

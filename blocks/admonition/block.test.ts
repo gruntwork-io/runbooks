@@ -257,6 +257,8 @@ describe("Admonition", () => {
         index: 0,
         title: filledTitle,
         description: "See [the docs](https://example.com).",
+        // Its own description prop's tree, which the shared description's is as well.
+        descriptionTree: docs,
         props: {
           type: "warning",
           title: filledTitle,

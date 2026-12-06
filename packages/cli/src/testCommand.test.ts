@@ -826,6 +826,41 @@ tests:
     expect(stdout).toContain("✓ setup: success (expected success")
   })
 
+  it("prints each input of a test case with --verbose, in order, cut at 80 characters, a sensitive field's value hidden", async () => {
+    runbook(
+      [
+        '<Form id="config">\n```yaml\n- name: region\n  type: string\n- name: token\n  type: string\n  sensitive: true\n- name: note\n  type: string\n- name: port\n  type: int\n- name: odd\n  type: string\n```\n</Form>',
+        '<Script id="show" say={["hi"]} inputsId="config" />',
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: happy
+    inputs:
+      config.region: us-west-2
+      config.token: s3cret-value
+      config.note: ${"x".repeat(100)}
+      config.port: 80
+      config.odd: "a\\u202Eb\\nc"
+`,
+    )
+    const verbose = await runTest(["rb", "--verbose"])
+    expect(verbose.code).toBe(0)
+    const lines = verbose.stderr.split("\n")
+    const at = lines.indexOf("rb/runbook.mdx --- Test Inputs: happy ---")
+    expect(at).toBeGreaterThanOrEqual(0)
+    // Sorted by field, before the block's own log.
+    expect(lines.slice(at + 1)).toEqual([
+      `rb/runbook.mdx   config.note = ${"x".repeat(77)}...`,
+      "rb/runbook.mdx   config.odd = a[U+202E]b[U+000A]c",
+      "rb/runbook.mdx   config.port = 80",
+      "rb/runbook.mdx   config.region = us-west-2",
+      "rb/runbook.mdx   config.token = <redacted>",
+      "rb/runbook.mdx show | hi",
+    ])
+    expect(verbose.stderr).not.toContain("s3cret-value")
+    expect((await runTest(["rb"])).stderr).toBe("")
+  })
+
   it("writes each hidden character and each escape sequence but a color's in a log line as code points with --verbose, as the report does", async () => {
     const said = ["a\u202Eb\u200Bc\u{E0041}d", "\u001b]0;title\u0007e", "\u001b[31mred\u001b[0m"]
     runbook(`# Hostile\n\n<Script id="said" say={${JSON.stringify(said)}} />`, DEPLOY_TEST)
@@ -2371,6 +2406,37 @@ tests:
     expect(stdout).toContain("rb/runbook.mdx:3:1: error unknownBlock")
     expect(stdout).toContain("✗ deploys")
     expect(stdout).toContain("The runbook does not open")
+  })
+
+  it("lists the errors of a block no step runs, and of a later block of a duplicate id, and still passes", async () => {
+    runbook(
+      [
+        "# Misconfigured",
+        '<Script id="fine" say={["fine"]} />',
+        '<Script id="twice" say={["one"]} />',
+        '<Script id="twice" say={["two"]} />',
+        '<Script id="broken" exit="one" />',
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: fine only
+    steps:
+      - block: fine
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(0)
+    const [runbookReport] = decodeReport(JSON.parse(stdout)).runbooks
+    expect(runbookReport!.errors.map((error) => [error.code, error.location.block?.id])).toEqual([
+      ["duplicateId", "twice"],
+      ["badProp", "broken"],
+    ])
+    expect(runbookReport!.tests.map((test) => test.outcome)).toEqual(["passed"])
+    expect(seen.runs).toBe(1)
+    const text = await runTest(["rb"])
+    expect(text.code).toBe(0)
+    expect(text.stdout).toMatch(/^ {2}rb\/runbook\.mdx:\d+:\d+: error duplicateId/m)
+    expect(text.stdout).toMatch(/^ {2}rb\/runbook\.mdx:\d+:\d+: error badProp/m)
   })
 
   it("fails every test case of a runbook file over 256 KiB, naming its size and the cap", async () => {

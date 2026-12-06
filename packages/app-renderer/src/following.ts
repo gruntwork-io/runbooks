@@ -142,7 +142,8 @@ export interface Following {
    * shows: the runbook the page draws (`DocumentView.hash`), or what the
    * engine said the runbook holds now, after it said it changed since the
    * page drew it (`changeOver`); with `remember`, until the runbook
-   * changes. It keeps what came of it in `trusting`. Nothing is asked
+   * changes. It keeps what came of it in `trusting`, and that it is asking
+   * until then: a second ask meanwhile sends nothing. Nothing is asked
    * before the session is read.
    */
   readonly trust: (remember: boolean) => Effect.Effect<void>
@@ -398,19 +399,21 @@ export function followingOf(
           (said) => said,
         ),
       ),
-    trust: (remember) => {
-      const { document } = live.get()
-      if (document === undefined) return Effect.void
-      const before = trusting.get()
-      const asked = {
-        shown: document.hash,
-        hash: changeOver(before, document)?.hash ?? document.hash,
-        remember,
-      }
-      return Effect.flatMap(askToTrust(engine, session, asked, before), (next) =>
-        Effect.sync(() => trusting.set(next)),
-      )
-    },
+    trust: (remember) =>
+      Effect.suspend(() => {
+        const { document } = live.get()
+        const before = trusting.get()
+        if (document === undefined || before.asking === true) return Effect.void
+        const asked = {
+          shown: document.hash,
+          hash: changeOver(before, document)?.hash ?? document.hash,
+          remember,
+        }
+        trusting.set({ ...before, asking: true })
+        return Effect.flatMap(askToTrust(engine, session, asked, before), (next) =>
+          Effect.sync(() => trusting.set(next)),
+        )
+      }),
     forgetTrust: () => askToForgetTrust(engine, session),
     reload: (block, hash) =>
       Effect.suspend(() => {

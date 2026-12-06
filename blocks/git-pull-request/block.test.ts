@@ -235,6 +235,13 @@ describe("GitPullRequest's form", () => {
     expect(form.sections).toEqual([{ name: "Customize commit", collapsed: true }])
   })
 
+  it("shows each field's help behind an (i) beside its label, as today's form does", () => {
+    const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
+    expect(form.fields.map((f) => [f.name, f.descriptionAsTip])).toEqual(
+      form.fields.map((f) => [f.name, true]),
+    )
+  })
+
   it("starts with no default where no prop gives one", () => {
     const form = formOf(decodeProps({ title: "Open", repository: "infra" }))
     expect(form.fields.filter((f) => "default" in f)).toEqual([])

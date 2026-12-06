@@ -653,6 +653,14 @@ Each line is the script's output as the script printed it: Runbooks hides secret
 
 A terminal draws these lines, so each character a reader doesn't see in one, such as one that reverses the text after it (U+202E), is written as its code point, `[U+202E]`, and so is an escape sequence that sets the terminal's title or moves its cursor. A color stays, as in a failed step's log in the report.
 
+Before a test case runs its first block, `-v` also prints the test case's inputs, so a fuzzed value shows which value was drawn. A header names the test case, and each input follows as `block.field = value`, sorted, cut to 80 characters with `...`, each character a reader doesn't see written as its code point. A sensitive field's value is `<redacted>`. A test case with no inputs prints none.
+
+```text
+rb/runbook.mdx --- Test Inputs: happy ---
+rb/runbook.mdx   config.region = us-west-2
+rb/runbook.mdx   config.token = <redacted>
+```
+
 A block's log keeps its latest run's newest lines: at most 10,000 lines, and at most 2,097,152 characters (2 MiB of ASCII text), whichever it reaches first. So it keeps about 2,100 lines of 1,000 characters. If a script writes more than that in a quarter of a second, or faster than the runner prints, the runner can miss lines, and reads them from the block. Where the block no longer has them, it prints one line in their place that says how many:
 
 ```text
@@ -672,6 +680,8 @@ A block that was still running, or ran again, may have logged more than the runn
 ### Warnings
 
 The runner prints each runbook's configuration warnings, such as a [deprecated prop](/authoring/inputs-and-outputs/#credentials-from-sign-in-blocks), under the runbook's name and counts them in the summary line. In a JUnit report they go in the suite's `<system-err>`. A warning doesn't fail a test.
+
+It prints each block's configuration errors there too, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. They fail no test case of their own. A step that runs the block fails with `config_error`, which a step can expect, and a block no step names is left alone. To fail on any such error, run [`runbooks validate`](/commands/cli-reference/#runbooks-validate).
 
 ### CI output
 
