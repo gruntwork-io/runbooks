@@ -308,6 +308,27 @@ const accountProbe = defineTask({
   instruction: () => [],
 })
 
+/** A task that gives the region a run of it got, from the credential `envFrom` names. */
+const regionProbe = defineTask({
+  name: "RegionProbe",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["process"],
+  outputs: () => ({ REGION: { sensitive: false } }),
+  run: (_, { env }) =>
+    Stream.make({
+      _tag: "Output",
+      key: "REGION",
+      value: Redacted.value(env["AWS_REGION"] ?? Redacted.make("")),
+    } as const),
+  instruction: () => [],
+})
+
 const WAITING_FOR_ASSUME_ROLE: BlockStatus = {
   _tag: "Blocked",
   by: [{ _tag: "WaitingFor", block: blockId("assume_role"), capability: "run" }],
@@ -371,6 +392,7 @@ const trusted = <A>(
               AwsAuth: awsAuth,
               AssumeRole: assumeRole,
               AccountProbe: accountProbe,
+              RegionProbe: regionProbe,
             },
             appVersion: "0.31.0",
             workingFolders: "/work",
@@ -495,6 +517,57 @@ describe("AwsAuth against the fake", () => {
       AWS_REGION: { _tag: "Shown", value: "us-west-2" },
     })
     expect(await regionOf({})).toEqual({ AWS_REGION: { _tag: "Shown", value: "eu-west-1" } })
+  })
+
+  it("gives a run the region the block sets as AWS_REGION, to a login it finds and to a sign-in that gives it empty, and us-east-1 when the block sets none, as the plugin does", async () => {
+    const pins = 'ssoAccountId="111111111111" ssoRoleName="Admin"'
+    const regions = await trusted(
+      [
+        `<AwsAuth title="Sign in to AWS" id="found" ${pins} defaultRegion="eu-west-1" />`,
+        `<AwsAuth title="Sign in to AWS" id="plain" ${pins} />`,
+        '<AwsAuth title="Sign in to AWS" id="emptied" detectCredentials={false} defaultRegion="eu-west-1" />',
+        '<RegionProbe id="from_found" envFrom={["found"]} />',
+        '<RegionProbe id="from_plain" envFrom={["plain"]} />',
+        '<RegionProbe id="from_emptied" envFrom={["emptied"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "emptied", "SignedOut")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("emptied"),
+            action: {
+              _tag: "SignIn",
+              method: "credentials",
+              fields: {
+                accessKeyId: Redacted.make("AKIAFAKE0001"),
+                secretAccessKey: Redacted.make(SECRET),
+                defaultRegion: Redacted.make(""),
+              },
+            },
+          })
+          yield* once(s, "emptied", "Ready")
+          yield* once(s, "found", "Ready")
+          yield* once(s, "plain", "Ready")
+          const regionOf = (block: string) =>
+            Effect.gen(function* () {
+              yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
+              return (yield* viewWhen(s, block, asTask, (view) => view.status._tag === "Done"))
+                .outputs["REGION"]
+            })
+          return {
+            found: yield* regionOf("from_found"),
+            plain: yield* regionOf("from_plain"),
+            emptied: yield* regionOf("from_emptied"),
+          }
+        }),
+      { AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
+    )
+    expect(regions).toEqual({
+      found: { _tag: "Shown", value: "eu-west-1" },
+      plain: { _tag: "Shown", value: "us-east-1" },
+      emptied: { _tag: "Shown", value: "eu-west-1" },
+    })
   })
 
   it("refuses a region the AWS plugin refuses, in either region field, in its words and without showing a long one, and gives one it takes as AWS_REGION", async () => {
