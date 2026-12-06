@@ -5,6 +5,7 @@ import {
   hasChanges,
   mergeFileSummaries,
   parseRunReport,
+  summarizeFile,
   summarizePlan,
   summarizePlanDir,
   unitNameOf,
@@ -1140,6 +1141,50 @@ describe("a plan nested too deeply for Runbooks to read", () => {
     // The mask is at depth 5 (the file, resource_changes, a resource, its change, the mask) and nests on from there.
     expect(summarizePlan("ok", masked(96))).toMatchObject({ planned: true })
     expect(summarizePlan("deep", masked(97))).toMatchObject({ planned: false })
+  })
+})
+
+describe("summarizeFile on a list too long to parse whole", () => {
+  const listFile = (text: string): PlanDirFile => ({
+    relativePath: "report.json",
+    content: {
+      items: () => {
+        const parsed: unknown = JSON.parse(text)
+        return Array.isArray(parsed) ? parsed : []
+      },
+    },
+  })
+
+  it("is the entries of a run report, as the list of them parsed whole is", () => {
+    const text = JSON.stringify([
+      { Name: "a", Result: "failed", Reason: "why" },
+      { Name: "b", Result: "succeeded" },
+    ])
+    const part = summarizeFile(listFile(text))
+    expect(part._tag).toBe("Report")
+    expect(part._tag === "Report" ? [...part.entries] : []).toEqual(
+      parseRunReport(JSON.parse(text)) ?? [],
+    )
+  })
+
+  it("is neither for a list of anything else", () => {
+    expect(summarizeFile(listFile("[1,2]"))._tag).toBe("Neither")
+    expect(summarizeFile(listFile("[]"))._tag).toBe("Neither")
+  })
+
+  it("is a unit with an error where its items can't be read", () => {
+    const part = summarizeFile({
+      relativePath: "report.json",
+      content: {
+        items: () => {
+          throw new SyntaxError("Unexpected token")
+        },
+      },
+    })
+    expect(part).toMatchObject({
+      _tag: "Unit",
+      unit: { name: "report", planned: false, error: "The file isn't valid JSON." },
+    })
   })
 })
 
