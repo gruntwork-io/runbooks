@@ -4911,8 +4911,13 @@ describe("a login that cannot be used", () => {
     expect(Object.keys(given).sort()).toEqual(["accessKey", "secretKey"])
   })
 
-  it("offers a method its provider says is not configured with its reason as a note when the block gives it nothing, or only a field every method has, and signs in with what the person types", async () => {
-    for (const defaults of ["{}", '{ keys: { region: "eu-west-1" } }']) {
+  it("offers a method its provider says is not configured with its reason as a note when the block gives it nothing, an empty field of its own, or only a field every method has, and signs in with what the person types", async () => {
+    for (const defaults of [
+      "{}",
+      '{ keys: { region: "eu-west-1" } }',
+      '{ keys: { accessKey: "" } }',
+      '{ keys: { accessKey: "", secretKey: "", region: "eu-west-1" } }',
+    ]) {
       const { keys, answer, after } = await keysOf("notConfigured", defaults, {
         accessKey: "AKIA2",
         secretKey: "typed-SECRET",
