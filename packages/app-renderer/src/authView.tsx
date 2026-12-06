@@ -923,6 +923,9 @@ function MethodForm({
  * choices lack, which the provider answers for when the sign-in uses it; a
  * None row where the field may be left out and no choice is empty; then its
  * choices. The first is what the closed select shows until a row is picked.
+ * A select draws an option as plain text, so its label is written with each
+ * invisible character as its mark (`markedOneLine`) where it is drawn; its
+ * value, which a sign-in sends, is as it is.
  */
 const selectRows = (
   field: Method["fields"][number],
@@ -1008,7 +1011,7 @@ function Field({
         >
           {rows.map((row) => (
             <option key={row.value} value={row.value}>
-              {row.label}
+              {markedOneLine(row.label)}
             </option>
           ))}
         </select>
@@ -1238,7 +1241,11 @@ function Prompt({
   return (
     <>
       {url === undefined ? null : target === undefined ? (
-        <p>{`Open ${url} in your browser.`}</p>
+        <p>
+          {"Open "}
+          <ScriptText text={url} oneLine />
+          {" in your browser."}
+        </p>
       ) : (
         <p>
           <a href={target}>Open the sign-in page</a>
@@ -1247,7 +1254,9 @@ function Prompt({
       {code === undefined ? null : (
         <p>
           {"Code: "}
-          <code>{code}</code>
+          <code>
+            <ScriptText text={code} oneLine />
+          </code>
         </p>
       )}
       {waiting ? <p className="block-status">Waiting for you to finish signing in.</p> : null}
