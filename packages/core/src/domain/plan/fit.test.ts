@@ -117,6 +117,39 @@ describe("fitPlan", () => {
     }
   })
 
+  it("gives one unit that says the plans are too large, with the totals whole, where a unit's JSON can't be measured", () => {
+    // As JSON.stringify refuses a string past the engine's limit: here, a unit that throws as it is read.
+    const refused: PlanUnit = {
+      ...unitIn(full, "b"),
+      get name(): string {
+        throw new RangeError("Invalid string length")
+      },
+    }
+    const fit = fitPlan({ ...full, units: [unitIn(full, "a"), refused, unitIn(full, "c")] }, 5_000)
+    expect(fit.units).toEqual([
+      {
+        name: "(all units)",
+        planned: false,
+        error: "The plans are too large for Runbooks to summarize.",
+        counts: { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 },
+        resources: [],
+        outputs: [],
+      },
+    ])
+    expect(fit.totals).toEqual(full.totals)
+    expect(fit.omittedUnits).toBe(3)
+  })
+
+  it("throws what isn't a refused string", () => {
+    const broken: PlanUnit = {
+      ...unitIn(full, "b"),
+      get name(): string {
+        throw new TypeError("a bug")
+      },
+    }
+    expect(() => fitPlan({ ...full, units: [broken] }, 5_000)).toThrow("a bug")
+  })
+
   it("leaves the totals when no unit fits", () => {
     const fit = fitPlan(full, 10)
     expect(fit.units).toEqual([])
