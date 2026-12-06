@@ -113,6 +113,8 @@ export const prerequisites = defineTask({
   // it says what it checks, then today's "Check again". The frame's status line has no ellipsis,
   // as Check's "Checking" has none.
   labels: { run: "Check the tools", running: "Checking the tools", again: "Check again" },
+  // The tool list shows what the check found: the log and the outputs stay closed, and the block its size.
+  folds: ["log", "outputs"],
   // The tool list too: the view shows each tool, its texts as markdown, and the command that reads
   // its version.
   shown: {

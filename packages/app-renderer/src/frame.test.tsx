@@ -719,6 +719,17 @@ const REGION = {
   unresolved: [],
 }
 
+/** The utilities the rules of app.css for `selector` apply, each rule's body in turn. */
+const appliedBy = (selector: string): string => {
+  const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+  const bodies = css
+    .split(`  ${selector} {`)
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf("}")))
+  if (bodies.length === 0) throw new Error(`app.css has no rule for ${selector}`)
+  return bodies.join("")
+}
+
 /** The window following a session the engine holds `views` of, as `follow` would show it. */
 const followingViews = (...views: BlockView[]): Following => {
   const live = makeLiveStore()
@@ -831,6 +842,18 @@ describe("a block's frame, as the engine has the block", () => {
     expect(page(followingViews(view("setup", status)), placed({ id: "setup" }))).toContain(
       `<p class="block-status">${shown}</p>`,
     )
+  })
+
+  it("says its block's own word for a run done with a pass, and keeps the frame's for a warning", () => {
+    const labels = { run: "Generate", running: "Generating", again: "Update", done: "Up to date" }
+    const said = (outcome: string) =>
+      /<p class="block-status">(.*?)<\/p>/.exec(
+        page(
+          followingViews(view("setup", { _tag: "Done", outcome }, { labels })),
+          placed({ id: "setup" }),
+        ),
+      )?.[1]
+    expect([said("success"), said("warning")]).toEqual(["Up to date", "Done, with warnings"])
   })
 
   // A cancelled rerun of a done block is no longer done, and nothing is known
@@ -1715,6 +1738,38 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual(folded)
   })
 
+  it("drops the line it said of a refused request once the block starts over, and keeps it while the block stays idle", async () => {
+    const user = userEvent.setup()
+    const refusal = "It didn't reset: the block was running."
+    const live = makeLiveStore()
+    const set = (status: Record<string, unknown>, actions: string[]) =>
+      inReact(() => live.set({ blocks: new Map([["setup", view("setup", status, { actions })]]) }))
+    set({ _tag: "Done", outcome: "warning" }, ["reset"])
+    render(
+      <FollowingContext value={{ ...followingViews(), live, act: () => Effect.succeed(refusal) }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "setup" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const said = () => globalThis.document.querySelector(".block-said")?.textContent
+    await user.click(screen.getByRole("button", { name: "Reset" }))
+    expect(said()).toBe(refusal)
+    // A reload starts the block over: what it said of the run before is no longer so.
+    set({ _tag: "Idle" }, ["run"])
+    expect(said()).toBeUndefined()
+    // A refusal said while the block is idle stays while it does.
+    await user.click(screen.getByRole("button", { name: "Run" }))
+    expect(said()).toBe(refusal)
+    set({ _tag: "Idle" }, ["run"])
+    expect(said()).toBe(refusal)
+  })
+
   it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first, and announces each", async () => {
     const notices = [
       {
@@ -1845,6 +1900,47 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain('<span class="block-title">Plain {{.Names}}</span>')
     expect(shown).toContain('<p class="block-description">As is</p>')
     expect(shown).not.toContain(".outputs")
+  })
+
+  it("draws a description's markdown as the tree the engine sent, the filled one in place of the written one, and its text where there is no tree", () => {
+    const tree = (bold: string): TreeNode => ({
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "strong", children: [{ type: "text", value: bold }] },
+            { type: "text", value: " and " },
+            { type: "inlineCode", value: "code" },
+          ],
+        },
+      ],
+    })
+    const withShown = (
+      shown: Record<string, unknown> | undefined,
+      block: Record<string, unknown>,
+    ) => {
+      const live = makeLiveStore()
+      live.set({
+        blocks: new Map([["setup", view("setup", { _tag: "Idle" })]]),
+        shown: new Map(shown === undefined ? [] : [[0, { index: 0, ...shown }]]),
+      })
+      return page({ ...followingViews(), live }, placed({ id: "setup", ...block }))
+    }
+    const written = { description: "**Bold** and `code`", descriptionTree: tree("Bold") }
+    expect(withShown(undefined, written)).toContain(
+      '<p class="block-description"><strong>Bold</strong> and <code>code</code></p>',
+    )
+    // The filled description is the one drawn; one with no tree of its own is its text, never the written tree.
+    expect(
+      withShown({ description: "**Ada** and `x`", descriptionTree: tree("Ada") }, written),
+    ).toContain('<p class="block-description"><strong>Ada</strong> and <code>code</code></p>')
+    expect(withShown({ description: "**Ada** and `x`" }, written)).toContain(
+      '<p class="block-description">**Ada** and `x`</p>',
+    )
+    expect(withShown(undefined, { description: "**Bold**" })).toContain(
+      '<p class="block-description">**Bold**</p>',
+    )
   })
 
   it("gives a display block's and a form's view the values the engine sent it, and none to another", () => {
@@ -2943,6 +3039,67 @@ describe("a task's default view", () => {
     })
   })
 
+  it("keeps the log of a block that folds its log closed through a run, and the room of its outputs' bar held while it has none", () => {
+    const drawn = (
+      status: Record<string, unknown>,
+      outputs: Record<string, unknown>,
+      folds?: string[],
+    ) => {
+      cleanup()
+      render(
+        <FollowingContext
+          value={followingViews(
+            view("check", status, {
+              outputs,
+              log: {
+                run: "run-1",
+                offset: 0,
+                total: 1,
+                lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
+              },
+            }),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [
+                placed({
+                  id: "check",
+                  effects: ["process"],
+                  ...(folds === undefined ? {} : { folds }),
+                }),
+              ],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      const reserved = globalThis.document.querySelector('.block-outputs-box[aria-hidden="true"]')
+      return {
+        logOpen: screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded"),
+        reserved: reserved !== null && reserved.getAttribute("style")?.includes("hidden") === true,
+        bars: screen.queryAllByRole("button", { name: /^View Outputs/ }).length,
+      }
+    }
+    const shown = { region: { _tag: "Shown", value: "eu" } }
+    // A running run opens its log, and a block with no outputs has no bar.
+    expect(drawn({ _tag: "Running" }, {})).toEqual({ logOpen: "true", reserved: false, bars: 0 })
+    // One that folds its log keeps it closed through the run, and holds the bar's room.
+    expect(drawn({ _tag: "Running" }, {}, ["log"])).toEqual({
+      logOpen: "false",
+      reserved: true,
+      bars: 0,
+    })
+    // Its outputs, once it has them, take that room: the bar is real, and nothing is held.
+    expect(drawn({ _tag: "Done", outcome: "success" }, shown, ["log"])).toEqual({
+      logOpen: "false",
+      reserved: false,
+      bars: 1,
+    })
+  })
+
   it("opens a run's log when its first lines come, though the window never saw it running, and its prompt names the runbook", async () => {
     const live = makeLiveStore()
     live.set({ blocks: new Map([["setup", view("setup", { _tag: "Idle" })]]) })
@@ -3183,17 +3340,18 @@ describe("a task's default view", () => {
       expect(toneOf(status)).toBe("none")
   })
 
+  it("gives every link to a block, a Waiting-for chip as an earlier run's, the chip's background over the prose's", () => {
+    expect(appliedBy(".block a.block-link")).toContain(" bg-warning-muted")
+  })
+
+  it("draws a task's buttons under a rule, as today's script blocks do", () => {
+    expect(appliedBy('.block[data-class="task"] > .block-body > .block-actions')).toContain(
+      " border-t ",
+    )
+  })
+
   it("draws its outputs and its source's text on the panel's tint, in the panel's gray", () => {
-    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
-    /** The utilities the rules for `selector` apply, each rule's body in turn. */
-    const applied = (selector: string) => {
-      const bodies = css
-        .split(`  ${selector} {`)
-        .slice(1)
-        .map((rest) => rest.slice(0, rest.indexOf("}")))
-      if (bodies.length === 0) throw new Error(`app.css has no rule for ${selector}`)
-      return bodies.join("")
-    }
+    const applied = appliedBy
     // The outputs' list and its sticky head, which must match it, and the source's text.
     for (const body of [
       ".block .block-outputs-list",
@@ -3502,6 +3660,68 @@ describe("a task's default view", () => {
     // The head folds with the list.
     await userEvent.setup().click(screen.getByRole("button", { name: "View Outputs (3)" }))
     expect(head?.hidden).toBe(true)
+  })
+
+  it("lists what a block's own view set in a footer of outputs, as today's Iframe does, in place of its read-only fields and Submit", () => {
+    const set = (name: string, value?: Record<string, unknown>) => ({
+      ...REGION,
+      name,
+      readOnly: "view",
+      ...(value === undefined ? {} : { value }),
+    })
+    const drawn = (status: Record<string, unknown>, fields: unknown[]) => {
+      cleanup()
+      render(
+        <FollowingContext
+          value={followingViews(
+            view("pick", status, { class: "form", actions: ["setValues"], fields }),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "pick", class: "form" })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      return {
+        outputs: screen.queryByRole("button", { name: /^View Outputs/ })?.textContent,
+        submit: screen.queryByRole("button", { name: "Submit" }) !== null,
+        boxes: screen.queryAllByRole("textbox").length,
+        text: globalThis.document.body.textContent,
+      }
+    }
+    const some = [
+      set("region", { _tag: "Shown", value: "eu-west-1" }),
+      set("token", { _tag: "Hidden" }),
+      set("zone"),
+    ]
+    const needs = { _tag: "NeedsInput", fields: ["zone"] }
+    const waiting = drawn(needs, some)
+    expect([waiting.outputs, waiting.submit, waiting.boxes]).toEqual(["View Outputs (2)", false, 0])
+    expect(waiting.text).toContain("eu-west-1")
+    // Until the page sets one, nothing shows, and no empty field in its place.
+    expect(drawn(needs, [set("region")])).toMatchObject({
+      outputs: undefined,
+      submit: false,
+      boxes: 0,
+    })
+    // After a reload the block keeps its values but withdraws its outputs: the page set none of them since.
+    expect(drawn({ _tag: "Idle" }, some)).toMatchObject({
+      outputs: undefined,
+      submit: false,
+      boxes: 0,
+    })
+    expect(drawn({ _tag: "Done", outcome: "success" }, some).outputs).toBe("View Outputs (2)")
+    // A form with a field a person types keeps its fields and its Submit.
+    const typed = drawn(needs, [
+      set("region", { _tag: "Shown", value: "eu" }),
+      { ...REGION, name: "zone" },
+    ])
+    expect([typed.outputs, typed.submit]).toEqual([undefined, true])
   })
 
   it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {

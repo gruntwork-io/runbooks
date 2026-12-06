@@ -26,7 +26,7 @@ import {
 } from "@runbooks/core/protocol"
 import { FollowingContext, useScriptFiles } from "./following.ts"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
-import { ScriptText } from "./scriptText.tsx"
+import { ScriptCode, ScriptText } from "./scriptText.tsx"
 
 type RunbookPath = ScriptFile["path"]
 type NextRunScript = NextRun["scripts"][number]
@@ -157,11 +157,12 @@ function Source({
               <dd>{linesIn(script.text)}</dd>
             </dl>
           )}
-          <pre className="source-view-code" aria-label="Source code">
-            <code className={`language-${script.language}`}>
-              <ScriptText text={script.text} />
-            </code>
-          </pre>
+          <ScriptCode
+            text={script.text}
+            language={script.language}
+            className="source-view-code"
+            label="Source code"
+          />
         </>
       )
     }
