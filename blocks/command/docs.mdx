@@ -668,7 +668,7 @@ The panel shows the plans however the script exits, so a run where some units fa
 Runbooks bounds what it reads and holds of a plan, so a large stack can't stall the app:
 
 - It reads plan files of up to 64 MiB. A larger one shows as a unit with an error that says how big it is. It reads at most 1,000 `.json` files, 256 MiB in all, from the first 10,000 entries in the directory. Past those, the header says **Some units may be missing: the plan folder held more than Runbooks reads.**
-- It reads a file one at a time, and doesn't read one that nests deeper than 100 levels or holds more than 4,000,000 objects and lists, which no plan does: a plan of 3,000 resources of 60 attributes each nests 9 levels and holds about 25,000. Such a file shows as a unit with an error that says so.
+- It reads a file one at a time, and doesn't read one that nests deeper than 100 levels or holds more than 4,000,000 objects and lists, which no plan does: OpenTofu's plan of 3,000 resources of 60 attributes each, 11 MB of JSON, nests 8 levels and holds 48,000. Such a file shows as a unit with an error that says so.
 - A unit lists at most 500 resources and 500 outputs, and a resource at most 100 changed attributes. Names and addresses are kept to 4,096 characters, ending in … where one is cut.
 - The panel holds at most 1 MiB of a plan. Past that, it leaves out detail from the last unit back: first the attributes each change lists, then resources and outputs, then whole units. Each says how many it left out, such as **3 more units aren't listed. The log has the full plan.** The counts in the header and in each unit's row stay whole.
 

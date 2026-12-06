@@ -5,13 +5,14 @@
  * 2.6 GB under node, and one of `[[[[...` to 5.2 GB.
  *
  * The numbers come from real plans. The 44 plan folders the window's tests
- * draw (testdata/test-fixtures/plan-view) nest at most 9 levels, as does a
- * plan OpenTofu 1.13.9 wrote for 300 resources of nested maps and lists, so
- * 100 is more than ten times what they need. Those plans hold 12 to 46
- * objects and lists to a KiB of JSON, so a file at the largest size
- * Runbooks reads (64 MiB, planDir.ts) holds 3 million at most, and 4
- * million leaves a third over. A parse of 4 million costs about 600 MiB,
- * where one of the 22 million a 63 MiB file can hold costs 2.6 GB.
+ * draw (testdata/test-fixtures/plan-view) nest at most 9 levels. So do the
+ * plans OpenTofu 1.13.9 wrote for 3,000 resources of 60 attributes (8
+ * levels) and for 300 resources of nested maps and lists (9), so 100 is
+ * more than ten times what they need. Those plans hold 4.6 to 46 objects
+ * and lists to a KiB of JSON, so a file at the largest size Runbooks reads
+ * (64 MiB, planDir.ts) holds 3 million at most, and 4 million leaves a
+ * third over. A parse of 4 million costs about 600 MiB, where one of the 22
+ * million a 63 MiB file can hold costs 2.6 GB.
  */
 
 /** The most levels a plan file's JSON may nest. */
