@@ -370,3 +370,93 @@ describe("the Google fake's project, region and zone from a source", () => {
     ).toEqual(Array(2).fill("us-central1-a"))
   })
 })
+
+describe("the Google fake's project, region and zone from a gcloud configuration", () => {
+  const ME = "fake-gcloud@example.com"
+  const machine = googleFake({
+    configurations: [
+      { name: "default", account: ME },
+      {
+        name: "dev",
+        account: ME,
+        project: "fake-project-prod",
+        region: "asia-east1",
+        zone: "asia-east1-a",
+      },
+    ],
+    adc: { kind: "user", account: ME },
+  })
+  type Run = { result: { values: ReadonlyArray<{ name: string; value: string }> } }
+  type Identity = { result: { identity?: { targets: { project?: { id: string } } } } }
+
+  /** What a run gets after `signedIn` ran on a session of the machine above. */
+  const runAfter = async (
+    signedIn: (session: Awaited<ReturnType<typeof openFake>>["session"]) => Promise<unknown>,
+    options: Parameters<typeof openFake>[1] = {},
+  ) => {
+    const { session } = await openFake(machine, options)
+    const answered = (await signedIn(session)) as Identity
+    const run = (await session.call("env", {})) as Run
+    const values = Object.fromEntries(run.result.values.map(({ name, value }) => [name, value]))
+    return {
+      project: answered.result.identity?.targets.project?.id,
+      region: ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"].map(
+        (name) => values[name],
+      ),
+      zone: ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"].map((name) => values[name]),
+    }
+  }
+  const asia = {
+    project: "fake-project-prod",
+    region: Array(3).fill("asia-east1"),
+    zone: Array(2).fill("asia-east1-a"),
+  }
+  const detectGcloud = (session: Awaited<ReturnType<typeof openFake>>["session"]) =>
+    session.detect([{ kind: "named", name: "gcloud" }])
+
+  it("gives a run the project, region and zone of the configuration a sign-in or the gcloud source uses", async () => {
+    expect(await runAfter((s) => s.signIn("gcloud", { configuration: "dev" }))).toEqual(asia)
+    expect(
+      await runAfter(detectGcloud, { environment: { CLOUDSDK_ACTIVE_CONFIG_NAME: "dev" } }),
+    ).toEqual({ ...asia, project: "fake-project-prod" })
+  })
+
+  it("gives it none of them for No configuration, or a configuration that holds none", async () => {
+    const none = {
+      project: "fake-project-dev",
+      region: [undefined, undefined, undefined],
+      zone: [undefined, undefined],
+    }
+    expect(await runAfter((s) => s.signIn("gcloud", { configuration: "default" }))).toEqual(none)
+    expect(await runAfter((s) => s.signIn("gcloud", { configuration: "" }))).toMatchObject({
+      region: none.region,
+      zone: none.zone,
+    })
+  })
+
+  it("puts a pin, a typed region and the block's own region and zone ahead of the configuration's", async () => {
+    expect(
+      await runAfter((s) =>
+        s.signIn("gcloud", { configuration: "dev" }, { pins: { project: "fake-project-dev" } }),
+      ),
+    ).toMatchObject({ project: "fake-project-dev", region: asia.region })
+    expect(
+      await runAfter((s) =>
+        s.signIn("gcloud", { configuration: "dev", defaultRegion: "us-central1" }),
+      ),
+    ).toMatchObject({ region: Array(3).fill("us-central1") })
+    expect(
+      await runAfter((s) => s.signIn("gcloud", { configuration: "dev" }), {
+        settings: { defaultRegion: "us-east1", defaultZone: "us-east1-b" },
+      }),
+    ).toMatchObject({ region: Array(3).fill("us-east1"), zone: Array(2).fill("us-east1-b") })
+  })
+
+  it("keeps the configuration's region for a sign-in that clears the Default Region, as that asks for none from the block", async () => {
+    expect(
+      await runAfter((s) => s.signIn("gcloud", { configuration: "dev", defaultRegion: "" }), {
+        settings: { defaultRegion: "us-east1" },
+      }),
+    ).toMatchObject({ region: asia.region })
+  })
+})

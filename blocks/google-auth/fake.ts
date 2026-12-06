@@ -237,8 +237,18 @@ export type GcloudAdc =
 
 /** The fake's machine: its gcloud configurations, and who its Application Default Credentials are. */
 export interface GcloudMachine {
-  /** In any order, each with the account it is set up for, when it has one. Any other name is one that is gone. */
-  readonly configurations: ReadonlyArray<{ readonly name: string; readonly account?: string }>
+  /**
+   * In any order, each with the account it is set up for, when it has one, and
+   * the project, region and zone it names (`core/project`, `compute/region`,
+   * `compute/zone`). Any other name is one that is gone.
+   */
+  readonly configurations: ReadonlyArray<{
+    readonly name: string
+    readonly account?: string
+    readonly project?: string
+    readonly region?: string
+    readonly zone?: string
+  }>
   readonly adc: GcloudAdc
 }
 
