@@ -108,14 +108,27 @@ describe("readPlanDir", () => {
     expect(broken.resources).toEqual([])
   })
 
-  it("doesn't read a file over the size limit, and says how big it is", async () => {
-    const { fs, reads } = sized([["live/huge/tfplan.json", 65 * MiB]])
-    const huge = unitIn(await readSome(fs), "live/huge")
-    expect(huge).toMatchObject({
+  it("doesn't read a file over the size limit, and says how big it is, in whole MiB", async () => {
+    const { fs, reads } = sized([
+      ["live/huge/tfplan.json", 65 * MiB],
+      ["live/more/tfplan.json", 200 * MiB],
+    ])
+    const summary = await readSome(fs)
+    expect(unitIn(summary, "live/huge")).toMatchObject({
       planned: false,
-      error: "The plan file is 65 MiB, over the 64 MiB Runbooks reads.",
+      error: "The plan file is 65 MiB, more than the 64 MiB Runbooks reads.",
     })
+    expect(unitIn(summary, "live/more").error).toBe(
+      "The plan file is 200 MiB, more than the 64 MiB Runbooks reads.",
+    )
     expect(reads).toEqual([])
+  })
+
+  it("says a file one byte over the size limit is more than 64 MiB, not 64 MiB", async () => {
+    const { fs } = sized([["live/edge/tfplan.json", 64 * MiB + 1]])
+    expect(unitIn(await readSome(fs), "live/edge").error).toBe(
+      "The plan file is 65 MiB, more than the 64 MiB Runbooks reads.",
+    )
   })
 
   it("reads a file exactly at the size limit, and no more of it than the walk saw", async () => {
