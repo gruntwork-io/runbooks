@@ -1,8 +1,9 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { isValidElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { DocumentBlock, type DocumentView } from "@runbooks/core/protocol"
+import { copyFired } from "./test-utils/copy.ts"
 import { installDom } from "./testDom.ts"
 
 // The window's modules load in a page, as in the app: some of what they
@@ -12,6 +13,9 @@ afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
 const { CodeMarkdown, drawMarkdown, framedIn, linkTarget, Markdown, unknownParts } =
   await import("./markdown.tsx")
+const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+afterEach(cleanup)
 
 // The walk over trees shaped as the engine's parser makes them (mdast, with
 // `block` nodes and HTML elements as `{ name, props }`), rendered to the
@@ -861,5 +865,43 @@ describe("linkTarget", () => {
     ["", undefined],
   ])("takes %j to %j", (url, target) => {
     expect(linkTarget(url)).toBe(target)
+  })
+})
+
+describe("fenced code", () => {
+  // The page's clipboard, which the window writes through (`@runbooks/ui/clipboard`).
+  const written: string[] = []
+  beforeEach(() => {
+    written.length = 0
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (copied: string) => {
+          written.push(copied)
+          return Promise.resolve()
+        },
+      },
+      configurable: true,
+    })
+  })
+  afterEach(() => Reflect.deleteProperty(navigator, "clipboard"))
+  const fence = (value: string) =>
+    render(<CodeMarkdown tree={root({ type: "code", lang: "bash", meta: null, value })} />)
+
+  it("has today's Copy code button, which copies the code with the line break its last line ends in, as today's copy of a fenced block does", async () => {
+    fence("echo hi\nls")
+    await userEvent.setup().click(screen.getByRole("button", { name: "Copy code" }))
+    expect(written).toEqual(["echo hi\nls\n"])
+    expect(await screen.findByRole("button", { name: "Copied!" })).toBeTruthy()
+  })
+
+  it("copies a selection of it as the code itself, a ZWJ or a BOM it holds too, as any script in a box is", () => {
+    const code = "echo a\u200Db\uFEFFc"
+    const view = fence(code)
+    const box = view.container.querySelector("pre") as HTMLElement
+    globalThis.document.getSelection()?.selectAllChildren(box)
+    expect(copyFired((init) => fireEvent.copy(box, init))).toEqual({
+      text: code,
+      leftToBrowser: false,
+    })
   })
 })

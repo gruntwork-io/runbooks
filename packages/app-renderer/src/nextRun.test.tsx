@@ -17,6 +17,7 @@ import { NO_SCRIPT_FILES, type ScriptFilesShown, type ScriptFilesStore } from ".
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
+import { copyFired } from "./test-utils/copy.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 
@@ -27,7 +28,14 @@ afterAll(uninstall)
 const { FollowingContext } = await import("./following.ts")
 const { Markdown } = await import("./markdown.tsx")
 const { ScriptText } = await import("./scriptText.tsx")
-const { act: inReact, cleanup, render, screen, within } = await import("@testing-library/react")
+const {
+  act: inReact,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -442,6 +450,29 @@ describe("the invisible characters in a next run's script", () => {
     expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
       "The script holds 3 invisible characters, which draw as nothing or change how the text around them reads. Each is marked below by its code point, such as U+202E.",
     )
+  })
+
+  it("copies the script's own characters from its box, a ZWJ or a BOM it holds too, as a script in a box does anywhere", () => {
+    const text = "echo a\u200Db\uFEFFc"
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [
+              inline(1, [
+                { line: 1, column: 7, codePoint: 0x200d },
+                { line: 1, column: 9, codePoint: 0xfeff },
+              ]),
+            ],
+          }),
+        ],
+      ),
+      placed({ id: "greet", props: { command: text } }),
+    )
+    const box = screen.getByLabelText("Script")
+    globalThis.document.getSelection()?.selectAllChildren(box)
+    expect(copyFired((init) => fireEvent.copy(box, init))).toEqual({ text, leftToBrowser: false })
   })
 
   // The window marked only the engine's 100, and drew the
