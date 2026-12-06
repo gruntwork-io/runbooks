@@ -27,7 +27,7 @@ Each path is a runbook file or a folder. End a folder with `/...` to test every 
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
-| `--verbose`, `-v` | `RUNBOOKS_VERBOSE` | off | Prints every step's log, not only a failed step's. |
+| `--verbose`, `-v` | `RUNBOOKS_VERBOSE` | off | Prints every step's log, not only a failed step's, and each test case's inputs before it runs. |
 | `--test NAME` | | every test case | Runs only the test case with this name. |
 | `--output FORMAT` | `RUNBOOKS_OUTPUT` | `text` | Writes the report as `text` for people, `junit` for CI test reports, or `json` for scripts. |
 | `--output-file FILE` | | stdout | Writes the report to this file. If the file can't be written, the report goes to stdout and the error to stderr. |

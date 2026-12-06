@@ -124,6 +124,7 @@ const caseReport = (
         verbose: false,
         stop: stop ?? (yield* Deferred.make<void>()),
         fuzzSeed: "race",
+        log: () => Effect.void,
       },
       loaded,
       loaded.testFile.tests[0]!,
