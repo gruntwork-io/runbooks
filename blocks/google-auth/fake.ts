@@ -70,6 +70,7 @@
  * Unlike the plugin, it reads no key file or client file.
  */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
 /** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
@@ -123,6 +124,30 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
         ]),
     ...bad("defaultRegion", "region, such as us-central1"),
     ...bad("defaultZone", "zone, such as us-central1-a"),
+  ]
+  return problems.length === 0 ? undefined : problems.join("; ")
+}
+
+/**
+ * The plugin's check of a call's pins and requirements: every pin on a level
+ * but `project`, in level order (it reads a map, so has none), then every
+ * `roles` requirement, in one refusal joined by `; `.
+ */
+const constraintsCheck = (
+  _call: "detect" | "signIn",
+  pins: { readonly [level: string]: string },
+  requirements: ReadonlyArray<{ readonly kind: string }>,
+): string | undefined => {
+  const problems = [
+    ...Object.keys(pins)
+      .filter((level) => level !== "project")
+      .sort()
+      .map(
+        (level) => `pins has level ${debugQuoted(level)}; this plugin's only level is "project"`,
+      ),
+    ...requirements
+      .filter(({ kind }) => kind === "roles")
+      .map(() => `requirements has kind "roles"; this plugin checks only "scopes"`),
   ]
   return problems.length === 0 ? undefined : problems.join("; ")
 }
@@ -324,6 +349,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },
   fieldChecks: { defaultRegion: regionCheck },
   settingChecks,
+  constraintsCheck,
   methods: [
     {
       name: "service_account",
