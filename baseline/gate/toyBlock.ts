@@ -87,8 +87,11 @@ export const UNIT_TESTS = [
   "baseline/baseline.test.ts",
 ] as const
 
-/** `bun test`'s arguments for `UNIT_TESTS`. */
-export const UNIT_TEST_ARGS: ReadonlyArray<string> = ["test", ...UNIT_TESTS]
+/**
+ * `bun test`'s arguments for `UNIT_TESTS`: each file in a global of its own,
+ * as `just test-unit` runs them, since more than one installs a page.
+ */
+export const UNIT_TEST_ARGS: ReadonlyArray<string> = ["test", "--isolate", ...UNIT_TESTS]
 
 /**
  * The most lines a block may add outside its folder: its line in
