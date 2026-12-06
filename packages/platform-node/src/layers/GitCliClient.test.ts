@@ -1665,6 +1665,17 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     ).toEqual(Result.succeed("a".repeat(65_535)))
   })
 
+  it("counts a character as one however many bytes or UTF-16 units it takes, so 65,535 emoji are an answer", async () => {
+    const answered = (count: number, character: string) =>
+      printing(
+        (client) => client.getCurrentBranch(os.tmpdir()),
+        () => [line(character.repeat(count))],
+      )
+    expect(Result.isSuccess(await answered(65_535, "\u{1f600}"))).toBe(true)
+    expect(stoppedFor(await answered(65_536, "\u{1f600}"), "65,536 characters")).toBe(true)
+    expect(Result.isSuccess(await answered(65_535, "\u00e9"))).toBe(true)
+  })
+
   it("takes a status longer than an answer may be, and a listing of up to 1,000,000 lines", async () => {
     const lists = await printing(
       (client) => client.status(os.tmpdir()),

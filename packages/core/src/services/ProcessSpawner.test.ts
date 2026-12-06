@@ -345,6 +345,22 @@ describe("collectOutput's bounds", () => {
     )
   })
 
+  it.each([
+    ["a character of one byte", "x"],
+    ["a character of two bytes", "\u00e9"],
+    ["a character past U+FFFF, which JavaScript holds as two UTF-16 units", "\u{1f600}"],
+  ])("counts %s as one character", async (_what, character) => {
+    const bounds = { chars: 10, lines: 2 }
+    const printed = (count: number): OutputLine[] => [
+      { line: character.repeat(count), source: "stdout" },
+    ]
+    // Nine characters and the line's break make 10.
+    expect(Result.isSuccess((await collected(printed(9), bounds)).result)).toBe(true)
+    expect((await collected(printed(10), bounds)).result).toEqual(
+      Result.fail(new OutputTooLarge({ message: "it printed more than 10 characters" })),
+    )
+  })
+
   it("counts a line that comes in pieces as it comes, and takes the bounds its caller gives", async () => {
     const bounds = { chars: 10, lines: 2 }
     const pieces: OutputLine[] = [
