@@ -25,6 +25,7 @@ import { type Following, FollowingContext, followingOf } from "./following.ts"
 import { follow, type Live, makeLiveStore } from "./live.ts"
 import type { PathBrowse } from "./pickPath.ts"
 import { makeReloadingStore } from "./reload.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
@@ -727,6 +728,7 @@ const followingViews = (...views: BlockView[]): Following => {
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -1724,6 +1726,21 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown({}, done)).not.toContain('data-folded="true"')
     expect(shown({ autoCollapse: false }, done)).not.toContain('data-folded="true"')
     expect(shown({ autoCollapse: true, class: "form" }, done)).not.toContain('data-folded="true"')
+  })
+
+  it("does not fold a done block while an agent's Update of it waits for the person, who approves the changes it shows", () => {
+    const done = { _tag: "Done", outcome: "success" }
+    const asking = (approval: Record<string, unknown>) =>
+      page(
+        followingViews(
+          view("setup", done, { approval: { block: "setup", approval: "a-1", ...approval } }),
+        ),
+        placed({ id: "setup", autoCollapse: true }),
+      )
+    expect(
+      asking({ action: "run", nextFilesVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+    ).not.toContain('data-folded="true"')
+    expect(asking({ action: "run" })).toContain('data-folded="true"')
   })
 
   it("draws each block's title and description, and a display block's props, as the engine filled them, and as written where it filled none", () => {
@@ -4313,6 +4330,7 @@ describe("a block's frame, following the engine", () => {
           trusting: makeTrustingStore(),
           reloading: makeReloadingStore(),
           scriptFiles: NO_SCRIPT_FILES,
+          nextFiles: NO_NEXT_FILES,
           sessionFolder: NO_SESSION_FOLDER,
           act: () => Effect.never,
           enter: () => Effect.succeed({ said: undefined, sequence: undefined }),

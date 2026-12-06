@@ -7,9 +7,10 @@ import {
   defineTask,
   type TaskError,
   type TaskEvent,
+  TaskFailed,
 } from "@runbooks/blocks-core/contract"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { MAX_PROVIDER_WORDS } from "@runbooks/core/credential/lifecycle"
+import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
@@ -23,6 +24,7 @@ import {
   type ScriptedProvider,
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import {
   type MemorySessionDatabase,
@@ -110,6 +112,40 @@ const REGISTRY = {
   }),
   /** A toy `<Run>` whose clean success finishes the session (`TaskBlock.finishesSession`). */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
+  /**
+   * A block that renders its output, as Template does: `region.txt`, holding
+   * the region it reads, which its run writes as the engine rendered it.
+   */
+  Notes: defineTask({
+    name: "Notes",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({}),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: ["files"],
+    outputs: () => ({}),
+    paths: () => ({ output: { root: "generated" as const, path: "." } }),
+    renderOutput: (_p, reads, into) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        const region = reads.values.get("region")
+        const text = region === undefined ? "" : JSON.stringify(Redacted.value(region)).slice(1, -1)
+        yield* Effect.orDie(fs.writeFile(`${into}/region.txt`, `${text}\n`))
+      }),
+    run: (_p, input) =>
+      input.rendered === undefined
+        ? Stream.fail(new TaskFailed({ message: "Notes is given its render." }))
+        : writeRendered(input.rendered, input.paths.output, {
+            root: "generated",
+            noun: "file",
+            renderer: "Notes",
+            shown: (at) => at,
+          }),
+    instruction: () => [],
+  }),
 }
 
 const RUNBOOK_TEXT = [
@@ -137,6 +173,9 @@ const AGAIN_TEXT = [
   '<Run id="after" command="greet" dependsOn={["again"]} />',
   '<Run id="reply" command="reply {{ .outputs.again.greeting }}" />',
 ].join("\n\n")
+
+/** A form, and a block that renders its region into a file, as Template does. */
+const NOTES = "/rb/notes.mdx"
 
 /**
  * A runbook whose author hid characters in each text a tool gives: the
@@ -367,7 +406,11 @@ const refusingProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
-const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
+const served = (
+  settings: SettingsChange,
+  fs: FileSystemShape,
+  database = memorySessionDatabase(),
+) =>
   serveEngine({
     registry: REGISTRY,
     appVersion: "0.31.0",
@@ -380,32 +423,34 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
     Layer.provideMerge(makeTestGitClient()),
     Layer.provide(testCredentialProviders({ git: gitProvider, cloud: refusingProvider }, [])),
     Layer.provide(testSessionStore({ database })),
-    Layer.provide(
-      Layer.succeed(
-        FileSystem,
-        testFileSystem(
-          {
-            [RUNBOOK]: RUNBOOK_TEXT,
-            [FINISHING]: '<Wrap id="done" />',
-            [LEGIT]: LEGIT_TEXT,
-            [GAUGES]: GAUGES_TEXT,
-            [HOSTILE]: HOSTILE_TEXT,
-            [HOSTILE_SCRIPT]: `echo ${h("script_text")}`,
-            [HOSTILE_CONFIG]: HOSTILE_CONFIG_TEXT,
-            [HOSTILE_SYNTAX]: HOSTILE_SYNTAX_TEXT,
-            [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
-            [PERSONS]: PERSONS_TEXT,
-            [LINKED]: LINKED_TEXT,
-            [AGAIN]: AGAIN_TEXT,
-            [EARLIER]: EARLIER_TEXT,
-            [SIGNIN]: '<GitLogin id="git" />',
-            [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
-          },
-          // The folders a block's script path is read from.
-          ["/rb", "/rb/scripts"],
-        ),
+    Layer.provide(Layer.succeed(FileSystem, fs)),
+  )
+
+/** The files the runbooks are, by path. */
+const FILES = () =>
+  testFileSystem(
+    {
+      [RUNBOOK]: RUNBOOK_TEXT,
+      [FINISHING]: '<Wrap id="done" />',
+      [LEGIT]: LEGIT_TEXT,
+      [GAUGES]: GAUGES_TEXT,
+      [HOSTILE]: HOSTILE_TEXT,
+      [HOSTILE_SCRIPT]: `echo ${h("script_text")}`,
+      [HOSTILE_CONFIG]: HOSTILE_CONFIG_TEXT,
+      [HOSTILE_SYNTAX]: HOSTILE_SYNTAX_TEXT,
+      [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
+      [PERSONS]: PERSONS_TEXT,
+      [LINKED]: LINKED_TEXT,
+      [AGAIN]: AGAIN_TEXT,
+      [EARLIER]: EARLIER_TEXT,
+      [SIGNIN]: '<GitLogin id="git" />',
+      [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
+      [NOTES]: [RUNBOOK_TEXT.split("\n\n")[0], '<Notes id="notes" inputsId={["config"]} />'].join(
+        "\n\n",
       ),
-    ),
+    },
+    // The folders a block's script path is read from.
+    ["/rb", "/rb/scripts"],
   )
 
 /** Agents may drive the app; their runs wait for the person's approval, as the setting's default has it. */
@@ -426,6 +471,8 @@ interface Harness {
   readonly mcp: Client
   /** The person's own client, for what only a person does: open, trust, type a secret. */
   readonly person: <A, E>(command: (client: EngineClient) => Effect.Effect<A, E>) => Promise<A>
+  /** The files, as the person edits them. */
+  readonly fs: FileSystemShape
 }
 
 /**
@@ -438,8 +485,9 @@ const withTools = (
   use: (harness: Harness) => Promise<void>,
   where: ToolsServed = "window",
   database?: MemorySessionDatabase,
-) =>
-  Effect.runPromise(
+) => {
+  const fs = FILES()
+  return Effect.runPromise(
     Effect.gen(function* () {
       const person = yield* makeInProcessClient("person")
       const agent = yield* makeInProcessClient("agent")
@@ -451,10 +499,11 @@ const withTools = (
         () => Effect.promise(() => mcp.close()),
       )
       yield* Effect.tryPromise(() =>
-        use({ mcp, person: (command) => Effect.runPromise(command(person)) }),
+        use({ mcp, person: (command) => Effect.runPromise(command(person)), fs }),
       )
-    }).pipe(Effect.scoped, Effect.provide(served(settings, database))),
+    }).pipe(Effect.scoped, Effect.provide(served(settings, fs, database))),
   )
+}
 
 /** Opens the runbook as the person and trusts it: what the CLI does with the runbooks it is given. */
 const openTrusted = (client: EngineClient, path = RUNBOOK) =>
@@ -595,6 +644,17 @@ describe("the MCP tools", () => {
     expect(run).toMatch(
       /`ahead: true`[^]*only as your own explicit answer to any question the block may ask/,
     )
+    // An Update refused for a change a person made: where no window is open the agent can only put the files back, and beside it the person can Update there.
+    expect(run).toContain("OutputChanged means nothing was written")
+    expect(run).toMatch(/No window is open for the person to Update in: put the files back/)
+    expect(window.of("run_block")).toContain("OutputChanged means nothing was written")
+    expect(window.of("run_block")).toMatch(/they can Update in the window/)
+    expect(window.of("run_block")).not.toMatch(/put the files back/)
+    // The two refusals of an Update while the block shows none rendered: it is still checking, or the check failed.
+    for (const said of [headless, window])
+      expect(said.of("run_block")).toMatch(
+        /While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged/,
+      )
     // Headless, a credential action awaits no approval.
     expect(headless.of("act_on_block")).not.toMatch(/may await/i)
     // Beside the window, the person may answer the block's question there: the agent waits.
@@ -946,6 +1006,38 @@ describe("the MCP tools", () => {
       const view = await call(mcp, "get_block", { session, block: "greet" })
       expect(view.structured?.result.approval).toBeUndefined()
       expect(view.structured?.result.log).toBeUndefined()
+    })
+  })
+
+  it("runs an agent's Update over a block's files as it wrote them, and refuses one over a person's change OutputChanged, naming no file and quoting none", async () => {
+    await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person, fs }) => {
+      const session = await person((client) => openTrusted(client, NOTES))
+      await person((client) => client.RunBlock({ session, block: blockId("config") }))
+      const notes = { session, block: "notes" }
+      const written = `/work/${session}/generated/region.txt`
+      /** Sets the region as the agent, waits for what Update would write, and runs it. */
+      const update = async (region: string) => {
+        await call(mcp, "set_inputs", { session, block: "config", values: { region } })
+        await call(mcp, "wait_for_block", notes)
+        const run = await call(mcp, "run_block", notes)
+        await call(mcp, "wait_for_block", notes)
+        return run
+      }
+      await call(mcp, "confirm_inputs", { session, block: "config" })
+      expect((await call(mcp, "run_block", notes)).structured?.result._tag).toBe("Started")
+      await call(mcp, "wait_for_block", notes)
+      expect((await update("eu-west-1")).structured?.result._tag).toBe("Started")
+      expect(await Effect.runPromise(fs.readFile(written))).toBe("eu-west-1\n")
+
+      await Effect.runPromise(fs.writeFile(written, `${SECRET_TYPED}\n`))
+      const refused = await update("ap-south-1")
+      expect(refused.isError).toBe(false)
+      expect(refused.structured).toEqual({
+        result: { _tag: "Refused", reason: { _tag: "OutputChanged" } },
+      })
+      expect(refused.text).not.toContain(SECRET_TYPED)
+      expect(refused.text).not.toContain("region.txt")
+      expect(await Effect.runPromise(fs.readFile(written))).toBe(`${SECRET_TYPED}\n`)
     })
   })
 

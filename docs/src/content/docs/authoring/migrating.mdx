@@ -263,7 +263,7 @@ To update, name the auth block in each block that needs its credentials:
 
 ## TemplateInline writes its file on Generate
 
-Earlier versions wrote a `<TemplateInline>` with `generateFile` to disk as the runbook opened, and again each time a value it read changed. Now the block has a **Generate** button, and writes its file only when the user clicks it. Opening the runbook, resuming its session or changing a value writes nothing.
+Earlier versions wrote a `<TemplateInline>` with `generateFile` to disk as the runbook opened, and again each time a value it read changed. Now the block has a **Generate** button, and writes its file only when the user clicks it. Opening the runbook, resuming its session or changing a value writes nothing. Once it has generated, the button reads **Update**: after a value changes, the block lists the file Update would add, change or remove, and writes it, or nothing over a file the user edited since, only on a click.
 
 To update, name the `<TemplateInline>` in the `dependsOn` of a block that needs its file, so that block waits for **Generate**. In a [runbook test](/authoring/testing/), run Generate as a step, and check the file in that step:
 
@@ -421,9 +421,10 @@ See [GitPullRequest](/authoring/blocks/gitpullrequest/).
 
 ### Template and TemplateInline
 
-- `<Template>` renders only when its block runs, on **Generate**. Its hooks don't run: do that work in a Command after it.
+- `<Template>` writes only when its block runs: **Generate** the first time, then **Update**, which lists the files it would add, change and remove before it writes them. Update removes only a file its last run wrote, where earlier versions removed one silently, and writes nothing over a file the user edited since it listed them. A render past 2 seconds, or one that gives more than 64 MiB, is stopped, and fails the block. Its hooks don't run: do that work in a Command after it.
 - A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block.
 - Outputs are text: an output holding `{{ }}` isn't rendered as a template.
+- A variable that a form `inputsId` names has too is that form's, and read-only in the Template. A [runbook test](/authoring/testing/) that sets it on the Template, with `inputs: net.Env`, fails with ``"Env" is read-only``, where earlier versions took the form's value and ignored the one set. Set it on the form it comes from, `inputs: config.Env`.
 - `target="worktree"` needs `repository`.
 - `<Template>` waits for each value its files read under `.inputs`, such as `{{ .inputs.Owner }}`, to have one, as a Command waits for the values its `env` reads. An optional field with no `default` holds **Generate** while it's empty, where earlier versions rendered it empty.
 - `<TemplateInline>`: see [Generate](#templateinline-writes-its-file-on-generate) and [`generateFile="false"`](#generatefilefalse-writes-nothing) above. In instruction mode, it renders only in a session you trusted before.

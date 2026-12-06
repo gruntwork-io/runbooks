@@ -109,6 +109,15 @@ const QUESTION =
 const QUESTION_ANSWER =
   "An answer whose `subject` is not what the block asks about now is not taken: the block asks again, or the run is Refused QuestionGone. `ahead: true` in place of `subject` answers ahead, for whatever the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer to any question the block may ask. Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block doesn't offer is Refused NotOffered."
 
+/**
+ * What an Update, a run of a block that renders its files once it ran (a
+ * Template's), writes, and why one is refused, wherever the tools are
+ * served. The person sees the files in the window; an agent sees only
+ * where the engine is with them.
+ */
+const UPDATE =
+  "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`, which a `Failed` one is only after something it reads changes. OutputChanged means nothing was written: a file it would write over or remove changed since the block last wrote it, or the block didn't write it."
+
 /** What the tools say of who answers what a call asks, where they are served. */
 const WORDS: {
   readonly [S in ToolsServed]: {
@@ -122,6 +131,8 @@ const WORDS: {
     readonly question: string
     /** What wait_for_block waits for of that question, after its own words: nothing more, or that no one answers. */
     readonly heldQuestion: string
+    /** Who writes over a change an Update was refused for (`OutputChanged`), after `UPDATE`. */
+    readonly overChange: string
   }
 } = {
   window: {
@@ -133,6 +144,8 @@ const WORDS: {
     question:
       "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
+    overChange:
+      "Only the person writes over a change, once they see it, and they can Update in the window.",
   },
   headless: {
     trust:
@@ -144,6 +157,8 @@ const WORDS: {
       "No window is open to answer, so you do: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or change the values that led to it, or withdraw the question with cancel_block.",
     heldQuestion:
       " No window is open to answer a block's question, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
+    overChange:
+      "No window is open for the person to Update in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
   },
 }
 
@@ -224,7 +239,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     RunBlock: {
       name: "run_block",
       title: "Run a block",
-      description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${words.awaitingApproval} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${RUNS_FOR_REAL}`,
+      description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${words.awaitingApproval} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${UPDATE} ${words.overChange} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     CancelBlock: {
@@ -238,14 +253,14 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "reset_block",
       title: "Reset a block",
       description:
-        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run.",
+        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run. A block that renders files keeps what it wrote there, so its next run is an Update: checked against those files, and refused OutputChanged over one a person changed.",
       hints: ENTER,
     },
     WaitForBlock: {
       name: "wait_for_block",
       title: "Wait for a block",
       description:
-        "Waits until a block is neither running, awaiting approval, nor waiting for an answer to its question, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have." +
+        "Waits until a block is neither running, awaiting approval, waiting for an answer to its question, nor rendering its next files, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have." +
         words.heldQuestion,
       hints: READ,
     },

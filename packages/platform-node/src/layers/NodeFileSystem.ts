@@ -343,14 +343,17 @@ const impl: FileSystemShape = {
   stat: (filePath: string) =>
     Effect.tryPromise({
       try: async () => {
-        const s = await fs.stat(filePath)
+        // As bigints: an index node may pass what a number holds exactly.
+        const s = await fs.stat(filePath, { bigint: true })
         return {
-          size: s.size,
+          size: Number(s.size),
           isFile: s.isFile(),
           isDirectory: s.isDirectory(),
           mtime: s.mtime,
           // Node makes up permission bits on Windows from the read-only flag.
-          mode: process.platform === "win32" ? Option.none() : Option.some(s.mode & 0o777),
+          mode: process.platform === "win32" ? Option.none() : Option.some(Number(s.mode) & 0o777),
+          // A system that gives no index node reports 0.
+          identity: s.ino === 0n ? Option.none() : Option.some(`${s.dev}:${s.ino}`),
         }
       },
       catch: (err) => mapReadError(err, filePath),

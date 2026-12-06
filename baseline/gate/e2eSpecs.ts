@@ -926,7 +926,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/template.spec.ts",
-        test: "renders nothing when a session it generated in comes back",
+        test: "writes nothing when a session it generated in comes back",
         asserts: 'await expect(vpc).toHaveAttribute("data-status", "Done")',
       },
       {
@@ -1542,6 +1542,22 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         what: "the Template re-rendering as an input changes, before any Generate",
         change: "templateGenerate",
+        cites: [
+          {
+            file: "e2e/template.spec.ts",
+            test: "once generated, a changed input shows what Update would change, writes nothing, and Update writes it",
+            asserts: [
+              "await expect(mainTf.locator('tr[data-kind=\"addition\"] .files-diff-text')).toHaveText([",
+              '/^ *Name *= "edge"$/,',
+              "])",
+            ].join("\n"),
+          },
+          {
+            file: "e2e/template.spec.ts",
+            test: "once generated, a changed input shows what Update would change, writes nothing, and Update writes it",
+            asserts: 'expect(fs.readFileSync(main, "utf8")).toContain(\'Name        = "edge"\')',
+          },
+        ],
       },
       {
         what: "GitClone's local checkout taking the checkout by its absolute path",

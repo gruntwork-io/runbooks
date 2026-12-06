@@ -30,6 +30,7 @@ import {
   type RunbookPath,
   type TaskError,
   type TaskEvent,
+  TaskFailed,
   TaskTimedOut,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -43,6 +44,7 @@ import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
+import { withinRenderSize } from "../domain/files/renderSize.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { GitClient } from "../services/GitClient.ts"
@@ -67,6 +69,7 @@ import {
   type GetRepositoryFolder,
   type GetRepositoryInfo,
   type GetScriptFiles,
+  type GetNextFiles,
   type Lookup,
   type GetDocument,
   type GetOutputs,
@@ -117,6 +120,7 @@ import {
   readRepositoryInfo,
 } from "../domain/files/repositoryFiles.ts"
 import { readGeneratedFiles } from "../domain/files/generated.ts"
+import { digestFiles, readNextFiles } from "../domain/files/nextFiles.ts"
 import {
   emptyReview,
   markGenerated,
@@ -196,6 +200,8 @@ export interface EngineShape {
   readonly getBlock: Command<typeof GetBlock>
   /** A person's and an agent's alike, as `getBlock`. */
   readonly getScriptFiles: Command<typeof GetScriptFiles>
+  /** Person only: what a run writes may hold a value no read redacts. */
+  readonly getNextFiles: Command<typeof GetNextFiles, Caller>
   /** Person only: a generated file may hold a value no read redacts. */
   readonly getGeneratedFiles: Command<typeof GetGeneratedFiles, Caller>
   /** Person only, as `getGeneratedFiles`. */
@@ -314,7 +320,8 @@ export interface EngineOptions<R extends Registry> {
   readonly workingFolders: string
   /**
    * The folder that holds each session's credential provider state, by
-   * session id and then block id: the app's `<userData>/v1/sessions/state`.
+   * session id and then block id, and the renders of its tasks' next
+   * files (`renders`): the app's `<userData>/v1/sessions/state`.
    * Only the entry point sets it. A session retention drops, or the person
    * deletes, goes with its folder, deleted for good: it holds sign-ins.
    */
@@ -366,6 +373,12 @@ export interface EngineOptions<R extends Registry> {
    */
   readonly envPrefixes?: ReadonlyMap<BlockId, string>
 }
+
+/**
+ * A render folder's, and the folder of renders it is in: owner only, as a
+ * render holds a run's values in clear.
+ */
+const RENDER_FOLDER_MODE = 0o700
 
 /**
  * The remote runbook files the engine keeps while it runs: those opened
@@ -612,6 +625,37 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             )
             return Effect.provideContext(read, services)
           },
+          renderOutput: (block, props, reads, into) => {
+            // As `start`'s run: the block is one of `registry`'s, and gets a scope of its own.
+            const render: Effect.Effect<void, TaskError, ServicesOf<R> | Scope.Scope> =
+              block.renderOutput?.(props, reads, into) ?? Effect.void
+            // The render's folder is measured as it fills, and a render past the limit is stopped.
+            return withinRenderSize(
+              into,
+              Effect.scopedWith((scope) =>
+                Effect.provideContext(render, Context.add(services, Scope.Scope, scope)),
+              ),
+            ).pipe(Effect.provideContext(fileSystem))
+          },
+          makeRenderFolder: (parent) =>
+            Effect.acquireRelease(
+              Effect.gen(function* () {
+                yield* files.mkdir(parent, { recursive: true, mode: RENDER_FOLDER_MODE })
+                const folder = path.join(parent, crypto.randomUUID())
+                yield* files.mkdir(folder, { mode: RENDER_FOLDER_MODE })
+                return folder
+              }).pipe(
+                Effect.mapError(
+                  () =>
+                    new TaskFailed({ message: "Runbooks could not make a folder to render in." }),
+                ),
+              ),
+              (folder) => Effect.ignore(files.rm(folder, { recursive: true, force: true })),
+            ),
+          readNextFiles: (rendered, output, previous) =>
+            Effect.provideContext(readNextFiles(rendered, output, previous), fileSystem),
+          digestFiles: (folder, paths) =>
+            Effect.provideContext(digestFiles(folder, paths), fileSystem),
         }
         /** Each session id's entry: the open sessions in the order they opened. */
         const entries = new Map<SessionId, SessionEntry>()
@@ -1441,6 +1485,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return yield* (yield* lookup(session)).getScriptFiles(block)
           }),
 
+          getNextFiles: Effect.fn("Engine.getNextFiles")(function* ({ session, block }) {
+            yield* personOnly("GetNextFiles")
+            return yield* (yield* lookup(session)).getNextFiles(block)
+          }),
+
           getGeneratedFiles: Effect.fn("Engine.getGeneratedFiles")(function* ({ session }) {
             yield* personOnly("GetGeneratedFiles")
             const found = yield* lookup(session)
@@ -1541,9 +1590,16 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             block,
             nextRunVersion,
             answer,
+            nextFilesVersion,
           }) {
             const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).runBlock(block, origin, nextRunVersion, answer)
+            return yield* (yield* lookup(session)).runBlock(
+              block,
+              origin,
+              nextRunVersion,
+              answer,
+              nextFilesVersion,
+            )
           }),
 
           cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({ session, block, subject }) {

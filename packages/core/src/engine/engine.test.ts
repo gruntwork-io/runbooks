@@ -158,6 +158,11 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     }),
     Ask: ask,
     /**
+     * An `<Ask>` whose own form inherits (`TaskBlock.inheritsFields`), as
+     * `<Template>`'s does: the forms it names win over its own.
+     */
+    Inheriting: defineTask({ ...ask, name: "Inheriting", inheritsFields: true }),
+    /**
      * A `<Run>` that asks before each run, as GitClone asks of a folder
      * already there, naming the folder by a shorter label.
      */
@@ -3842,6 +3847,64 @@ describe("Engine values", () => {
         ])
       }),
     )
+  })
+
+  // The forms a block names are read last first: the last with the field gives it, so
+  // that is the form a read of one of its keys is checked against. A block whose own
+  // form inherits (`<Inheriting>`, as `<Template>`) is read after the forms it names.
+  describe("a read of a key, in a block that names two forms that both have the field", () => {
+    const owner = (id: string, type: "map" | "string") =>
+      withFields(`<Form id="${id}">`, [
+        "- name: Owner",
+        `  type: ${type}`,
+        type === "map" ? "  default: { name: ana }" : "  default: ana",
+      ])
+    // `fa` has Owner as a map, and `fb` as a string.
+    const FORMS = [owner("fa", "map"), owner("fb", "string")]
+    const READ = 'env={{ X: "{{ .inputs.Owner.name }}" }}'
+    /** A task whose own form inherits, and has Owner as a string, naming `named`. */
+    const inheriting = (named: string) =>
+      withFields(
+        `<Inheriting id="block" command="record" inputsId={${named}} ${READ}>`,
+        ["- name: Owner", "  type: string"],
+        "</Inheriting>",
+      )
+    /** A block with no form of its own, naming `named`. */
+    const command = (named: string) =>
+      `<Run id="block" command="record" inputsId={${named}} ${READ} />`
+    /** The errors that refuse the block that follows the forms: none if it is accepted. */
+    const errorsOf = (block: string) =>
+      withEngine(
+        [...FORMS, block].join("\n\n"),
+        { record: ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          const read = (yield* rb.document).blocks[FORMS.length]
+          return read?._tag === "Misconfigured" ? read.errors : []
+        }),
+      )
+    /** What refuses each error's read, and the form it says has Owner as a string. */
+    const refusals = (errors: Awaited<ReturnType<typeof errorsOf>>) =>
+      errors.map((e) => [
+        e.code,
+        /Owner is a string field of <Form id="(\w+)">/.exec(e.message)?.[1],
+      ])
+
+    it("is checked against the last form a task whose own form inherits names, not the first", async () => {
+      expect(refusals(await errorsOf(inheriting('["fa", "fb"]')))).toEqual([["badProp", "fb"]])
+    })
+
+    it("is accepted when the last form a task whose own form inherits names has Owner as a map", async () => {
+      expect(await errorsOf(inheriting('["fb", "fa"]'))).toEqual([])
+    })
+
+    it("is checked against the last form a block with no form of its own names, not the first", async () => {
+      expect(refusals(await errorsOf(command('["fa", "fb"]')))).toEqual([["badProp", "fb"]])
+    })
+
+    it("is accepted when the last form a block with no form of its own names has Owner as a map", async () => {
+      expect(await errorsOf(command('["fb", "fa"]'))).toEqual([])
+    })
   })
 
   it("quotes at most 60 characters of each name a key of a field that isn't a map is refused with", async () => {

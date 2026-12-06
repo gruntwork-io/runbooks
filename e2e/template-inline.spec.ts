@@ -34,6 +34,17 @@ const filesNamed = (userData: string, name: string) =>
     .readdirSync(userData, { recursive: true, encoding: "utf8" })
     .filter((file) => path.basename(file) === name)
 
+/**
+ * Each file named `name` in the sessions' own folders (`v1/sessions/dirs`),
+ * by its path from `userData`: not in the renders of what Update would
+ * write, which the engine keeps in the sessions' state folders once a
+ * block has generated.
+ */
+const writtenNamed = (userData: string, name: string) =>
+  filesNamed(userData, name).filter((file) =>
+    file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
+  )
+
 test.describe("TemplateInline in the window", () => {
   test(
     "renders each file once trusted, again as the form's values change, and writes one only on Generate",
@@ -71,7 +82,7 @@ test.describe("TemplateInline in the window", () => {
       await generated.getByRole("button", { name: "Generate" }).click()
       await expect(generated).toHaveAttribute("data-status", "Done")
       await expect(generated).toHaveAttribute("data-outcome", "success")
-      const written = filesNamed(userDataDir, "web.yaml")
+      const written = writtenNamed(userDataDir, "web.yaml")
       expect(written).toEqual([
         expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/config\/web\.yaml$/),
       ])
