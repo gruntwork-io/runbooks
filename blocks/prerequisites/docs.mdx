@@ -139,6 +139,8 @@ A tool's `versionArgs` can run more than a version check: `name: bash` with `ver
 
 ### The log
 
+The log stays closed while the check runs, as the tool list shows what it found, and so does **View Outputs**: open either from its bar. The block keeps its size from the check to its result.
+
 The log has a line for each tool, tagged `[INFO]` when it's found, `[WARN]` when an optional one isn't, and `[ERROR]` when a required one isn't: where it found the tool and the version it read, or what went wrong. When a tool printed no version number, the log quotes the first line it printed. For a broken tool, it quotes the first three lines it printed. The last line sums the check up.
 
 A tool with neither `version` nor `versionArgs` is only looked for on PATH, since not every tool takes `--version`. To check that such a tool runs, give it `versionArgs`, such as `-V` for `ssh`.

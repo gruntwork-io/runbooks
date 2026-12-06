@@ -8,7 +8,7 @@ See the [open command reference](/commands/open/) for the full list of flags and
 
 1. In the app, choose **File > Open Runbook…** (`Cmd+O` or `Ctrl+O`) and pick a `runbook.mdx` file or the folder that holds one. It opens in place of the runbook the window shows.
 2. In the app, choose **File > Open from URL…** (`Cmd+Shift+O` or `Ctrl+Shift+O`), **Open from URL** on the welcome screen, or **Open from URL…** in the command palette, and paste a remote source in one of the forms below. Runbooks clones it and opens the runbook in place of the runbook the window shows. If it can't clone it, or the source is longer than 4096 characters, the dialog says why under its field.
-3. Start the app with the runbook's source, a local path or a remote URL, on its command line. `runbooks open <source>` will do that once it is built: today it prints "not built yet" and exits 1, so start the app itself, as [Until `runbooks open` is built](/commands/open/#until-runbooks-open-is-built) says. The source can be:
+3. Start the app with the runbook's source, a local path or a remote URL, on its command line. `runbooks open <source>` does that, with the [installed command](/intro/installation/#installing-the-runbooks-command); or start the app itself, as [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command) says. The source can be:
 
 ```bash
 # Local
@@ -42,7 +42,7 @@ The prompt, "Make sure you trust this runbook", lists each block that declares w
 | render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
 | list the folders under its root folder | `<DirPicker>` |
 
-Each line names the block's tag, its `id` and its `title`, such as "`<Command>` deploy (Deploy the app) may run commands and scripts on this computer." Give each block a `title` that says what it does: the prompt is where the reader decides.
+Each line names the block's tag, its `id` and its `title` in quotation marks, such as "`<Command>` deploy “Deploy the app” may run commands and scripts on this computer." The title is the runbook author's text, so the prompt quotes it and marks any invisible character in it. Give each block a `title` that says what it does: the prompt is where the reader decides.
 
 - **Trust covers what the reader was shown.** It is for the runbook and every file its blocks name, such as scripts and templates, as they were when the prompt showed them. If one changes before the click, nothing is trusted, and the prompt lists what the runbook holds now.
 - **Runbooks remembers it.** Opening the runbook again resumes its [session](/commands/sessions/) trusted, while the runbook and its files are unchanged. After a change, the reader is asked again, and each block whose text or files changed starts over.

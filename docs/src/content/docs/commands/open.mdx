@@ -6,19 +6,21 @@ import { Aside } from '@astrojs/starlight/components';
 
 `runbooks open` opens a runbook in the Runbooks desktop app.
 
+The `runbooks` command the app [installs](/intro/installation/#installing-the-runbooks-command) starts the app with the arguments you give it, so `runbooks open <source>` and `runbooks <source>` open the runbook. The app reads only [three things](#starting-the-app-without-the-runbooks-command) from them: the source, `--watch` and `--disable-live-file-reload`.
+
 <Aside type="caution">
-`runbooks open` isn't built yet in this version. It prints `runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.` and exits with code 1. Until it is, start the app itself with the source: see [Until `runbooks open` is built](#until-runbooks-open-is-built).
+The `runbooks` CLI in a packaged app's `bin` folder, `runbooks-test`, which also runs from source, has no `open` yet. It prints `runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.` and exits with code 1.
 </Aside>
 
-## Until `runbooks open` is built
+## Starting the app without the `runbooks` command
 
 Start the Runbooks app with the runbook's source as its argument. The app reads only three things from its command line:
 
-- Its first argument that doesn't start with `-`: the source, a path or URL as [Arguments](#arguments) describes.
+- Its first argument that doesn't start with `-`, but for a first `open`, which `runbooks open <source>` passes on: the source, a path or URL as [Arguments](#arguments) describes.
 - `--watch`: [watch mode](/commands/watch/).
 - `--disable-live-file-reload`, with `--watch`.
 
-It ignores every other flag, and reads each flag whole: `--watch=true` doesn't turn on watch mode. `--runbook`, `--no-telemetry` and the global flags such as `--log-level` are the command's, for when it is built. Write the source as a plain argument, before any word that doesn't start with `-`:
+It ignores every other flag, and reads each flag whole: `--watch=true` doesn't turn on watch mode. `--runbook`, `--no-telemetry` and the global flags such as `--log-level` are the command's, for when the CLI builds it. Write the source as a plain argument, before any word that doesn't start with `-`:
 
 - With `--runbook=<source>`, the app finds no source and shows the welcome screen.
 - With `--log-level debug <source>`, the app reads `debug` as the source. `--runbook <source>` works only because the source is then the first such word.

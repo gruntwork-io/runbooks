@@ -26,6 +26,7 @@ import {
 } from "effect"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
+import { configErrors } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
@@ -70,6 +71,7 @@ interface Found extends Omit<Loaded, "document" | "testFile"> {
   readonly document: Loaded["document"] | undefined
   /** The test file, or why it could not be loaded: the runbook then fails one test, `config`. */
   readonly testFile: Result.Result<TestFile, string>
+  /** Every configuration error the parse finds: the runbook's, or each block's, whether or not a step runs the block. */
   readonly errors: RunbookTestReport["errors"]
   readonly warnings: RunbookTestReport["warnings"]
 }
@@ -199,7 +201,7 @@ export const test = <R extends Registry>(
             document: parsed._tag === "Parsed" ? parsed.document : undefined,
             targets,
             testFile,
-            errors: parsed._tag === "Invalid" ? parsed.errors : [],
+            errors: configErrors(parsed),
             warnings: parsed._tag === "Parsed" ? parsed.document.warnings : parsed.warnings,
           })
         }

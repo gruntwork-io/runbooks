@@ -1974,6 +1974,13 @@ export const ShownView = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   /**
+   * With `description`, its tree, filled (`DocumentBlock.descriptionTree`),
+   * each value text in it, never markdown. Absent when it nests too deep
+   * to draw, and then the window shows `description`, not the block's
+   * tree.
+   */
+  descriptionTree: Schema.optionalKey(TreeNode),
+  /**
    * `DocumentBlock.props`, filled: a display block's every prop, but those
    * it keeps as written (`DisplayBlock.asWritten`), which stay so; another
    * block's shown props (`ShownProps`), each encoded with its own schema:
@@ -2338,6 +2345,13 @@ const placedBlock = {
    */
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
+  /**
+   * The description, which the author writes as markdown, as the tree the
+   * window walks (`markdownTree`), as a field's description is: absent
+   * with no description, and when it nests too deep to draw, which the
+   * window shows as its text.
+   */
+  descriptionTree: Schema.optionalKey(TreeNode),
   autoCollapse: Schema.optionalKey(Schema.Boolean),
 }
 
