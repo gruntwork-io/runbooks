@@ -3039,6 +3039,67 @@ describe("a task's default view", () => {
     })
   })
 
+  it("keeps the log of a block that folds its log closed through a run, and the room of its outputs' bar held while it has none", () => {
+    const drawn = (
+      status: Record<string, unknown>,
+      outputs: Record<string, unknown>,
+      folds?: string[],
+    ) => {
+      cleanup()
+      render(
+        <FollowingContext
+          value={followingViews(
+            view("check", status, {
+              outputs,
+              log: {
+                run: "run-1",
+                offset: 0,
+                total: 1,
+                lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
+              },
+            }),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [
+                placed({
+                  id: "check",
+                  effects: ["process"],
+                  ...(folds === undefined ? {} : { folds }),
+                }),
+              ],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      const reserved = globalThis.document.querySelector('.block-outputs-box[aria-hidden="true"]')
+      return {
+        logOpen: screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded"),
+        reserved: reserved !== null && reserved.getAttribute("style")?.includes("hidden") === true,
+        bars: screen.queryAllByRole("button", { name: /^View Outputs/ }).length,
+      }
+    }
+    const shown = { region: { _tag: "Shown", value: "eu" } }
+    // A running run opens its log, and a block with no outputs has no bar.
+    expect(drawn({ _tag: "Running" }, {})).toEqual({ logOpen: "true", reserved: false, bars: 0 })
+    // One that folds its log keeps it closed through the run, and holds the bar's room.
+    expect(drawn({ _tag: "Running" }, {}, ["log"])).toEqual({
+      logOpen: "false",
+      reserved: true,
+      bars: 0,
+    })
+    // Its outputs, once it has them, take that room: the bar is real, and nothing is held.
+    expect(drawn({ _tag: "Done", outcome: "success" }, shown, ["log"])).toEqual({
+      logOpen: "false",
+      reserved: false,
+      bars: 1,
+    })
+  })
+
   it("opens a run's log when its first lines come, though the window never saw it running, and its prompt names the runbook", async () => {
     const live = makeLiveStore()
     live.set({ blocks: new Map([["setup", view("setup", { _tag: "Idle" })]]) })

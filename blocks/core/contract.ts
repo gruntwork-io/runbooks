@@ -124,7 +124,7 @@ export type TaskMessages = typeof TaskMessages.Type
  * pass and findings, which its view draws in the form's place, until a
  * reset; `outputs`, its outputs, from the start, for the person to open.
  */
-export const TaskFold = Schema.Literals(["form", "outputs"])
+export const TaskFold = Schema.Literals(["form", "outputs", "log"])
 export type TaskFold = typeof TaskFold.Type
 
 /** A task's messages (`TaskMessages`), each a text prop of `P` among `S`, the props it shows. */
