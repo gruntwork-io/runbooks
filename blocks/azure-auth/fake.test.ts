@@ -63,3 +63,41 @@ describe("the Azure fake's refusal of a call's pins and requirements", () => {
       })
   })
 })
+
+describe("the Azure fake's refusal of detection sources", () => {
+  const prefix = (shown: string) =>
+    `the env source's prefix must be capital letters, digits and underscores, starting with a letter and ending with _, such as CI_, not ${shown}`
+  const named = (shown: string) => `source ${shown} is not one this plugin names: it names "cli"`
+
+  it("refuses a prefix that is not capital letters, digits and underscores ending in one, whole and quoted", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    for (const bad of ["prod", "PROD", "1PROD_", "_", 'P"_', "P".repeat(70)])
+      expect(await refused(session.detect([{ kind: "env", prefix: bad }]))).toEqual(
+        invalid(`detect: ${prefix(`"${bad.replace('"', '\\"')}"`)}`),
+      )
+    expect(
+      await session.detect([
+        { kind: "env", prefix: "" },
+        { kind: "env", prefix: "CI_" },
+        { kind: "values", values: {}, from: "keys" },
+      ]),
+    ).toEqual({ result: { found: false } })
+  })
+
+  it("names every source it can't read, in the order given, in one refusal", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    expect(
+      await refused(
+        session.detect([
+          { kind: "env", prefix: "a" },
+          { kind: "named", name: "zzz" },
+          { kind: "named", name: "cli" },
+          { kind: "env", prefix: "B" },
+        ]),
+      ),
+    ).toEqual(invalid(`detect: ${prefix('"a"')}; ${named('"zzz"')}; ${prefix('"B"')}`))
+    expect(await refused(session.detect([{ kind: "named", name: 'a"b\n' }]))).toEqual(
+      invalid(`detect: ${named('"a\\"b\\n"')}`),
+    )
+  })
+})

@@ -48,3 +48,41 @@ describe("the Google fake's refusal of a call's pins and requirements", () => {
     ).toEqual(unknownZone)
   })
 })
+
+describe("the Google fake's refusal of detection sources", () => {
+  const prefix = (shown: string) => `env prefix ${shown} must match ^[A-Z][A-Z0-9_]*_$`
+  const named = (shown: string) =>
+    `this plugin has no detection source named ${shown}; its named sources are adc and gcloud`
+
+  it("refuses a prefix that is not upper-case letters, digits and underscores ending in one, whole and quoted", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    for (const bad of ["prod", "PROD", "1PROD_", "_", 'P"_', "P".repeat(70)])
+      expect(await refused(session.detect([{ kind: "env", prefix: bad }]))).toEqual(
+        invalid(prefix(`"${bad.replace('"', '\\"')}"`)),
+      )
+    expect(
+      await session.detect([
+        { kind: "env", prefix: "" },
+        { kind: "env", prefix: "MY_APP2_" },
+        { kind: "values", values: {}, from: "keys" },
+      ]),
+    ).toEqual({ result: { found: false } })
+  })
+
+  it("names every source it can't read, in the order given, in one refusal", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    expect(
+      await refused(
+        session.detect([
+          { kind: "env", prefix: "a" },
+          { kind: "named", name: "zzz" },
+          { kind: "named", name: "adc" },
+          { kind: "env", prefix: "B" },
+        ]),
+      ),
+    ).toEqual(invalid(`${prefix('"a"')}; ${named('"zzz"')}; ${prefix('"B"')}`))
+    expect(await refused(session.detect([{ kind: "named", name: 'a"b\n' }]))).toEqual(
+      invalid(named('"a\\"b\\n"')),
+    )
+  })
+})
