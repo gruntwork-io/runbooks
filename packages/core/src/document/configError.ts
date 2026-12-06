@@ -21,7 +21,7 @@ export const Location = Schema.Struct({
   /** The runbook file, or the script or YAML file the problem is in. */
   file: Schema.String,
   span: Span,
-  /** The block's tag and id as the author wrote them. */
+  /** The block's tag and id as the author wrote them, an error's id cut as a message cuts one (`FoundErrors`). */
   block: Schema.optionalKey(
     Schema.Struct({ tag: Schema.String, id: Schema.optionalKey(Schema.String) }),
   ),
@@ -140,6 +140,15 @@ export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError"
   /** The likely fix: the nearest block id or prop name. */
   suggestion: Schema.optionalKey(Schema.String),
 }) {}
+
+/**
+ * The most errors a runbook's document lists, in file order, as
+ * `MAX_WARNINGS` does for its warnings. One more counts the rest, so a
+ * runbook of thousands of blocks, or a file of tens of thousands of
+ * references, can't make what lists its errors too big to show, send or
+ * read, nor cost more to parse for each one.
+ */
+export const MAX_ERRORS = 100
 
 /** Every kind of configuration warning. The runbook still loads and runs. */
 export const ConfigWarningCode = Schema.Literals([

@@ -15,6 +15,7 @@ import {
 import { makeEngineClient } from "./engine.ts"
 import { fails, fakeMain } from "./fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "./following.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextFiles.ts"
 import { updateOffer } from "./nextFilesView.tsx"
@@ -164,6 +165,7 @@ const following = (
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),

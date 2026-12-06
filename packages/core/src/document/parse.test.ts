@@ -13,10 +13,11 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
+import { SAID_CHARS } from "../domain/boilerplate/said.ts"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import * as configErrorModule from "./configError.ts"
-import { type ConfigError, type ConfigWarning, MAX_WARNINGS } from "./configError.ts"
+import { type ConfigError, type ConfigWarning, MAX_ERRORS, MAX_WARNINGS } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
@@ -58,6 +59,23 @@ const MAX_QUOTING_MESSAGE = 1_000
 const warningsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
   const Original = configErrorModule.ConfigWarning
   const spy = spyOn(configErrorModule, "ConfigWarning").mockImplementation(((
+    ...args: ConstructorParameters<typeof Original>
+  ) => Reflect.construct(Original, args)) as never)
+  try {
+    const result = run()
+    return { result, count: spy.mock.calls.length }
+  } finally {
+    spy.mockRestore()
+  }
+}
+
+/**
+ * What `run` returns, and how many errors it built. The spy builds the real
+ * one: a class can't be called without `new`, so it can't just wrap it.
+ */
+const errorsBuilt = <A>(run: () => A): { readonly result: A; readonly count: number } => {
+  const Original = configErrorModule.ConfigError
+  const spy = spyOn(configErrorModule, "ConfigError").mockImplementation(((
     ...args: ConstructorParameters<typeof Original>
   ) => Reflect.construct(Original, args)) as never)
   try {
@@ -1559,6 +1577,244 @@ describe("parseRunbook", () => {
       const result = parse('<Runn id="x" />\n\n<Run id="b" command={5} />')
       expect(result._tag).toBe("Invalid")
       expect(configErrors(result).map((e) => e.code)).toEqual(["unknownBlock", "badProp"])
+    })
+  })
+
+  // A runbook, and each file its blocks name, is read when it opens, before
+  // it is trusted: an author's file of a MiB may hold tens of thousands of
+  // problems, and a runbook of thousands of blocks one each.
+  describe("errors beyond those listed", () => {
+    const bad = (count: number, first = 0) =>
+      Array.from({ length: count }, (_, index) => `<Run id="b${first + index}" command={5} />`)
+
+    /** A runbook whose one block names `files/t.txt`, which holds `text`. */
+    const withFile = (text: string, source = '<Run id="t" path="files/t.txt" />') =>
+      parseRunbook(
+        source,
+        TOY_REGISTRY,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        new Map([
+          [
+            toPath("files/t.txt"),
+            {
+              _tag: "Found",
+              hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
+              texts: [{ path: "files/t.txt", text, bytes: Buffer.from(text), mode: 0o644 }],
+            },
+          ],
+        ]),
+      )
+
+    /** A line of each of `count` reads of a block no block has, by its own key. */
+    const reads = (count: number) =>
+      Array.from({ length: count }, (_, index) => `{{ .outputs.gone.k${index} }}`).join("\n")
+
+    // The count says how many, at the first of them, as a warning's does.
+    const more = (count: number) => `And ${count} more errors from here on, not listed one by one.`
+
+    // The tests below count from it, so its value is pinned here.
+    it("lists at most 100 errors and the one that counts the rest", () => {
+      expect(MAX_ERRORS).toBe(100)
+    })
+
+    it("builds no more errors for a file of 20,000 reads of missing outputs than it lists, and counts the rest", () => {
+      const reading = 20_000
+      const built = errorsBuilt(() => withFile(reads(reading)))
+      // Those it lists, and the one that counts the rest.
+      expect(built.count).toBeLessThanOrEqual(MAX_ERRORS + 2)
+      const listed = configErrors(built.result)
+      expect(listed).toHaveLength(MAX_ERRORS + 1)
+      expect(listed.slice(0, MAX_ERRORS).map((error) => error.location.span.start.line)).toEqual(
+        Array.from({ length: MAX_ERRORS }, (_, index) => 1 + index),
+      )
+      const last = listed.at(-1)
+      expect(last?.message).toBe(more(reading - MAX_ERRORS))
+      expect(last?.location.file).toBe("demo/files/t.txt")
+      expect(last?.location.span.start.line).toBe(MAX_ERRORS + 1)
+    })
+
+    it("lists the first errors in file order, whichever of the parse's steps found them", () => {
+      // Its reference is checked after every block is read, so after the others' errors.
+      const result = parse(
+        ['<Run id="first" command="{{ .outputs.gone.k }}" />', ...bad(MAX_ERRORS + 20)].join(
+          "\n\n",
+        ),
+      )
+      const listed = configErrors(result)
+      expect(listed).toHaveLength(MAX_ERRORS + 1)
+      expect(brief(listed.slice(0, 2)).map(([code, line]) => [code, line])).toEqual([
+        ["missingReference", 1],
+        ["badProp", 3],
+      ])
+      expect(listed.slice(0, MAX_ERRORS).map((error) => error.location.span.start.line)).toEqual([
+        1,
+        ...Array.from({ length: MAX_ERRORS - 1 }, (_, index) => 3 + 2 * index),
+      ])
+      expect(listed.at(-1)?.message).toBe(more(21))
+    })
+
+    it("lists the first errors of a runbook it refuses, with the one that refuses it, and counts the rest", () => {
+      const result = parse([...bad(MAX_ERRORS + 20), '<Runn id="x" />'].join("\n\n"))
+      expect(result._tag).toBe("Invalid")
+      const listed = configErrors(result)
+      expect(listed).toHaveLength(MAX_ERRORS + 1)
+      expect(listed.map((error) => error.code)).toContain("unknownBlock")
+      expect(listed.at(-1)?.message).toBe(more(21))
+    })
+
+    it("lists only the first 100 of the errors that refuse a runbook, and counts the rest", () => {
+      const refusing = Array.from({ length: 300 }, (_, index) => `<Runn id="x${index}" />`)
+      const result = parse(refusing.join("\n\n"))
+      expect(result._tag).toBe("Invalid")
+      const listed = configErrors(result)
+      expect(listed).toHaveLength(MAX_ERRORS + 1)
+      expect(listed.slice(0, MAX_ERRORS).map((error) => error.code)).toEqual(
+        Array.from({ length: MAX_ERRORS }, () => "unknownBlock"),
+      )
+      expect(listed.at(-1)?.message).toBe(more(200))
+    })
+
+    it("lists each of a few errors, and counts none", () => {
+      const listed = configErrors(parse(bad(MAX_ERRORS).join("\n\n")))
+      expect(listed).toHaveLength(MAX_ERRORS)
+      expect(listed.some((error) => error.message.startsWith("And "))).toBe(false)
+    })
+
+    it("cuts the id of the block an error is in as a message cuts it, so a long id is not repeated in each error listed", () => {
+      const long = "a".repeat(100_000)
+      const listed = configErrors(withFile(reads(150), `<Run id="${long}" path="files/t.txt" />`))
+      // Those it lists, and the one that counts the rest.
+      expect(listed).toHaveLength(MAX_ERRORS + 1)
+      for (const error of listed)
+        expect(error.location.block?.id).toBe(`${"a".repeat(SAID_CHARS)}…`)
+      expect(JSON.stringify(listed).length).toBeLessThan(100_000)
+    })
+
+    it("keeps every block whose errors it did not list misconfigured, and says why on each", () => {
+      const result = parse(bad(MAX_ERRORS + 20).join("\n\n"))
+      if (result._tag === "Invalid") throw new Error("refused")
+      const { blocks } = result.document
+      expect(blocks.map((block) => block._tag)).toEqual(blocks.map(() => "Misconfigured"))
+      for (const block of blocks.slice(MAX_ERRORS)) {
+        expect(errorsOf(block).map((error) => error.message)).toEqual([more(20)])
+      }
+    })
+
+    it("puts the count in the block of the first error it did not list, beside that block's listed ones", () => {
+      // The 100th error is the first of `last`'s two, so the second and `beyond`'s are not listed.
+      const result = parse(
+        [
+          ...bad(MAX_ERRORS - 1),
+          '<Run id="last" command={5} args="x" />',
+          '<Run id="beyond" command={5} />',
+        ].join("\n\n"),
+      )
+      if (result._tag === "Invalid") throw new Error("refused")
+      const [last, beyond] = result.document.blocks.slice(-2)
+      expect(errorsOf(last).map((error) => error.message.slice(0, 7))).toEqual([
+        "the `co",
+        "And 2 m",
+      ])
+      expect(errorsOf(beyond).map((error) => error.message)).toEqual([more(2)])
+      // The same count, in both blocks, is one error in the list.
+      expect(configErrors(result)).toHaveLength(MAX_ERRORS + 1)
+    })
+
+    // The suggestion is a search of every block's id or output, and a
+    // reference past the errors listed gets no error to put it in.
+    it("searches for a suggestion only for an error it lists", () => {
+      const searches = (reading: number) => {
+        const search = spyOn(nearestModule, "nearest")
+        try {
+          const found = configErrors(
+            parse(
+              [
+                '<Run id="gone2" command="ls" />',
+                ...Array.from(
+                  { length: reading },
+                  (_, index) => `<Run id="r${index}" command="{{ .outputs.gone.k }}" />`,
+                ),
+              ].join("\n\n"),
+            ),
+          )
+          return [
+            found.filter(({ suggestion }) => suggestion !== undefined).length,
+            search.mock.calls.length,
+          ]
+        } finally {
+          search.mockRestore()
+        }
+      }
+      // Each read names `gone`, a letter from `gone2`.
+      expect(searches(MAX_ERRORS)).toEqual([MAX_ERRORS, MAX_ERRORS])
+      // The reads past the errors listed are counted, and searched for no more.
+      expect(searches(MAX_ERRORS + 50)).toEqual([MAX_ERRORS, MAX_ERRORS])
+    })
+
+    // A file of a MiB holds tens of thousands of reads, most of the same few
+    // outputs: each is read as the one it is, where it is first read.
+    it("lists a read of the same output once, at its first place in the file", () => {
+      const listed = configErrors(
+        withFile(
+          ["a {{ .outputs.gone.k }}", "b {{ .outputs.gone.j }}", "c {{ .outputs.gone.k }}"].join(
+            "\n",
+          ),
+        ),
+      )
+      expect(brief(listed).map(([code, line]) => [code, line])).toEqual([
+        ["missingReference", 1],
+        ["missingReference", 2],
+      ])
+    })
+
+    it("lists a read of the same output in a prop once", () => {
+      const listed = configErrors(
+        parse(
+          [
+            '<Run id="r" command="{{ .outputs.gone.k }} {{ .outputs.gone.k }}" env={{ A: "{{ .outputs.gone.j }}", B: "{{ .outputs.gone.k }}" }} />',
+          ].join("\n"),
+        ),
+      )
+      expect(listed.map((error) => [error.code, error.location.prop])).toEqual([
+        ["missingReference", "command"],
+        ["missingReference", "env"],
+        ["missingReference", "env"],
+      ])
+    })
+
+    // An output is required if any read of it is not guarded: the one edge
+    // for the reads of a file says it as the edge for each did.
+    it("makes one edge for the reads of an output in a file, required when any is not guarded", () => {
+      const edgesOf = (text: string) => {
+        const result = withFile(
+          text,
+          '<Run id="a" command="true" outputs={["k"]} />\n\n<Run id="t" path="files/t.txt" />',
+        )
+        if (result._tag === "Invalid") throw new Error("refused")
+        expect(configErrors(result)).toEqual([])
+        return result.document.edges.map((edge) => [edge.from, edge.to, edge.source])
+      }
+      const guarded = '{{ if hasKey .outputs.a "k" }}{{ .outputs.a.k }}{{ end }}'
+      expect(edgesOf(`${guarded}\n${guarded}`)).toEqual([
+        [1, 0, { _tag: "Output", key: "k", guarded: true }],
+      ])
+      expect(edgesOf(`${guarded}\n{{ .outputs.a.k }}\n${guarded}`)).toEqual([
+        [1, 0, { _tag: "Output", key: "k", guarded: false }],
+      ])
+    })
+
+    it("searches for an unknown block's suggestion only for an error it lists", () => {
+      const search = spyOn(nearestModule, "nearest")
+      try {
+        const source = Array.from({ length: MAX_ERRORS + 50 }, () => "<Runn />").join("\n\n")
+        const found = configErrors(parse(source))
+        expect(found.slice(0, MAX_ERRORS).map(({ suggestion }) => suggestion)).toEqual(
+          Array.from({ length: MAX_ERRORS }, () => "<Run>"),
+        )
+        expect(search.mock.calls).toHaveLength(MAX_ERRORS)
+      } finally {
+        search.mockRestore()
+      }
     })
   })
 

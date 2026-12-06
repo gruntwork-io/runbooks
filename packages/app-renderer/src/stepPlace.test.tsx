@@ -5,6 +5,7 @@ import { DocumentView, SessionSummary, type ShownView } from "@runbooks/core/pro
 import { makeEngineClient } from "./engine.ts"
 import { fakeMain } from "./fakeMain.ts"
 import type { Following } from "./following.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
 import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { makeReloadingStore } from "./reload.ts"
@@ -129,6 +130,7 @@ async function page(shown: ReadonlyMap<number, ShownView> = new Map()) {
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    notKept: makeNotKeptStore(),
     sessionFolder: NO_SESSION_FOLDER,
     nextFiles: NO_NEXT_FILES,
     act: () => Effect.succeed(undefined),

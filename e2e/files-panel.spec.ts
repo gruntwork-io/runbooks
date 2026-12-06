@@ -9,11 +9,12 @@
  * Launches the app on a runbook written at test time: a Template, a
  * TemplateInline and a Command generate files; a Command checks out a
  * local bare repository, a GitClone block takes it, and a Command edits it.
- * The tests pin what the panel shows the person: the generated file tree
- * and how it matches the folder on disk, a changed repository file's diff,
- * the list of changed files, switching between the repository and the
- * generated files, the marks on generated files changed since the person
- * last reviewed them, and the divider between the runbook and the panel.
+ * The tests pin what the panel shows the person: the generated file tree,
+ * how it matches the folder on disk and its files' syntax colours, a
+ * changed repository file's diff, the list of changed files, switching
+ * between the repository and the generated files, the marks on generated
+ * files changed since the person last reviewed them, and the divider
+ * between the runbook and the panel.
  * No network, no credentials: git runs with a sandboxed HOME and
  * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
  *
@@ -90,6 +91,26 @@ mkdir -p "$GENERATED_FILES/logs"
 echo captured > "$GENERATED_FILES/logs/run.log"
 `
 
+/** `size` characters of `line` on each line. */
+const linesOf = (line: string, size: number) =>
+  `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
+
+/**
+ * Files within a card's limits (8,192 characters, no line over 1,000) that
+ * Prism takes seconds to colour: its time on them grows with about the cube
+ * of their length.
+ */
+const SLOW_FILES: Record<string, string> = {
+  "slow.md": linesOf("~*~", 8192),
+  "slow.sh": linesOf("'`", 8192),
+}
+
+/** Copies the files in `slowDir` into the generated folder, as `slow`. */
+const slowScript = (slowDir: string) => `#!/bin/bash
+set -euo pipefail
+cp "${slowDir}"/* "$GENERATED_FILES/"
+`
+
 /** Checks out the bare repository at `bareDir` into the working folder, as `checkout`. */
 const checkoutScript = (bareDir: string) => `#!/bin/bash
 set -euo pipefail
@@ -126,6 +147,8 @@ variables:
 </TemplateInline>
 
 <Command id="capture" title="Capture a file" path="capture.sh" successMessage="Captured" />
+
+<Command id="slow" title="Write files slow to color" path="slow.sh" successMessage="Wrote them" />
 
 <Command id="checkout" title="Check out the repository" path="checkout.sh" successMessage="Checked out" />
 
@@ -199,9 +222,11 @@ test.beforeEach(() => {
     "runbook.mdx": runbookMdx(),
     "checkout.sh": checkoutScript(bareDir),
     "capture.sh": CAPTURE_SCRIPT,
+    "slow.sh": slowScript(path.join(tmpDir, "slow")),
     "edit-repo.sh": EDIT_REPO_SCRIPT,
   })
   writeFiles(path.join(runbookDir, "templates", "app"), TEMPLATE_FILES)
+  writeFiles(path.join(tmpDir, "slow"), SLOW_FILES)
 })
 
 test.afterEach(() => {
@@ -344,6 +369,19 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await fold.click()
   await expect(readme.locator("pre")).toBeVisible()
 
+  // As today's, coloured by its language: YAML's tokens in colours of their
+  // own, and a .txt file plain.
+  const yaml = generatedFile(page, "config/app.yaml").locator(".files-text")
+  await expect(yaml.locator(".token.number")).toHaveText(["8080"])
+  const [text, number] = await yaml.evaluate((shown) => [
+    getComputedStyle(shown).color,
+    getComputedStyle(shown.querySelector(".token.number") ?? shown).color,
+  ])
+  expect(number).not.toBe(text)
+  await expect(generatedFile(page, "config/static.txt").locator(".files-text .token")).toHaveCount(
+    0,
+  )
+
   // TemplateInline: writes its file on Generate, once its input has a value.
   const note = block(page, "note")
   await note.getByRole("textbox", { name: "Note" }).fill("hello from inline")
@@ -381,6 +419,53 @@ test("generated files appear in the tree as blocks write them, and match the fol
       await expect(shown).toContainText(line)
     }
   }
+})
+
+test("a file Prism takes seconds to color leaves the window answering, and shows plain past a card's time", async ({
+  launch,
+}) => {
+  const { page } = await open(launch)
+  await generate(page)
+  const yaml = generatedFile(page, "config/app.yaml").locator(".files-text")
+  await expect(yaml.locator(".token.number")).toHaveText(["8080"])
+  // From here, the window's thread's longest task, and how long each click
+  // waits to be handled: a long task blocks both.
+  await page.evaluate(() => {
+    const probe = { longest: 0, clicks: [] as number[] }
+    Object.assign(globalThis, { probe })
+    new PerformanceObserver((list) => {
+      for (const task of list.getEntries()) probe.longest = Math.max(probe.longest, task.duration)
+    }).observe({ type: "longtask" })
+    document.addEventListener(
+      "click",
+      (event) => probe.clicks.push(performance.now() - event.timeStamp),
+      true,
+    )
+  })
+  const probed = () =>
+    page.evaluate(
+      () => (globalThis as unknown as { probe: { longest: number; clicks: number[] } }).probe,
+    )
+
+  await run(page, "slow", "Wrote them")
+  const md = generatedFile(page, "slow.md").locator(".files-text")
+  await expect(md).toBeVisible()
+  expect((await probed()).longest).toBeLessThan(100)
+  // Shown plain at once; while a worker colours it, the window answers.
+  await expect(md).toHaveAttribute("data-colour", "colouring")
+  await treeItem(page, "README.md").click()
+  await expect(treeItem(page, "README.md")).toHaveAttribute("aria-selected", "true")
+  for (const file of Object.keys(SLOW_FILES)) {
+    const shown = generatedFile(page, file).locator(".files-text")
+    await expect(shown).toHaveAttribute("data-colour", "plain", { timeout: 10_000 })
+    await expect(shown.locator(".token")).toHaveCount(0)
+  }
+  const { longest, clicks } = await probed()
+  expect(longest).toBeLessThan(100)
+  expect(clicks).toHaveLength(2)
+  expect(Math.max(...clicks)).toBeLessThan(100)
+  // A file colours as before.
+  await expect(yaml.locator(".token.number")).toHaveText(["8080"])
 })
 
 test("a changed repository file opens to its diff against the committed version", async ({
@@ -477,6 +562,18 @@ test("a registered repository shows in the panel, and the panel switches between
 const ADDED = "Added since you last reviewed it"
 const MODIFIED = "Modified since you last reviewed it"
 const HOLDS_CHANGES = "Holds files changed since you last reviewed them"
+
+/**
+ * A card's border colour, its header's, and the colour of what its header
+ * says of a change, when it says one.
+ */
+function borders(card: Locator): Promise<{ card: string; header: string; summary: string }> {
+  return card.evaluate((shown) => ({
+    card: getComputedStyle(shown).borderTopColor,
+    header: getComputedStyle(shown.querySelector("header") ?? shown).borderBottomColor,
+    summary: getComputedStyle(shown.querySelector(".files-card-summary") ?? shown).color,
+  }))
+}
 /** The header's count of files changed: not "unchanged", which static.txt's text is. */
 const CHANGED_COUNT = /^\d+ changed$/
 
@@ -492,9 +589,16 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(ADDED)
   await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
   await expect(generatedFile(page, "README.md")).toContainText("Added")
+  // As today's, an added file's card has a green border, the colour its
+  // "Added" is, not the grey its header's is.
+  const added = await borders(generatedFile(page, "README.md"))
+  expect(added.card).toBe(added.summary)
+  expect(added.card).not.toBe(added.header)
 
   await page.getByRole("button", { name: "Dismiss all" }).filter({ visible: true }).click()
   await expect(panelText(page, "3 changed")).toHaveCount(0)
+  const reviewed = await borders(generatedFile(page, "README.md"))
+  expect(reviewed.card).toBe(reviewed.header)
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
 

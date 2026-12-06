@@ -1,6 +1,7 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { RE2JS } from "re2js"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -1885,5 +1886,26 @@ describe("Template writes only when a person or an agent runs it", () => {
     expect(untouched._tag).toBe("Started")
     expect(edited).toEqual({ _tag: "Refused", reason: { _tag: "OutputChanged" } })
     expect(text).toBe("edited by hand\n")
+  })
+})
+
+describe("Template's patterns compile once for the document", () => {
+  it("compiles a pattern of its config once, though the parser reads the form for its ignored settings and the session for its fields", async () => {
+    const compile = spyOn(RE2JS, "compile")
+    try {
+      await withSession(
+        '<Template id="vpc" path="templates/vpc" />',
+        (s) => Effect.asVoid(s.view("vpc")),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml":
+              "variables:\n  - name: VpcName\n    validations:\n      - regex(`^[a-z-]+$`)\n",
+          },
+        },
+      )
+      expect(compile.mock.calls.length).toBe(1)
+    } finally {
+      compile.mockRestore()
+    }
   })
 })
