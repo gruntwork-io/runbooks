@@ -13,7 +13,8 @@
  * its reads is checked.
  */
 import { describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
@@ -28,17 +29,34 @@ const RUNBOOKS = [...new Bun.Glob("testdata/**/runbook.mdx").scanSync(ROOT)].sor
   a.localeCompare(b),
 )
 
-/** Each read in `runbook` of an output its block does not declare, at its line. */
-const undeclaredReads = (runbook: string) =>
-  loadRunbook(path.join(ROOT, runbook), registry, { appVersion: appVersion() }).pipe(
-    Effect.map((result) =>
-      configErrors(result)
+/**
+ * The reads of an output in `runbook` (a path from the root, or absolute)
+ * that the engine checks against what the block read declares: those of a
+ * block whose props decoded (a block that is none has nothing to check
+ * against), whether it declares the output or not. And each the block does
+ * not declare, at its line.
+ */
+const outputReads = (runbook: string) =>
+  loadRunbook(path.resolve(ROOT, runbook), registry, { appVersion: appVersion() }).pipe(
+    Effect.map((result) => {
+      const undeclared = configErrors(result)
         .filter((error) => error.code === "undeclaredOutput")
-        .map(
-          ({ location, message }) =>
-            `${path.relative(ROOT, location.file)}:${location.span.start.line}: ${message}`,
-        ),
-    ),
+        .map(({ location, message }) => ({
+          file: location.file,
+          line: location.span.start.line,
+          message,
+        }))
+      // A read of an output the block declares is an edge; one it doesn't is the error.
+      const declared =
+        result._tag !== "Parsed"
+          ? 0
+          : result.document.edges.filter(
+              (edge) =>
+                edge.source._tag === "Output" &&
+                result.document.blocks[edge.to]?._tag === "Configured",
+            ).length
+      return { checked: declared + undeclared.length, undeclared }
+    }),
   )
 
 const KEY = String.raw`(?:sensitive:)?([A-Za-z_][A-Za-z0-9_]*)=`
@@ -151,12 +169,48 @@ const undeclaredWrites = (runbook: string) =>
   )
 
 describe("declared outputs, against the testdata runbooks", () => {
-  it("finds no runbook that reads an output its block does not declare", async () => {
+  it("finds no runbook that reads an output its block does not declare, among the reads it checks", async () => {
     expect(RUNBOOKS.length).toBeGreaterThanOrEqual(44)
     const reads = await Effect.runPromise(
-      Effect.forEach(RUNBOOKS, undeclaredReads).pipe(Effect.provide(NodeFileSystemLive)),
+      Effect.forEach(RUNBOOKS, outputReads).pipe(Effect.provide(NodeFileSystemLive)),
     )
-    expect(reads.flat()).toEqual([])
+    expect(
+      reads.flatMap(({ undeclared }) =>
+        undeclared.map(
+          ({ file, line, message }) => `${path.relative(ROOT, file)}:${line}: ${message}`,
+        ),
+      ),
+    ).toEqual([])
+    // The testdata reads 27 outputs between its runbooks, in block-outputs alone 12. With no
+    // registry, or one whose blocks didn't decode, there are none to check, and this passes.
+    expect(reads.reduce((total, { checked }) => total + checked, 0)).toBeGreaterThanOrEqual(25)
+    const blockOutputs = RUNBOOKS.indexOf("testdata/feature-demos/block-outputs/runbook.mdx")
+    expect(reads[blockOutputs]?.checked).toBeGreaterThanOrEqual(12)
+  })
+
+  it("names a read of an output its block does not declare, at its line, and counts the reads it checks", async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), "declared-outputs-"))
+    try {
+      const runbook = path.join(folder, "runbook.mdx")
+      writeFileSync(
+        runbook,
+        [
+          '<Command id="greet" command="echo hi" outputs={["greeting"]} />',
+          "",
+          '<Command id="reply" command="echo ok" env={{ A: "{{ .outputs.greet.greeting }}", B: "{{ .outputs.greet.greting }}" }} />',
+          "",
+        ].join("\n"),
+      )
+      const { checked, undeclared } = await Effect.runPromise(
+        outputReads(runbook).pipe(Effect.provide(NodeFileSystemLive)),
+      )
+      expect(checked).toBe(2)
+      expect(undeclared).toHaveLength(1)
+      expect(undeclared[0]).toMatchObject({ file: runbook, line: 3 })
+      expect(undeclared[0]?.message).toContain("greting")
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 
   it("finds no Command, Check or Finish that writes an output key it does not declare", async () => {

@@ -390,6 +390,8 @@ export const azureAuth = defineCredential({
   effects: ["network", "browser"],
   scope: "azure",
   provider: "azure",
+  // The tenants and subscriptions it chose among change in Azure between sessions.
+  outsideState: true,
   envNames: AZURE_NAMES,
   outputs: () =>
     Object.fromEntries(IDENTITY_OUTPUTS.map((name) => [name, { sensitive: false }] as const)),

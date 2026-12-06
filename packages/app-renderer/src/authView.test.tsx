@@ -367,6 +367,37 @@ describe("the common auth view", () => {
     expect(document.body.textContent).not.toMatch(/[\u202E\u200B\u2066]/u)
   })
 
+  it("opens a picker with nothing searched for, whether its last search ended in Escape or in a pick", async () => {
+    const user = userEvent.setup()
+    const { none: _none, ...withoutNone } = PICKER
+    const regions = {
+      ...CREDENTIALS,
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: withoutNone } },
+      },
+    }
+    drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
+    const picker = screen.getByRole("combobox", { name: "Default Region" })
+    const search = () =>
+      screen.getByRole("combobox", { name: "Search Default Region" }) as HTMLInputElement
+    const rows = () => screen.queryAllByRole("option").length
+
+    await user.click(picker)
+    await user.type(search(), "oregon")
+    expect(rows()).toBe(1)
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await user.click(picker)
+    expect([search().value, rows()]).toEqual(["", 3])
+
+    await user.type(search(), "oregon")
+    await user.click(screen.getByRole("option", { name: "us-west-2 US West (Oregon)" }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await user.click(picker)
+    expect([search().value, rows()]).toEqual(["", 3])
+  })
+
   it("offers the picker's row that empties a field while its method has no default, and signs in with the field present and empty once it is", async () => {
     const user = userEvent.setup()
     const regions = {
@@ -1773,6 +1804,106 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(
       signIns(block.sent).map(({ fields, targets }) => [fields["token"], targets?.["host"]]),
     ).toEqual([["glpat-FOR-COM", "https://gitlab.com"]])
+  })
+
+  it("never sends the token typed for a listed host to a host typed under Other instance…: choosing it draws the token field anew", async () => {
+    const { sent } = lived(GITHUB)
+    const user = userEvent.setup()
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    await user.type(token(), "ghp_FOR_GITHUB_COM")
+    expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
+    await user.selectOptions(picker("GitHub host:"), "Other instance…")
+    expect(token().value).toBe("")
+    await user.type(screen.getByLabelText("GitHub host"), "ghe.example.com")
+    await user.type(token(), "ghp_FOR_GHE")
+    await click("Authenticate")
+    expect(
+      signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed]),
+    ).toEqual([["ghp_FOR_GHE", undefined, { host: "ghe.example.com" }]])
+  })
+
+  it("takes a token typed while no host was shown when the person chooses Other instance… instead of one", async () => {
+    lived({
+      ...GITHUB,
+      choices: [
+        {
+          ...GITHUB.choices[0],
+          options: [
+            { id: "github.com", name: "github.com" },
+            { id: "ghe.corp.example", name: "ghe.corp.example" },
+          ],
+        },
+      ],
+    })
+    const user = userEvent.setup()
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    await user.type(token(), "ghp_FOR_NO_HOST")
+    await user.selectOptions(picker("GitHub host:"), "Other instance…")
+    expect(token().value).toBe("")
+  })
+
+  describe("with two levels in one form", () => {
+    const GROUP = {
+      level: { name: "group", label: "Group", chosen: "beforeSignIn" },
+      look: { label: "Group" },
+      options: [
+        { id: "platform", name: "Platform" },
+        { id: "data", name: "Data" },
+      ],
+    }
+    const TWO = { ...GITLAB, choices: [GITLAB_HOST, GROUP] }
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    const authenticate = () => screen.getByRole("button", { name: "Authenticate" })
+
+    it("draws a picker for each level, and Reload once, with the last", () => {
+      lived(TWO)
+      expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+        "gitlab.com",
+      )
+      expect((picker("Group:") as HTMLSelectElement).value).toBe("")
+      const reloads = screen.getAllByRole("button", { name: "Reload" })
+      expect(reloads).toHaveLength(1)
+      expect(reloads[0]?.closest(".auth-choice")).toBe(picker("Group:").closest(".auth-choice"))
+    })
+
+    it("keeps Authenticate off until each level that offers several shows a target, and sends each level's", async () => {
+      const { sent } = lived(TWO)
+      const user = userEvent.setup()
+      await user.type(token(), "glpat-one")
+      // The host starts on the one marked; the group on none.
+      expect(authenticate()).toHaveProperty("disabled", true)
+      await user.selectOptions(picker("Group:"), "Data")
+      await user.type(token(), "glpat-two")
+      expect(authenticate()).toHaveProperty("disabled", false)
+      await click("Authenticate")
+      expect(
+        signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed]),
+      ).toEqual([["glpat-two", { host: "https://gitlab.com", group: "data" }, undefined]])
+    })
+
+    it("sends the text typed at one level in place of its target, and the other level's target beside it", async () => {
+      const { sent } = lived(TWO)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("Group:"), "Platform")
+      await user.type(screen.getByLabelText("GitLab Instance URL"), "gitlab.example.com")
+      await user.type(token(), "glpat-typed")
+      await click("Authenticate")
+      expect(
+        signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed]),
+      ).toEqual([["glpat-typed", { group: "platform" }, { host: "gitlab.example.com" }]])
+    })
+
+    it("takes the token typed when either level changes what it shows", async () => {
+      lived(TWO)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("Group:"), "Data")
+      await user.type(token(), "glpat-one")
+      await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+      expect(token().value).toBe("")
+      await user.type(token(), "glpat-two")
+      await user.selectOptions(picker("Group:"), "Platform")
+      expect(token().value).toBe("")
+    })
   })
 
   describe("a token typed while one host shows", () => {

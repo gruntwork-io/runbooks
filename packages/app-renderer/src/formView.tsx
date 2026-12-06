@@ -75,6 +75,7 @@ import {
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { EarlierRunHint } from "./earlierRun.tsx"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
@@ -758,6 +759,9 @@ function FormField({
       )}
       {/* A secret is not said again where anyone can read it. */}
       {field.sensitive ? null : <ValueNote value={value} />}
+      {field.fromEarlierRun === undefined ? null : (
+        <EarlierRunHint blocks={field.fromEarlierRun} onPage={onPage} />
+      )}
       {description === null || tip !== null ? null : (
         <div className="form-description">{description}</div>
       )}
