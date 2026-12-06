@@ -1072,6 +1072,42 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     ])
   })
 
+  it.each([
+    ["holds only its own tenant, so has no access to billing", [HOME]],
+    ["holds both tenants and is refused in billing as a person would be", [HOME, BILLING]],
+  ] as const)(
+    "answers a tenant that gives no answer unknown, with its name, for a service principal that %s",
+    async (_case, access) => {
+      const script: FakeScript = {
+        ...tenantsScript({ refused: { [BILLING]: "needsMfa" }, silent: [BILLING] }),
+        logins: [
+          ...FAKE_SCRIPT.logins,
+          {
+            token: "fake-sp-token",
+            principal: "sp",
+            kind: "servicePrincipal",
+            access: { tenant: access },
+          },
+        ],
+        methods: [
+          ...FAKE_SCRIPT.methods,
+          { name: "sp", label: "SP", fields: [], signsInAs: "fake-sp-token" },
+        ],
+      }
+      const answers = await withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            yield* signIn(provider, "sp", {})
+            return yield* reach(provider, [BILLING])
+          }),
+        { script },
+      )
+      expect(answers).toEqual([
+        { id: BILLING, status: "unknown", name: "Billing", message: "no answer within 30s" },
+      ])
+    },
+  )
+
   it("refuses to sign in to an id that is neither a tenant id nor a domain with invalidParams", async () => {
     const kind = await withFake(
       (provider) =>
