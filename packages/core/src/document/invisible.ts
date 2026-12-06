@@ -50,13 +50,31 @@ export const INVISIBLE_CHARACTER = new RegExp(
 export const codePointName = (codePoint: number): string =>
   `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`
 
+/**
+ * Half of a character: a UTF-16 surrogate with no partner. No UTF-8 holds
+ * one, so a reader gets U+FFFD in its place and can't tell what was sent.
+ * Not in `INVISIBLE_CHARACTER`, which a window and a next run's count
+ * share, and which a path is percent-encoded by (`encodeURIComponent`
+ * throws on one): only what writes marks for a reader with no window
+ * (`markedInvisible`, `markedOneLine`) and names a word (`namedWord`)
+ * writes it as one. With the `u` flag, a whole character past U+FFFF, two
+ * surrogates, is not a match.
+ */
+export const LONE_SURROGATE = /[\uD800-\uDFFF]/u
+
 const COUNT = new Intl.NumberFormat("en-US")
 
-/** A run of one invisible character, the character captured. */
-const INVISIBLE_RUN = new RegExp(`(${INVISIBLE_CHARACTER.source})\\1*`, "gu")
+/** A run of one invisible character or lone surrogate, the character captured. */
+const INVISIBLE_RUN = new RegExp(
+  `(${INVISIBLE_CHARACTER.source}|${LONE_SURROGATE.source})\\1*`,
+  "gu",
+)
 
-/** A run of one invisible character, tab or line break, the character captured. */
-const ONE_LINE_RUN = new RegExp(`(${INVISIBLE_CHARACTER.source}|[\\t\\n\\r])\\1*`, "gu")
+/** A run of one invisible character, lone surrogate, tab or line break, the character captured. */
+const ONE_LINE_RUN = new RegExp(
+  `(${INVISIBLE_CHARACTER.source}|${LONE_SURROGATE.source}|[\\t\\n\\r])\\1*`,
+  "gu",
+)
 
 /** The mark for a run of one character: `[U+202E]`, or `[U+200B ×3]` for a run of three. */
 const markOf = (run: string, character: string): string => {
@@ -131,8 +149,9 @@ function marked(text: string, runs: RegExp): string {
 
 /**
  * `text` with each run of one invisible character (`INVISIBLE_CHARACTER`)
- * written as a mark that names its code point, as a window marks it in
- * what it draws (app-renderer's `ScriptText`): `[U+202E]`, or
+ * or lone surrogate (`LONE_SURROGATE`) written as a mark that names its
+ * code point, as a window marks it in what it draws (app-renderer's
+ * `ScriptText`, which draws the invisible ones): `[U+202E]`, or
  * `[U+200B ×3]` for a run of three. For text an agent or a terminal
  * reads, where no mark can be drawn: ESC and BEL can't start a terminal
  * sequence, and U+202E can't reorder the line. Past `MAX_MARKS` marks the

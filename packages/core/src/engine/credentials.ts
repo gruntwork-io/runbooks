@@ -185,7 +185,7 @@ import type { CredentialHandle } from "./env.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { namedWord } from "../domain/exec/blockEnv.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
-import { markedInvisible } from "../document/invisible.ts"
+import { LONE_SURROGATE, markedInvisible } from "../document/invisible.ts"
 import { markdownTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
@@ -759,9 +759,6 @@ function longerThan(text: string, most: number): boolean {
   for (let count = 0; count <= most; count++) if (codePoints.next().done === true) return false
   return true
 }
-
-/** Half of a surrogate pair, alone: no UTF-8 encodes it, so a plugin would get U+FFFD in its place. */
-const LONE_SURROGATE = /[\uD800-\uDFFF]/u
 
 /** Why `text` typed at `level` goes to no provider: over the wire's limit, or not text. */
 function typedTextIssue(level: Level, text: string): string | undefined {
