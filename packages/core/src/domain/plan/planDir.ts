@@ -7,7 +7,14 @@
  */
 import { Effect, Option, Stream } from "effect"
 import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services/FileSystem.ts"
-import { emptyCounts, summarizePlanDir, type PlanDirFile, type PlanSummary } from "./summary.ts"
+import {
+  emptyCounts,
+  type FileSummary,
+  mergeFileSummaries,
+  type PlanDirFile,
+  type PlanSummary,
+  summarizeFile,
+} from "./summary.ts"
 
 const MiB = 1024 * 1024
 
@@ -49,7 +56,8 @@ const readJson = (fs: FileSystemShape, entry: WalkEntry): Effect.Effect<PlanDirF
  * unit with an error, and a folder that can't be walked gives none. A
  * link is not followed: the walk lists it as neither a file nor a folder.
  * Past a bound in READ_LIMITS it reads no more, and the summary says some
- * was left unread (`unread`).
+ * was left unread (`unread`). Each file is summarized as it is read, and
+ * its parse dropped, so the folder holds one file's parse at a time.
  */
 export const readPlanDir = (
   dir: string,
@@ -60,23 +68,25 @@ export const readPlanDir = (
       fs.walk(dir).pipe(Stream.take(READ_LIMITS.entries + 1)),
     )
     let unread = entries.length > READ_LIMITS.entries
-    const files: PlanDirFile[] = []
+    const parts: FileSummary[] = []
     let totalBytes = 0
     for (const entry of entries.slice(0, READ_LIMITS.entries)) {
       if (!isJsonFile(entry)) continue
-      if (files.length === READ_LIMITS.files) {
+      if (parts.length === READ_LIMITS.files) {
         unread = true
         break
       }
       const relativePath = entry.relativePath.split("\\").join("/")
       if (entry.size > READ_LIMITS.fileBytes) {
         const size = Math.round(entry.size / MiB)
-        files.push({
-          relativePath,
-          content: {
-            error: `The plan file is ${size} MiB, over the ${READ_LIMITS.fileBytes / MiB} MiB Runbooks reads.`,
-          },
-        })
+        parts.push(
+          summarizeFile({
+            relativePath,
+            content: {
+              error: `The plan file is ${size} MiB, over the ${READ_LIMITS.fileBytes / MiB} MiB Runbooks reads.`,
+            },
+          }),
+        )
         continue
       }
       if (totalBytes + entry.size > READ_LIMITS.totalBytes) {
@@ -84,9 +94,9 @@ export const readPlanDir = (
         continue
       }
       totalBytes += entry.size
-      files.push({ relativePath, content: yield* readJson(fs, entry) })
+      parts.push(summarizeFile({ relativePath, content: yield* readJson(fs, entry) }))
     }
-    const summary = summarizePlanDir(files)
+    const summary = mergeFileSummaries(parts)
     if (summary === null) {
       return unread
         ? Option.some<PlanSummary>({ units: [], totals: emptyCounts(), unread: true })

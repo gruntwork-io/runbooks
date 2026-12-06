@@ -797,34 +797,52 @@ export function unitNameOf(relativePath: string): string {
   return bounded(slash >= 0 ? relativePath.slice(0, slash) : relativePath.replace(/\.json$/i, ""))
 }
 
+/** A unit with no plan to show. */
+const unplannedUnit = (name: string): PlanUnit => ({
+  name,
+  planned: false,
+  counts: emptyCounts(),
+  resources: [],
+  outputs: [],
+})
+
+/** A unit whose plan file wasn't read, or couldn't be: `error` says why. */
+const unreadUnit = (name: string, error: string): PlanUnit => ({ ...unplannedUnit(name), error })
+
 /**
- * The summary of every plan and report in the plan folder, or null when
- * there's neither. JSON that is neither a plan nor a report is ignored.
+ * What one file of the plan folder gives: a unit for a plan, or one that
+ * couldn't be read; the entries of a run report; or nothing, for JSON that
+ * is neither. A file is summarized as soon as it is read, so the folder
+ * holds one file's parse at a time, and `mergeFileSummaries` joins what each gave.
  */
-export function summarizePlanDir(files: readonly PlanDirFile[]): PlanSummary | null {
+export type FileSummary =
+  | { readonly _tag: "Unit"; readonly unit: PlanUnit }
+  | { readonly _tag: "Report"; readonly entries: ReadonlyArray<ReportEntry> }
+  | { readonly _tag: "Neither" }
+
+/** What `file` gives (`FileSummary`). */
+export function summarizeFile(file: PlanDirFile): FileSummary {
+  const name = unitNameOf(file.relativePath)
+  if ("error" in file.content) return { _tag: "Unit", unit: unreadUnit(name, file.content.error) }
+  const { json } = file.content
+  if (isPlanJson(json)) return { _tag: "Unit", unit: summarizePlan(name, json) }
+  const entries = parseRunReport(json)
+  return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
+}
+
+/**
+ * The summary of every plan and report in the plan folder, as each file
+ * gave it, or null when there's neither. A unit a later file names again
+ * takes its place; a report gives each unit it names its result, and a unit
+ * of its own where no plan was written.
+ */
+export function mergeFileSummaries(parts: Iterable<FileSummary>): PlanSummary | null {
   const units = new Map<string, PlanUnit>()
   const reports: ReportEntry[] = []
 
-  for (const file of files) {
-    const name = unitNameOf(file.relativePath)
-    if ("error" in file.content) {
-      units.set(name, {
-        name,
-        planned: false,
-        error: file.content.error,
-        counts: emptyCounts(),
-        resources: [],
-        outputs: [],
-      })
-      continue
-    }
-    const { json } = file.content
-    if (isPlanJson(json)) {
-      units.set(name, summarizePlan(name, json))
-      continue
-    }
-    const report = parseRunReport(json)
-    if (report) reports.push(...report)
+  for (const part of parts) {
+    if (part._tag === "Unit") units.set(part.unit.name, part.unit)
+    else if (part._tag === "Report") reports.push(...part.entries)
   }
 
   for (const entry of reports) {
@@ -836,16 +854,7 @@ export function summarizePlanDir(files: readonly PlanDirFile[]): PlanSummary | n
     }
     units.set(
       entry.name,
-      unit
-        ? { ...unit, ...fromReport }
-        : {
-            name: entry.name,
-            planned: false,
-            counts: emptyCounts(),
-            resources: [],
-            outputs: [],
-            ...fromReport,
-          },
+      unit ? { ...unit, ...fromReport } : { ...unplannedUnit(entry.name), ...fromReport },
     )
   }
 
@@ -856,6 +865,13 @@ export function summarizePlanDir(files: readonly PlanDirFile[]): PlanSummary | n
     totals: sorted.reduce<PlanCounts>((sum, unit) => addCounts(sum, unit.counts), emptyCounts()),
   }
 }
+
+/**
+ * The summary of every plan and report in the plan folder, or null when
+ * there's neither. JSON that is neither a plan nor a report is ignored.
+ */
+export const summarizePlanDir = (files: readonly PlanDirFile[]): PlanSummary | null =>
+  mergeFileSummaries(files.map(summarizeFile))
 
 // ---------------------------------------------------------------------------
 // The size the summary is held at
