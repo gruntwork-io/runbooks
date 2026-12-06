@@ -105,11 +105,11 @@ test.describe("Prerequisites in the window", () => {
     await expectCleanRunbook(page)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     await expect(prompt.getByRole("listitem")).toHaveText([
-      "<Prerequisites> before (The demo tool, before it is installed) may run commands and scripts on this computer.",
+      "<Prerequisites> before The demo tool, before it is installed may run commands and scripts on this computer.",
       "<Command> install may run commands and scripts on this computer.",
-      "<Prerequisites> tools (Tools this runbook needs) may run commands and scripts on this computer.",
+      "<Prerequisites> tools Tools this runbook needs may run commands and scripts on this computer.",
       "<Command> uses may run commands and scripts on this computer.",
-      "<Prerequisites> broken (The demo tool, with an argument it refuses) may run commands and scripts on this computer.",
+      "<Prerequisites> broken The demo tool, with an argument it refuses may run commands and scripts on this computer.",
     ])
 
     const tools = page.locator("#runbook-block-tools")
@@ -170,6 +170,10 @@ test.describe("Prerequisites in the window", () => {
     const hint = before.locator('[data-testid="install-runbooks-demo-tool"]')
     await expect(hint).toBeVisible()
     await expect(hint.locator("code")).toHaveText("install")
+    // The tool list shows what the check found, so the log stays closed until opened, as today's.
+    const beforeLog = before.getByRole("button", { name: "View Logs", exact: true })
+    await expect(beforeLog).toHaveAttribute("aria-expanded", "false")
+    await beforeLog.click()
     await expect(before.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[ERROR\] runbooks-demo-tool: not found on PATH\.\n\[[\dTZ:-]+\] \[ERROR\] Tools to install or update: runbooks-demo-tool\.\n$/,
     )
@@ -190,6 +194,7 @@ test.describe("Prerequisites in the window", () => {
       tools.getByText("The optional tool isn't installed. The runbook works without it."),
     ).toBeVisible()
     // Each tool's line, then the warning, once.
+    await tools.getByRole("button", { name: "View Logs", exact: true }).click()
     await expect(tools.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[INFO\] +bash [\d.]+ \(needs >= 3\): found at \/.*\n\[[\dTZ:-]+\] \[INFO\] +runbooks-demo-tool 1\.2\.3 \(needs >= 1\.2\): found at \/.*\/bin\/runbooks-demo-tool\n\[[\dTZ:-]+\] \[INFO\] +runbooks-no-such-tool: not found on PATH\. sh is installed instead\.\n\[[\dTZ:-]+\] \[INFO\] +sh: found at \/.*\n\[[\dTZ:-]+\] \[WARN\] +runbooks-optional-tool: not found on PATH\. This tool is optional\.\nThe required tools are installed\. Optional tools to install or update: runbooks-optional-tool\.\n$/,
     )
@@ -234,6 +239,7 @@ test.describe("Prerequisites in the window", () => {
     await expect(broken.locator('[data-testid="tool-error-runbooks-demo-tool"]')).toContainText(
       '"runbooks-demo-tool --refused" exited with code 3. It printed:',
     )
+    await broken.getByRole("button", { name: "View Logs", exact: true }).click()
     await expect(broken.getByLabel("Log output", { exact: true })).toContainText(
       '"runbooks-demo-tool --refused" exited with code 3. It printed:',
     )
