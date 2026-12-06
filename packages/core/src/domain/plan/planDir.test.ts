@@ -244,6 +244,19 @@ describe("readPlanDir's bounds on a folder", () => {
     expect(summary.unread).toBe(true)
   })
 
+  it("counts a file over the size limit among the 1,000, and reads none past them", async () => {
+    const { fs, reads } = sized([
+      ...Array.from({ length: 5 }, (_, i) => [`big${i}/tfplan.json`, 65 * MiB] as const),
+      ...plans(1_000),
+    ])
+    const summary = await readSome(fs)
+    // Five too big to read, and 995 read; the last five of the folder's files are left unread.
+    expect(summary.units).toHaveLength(1_000)
+    expect(summary.units.filter((u) => u.error !== undefined)).toHaveLength(5)
+    expect(reads).toHaveLength(995)
+    expect(summary.unread).toBe(true)
+  })
+
   it("reads 1,000 files with nothing left unread", async () => {
     const { fs } = sized(plans(1_000))
     const summary = await readSome(fs)

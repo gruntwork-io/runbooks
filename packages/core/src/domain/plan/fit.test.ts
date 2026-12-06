@@ -125,7 +125,15 @@ describe("fitPlan", () => {
         throw new RangeError("Invalid string length")
       },
     }
-    const fit = fitPlan({ ...full, units: [unitIn(full, "a"), refused, unitIn(full, "c")] }, 5_000)
+    const fit = fitPlan(
+      {
+        ...full,
+        units: [unitIn(full, "a"), refused, unitIn(full, "c")],
+        omittedUnits: 4,
+        unread: true,
+      },
+      5_000,
+    )
     expect(fit.units).toEqual([
       {
         name: "(all units)",
@@ -137,7 +145,21 @@ describe("fitPlan", () => {
       },
     ])
     expect(fit.totals).toEqual(full.totals)
-    expect(fit.omittedUnits).toBe(3)
+    // The units it was given, and those left out before it.
+    expect(fit.omittedUnits).toBe(3 + 4)
+    expect(fit.unread).toBe(true)
+  })
+
+  it("leaves unread out of the unit that stands for what it couldn't cut, where the summary had none", () => {
+    const refused: PlanUnit = {
+      ...unitIn(full, "b"),
+      get name(): string {
+        throw new RangeError("Invalid string length")
+      },
+    }
+    const fit = fitPlan({ ...full, units: [refused] }, 5_000)
+    expect(fit.omittedUnits).toBe(1)
+    expect(fit).not.toHaveProperty("unread")
   })
 
   it("throws what isn't a refused string", () => {

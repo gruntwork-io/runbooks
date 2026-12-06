@@ -215,6 +215,46 @@ describe("mergingFileSummaries", () => {
     }
   })
 
+  describe("at exactly the size held", () => {
+    const size = (summary: PlanSummary | null, name: string): number => {
+      const unit = summary?.units.find((u) => u.name === name)
+      if (unit === undefined) throw new Error(`no unit ${name}`)
+      return JSON.stringify(unit).length
+    }
+    const a = unitFile("a", 3, 10)
+    const b = unitFile("b", 3, 10)
+    /** `name`'s unit as a merge of `held` characters of it alone holds it. */
+    const alone = (part: FileSummary, name: string, held: number) =>
+      size(bounded([part], held), name)
+    const whole = alone(a, "a", 1_000_000)
+    // Its attributes cut, and its attributes, resources and outputs.
+    const noAttributes = alone(b, "b", whole - 1)
+    const names = alone(a, "a", 300)
+
+    it("holds a unit as it is", () => {
+      expect(bounded([a], whole)?.units[0]?.resources[0]?.attributes).toHaveLength(10)
+      expect(bounded([a], whole - 1)?.units[0]?.resources[0]?.attributes).toHaveLength(0)
+    })
+
+    it("stops cutting the detail of the units held at that size", () => {
+      // a whole and b without its attributes come to the size, which stops the cut before a's.
+      const held = bounded([a, b], whole + noAttributes)
+      expect(held?.units.map((u) => u.resources[0]?.attributes.length)).toEqual([10, 0])
+      const less = bounded([a, b], whole + noAttributes - 1)
+      expect(less?.units.map((u) => u.resources[0]?.attributes.length)).toEqual([0, 0])
+    })
+
+    it("leaves out no unit that the units held come to at that size, and one past it", () => {
+      expect(names * 2).toBeLessThan(whole)
+      const held = bounded([a, b], names * 2)
+      expect(held?.units.map((u) => u.name)).toEqual(["a", "b"])
+      expect(held).not.toHaveProperty("omittedUnits")
+      const less = bounded([a, b], names * 2 - 1)
+      expect(less?.units.map((u) => u.name)).toEqual(["a"])
+      expect(less?.omittedUnits).toBe(1)
+    })
+  })
+
   it("is none when no file gave a plan or a report", () => {
     expect(bounded([{ _tag: "Neither" }], 1_000)).toBeNull()
     expect(bounded([], 1_000)).toBeNull()
