@@ -2941,6 +2941,25 @@ describe("AzureAuth's Change tenant, against the fake", () => {
   })
 })
 
+describe("AzureAuth, when the login it detects is in a tenant that wants the person", () => {
+  /** A user whose az login is in Fake Fabrikam, which wants multi-factor authentication. */
+  const MFA = "fake-azure-mfa-0001"
+  const DETECTING = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} />'
+
+  it("is signed out with the plugin's refusal, naming the tenant it wants the person to sign in to", async () => {
+    const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
+      ARM_CLIENT_SECRET: MFA,
+    })
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "interactionRequired",
+        interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
+      },
+    })
+  })
+})
+
 describe("AzureAuth's picker, when the tenant it chose wants the person", () => {
   const CLI = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />'
   /** The fake's script with the sign-in to a tenant waiting for the person, who never finishes it. */
