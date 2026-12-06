@@ -11,6 +11,8 @@ import {
   summarizeFile,
   type FileSummary,
   type PlanSummary,
+  type PlanUnit,
+  type ReportEntry,
 } from "./summary.ts"
 
 /** A plan that creates `resources` resources of `attributes` attributes each, and two outputs. */
@@ -28,6 +30,8 @@ const planOf = (resources: number, attributes: number) => ({
   })),
   output_changes: { first: { actions: ["create"] }, second: { actions: ["update"] } },
 })
+
+const NONE = { add: 0, change: 0, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 }
 
 /** What a file `name`/tfplan.json of `resources` resources of `attributes` attributes gives. */
 const unitFile = (name: string, resources: number, attributes: number): FileSummary =>
@@ -163,19 +167,52 @@ describe("mergingFileSummaries", () => {
     }
   })
 
-  it("gives a report's result to the unit it names if it is held, and none to one left out", () => {
+  it("gives a report's result to the unit it names if it is held, and none to a unit a plan names that is left out", () => {
     const merge = mergingFileSummaries(1_200)
     for (const part of TEN) merge.add(part)
-    merge.add(reportFile(["a", "failed"], ["j", "succeeded"], ["nowhere", "failed"]))
+    merge.add(reportFile(["a", "failed"], ["j", "succeeded"]))
     const summary = merge.finish()
     const named = (name: string) => summary?.units.find((u) => u.name === name)
     expect(named("a")).toMatchObject({ planned: true, result: "failed" })
-    // j is the last by name, so it was left out; the report adds none back.
+    // j is the last by name, so it was left out; the report adds none back, nor counts it again.
     expect(named("j")).toBeUndefined()
     expect(summary?.omittedUnits).toBe(4)
-    // A unit with no plan is its own, and adds nothing to the totals.
-    expect(named("nowhere")).toMatchObject({ planned: false, result: "failed" })
     expect(summary?.totals.add).toBe(2 * 55)
+  })
+
+  it("holds a unit only a report names in its place by name, a unit of no changes, and leaves out the last one held to make room", () => {
+    const merge = mergingFileSummaries(1_200)
+    for (const part of TEN) merge.add(part)
+    merge.add(reportFile(["0nowhere", "failed"]))
+    const summary = merge.finish()
+    expect(summary?.units.map((u) => u.name)).toEqual(["0nowhere", "a", "b", "c", "d", "e"])
+    expect(summary?.units[0]).toMatchObject({ planned: false, result: "failed" })
+    expect(summary?.units[0]?.counts).toEqual({ ...NONE, add: 0 })
+    expect(summary?.omittedUnits).toBe(5)
+    expect(summary?.totals.add).toBe(2 * 55)
+  })
+
+  it("counts a unit only a report names that sorts after what is held as left out, and holds nothing of it", () => {
+    const merge = mergingFileSummaries(1_200)
+    for (const part of TEN) merge.add(part)
+    merge.add(reportFile(["zz", "failed"], ["zzz", "failed"], ["zz", "failed"]))
+    const summary = merge.finish()
+    expect(summary?.units.map((u) => u.name)).toEqual("abcdef".split(""))
+    // Each time it is named: zz twice, and zzz.
+    expect(summary?.omittedUnits).toBe(4 + 3)
+  })
+
+  it("gives a unit a plan names later the result a report gave it first, held or not", () => {
+    for (const held of [1_000_000, 1_200]) {
+      const merge = mergingFileSummaries(held)
+      merge.add(reportFile(["b", "failed"]))
+      for (const part of TEN) merge.add(part)
+      const summary = merge.finish()
+      expect(summary?.units.find((u) => u.name === "b")).toMatchObject({
+        planned: true,
+        result: "failed",
+      })
+    }
   })
 
   it("is none when no file gave a plan or a report", () => {
@@ -185,5 +222,97 @@ describe("mergingFileSummaries", () => {
 
   it("holds four MiB while a folder is read, four times what a run keeps", () => {
     expect(HELD_PLAN_CHARS).toBe(4_194_304)
+  })
+})
+
+/**
+ * The summary of `parts` as it was made before a folder's units were cut as
+ * they come: every unit kept, each report applied to them last, and sorted.
+ */
+const wholeOf = (parts: ReadonlyArray<FileSummary>): PlanSummary | null => {
+  const units = new Map<string, PlanUnit>()
+  const reports: ReportEntry[] = []
+  for (const part of parts) {
+    if (part._tag === "Unit") units.set(part.unit.name, part.unit)
+    else if (part._tag === "Report") for (const entry of part.entries) reports.push(entry)
+  }
+  for (const entry of reports) {
+    const unit = units.get(entry.name)
+    const fromReport = {
+      result: entry.result,
+      ...(entry.reason ? { reason: entry.reason } : {}),
+      ...(entry.cause ? { cause: entry.cause } : {}),
+    }
+    units.set(
+      entry.name,
+      unit
+        ? { ...unit, ...fromReport }
+        : {
+            name: entry.name,
+            planned: false,
+            counts: NONE,
+            resources: [],
+            outputs: [],
+            ...fromReport,
+          },
+    )
+  }
+  if (units.size === 0) return null
+  const sorted = [...units.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const totals = { ...NONE }
+  for (const unit of sorted) totals.add += unit.counts.add
+  return { units: sorted, totals }
+}
+
+/** A generator of numbers from 0 up to 1 that gives the same ones for a seed. */
+const random = (seed: number) => () => {
+  seed = (seed * 1_664_525 + 1_013_904_223) % 4_294_967_296
+  return seed / 4_294_967_296
+}
+
+describe("mergingFileSummaries against the whole", () => {
+  it("is cut by fitPlan to what the whole is, from files in any order, with reports and a unit named twice, where it holds four times that size", () => {
+    let compared = 0
+    for (let seed = 1; seed <= 300; seed++) {
+      const next = random(seed)
+      const names = Array.from(
+        { length: 4 + Math.floor(next() * 8) },
+        (_, i) => `n${String.fromCharCode(97 + Math.floor(next() * 26))}${i}`,
+      )
+      const parts: FileSummary[] = names.map((name) =>
+        unitFile(name, 1 + Math.floor(next() * 8), 1 + Math.floor(next() * 6)),
+      )
+      // A unit a second file names, as a smaller plan.
+      if (next() < 0.3) parts.push(unitFile(names[0] ?? "", 1 + Math.floor(next() * 3), 1))
+      // A report naming half the plans' units, and some no plan names.
+      const reported = [
+        ...names.slice(0, Math.floor(names.length / 2)),
+        ...Array.from(
+          { length: Math.floor(next() * 4) },
+          (_, i) => `report${i}${String.fromCharCode(97 + Math.floor(next() * 26))}`,
+        ),
+      ]
+      parts.push({
+        _tag: "Report",
+        entries: reported.map((name) => ({
+          name,
+          result: "failed" as const,
+          ...(next() < 0.4 ? { reason: "why" } : {}),
+        })),
+      })
+      const order = parts
+        .map((part) => [next(), part] as const)
+        .sort((a, b) => a[0] - b[0])
+        .map(([, part]) => part)
+      const whole = wholeOf(order)
+      if (whole === null) throw new Error("no summary")
+      for (const fit of [600, 1_500, 3_000, 8_000]) {
+        const held = bounded(order, 4 * fit)
+        if (held === null) throw new Error("no summary")
+        expect([seed, fit, fitPlan(held, fit)]).toEqual([seed, fit, fitPlan(whole, fit)])
+        compared++
+      }
+    }
+    expect(compared).toBe(1_200)
   })
 })
