@@ -522,7 +522,13 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       `The block uses project ${id}, which ${principal} can't read. Sign in as an identity with access to it.`,
   },
   named: { adc: "fake-google-adc-0001", gcloud: "fake-google-gcloud-0001" },
-  namedChooses: { gcloud: (environment) => activeConfiguration(machine, environment) },
+  // The gcloud source reads the active configuration, and holds no login when none holds it.
+  namedChooses: {
+    gcloud: (environment) => {
+      const active = activeConfiguration(machine, environment)
+      return active["configuration"] === undefined ? undefined : active
+    },
+  },
   requirements: ["scopes"],
   splitsScopes: true,
   logins: [
