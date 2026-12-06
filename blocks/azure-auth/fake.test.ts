@@ -173,3 +173,34 @@ describe("the Azure fake's refusal of a sign-in's fields", () => {
       )
   })
 })
+
+describe("the Azure fake's refusal of the block's settings", () => {
+  const configured = async (settings: { readonly [name: string]: string }) =>
+    refusalOf((await openFake(AZURE_FAKE, { settings })).configured)
+
+  it("names every setting it lacks, sorted, ahead of the value of cloud", async () => {
+    expect(await configured({ foo: "1", bar: "2", cloud: "mars" })).toEqual(
+      invalid("configure: Azure has no setting bar, foo: its only setting is cloud"),
+    )
+    expect(await configured({ "a b": "1" })).toEqual(
+      invalid(
+        "configure: Azure has no setting (a name that is not an identifier): its only setting is cloud",
+      ),
+    )
+  })
+
+  it("takes the cloud public or usgovernment only, as written, showing a value only if it is an identifier", async () => {
+    const cloud = (shown: string) =>
+      invalid(`configure: settings.cloud must be public or usgovernment, not ${shown}`)
+    expect(await configured({ cloud: "mars" })).toEqual(cloud('"mars"'))
+    expect(await configured({ cloud: "" })).toEqual(cloud('""'))
+    expect(await configured({ cloud: "Public" })).toEqual(cloud('"Public"'))
+    expect(await configured({ cloud: "us gov" })).toEqual(
+      cloud('"(a name that is not an identifier)"'),
+    )
+    for (const taken of ["public", "usgovernment"])
+      expect(await configured({ cloud: taken })).toMatchObject({
+        result: { methods: expect.any(Array) },
+      })
+  })
+})
