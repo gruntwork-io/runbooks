@@ -213,9 +213,31 @@ export const linesCut = <E, R>(
   )
 
 /**
+ * The characters in `text` as a person counts them: Unicode code points, so
+ * an emoji is one, where `text.length` counts it as two UTF-16 units. A
+ * lone surrogate counts one. A bound that an error or a page states in
+ * characters counts with this, so a line of emoji is held to the number the
+ * reader was told.
+ */
+export const characterCount = (text: string): number => {
+  let count = text.length
+  for (let at = 0; at < text.length - 1; at += 1) {
+    const unit = text.charCodeAt(at)
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = text.charCodeAt(at + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        count -= 1
+        at += 1
+      }
+    }
+  }
+  return count
+}
+
+/**
  * How much of a process's stdout a reader holds (`stdoutWithin`): `chars`
- * characters, each line counting one more for its break, and `lines`
- * lines.
+ * characters (`characterCount`), each line counting one more for its
+ * break, and `lines` lines.
  */
 export interface OutputBounds {
   readonly chars: number
@@ -253,7 +275,7 @@ export const stdoutWithin = <E, R>(
       () => ({ chars: 0, lines: 0 }),
       (held, piece) => {
         if (piece.source !== "stdout") return Effect.succeed([held, [piece]] as const)
-        const chars = held.chars + piece.line.length + (piece.continues ? 0 : 1)
+        const chars = held.chars + characterCount(piece.line) + (piece.continues ? 0 : 1)
         const lines = held.lines + (piece.continues ? 0 : 1)
         return chars > bounds.chars
           ? Effect.fail(

@@ -30,6 +30,7 @@ import type {
   CommitOptions,
 } from "../../services/GitClient.ts"
 import {
+  characterCount,
   collectOutput,
   drainOutput,
   drainQuoted,
@@ -907,7 +908,7 @@ function makeGitClient(deps: Deps): GitClientShape {
             )
             let listed = 0
             const bounded = Stream.mapEffect(proc.output, (piece) => {
-              if (piece.source === "stdout") listed += piece.line.length
+              if (piece.source === "stdout") listed += characterCount(piece.line)
               return listed > REF_LIST_MAX_CHARS
                 ? Effect.fail(
                     stoppedListing(

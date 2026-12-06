@@ -5,6 +5,7 @@ import {
   COLLECTED_OUTPUT_BOUNDS,
   ERROR_TEXT_BOUNDS,
   MAX_WHOLE_LINE_CHARS,
+  characterCount,
   collectOutput,
   drainOutput,
   drainQuoted,
@@ -221,6 +222,23 @@ describe("drainQuoted", () => {
   it("keeps a line left open when output ends mid-line", async () => {
     const drained = await drain([{ line: "out", source: "stdout", continues: true }])
     expect(drained).toEqual({ stdout: ["out"], stderr: [] })
+  })
+})
+
+describe("characterCount", () => {
+  it("counts each code point once: a character past U+FFFF is one, though it takes two UTF-16 units", () => {
+    expect(characterCount("")).toBe(0)
+    expect(characterCount("abc")).toBe(3)
+    expect(characterCount("\u00e9\u4e2d")).toBe(2)
+    expect(characterCount("a\u{1f600}b\u{1f600}\u{1f600}")).toBe(5)
+  })
+
+  it("counts a surrogate that is half of no pair as one, as it comes", () => {
+    expect(characterCount("\ud83d")).toBe(1)
+    expect(characterCount("\ude00")).toBe(1)
+    expect(characterCount("\ude00\ud83d")).toBe(2)
+    expect(characterCount("a\ud83d")).toBe(2)
+    expect(characterCount("\ud83d\ud83d\ude00")).toBe(2)
   })
 })
 
