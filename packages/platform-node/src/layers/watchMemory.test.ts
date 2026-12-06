@@ -135,6 +135,19 @@ describe("watchMemory", () => {
     end()
   })
 
+  it("starts no timer on Windows, where no memory is read", () => {
+    const timer = manualTimer()
+    const reader = manualReader()
+    watchMemory(running(), LIMIT, () => {}, {
+      read: reader.read,
+      every: timer.every,
+      platform: "win32",
+    })
+    timer.tick()
+    expect(timer.started()).toBe(0)
+    expect(reader.readings()).toBe(0)
+  })
+
   it("ends when the function it returns is called", () => {
     const { timer, reader, end } = watched()
     end()
