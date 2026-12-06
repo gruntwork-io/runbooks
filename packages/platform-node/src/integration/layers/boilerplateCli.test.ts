@@ -181,7 +181,9 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     )
     expect(Result.isFailure(result)).toBe(true)
     if (Result.isFailure(result)) {
-      expect(result.failure.message).toEndWith("of memory, so Runbooks stopped it.")
+      expect(result.failure.message).toEndWith(
+        "of memory, so Runbooks stopped it. Make the template render less, or split its largest file into several: the CLI holds a file whole while it renders it.",
+      )
     }
     expect(existsSync(path.join(out, "big.txt"))).toBe(false)
   }, 60_000)
