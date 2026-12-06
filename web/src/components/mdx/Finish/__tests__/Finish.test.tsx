@@ -72,7 +72,7 @@ vi.mock("../celebrate", () => ({ celebrate: vi.fn() }))
 // The session's history: where the block saves a run without a script, and
 // marks the session finished. The mocked useScriptExecution stands in for
 // what it restores (its `status`).
-let history: { saved: Mock; record: Mock; finish: Mock }
+let history: { saved: Mock; savedOfKind: Mock; record: Mock; finish: Mock }
 
 function setStatus(status: string) {
   mockScriptExecution = { ...mockScriptExecution, status }
@@ -95,7 +95,7 @@ describe("Finish", () => {
   beforeEach(() => {
     mockScriptExecution = { ...defaultScriptExecution, execute: vi.fn(), cancel: vi.fn() }
     lastScriptExecutionProps = null
-    history = { saved: vi.fn(), record: vi.fn(), finish: vi.fn() }
+    history = { saved: vi.fn(), savedOfKind: vi.fn(() => []), record: vi.fn(), finish: vi.fn() }
     vi.mocked(celebrate).mockClear()
   })
 

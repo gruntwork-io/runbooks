@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { z } from "zod"
 import { useApi } from "@/contexts/ApiContext"
 import { useRunbookContext } from "@/contexts/useRunbook"
+import { useSessionHistory } from "@/contexts/useSessionHistory"
+import { pullRequestBranches } from "@/lib/sessionHistory"
 import { normalizeBlockId } from "@/lib/utils"
 import { revealOutput, revealOutputs } from "@/lib/outputValues"
 import { cleanIpcErrorMessage } from "@/lib/ipcError"
@@ -65,6 +67,7 @@ interface UseGitCloneOptions {
 
 export function useGitClone({ id, authId, restored, onReady, onRestoreLost }: UseGitCloneOptions) {
   const api = useApi()
+  const history = useSessionHistory()
   const { registerOutputs, blockOutputs: allOutputs } = useRunbookContext()
 
   // State
@@ -147,7 +150,15 @@ export function useGitClone({ id, authId, restored, onReady, onRestoreLost }: Us
         if (check.status === "success") {
           const saved = restoredAtMount.result.ref
           const current = check.ref ?? ""
-          if (saved && current !== saved) setRefMismatch({ saved, current })
+          // A pull request block in the session moved it to its branch: that's
+          // where the runbook left it, not a change made outside it.
+          const openedBranches = pullRequestBranches(
+            history.savedOfKind("pull-request"),
+            check.remoteUrl ?? "",
+          )
+          if (saved && current !== saved && !openedBranches.includes(current)) {
+            setRefMismatch({ saved, current })
+          }
           return
         }
         cloneRunRef.current++
@@ -161,7 +172,7 @@ export function useGitClone({ id, authId, restored, onReady, onRestoreLost }: Us
       })
       // An IPC failure says nothing about the repository: keep showing it.
       .catch(() => {})
-  }, [api, id, registerOutputs, restoredAtMount])
+  }, [api, history, id, registerOutputs, restoredAtMount])
 
   // Check if the auth dependency is met. The linked block is met once it has
   // emitted a token (GITHUB_TOKEN or GITLAB_TOKEN) or the __AUTHENTICATED

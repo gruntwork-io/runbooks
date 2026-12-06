@@ -63,7 +63,7 @@ vi.mock("@/contexts/useInstructionMode", () => ({
 
 vi.mock("../celebrate", () => ({ celebrate: vi.fn() }))
 
-const history = { saved: vi.fn(), record: vi.fn(), finish: vi.fn() }
+const history = { saved: vi.fn(), savedOfKind: vi.fn(() => []), record: vi.fn(), finish: vi.fn() }
 
 function renderFinish(props: Partial<React.ComponentProps<typeof Finish>> = {}) {
   return render(
