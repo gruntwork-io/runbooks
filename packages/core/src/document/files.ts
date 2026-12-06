@@ -71,12 +71,11 @@ export type FileFact =
   /** A file or folder that can't be read. */
   | { readonly _tag: "Unreadable"; readonly path: string }
   /**
-   * Over one of `RUNBOOK_FILE_LIMITS`, at `path`: the file or the folder too
-   * deep, or the folder named, for its file count or total bytes, or the
-   * file where the files a block names pass the inputs it may read (`inputs`,
-   * which the parse finds). Nothing of it is kept.
+   * Over one of `RUNBOOK_FILE_LIMITS` the loader counts, at `path`: the file
+   * or the folder too deep, or the folder named, for its file count or total
+   * bytes. Nothing of it is kept.
    */
-  | { readonly _tag: "OverLimit"; readonly limit: RunbookFileLimit; readonly path: string }
+  | { readonly _tag: "OverLimit"; readonly limit: LoadedFileLimit; readonly path: string }
 
 /**
  * The most a path a block names may hold. A runbook is its author's, so a
@@ -104,6 +103,9 @@ export const RUNBOOK_FILE_LIMITS = {
 } as const
 
 export type RunbookFileLimit = keyof typeof RUNBOOK_FILE_LIMITS
+
+/** The limits the loader counts: all but `inputs`, which the parse does (`BadFileFact`). */
+export type LoadedFileLimit = Exclude<RunbookFileLimit, "inputs">
 
 /** Version control folders: neither hashed nor given to a run. */
 const VCS_DIRS: ReadonlySet<string> = new Set([".git", ".svn", ".hg"])

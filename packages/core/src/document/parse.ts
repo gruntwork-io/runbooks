@@ -2302,11 +2302,13 @@ function kindOf(value: unknown): string {
 /**
  * What a path a block names is, when the loader didn't find it whole inside
  * the runbook's folder, or found a script file whose bytes are not text
- * (`FileText.notText`) at `path`.
+ * (`FileText.notText`) at `path`, or the parse found the files the block
+ * names pass the inputs it may read (`RUNBOOK_FILE_LIMITS.inputs`) at `path`.
  */
 type BadFileFact =
   | Exclude<FileFact, { readonly _tag: "Found" }>
   | { readonly _tag: "NotText"; readonly notText: NotText; readonly path: string }
+  | { readonly _tag: "OverLimit"; readonly limit: "inputs"; readonly path: string }
 
 /** The first of `texts` whose bytes are not text, as a `badFile` fact. */
 function notTextIn(texts: ReadonlyArray<FileText>): BadFileFact | undefined {
