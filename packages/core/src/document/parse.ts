@@ -88,7 +88,6 @@ import {
   distinctOutputs,
   referencesIn,
   rootReads,
-  type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
 
@@ -394,6 +393,17 @@ class Parse {
   private readonly blocks: Array<Walked | undefined> = []
   /** Every reference a block makes, in file order, checked once every block is known. */
   private readonly references: WrittenReference[] = []
+  /**
+   * Each file a block names that is read as a template, in the order named,
+   * with the block it is read for: its outputs are references the graph
+   * checks (`toCheck`).
+   */
+  private readonly templateFiles: Array<{
+    readonly named: NamedFile
+    readonly texts: ReadonlyArray<FileText>
+  }> = []
+  /** The blocks whose files read more distinct inputs than a block may (`RUNBOOK_FILE_LIMITS.inputs`), by index. */
+  private readonly pastInputs = new Set<number>()
   /** Attribute and expression nodes the literal check refused, which have no value to read. */
   private readonly refused = new Set<MdxNode>()
   /** The nodes at the top of the runbook, where a page is written. */
@@ -557,7 +567,7 @@ class Parse {
     const refused = new Set<string>()
     const edges = referenceGraph(
       blocks,
-      this.references,
+      this.toCheck(),
       this.registry,
       this.options.file,
       (code, message, span, more) => {
@@ -878,45 +888,66 @@ class Parse {
   }
 
   /**
-   * Each `{{ .outputs.<id>.<key> }}` in the files a block names, once for
-   * each file, at its first line in it (`distinctOutputs`), and each
-   * `{{ .inputs.<path> }}`, which joins the inputs its run is given
-   * (`NodeFields.inputs`) after its props'. The file's reads are taken as
-   * they are found, so a MiB of them is held only as the few outputs they read.
+   * Each `{{ .inputs.<path> }}` in the files a block names, which joins the
+   * inputs its run is given (`NodeFields.inputs`) after its props', and
+   * the files themselves, whose outputs `toCheck` reads when the graph asks
+   * for them. The block keeps at most `RUNBOOK_FILE_LIMITS.inputs` of the
+   * inputs: the file where it would keep one more is a `badFile`, once for
+   * the block, and its files are read no further for inputs.
    */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     const walked = this.blocks[named.index]
     const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
-    for (const { path: relative, text } of texts) {
-      const inFile = {
-        path: relative,
-        location: namedFileLocation(this.options.file, relative),
-      }
-      function* outputsOnly(): Generator<TemplateReference> {
-        for (const reference of referencesIn(text)) {
-          if (reference._tag !== "Input") yield reference
-          else if (!inputs.has(reference.path))
-            inputs.set(reference.path, {
-              path: reference.path,
-              ...(named.prop !== undefined ? { prop: named.prop } : {}),
-              span: reference.span,
-              inFile: relative,
-            })
+    read: for (const { path: relative, text } of texts) {
+      if (this.pastInputs.has(named.index)) break
+      for (const reference of referencesIn(text)) {
+        if (reference._tag !== "Input" || inputs.has(reference.path)) continue
+        if (inputs.size >= RUNBOOK_FILE_LIMITS.inputs) {
+          this.pastInputs.add(named.index)
+          this.badFile(named, { _tag: "OverLimit", limit: "inputs", path: relative })
+          break read
         }
-      }
-      for (const reference of distinctOutputs(outputsOnly())) {
-        this.references.push({
-          from: named.index,
+        inputs.set(reference.path, {
+          path: reference.path,
           ...(named.prop !== undefined ? { prop: named.prop } : {}),
-          target: reference.block,
-          targetAsWritten: reference.blockAsWritten,
-          source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
           span: reference.span,
-          inFile,
+          inFile: relative,
         })
       }
     }
+    this.templateFiles.push({ named, texts })
     if (walked !== undefined) this.blocks[named.index] = { ...walked, inputs: [...inputs.values()] }
+  }
+
+  /**
+   * Every reference the graph checks: those the blocks make in their
+   * props, then each `{{ .outputs.<id>.<key> }}` in the files they name,
+   * once for each file, at its first line in it (`distinctOutputs`). A
+   * file's are made one file at a time, as the graph takes them, and held
+   * no longer unless they make an edge: a folder's MiBs hold hundreds of
+   * thousands of reads, and any number of blocks may name it.
+   */
+  private *toCheck(): Generator<WrittenReference> {
+    yield* this.references
+    for (const { named, texts } of this.templateFiles) {
+      for (const { path: relative, text } of texts) {
+        const inFile = {
+          path: relative,
+          location: namedFileLocation(this.options.file, relative),
+        }
+        for (const reference of distinctOutputs(referencesIn(text))) {
+          yield {
+            from: named.index,
+            ...(named.prop !== undefined ? { prop: named.prop } : {}),
+            target: reference.block,
+            targetAsWritten: reference.blockAsWritten,
+            source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
+            span: reference.span,
+            inFile,
+          }
+        }
+      }
+    }
   }
 
   /** A warning at each reference in a script file (`scriptReferences`), at its line in the file. */
@@ -2271,11 +2302,13 @@ function kindOf(value: unknown): string {
 /**
  * What a path a block names is, when the loader didn't find it whole inside
  * the runbook's folder, or found a script file whose bytes are not text
- * (`FileText.notText`) at `path`.
+ * (`FileText.notText`) at `path`, or the parse found the files the block
+ * names pass the inputs it may read (`RUNBOOK_FILE_LIMITS.inputs`) at `path`.
  */
 type BadFileFact =
   | Exclude<FileFact, { readonly _tag: "Found" }>
   | { readonly _tag: "NotText"; readonly notText: NotText; readonly path: string }
+  | { readonly _tag: "OverLimit"; readonly limit: "inputs"; readonly path: string }
 
 /** The first of `texts` whose bytes are not text, as a `badFile` fact. */
 function notTextIn(texts: ReadonlyArray<FileText>): BadFileFact | undefined {
@@ -2342,6 +2375,10 @@ function overLimit(limit: RunbookFileLimit): string {
       return `holds over ${most} files and folders. A folder a block names may hold at most ${most}.`
     case "depth":
       return `is over ${most} folders deep. A folder a block names may nest folders at most ${most} deep.`
+    case "inputs": {
+      const count = most.toLocaleString("en-US")
+      return `is where the files a block names pass ${count} distinct inputs, each read as \`{{ .inputs.<name> }}\`. A block may read at most ${count}.`
+    }
   }
 }
 

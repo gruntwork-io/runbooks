@@ -91,11 +91,13 @@ const DOES: Record<Capability, string> = {
  * The edges `references` make between `blocks`, each reference that fails
  * reported and left out, and each `shown` one checked alone. Two
  * references with the same source between the same blocks make one edge,
- * at the first.
+ * at the first. Each reference is checked as it is taken from `references`
+ * and held no longer, unless it makes an edge, so a caller that makes them
+ * as they are asked for holds only those.
  */
 export function referenceGraph(
   blocks: ReadonlyArray<GraphBlock>,
-  references: ReadonlyArray<WrittenReference>,
+  references: Iterable<WrittenReference>,
   registry: Registry,
   file: string,
   report: Report,

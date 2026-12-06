@@ -21,7 +21,7 @@ import { type ConfigError, type ConfigWarning, MAX_ERRORS, MAX_WARNINGS } from "
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
-import type { FileFact } from "./files.ts"
+import { type FileFact, RUNBOOK_FILE_LIMITS } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import * as nearestModule from "./nearest.ts"
 import { fileProblem, parseRunbook, writtenProps } from "./parse.ts"
@@ -1974,6 +1974,108 @@ describe("parseRunbook", () => {
       ])
     })
 
+    // A file holds tens of thousands of reads of an input, each its own, and
+    // a block's node holds one entry for each.
+    describe("the inputs a block's files read", () => {
+      const MOST = RUNBOOK_FILE_LIMITS.inputs
+      /** A line of each of `count` reads of an input, by its own name, from `first`. */
+      const inputs = (count: number, first = 0) =>
+        Array.from({ length: count }, (_, index) => `{{ .inputs.f${first + index} }}`).join("\n")
+      /** Each of `files` is a folder the runbook names, with a file for each of its texts. */
+      const parsedWith = (
+        files: Readonly<Record<string, ReadonlyArray<string>>>,
+        source: string,
+        registry: Parameters<typeof parseRunbook>[1] = TOY_REGISTRY,
+      ) => {
+        const result = parseRunbook(
+          source,
+          registry,
+          { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          new Map(
+            Object.entries(files).map(([folder, texts]) => [
+              toPath(folder),
+              {
+                _tag: "Found",
+                hash: toHash(`sha256:${createHash("sha256").update(folder).digest("hex")}`),
+                texts: texts.map((text, index) => ({
+                  path: `${folder}/t${index}.txt`,
+                  text,
+                  bytes: Buffer.from(text),
+                  mode: 0o644,
+                })),
+              },
+            ]),
+          ),
+        )
+        if (result._tag === "Invalid") throw new Error("refused")
+        return { blocks: result.document.blocks, listed: configErrors(result) }
+      }
+      /** The block `t`'s node, for the one folder `files` it names, and the errors listed. */
+      const nodeOf = (text: ReadonlyArray<string>, source = '<Run id="t" path="files" />') => {
+        const { blocks, listed } = parsedWith({ files: text }, source)
+        const [node] = blocks
+        if (node === undefined) throw new Error("no block")
+        return { node, listed }
+      }
+
+      it("reads a block's files up to the most it may, each input once", () => {
+        const { node, listed } = nodeOf([inputs(MOST), inputs(MOST)])
+        expect(listed).toEqual([])
+        expect(node.inputs).toHaveLength(MOST)
+      })
+
+      it("refuses a block whose files read one input more, at the path it names, and keeps no more", () => {
+        const { node, listed } = nodeOf([inputs(MOST - 1), inputs(10, MOST - 1)])
+        expect(listed.map((error) => [error.code, error.location.prop])).toEqual([
+          ["badFile", "path"],
+        ])
+        expect(listed[0]?.location.block).toEqual({ tag: "Run", id: "t" })
+        expect(listed[0]?.message).toContain("files/t1.txt")
+        expect(listed[0]?.message).toContain("1,000 distinct inputs")
+        expect(node.inputs).toHaveLength(MOST)
+        expect(node._tag).toBe("Misconfigured")
+      })
+
+      it("refuses it once, however many of the files in a folder it names pass the limit", () => {
+        const { listed } = nodeOf([inputs(MOST), inputs(5, MOST), inputs(5, MOST + 5)])
+        expect(listed.map((error) => error.code)).toEqual(["badFile"])
+      })
+
+      // A block names each of its paths as its own, and reads them one after another.
+      it("refuses it once, however many of the paths it names pass the limit", () => {
+        // Run, which also names the paths in its `args`.
+        const Three = defineTask({
+          ...TOY_REGISTRY.Run,
+          name: "Three",
+          runbookFiles: (p) =>
+            [p.path, ...(p.args ?? [])].flatMap((path) =>
+              path === undefined ? [] : [toPath(path)],
+            ),
+        })
+        const { blocks, listed } = parsedWith(
+          { a: [inputs(MOST)], b: [inputs(5, MOST)], c: [inputs(5, MOST + 5)] },
+          '<Three id="t" path="a" args={["b", "c"]} />',
+          { ...TOY_REGISTRY, Three },
+        )
+        // Where it passes the limit, in the second path, and none after.
+        expect(listed.map((error) => error.code)).toEqual(["badFile"])
+        expect(listed[0]?.message).toContain("b/t0.txt")
+        expect(blocks[0]?.inputs).toHaveLength(MOST)
+      })
+
+      it("counts the inputs of each block alone, and the inputs its props read among them", () => {
+        // `t` reads MOST inputs in its files, and `u` the same MOST and `p0` in its props.
+        const source = [
+          `<Run id="t" path="files" />`,
+          `<Run id="u" command="{{ .inputs.p0 }}" path="files" />`,
+        ].join("\n\n")
+        const { listed } = parsedWith({ files: [inputs(MOST)] }, source)
+        expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
+          ["badFile", "u"],
+        ])
+      })
+    })
+
     it("searches for an unknown block's suggestion only for an error it lists", () => {
       const search = spyOn(nearestModule, "nearest")
       try {
@@ -3099,6 +3201,18 @@ describe("what is wrong with a file in a folder a block names", () => {
     ],
   ] as const)("quotes the path of a file that %s, marked", (_, fact, said) => {
     expect(fileProblem(folder, fact)).toBe(said)
+  })
+
+  it("says where the files a block names pass the inputs it may read, which the parse finds", () => {
+    expect(fileProblem(folder, { _tag: "OverLimit", limit: "inputs", path: inside })).toBe(
+      `, and ${marked} in it is where the files a block names pass 1,000 distinct inputs, each read as \`{{ .inputs.<name> }}\`. A block may read at most 1,000.`,
+    )
+  })
+
+  it("lets the loader name no limit it doesn't find, the inputs a block's files read among them", () => {
+    // @ts-expect-error: the loader never finds the inputs a block's files read: the parse counts them.
+    const found: FileFact = { _tag: "OverLimit", limit: "inputs", path: inside }
+    expect(found._tag).toBe("OverLimit")
   })
 
   it("cuts a path of 200,000 characters at 1,024", () => {

@@ -71,11 +71,11 @@ export type FileFact =
   /** A file or folder that can't be read. */
   | { readonly _tag: "Unreadable"; readonly path: string }
   /**
-   * Over one of `RUNBOOK_FILE_LIMITS`, at `path`: the file or the folder too
-   * deep, or the folder named, for its file count or total bytes. Nothing
-   * of it is kept.
+   * Over one of `RUNBOOK_FILE_LIMITS` the loader counts, at `path`: the file
+   * or the folder too deep, or the folder named, for its file count or total
+   * bytes. Nothing of it is kept.
    */
-  | { readonly _tag: "OverLimit"; readonly limit: RunbookFileLimit; readonly path: string }
+  | { readonly _tag: "OverLimit"; readonly limit: LoadedFileLimit; readonly path: string }
 
 /**
  * The most a path a block names may hold. A runbook is its author's, so a
@@ -91,9 +91,21 @@ export const RUNBOOK_FILE_LIMITS = {
   entries: 2000,
   /** Folders inside the one named, one in another. */
   depth: 16,
+  /**
+   * Distinct inputs (`{{ .inputs.<name> }}`) the files a block names read
+   * between them, which the parse makes of the files, not the loader. A
+   * file holds tens of thousands, each its own, and a runbook any number
+   * of blocks. The most a template folder in testdata/ reads is 10, and the
+   * most entries under `variables:` in a boilerplate.yml there is 39
+   * (demo2/_infra-live-root), so this is over 25 times the larger.
+   */
+  inputs: 1000,
 } as const
 
 export type RunbookFileLimit = keyof typeof RUNBOOK_FILE_LIMITS
+
+/** The limits the loader counts: all but `inputs`, which the parse does (`BadFileFact`). */
+export type LoadedFileLimit = Exclude<RunbookFileLimit, "inputs">
 
 /** Version control folders: neither hashed nor given to a run. */
 const VCS_DIRS: ReadonlySet<string> = new Set([".git", ".svn", ".hg"])

@@ -70,7 +70,7 @@ The form's fields come from the `boilerplate.yml` in `path`'s folder, as an [Inp
 
 Each file reads the form's values by name, such as `{{ .VpcName }}`, and again under `.inputs`, such as `{{ .inputs.VpcName }}`. It reads another block's outputs under `.outputs`, such as `{{ .outputs.create_account.account_id }}`. The block waits for each block whose outputs its files read, and a file that reads an output of a block the runbook doesn't have is a configuration error.
 
-The block also waits for each value its files read under `.inputs` to have one, as a [Command](/authoring/blocks/command/#setting-variables-with-env) waits for the values its `env` reads: an empty field counts as no value unless it has a `default`, and the block names the field it waits for. A value read by name, such as `{{ .VpcName }}`, doesn't hold the block.
+The block also waits for each value its files read under `.inputs` to have one, as a [Command](/authoring/blocks/command/#setting-variables-with-env) waits for the values its `env` reads: an empty field counts as no value unless it has a `default`, and the block names the field it waits for. A value read by name, such as `{{ .VpcName }}`, doesn't hold the block. The files read at most 1,000 distinct inputs between them: where they read one more, the block is a configuration error at its `path`, naming that file.
 
 A `boilerplate.yml` is one of the files it reads. A variable whose linked default is `{{ .inputs.Team }}-vpc` holds the block while `Team` is empty, and one written `{{ .Team }}-vpc` doesn't.
 
@@ -118,6 +118,8 @@ An agent generates and updates as it runs any block. It sees whether the block i
 A template that can't be rendered fails the block with the `boilerplate` CLI's reason. Each value and output the template reads is `<redacted>` in it, a sensitive one or not, wherever the CLI quotes it, as given or escaped. A short value, such as `1` or `dev`, is redacted wherever that text appears in the reason.
 
 A render that takes over 2 seconds, the time limit of a [`<Command>`](/authoring/blocks/command/)'s preview, is stopped, and the block fails, saying the render took too long. That holds for Generate, for Update, and for the check of what Update would change, which shows why instead of the changes.
+
+On macOS and Linux, a render whose `boilerplate` CLI holds more than 1 GiB of memory is stopped too, and the block fails, saying so and what to change: make the template render less, or split its largest file into several. On Windows it has no such limit. The CLI holds each file whole while it renders it, four and a half to six and a half times its size by how the template builds it, so a template that repeats its text to hundreds of megabytes reaches 1 GiB in a fraction of a second, before the 2 seconds are up and before the 64 MiB limit below is measured. One file of 61 MiB takes 280 to 390 MiB, and the same text in eight files 76 to 160 MiB.
 
 <Aside type="caution">
 A template may not run anything, or write outside its folder:

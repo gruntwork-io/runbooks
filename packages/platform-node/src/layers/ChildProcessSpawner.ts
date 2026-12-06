@@ -22,6 +22,7 @@ import type {
 import { SpawnError } from "@runbooks/core/errors"
 import { neverRejects } from "@runbooks/core/errors/bug"
 import { lineSplitter } from "./lineSplitter.ts"
+import { watchMemory } from "./watchMemory.ts"
 
 /** How often the spawner checks a run's log channel files for new lines. */
 const LOG_CHANNEL_POLL_MS = 100
@@ -275,6 +276,16 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         }
       }
 
+      // The process's memory, read as it runs when it has a limit. A process
+      // past it is killed at once: one that grows that fast has no grace to
+      // spend, and what it holds is not worth cleaning up.
+      let overMemory = false
+      if (options?.maxMemoryBytes !== undefined)
+        watchMemory(proc, options.maxMemoryBytes, () => {
+          overMemory = true
+          killGroup("SIGKILL")
+        })
+
       const pipes = [proc.stdout, proc.stderr].filter((pipe) => pipe !== null)
       let pending = 0
       let paused = false
@@ -474,7 +485,12 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         return neverRejects("the stop of a process group", () => started)
       })
 
-      const spawned: SpawnedProcess = { output, exitCode, kill }
+      const spawned: SpawnedProcess = {
+        output,
+        exitCode,
+        overMemoryLimit: Effect.sync(() => overMemory),
+        kill,
+      }
       // Whichever fires first wins; Effect.callback ignores later resumes, so a
       // post-spawn "error" event is handled by exitPromise above instead.
       proc.once("spawn", () => {
