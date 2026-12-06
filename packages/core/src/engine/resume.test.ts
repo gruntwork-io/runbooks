@@ -239,8 +239,9 @@ const branched = defineTask({
  * `<Run>` whose runs find a count (`FINDERS`), and `<Checked>`, a
  * `<Clone>` that checks a resumed run (`checked`), and `<Plans>`, a `<Run>`
  * that leaves a plan in `$RUNBOOK_PLAN_DIR` for each unit in `args`, each
- * creating 500 resources when its command is `big`, else one. An output
- * whose key starts with `secret` is sensitive.
+ * creating 500 resources when its command is `big`, else one, and then
+ * fails when its command is `fails`. An output whose key starts with
+ * `secret` is sensitive.
  */
 const REGISTRY = {
   ...TOY_REGISTRY,
@@ -268,6 +269,8 @@ const REGISTRY = {
             yield* fs.mkdir(at, { recursive: true })
             yield* fs.writeFile(`${at}/tfplan.json`, planOf(unit, p.command === "big" ? 500 : 1))
           }
+          if (p.command === "fails")
+            return yield* new TaskFailed({ message: "The script exited 1." })
         }).pipe(Effect.mapError(() => new TaskFailed({ message: "The plan was not written." }))),
       ),
   }),
@@ -1880,6 +1883,23 @@ describe("a resumed run's plan", () => {
         expect(again).not.toHaveProperty("fromEarlierRun")
       }),
     )
+  })
+
+  it("is saved with a run that failed, which comes back failed with it", async () => {
+    const on = machine('<Plans id="p" command="fails" args={["live/app"]} />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+        expect((yield* rb.task("p")).status).toMatchObject({ _tag: "Failed" })
+      }),
+    )
+    const task = await start(on, Effect.flatten(Effect.map(open, (rb) => rb.task("p"))))
+    expect(task.status).toMatchObject({ _tag: "Failed" })
+    expect(task.plan?.summary.units.map((u) => u.name)).toEqual(["live/app"])
+    expect(task.plan?.fromEarlierRun).toBe(true)
   })
 
   // So the plan, the log, the files and the findings leave a saved run room for its outputs.
