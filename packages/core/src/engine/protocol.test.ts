@@ -1525,6 +1525,7 @@ describe("engine protocol", () => {
       | "span"
       | "title"
       | "description"
+      | "descriptionTree"
       | "autoCollapse"
       | "step"
       | "effects"

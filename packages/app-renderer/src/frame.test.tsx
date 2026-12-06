@@ -1902,6 +1902,47 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).not.toContain(".outputs")
   })
 
+  it("draws a description's markdown as the tree the engine sent, the filled one in place of the written one, and its text where there is no tree", () => {
+    const tree = (bold: string): TreeNode => ({
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "strong", children: [{ type: "text", value: bold }] },
+            { type: "text", value: " and " },
+            { type: "inlineCode", value: "code" },
+          ],
+        },
+      ],
+    })
+    const withShown = (
+      shown: Record<string, unknown> | undefined,
+      block: Record<string, unknown>,
+    ) => {
+      const live = makeLiveStore()
+      live.set({
+        blocks: new Map([["setup", view("setup", { _tag: "Idle" })]]),
+        shown: new Map(shown === undefined ? [] : [[0, { index: 0, ...shown }]]),
+      })
+      return page({ ...followingViews(), live }, placed({ id: "setup", ...block }))
+    }
+    const written = { description: "**Bold** and `code`", descriptionTree: tree("Bold") }
+    expect(withShown(undefined, written)).toContain(
+      '<p class="block-description"><strong>Bold</strong> and <code>code</code></p>',
+    )
+    // The filled description is the one drawn; one with no tree of its own is its text, never the written tree.
+    expect(
+      withShown({ description: "**Ada** and `x`", descriptionTree: tree("Ada") }, written),
+    ).toContain('<p class="block-description"><strong>Ada</strong> and <code>code</code></p>')
+    expect(withShown({ description: "**Ada** and `x`" }, written)).toContain(
+      '<p class="block-description">**Ada** and `x`</p>',
+    )
+    expect(withShown(undefined, { description: "**Bold**" })).toContain(
+      '<p class="block-description">**Bold**</p>',
+    )
+  })
+
   it("gives a display block's and a form's view the values the engine sent it, and none to another", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, values }) => (
       <div className="toy">{JSON.stringify([props, values ?? "none"])}</div>

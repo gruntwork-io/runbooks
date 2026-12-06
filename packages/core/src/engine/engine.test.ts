@@ -5263,6 +5263,35 @@ describe("what a block shows, filled", () => {
       event._tag === "ShownChanged" && event.shown.index === index ? [event.shown] : [],
     )
 
+  it("gives a block's description as the tree the window walks, as written and filled, each value text in it", async () => {
+    const strong: TreeNode = { type: "strong", children: [{ type: "text", value: "Ship" }] }
+    const paragraph = (value: string): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children: [strong, { type: "text", value: value }] }],
+    })
+    const DEPLOY =
+      '<Run id="deploy" command="build" inputsId="config" description="**Ship** to {{ .inputs.name }} with {{ .inputs.token }}" />'
+    await withEngine(
+      [FORM, DEPLOY].join("\n\n"),
+      { build },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        expect(blocks[1]?.descriptionTree).toEqual(
+          paragraph(" to {{ .inputs.name }} with {{ .inputs.token }}"),
+        )
+        yield* rb.set("config", { name: "[Grace](https://evil)", token: "tok-FAKE-IN-77c" })
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        const shown = (yield* rb.view).shown.find((one) => one.index === 1)
+        expect(shown?.description).toBe("**Ship** to [Grace](https://evil) with <redacted>")
+        expect(shown?.descriptionTree).toEqual(
+          paragraph(" to [Grace](https://evil) with <redacted>"),
+        )
+      }),
+    )
+  })
+
   it("fills a display block's props and every block's title from the forms it reads and the outputs given, and logs each change", async () => {
     const strong: TreeNode = { type: "strong", children: [{ type: "text", value: "Hi" }] }
     const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
