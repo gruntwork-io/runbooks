@@ -1663,3 +1663,52 @@ describe("the AWS fake, refusing the settings it was configured with", () => {
     expect(await configuredWith({ defaultRegion: "eu-west-1" })).toBe("accepted")
   })
 })
+
+describe("the AWS fake, marking what it gives a run", () => {
+  /** What a run gets from keys found in the environment under `environment`, by name: whether it is sensitive, and where it goes. */
+  const valuesOf = (environment: Record<string, string>) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const providers = yield* CredentialProviders
+          const provider = yield* providers.open("aws", {
+            stateDir: "/state/s1/aws",
+            environment: new Map(
+              Object.entries(environment).map(([name, text]) => [name, Redacted.make(text)]),
+            ),
+            caBundleFile: Option.none(),
+            proxy: Option.none(),
+            settings: {},
+          })
+          yield* provider.describe
+          yield* provider.detect([{ kind: "env", prefix: Option.none() }], {
+            pins: {},
+            requirements: [],
+          })
+          const env = yield* provider.env
+          return Object.fromEntries(
+            env.values.map((value) => [value.name, { sensitive: value.sensitive, to: value.to }]),
+          )
+        }),
+      ).pipe(
+        Effect.orDie,
+        Effect.provide(fakeCredentialProviders({ aws: AWS_FAKE })),
+        Effect.provide(Layer.succeed(FileSystem, testFileSystem({}, ["/state/s1/aws"]))),
+      ),
+    )
+
+  it("marks the secret key and the session token sensitive, and the access key id and expiry not, as the plugin does", async () => {
+    const values = await valuesOf({
+      AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
+      AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+      AWS_SESSION_TOKEN: "fake-session-token-0001",
+      AWS_CREDENTIAL_EXPIRATION: "2036-01-02T03:04:05Z",
+    })
+    expect(values).toMatchObject({
+      AWS_ACCESS_KEY_ID: { sensitive: false, to: ["env", "output"] },
+      AWS_SECRET_ACCESS_KEY: { sensitive: true },
+      AWS_SESSION_TOKEN: { sensitive: true, to: ["env", "output"] },
+      AWS_CREDENTIAL_EXPIRATION: { sensitive: false, to: ["env", "output"] },
+    })
+  })
+})
