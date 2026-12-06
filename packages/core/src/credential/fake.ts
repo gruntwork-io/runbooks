@@ -78,6 +78,18 @@ export interface FakeLogin {
   readonly authType?: string
 }
 
+/** What a run gets under a field's names when no sign-in typed a value in the field (`FakeScript.fieldDefaults`). */
+export interface FakeFieldDefault {
+  /** What it gets when the setting names none, as AWS gives us-east-1. Absent: nothing. */
+  readonly otherwise?: string
+  /**
+   * A sign-in that gave the field empty asks for none from the block, as
+   * the Google plugin reads an empty Default Region: it gets nothing, not the
+   * setting's. Absent, an empty field is as one left out.
+   */
+  readonly emptyAsksForNone?: true
+}
+
 export interface FakeMethod {
   readonly name: string
   readonly label: string
@@ -225,9 +237,18 @@ export interface FakeScript {
    * `env` gives what the sign-in held in it, as the AWS plugin gives a run
    * its Default Region as AWS_REGION and the Google plugin gives its as
    * three. A sign-in that left the field out, or gave it empty, gives
-   * nothing under them.
+   * nothing under them, unless `fieldDefaults` says what the plugin gives
+   * instead.
    */
   readonly fieldNames?: { readonly [field: string]: string | ReadonlyArray<string> }
+  /**
+   * By the name of a field `fieldNames` lists: what `env` gives under its
+   * names when no sign-in typed a value in it, as the plugins give a run the
+   * block's Default Region (the setting `configure` got under the field's
+   * own name) when the sign-in names none, and to a login that was found,
+   * which signed in with no field.
+   */
+  readonly fieldDefaults?: { readonly [field: string]: FakeFieldDefault }
   /**
    * By the name of a sign-in field: what the real plugin checks of its
    * value, as the words of the refusal for a value it refuses, none for a
@@ -415,7 +436,7 @@ interface SignedIn {
   readonly login: FakeLogin
   readonly method: string
   readonly selected: Map<string, Wire.Target | null>
-  /** What the sign-in held in each field `fieldNames` names, by field: none for a detected login. */
+  /** What the sign-in held in each field `fieldNames` names, by field, empty ones too: none for a detected login. */
   readonly fields: ReadonlyMap<string, string>
   /** The warnings the sign-in itself gave, as a setting that is gone (`FakeMethod.staleSetting`). */
   readonly notes: ReadonlyArray<string>
@@ -428,6 +449,8 @@ interface Configured {
   readonly limits: { readonly [method: string]: number }
   /** Each setting the script lists that `configure` gave, with its value. */
   readonly settings: ReadonlyArray<readonly [setting: string, value: string]>
+  /** Every setting `configure` gave, by name, as it gave it. */
+  readonly given: { readonly [setting: string]: string }
 }
 
 /** `method`'s fields, with the choices its machine gives some of them in `environment`. */
@@ -509,6 +532,7 @@ export const fakeCredentialPlugin =
             stateDir: wire.stateDir,
             limits: wire.callTimeoutsMillis,
             settings,
+            given: wire.settings ?? {},
           }
           return {
             methods: script.methods.map((method) => ({
@@ -813,12 +837,13 @@ export const fakeCredentialPlugin =
             )
           const selected = yield* accept(script, login, wire.pins, wire.requirements)
           const held = new Map(
-            method.fields.flatMap(({ name, secret }) => {
-              const value = fields[name] ?? ""
-              return secret || value === "" || !Object.hasOwn(script.fieldNames ?? {}, name)
+            method.fields.flatMap(({ name, secret }) =>
+              secret ||
+              !Object.hasOwn(fields, name) ||
+              !Object.hasOwn(script.fieldNames ?? {}, name)
                 ? []
-                : [[name, value] as const]
-            }),
+                : [[name, fields[name] ?? ""] as const],
+            ),
           )
           return identityOf(
             yield* signInWith(
@@ -934,10 +959,11 @@ export const fakeCredentialPlugin =
                   file: false,
                 })
           }
-          for (const [field, value] of state.fields) {
-            const named = script.fieldNames?.[field] ?? []
-            for (const name of typeof named === "string" ? [named] : named)
-              values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
+          for (const [field, named] of Object.entries(script.fieldNames ?? {})) {
+            const value = fieldValueOf(config, state, field)
+            if (value !== undefined)
+              for (const name of typeof named === "string" ? [named] : named)
+                values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
           }
           const fileNames = fakeName(script, "credentialsFile")
           if (script.file === true && fileNames.length > 0) {
@@ -1031,6 +1057,26 @@ export const trimLikeRust = (text: string): string => {
   while (start < end && WHITE_SPACE.test(text.charAt(start))) start += 1
   while (end > start && WHITE_SPACE.test(text.charAt(end - 1))) end -= 1
   return text.slice(start, end)
+}
+
+/**
+ * What a run gets under the names of sign-in field `field`: what the sign-in
+ * typed in it, or else what `FakeScript.fieldDefaults` gives: the setting of
+ * the field's own name, read as `trimmedFields` says, else the default's
+ * `otherwise`.
+ */
+const fieldValueOf = (config: Configured, state: SignedIn, field: string): string | undefined => {
+  const typed = state.fields.get(field)
+  if (typed !== undefined && typed !== "") return typed
+  const defaults = config.script.fieldDefaults
+  const fallback =
+    defaults !== undefined && Object.hasOwn(defaults, field) ? defaults[field] : undefined
+  if (fallback === undefined || (typed === "" && fallback.emptyAsksForNone === true))
+    return undefined
+  const given = Object.hasOwn(config.given, field) ? config.given[field] : undefined
+  const setting =
+    given === undefined || config.script.trimmedFields !== true ? given : trimLikeRust(given)
+  return setting === undefined || setting === "" ? fallback.otherwise : setting
 }
 
 /** A sign-in's fields as a plugin that trims them reads them (`FakeScript.trimmedFields`). */

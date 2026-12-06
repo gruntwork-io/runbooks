@@ -25,10 +25,10 @@ variables:
   defaultRegion="{{ .inputs.Region }}"
 />
 
-`deploy` gets `google`'s account and project through `envFrom`.
+`deploy` gets `google`'s account, project and region through `envFrom`, the region under each of the plugin's three names.
 
 <Command
   id="deploy"
   envFrom={["google"]}
-  command={`test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod || exit 7`}
+  command={`test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com && test "$GOOGLE_CLOUD_PROJECT" = fake-project-prod && test "$GOOGLE_CLOUD_REGION" = europe-west1 && test "$CLOUDSDK_COMPUTE_REGION" = europe-west1 && test "$GOOGLE_REGION" = europe-west1 || exit 7`}
 />

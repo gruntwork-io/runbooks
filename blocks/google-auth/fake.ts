@@ -7,8 +7,8 @@
  * credentials file under GOOGLE_APPLICATION_CREDENTIALS and
  * CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE, readable by its owner only, the
  * project under its three names, the account as CLOUDSDK_CORE_ACCOUNT, the
- * block's zone under its two, and the credential's type as the output
- * GOOGLE_AUTH_TYPE. Its logins:
+ * block's zone under its two, its region under its three (below), and the
+ * credential's type as the output GOOGLE_AUTH_TYPE. Its logins:
  *
  * - Service Account Key `fake-google-key-0001`: a service account of the
  *   project fake-project-prod, which it comes with, as a key comes with its
@@ -40,8 +40,9 @@
  * plugin's sign-in does, which refuses both and neither, and says so in its
  * describe, so the form asks for one. Every method takes an optional
  * Default Region, which a run gets as the plugin gives it: under all three
- * of its names. A sign-in that gives it empty gets none, which the plugin
- * reads as "no region from the runbook". A Default Region that is no name,
+ * of its names. A login that is found, or a sign-in that gives it none, gets
+ * the block's `defaultRegion`; a sign-in that gives it empty gets none, which
+ * the plugin reads as "no region from the runbook". A Default Region that is no name,
  * and a block setting other than `defaultRegion` and `defaultZone`, or one
  * of those that is no name, are refused in the plugin's words. As the plugin
  * does, it trims each sign-in field and each setting as Rust's `str::trim`
@@ -286,6 +287,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   },
   trimmedFields: true,
   fieldNames: { defaultRegion: REGION_NAMES },
+  fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },
   fieldChecks: { defaultRegion: regionCheck },
   settingChecks,
   methods: [
