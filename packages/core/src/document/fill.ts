@@ -28,7 +28,7 @@ import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
-import { markdownTree } from "./markdown.ts"
+import { drawsAsMarkdown, markdownTree } from "./markdown.ts"
 import {
   type ActionHolds,
   type Condition,
@@ -106,8 +106,9 @@ export function fillWithin(
 /**
  * `text`, the author's markdown, filled from `sources` as the tree the
  * window walks (`markdownTree`), each value text in it: a value is never
- * parsed. Undefined where the tree nests too deep to draw, or the text
- * holds more references than there are holes.
+ * parsed. Undefined where the tree nests too deep to draw, the text is too
+ * long to draw as markdown (`drawsAsMarkdown`), as written, or it holds more
+ * references than there are holes.
  */
 export function fillMarkdown(text: string, sources: FillSources): Filled<TreeNode | undefined> {
   const taken = new Set(Array.from(text.matchAll(HOLES), ([hole]) => hole))
@@ -125,7 +126,7 @@ export function fillMarkdown(text: string, sources: FillSources): Filled<TreeNod
     return at
   }
   const { value, missing } = filledWith(text, sources, hole, "inputs", Number.POSITIVE_INFINITY)
-  const tree = short ? undefined : markdownTree(value)
+  const tree = short || !drawsAsMarkdown(text) ? undefined : markdownTree(value)
   if (tree === undefined) return { value: undefined, missing }
   const put = (node: TreeNode): TreeNode =>
     Object.fromEntries(

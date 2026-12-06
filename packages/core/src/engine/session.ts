@@ -157,7 +157,7 @@ import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
-import { markdownTree } from "../document/markdown.ts"
+import { blockMarkdownTree, markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import { blockName } from "../document/graph.ts"
 import {
@@ -1812,7 +1812,7 @@ function documentViewOf(
     tree: document.tree,
     blocks: document.blocks.map((node): DocumentBlock => {
       const { title, description, autoCollapse } = node.shared
-      const descriptionTree = description === undefined ? undefined : markdownTree(description)
+      const descriptionTree = description === undefined ? undefined : blockMarkdownTree(description)
       const { block } = node
       const noun =
         block.class === "display" && topLevel.has(node.index) ? block.page?.noun : undefined
@@ -1837,7 +1837,7 @@ function documentViewOf(
           ? { _tag: "Misconfigured", ...placed, class: "display", ...page, errors: node.errors }
           : { _tag: "Misconfigured", ...placed, class: node.class, errors: node.errors }
       const sent = props.get(node.index)
-      const markdown = markdownOf(block, sent, node.props, markdownTree)
+      const markdown = markdownOf(block, sent, node.props, blockMarkdownTree)
       const content = {
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
@@ -4298,7 +4298,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             shows.node.block,
             shows.written,
             shows.node.props,
-            Result.isSuccess(filled) ? (text) => fillMarkdown(text, sources).value : markdownTree,
+            Result.isSuccess(filled)
+              ? (text) => fillMarkdown(text, sources).value
+              : blockMarkdownTree,
           )
     return {
       index: node.index,

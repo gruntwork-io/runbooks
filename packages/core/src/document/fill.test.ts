@@ -13,6 +13,7 @@ import {
   referencesIn,
   unfilledPart,
 } from "./fill.ts"
+import { MAX_BLOCK_MARKDOWN_CHARS } from "./markdown.ts"
 import { MAX_NESTING } from "./mdx.ts"
 
 /**
@@ -280,6 +281,16 @@ describe("a markdown fill", () => {
     })
     // Today's app fills first and parses after: the same text made a link, an image and a heading.
     expect(fill("{{ .inputs.env }}", sources({ env: evil })).value).toBe(evil)
+  })
+
+  it("gives no tree for text of more than MAX_BLOCK_MARKDOWN_CHARS characters as written, and still names the references it has no value for", () => {
+    const reference = "{{ .inputs.env }} {{ .inputs.gone }}"
+    const upTo = `${"a".repeat(MAX_BLOCK_MARKDOWN_CHARS - reference.length)}${reference}`
+    expect(fillMarkdown(upTo, sources({ env: "prod" })).value).toBeDefined()
+    expect(fillMarkdown(`${upTo}a`, sources({ env: "prod" }))).toEqual({
+      value: undefined,
+      missing: ["{{ .inputs.gone }}"],
+    })
   })
 
   it("puts a value in the author's code, link URL and image URL as their text, and a secret as <redacted>", () => {
