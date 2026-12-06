@@ -1132,9 +1132,10 @@ describe("a runbook a later launch names", () => {
   })
 
   it("tells the window each line cut to its first 300 characters, and how many it cut, while the log has it whole", async () => {
-    const refused = path.join(folder, "refused.mdx")
-    const tag = "A".repeat(100_000)
-    writeFileSync(refused, `# Refused\n\n<${tag} />\n`)
+    // The name of a block is quoted at 60 characters, so what makes the line long is the path, which
+    // the line starts with: a file name of the most a folder holds (255 bytes) and the message after it.
+    const refused = path.join(folder, `${"r".repeat(200)}.mdx`)
+    writeFileSync(refused, "# Refused\n\n<Nope />\n")
     await serveLater(
       FIXTURE,
       [{ argument: refused, startedIn: folder, inPlace: true }],
@@ -1145,7 +1146,7 @@ describe("a runbook a later launch names", () => {
     expect(line).toStartWith(`${refused}:3:1: `)
     expect(line).toMatch(/^[^]{300}… \([\d,]+ characters cut\)$/)
     const whole = logged.find((said) => said.startsWith(`  ${refused}:3:1: `)) ?? ""
-    expect(whole).toContain(tag)
+    expect(whole).toEndWith("Otherwise, check its name.")
     const cut = Number(/\(([\d,]+) characters cut\)$/.exec(line ?? "")?.[1]?.replaceAll(",", ""))
     expect(300 + cut).toBe(whole.length - "  ".length)
   })
@@ -1309,14 +1310,23 @@ describe("a launch that names no runbook", () => {
           const client = yield* pageClient()
           const waiting = yield* makeLaterLaunches()
           const shown: string[] = []
-          const launches = launchesOf(first, waiting, shown)
+          // Each show, as main makes it: the test waits for them, not for a time.
+          const eachShow = yield* Queue.unbounded<void>()
+          const launches: Launches = {
+            ...launchesOf(first, waiting, shown),
+            show: () => {
+              shown.push("shown")
+              Queue.offerUnsafe(eachShow, undefined)
+            },
+          }
           for (const launch of later) waitToOpen(waiting, launch, launches.log)
           yield* serveLaunch(protocol, launches).pipe(
             Effect.provide(launchEngine()),
             Effect.forkScoped,
           )
-          yield* until(() => shown.length === shows)
-          yield* settle
+          // Main serves the page only once the first launch's open is done,
+          // and shows a later launch's runbook once its open is done.
+          yield* Queue.takeN(eachShow, shows)
           const sessions = yield* client.ListSessions()
           return { sessions: sessions.map(({ session, path: file }) => ({ session, file })), shown }
         }),

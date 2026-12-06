@@ -66,7 +66,7 @@ import { createServer, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Option, Redacted, Schema } from "effect"
-import { FAKE_SCRIPT } from "@runbooks/core/credential/fake"
+import { FAKE_SCRIPT, type FakeScript } from "@runbooks/core/credential/fake"
 import type { ProviderConfig } from "@runbooks/core/credential/provider"
 import type { PluginEntry } from "@runbooks/core/plugin/transport"
 import {
@@ -166,6 +166,22 @@ credentialProviderContract("the fake, as a process", {
   }),
 })
 
+/** The fake with a level that checks targets and signs in to them, as the Azure plugin's tenants are. */
+const REACHING: FakeScript = {
+  ...FAKE_SCRIPT,
+  reach: { level: "account", refused: { "222222222222": "needsMfa" }, idPattern: "^[0-9]{12}$" },
+}
+
+credentialProviderContract("the fake with a level that checks targets, as a process", {
+  scenarios: {
+    ...FAKE_SCENARIOS,
+    reach: { level: "account", id: "111111111111", notAnId: "not an account id" },
+  },
+  open: subject("fake", (binDir) => installFake(binDir), {
+    settings: { fakeScript: JSON.stringify(REACHING) },
+  }),
+})
+
 /**
  * The offline scenarios for the AWS plugin: refused before it reaches the
  * network (a missing field, a pin that is no account id, a start URL that
@@ -242,6 +258,12 @@ const AZURE_OFFLINE: ContractScenarios = {
   waitingSignIn: {
     method: "device_code",
     fields: { tenantId: "00000000-0000-0000-0000-000000000002" },
+  },
+  // Its tenants: reach and signInTo take a tenant's GUID, and answer text that is no GUID unknown, or invalidParams.
+  reach: {
+    level: "tenant",
+    id: "00000000-0000-0000-0000-000000000002",
+    notAnId: "not a tenant id",
   },
   giveUpAfterMillis: 2_000,
 }

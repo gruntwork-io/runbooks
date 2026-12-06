@@ -543,6 +543,15 @@ export const proofHolds = (proof: Proof, textOf: (file: string) => string): bool
 const SKIPS =
   /(?<![\w$.])(?:test|it|describe|testInfo)(?:\s*\.\s*(?:describe|serial|parallel))*\s*\.\s*(?:skip|fixme|fail)\s*\(/gu
 
+/**
+ * A call that focuses a test: `test.only(`, `it.only(`, `describe.only(`,
+ * `test.describe.serial.only(`. It runs alone, and every other test in the
+ * run is left unrun, so it counts against each case in the file, not only
+ * the one it is on.
+ */
+const FOCUSES =
+  /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*(?:describe|serial|parallel))*\s*\.\s*only\s*\(/gu
+
 /** A test or describe declared with its title: `test("…"`, `it.skip("…"`, `test.describe.serial("…"`. */
 const DECLARED = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*\w+)*\s*\(\s*["'`]/gu
 
@@ -556,6 +565,76 @@ function closing(code: string, open: number): number {
   return code.length
 }
 
+/** Each test, it or describe declared with a title in `code`, from its callee to its closing parenthesis. */
+const declaredIn = (code: Code): ReadonlyArray<Span> =>
+  [...code.code.matchAll(DECLARED)].map(({ index }) => ({
+    start: index,
+    end: closing(code.code, code.code.indexOf("(", index)),
+  }))
+
+/**
+ * The titles of the describes around the test case at `span` (`caseIn`),
+ * outermost first, as written: `test.describe("Finish", …` is "Finish".
+ */
+export function describesAround(code: Code, span: Span): ReadonlyArray<string> {
+  return [...code.code.matchAll(DECLARED)].flatMap(({ 0: head, index }) => {
+    const around =
+      index < span.start - 1 && closing(code.code, code.code.indexOf("(", index)) >= span.end
+    if (!around || !/\bdescribe\b/u.test(head)) return []
+    const from = index + head.length
+    return [code.text.slice(from, code.text.indexOf(head.slice(-1), from))]
+  })
+}
+
+/** A top-level declaration of a file that starts a line: `const NAME`, `async function NAME`. */
+const DECLARATION = /^(?:export\s+)?(?:async\s+)?(?:const|let|var|function\*?|class)\s+([\w$]+)/u
+
+/**
+ * The text of each top-level declaration in `code`, by its name: from the
+ * line it starts on, in column 0, to the next line that starts a statement
+ * there (not a closing bracket, nor inside a template, whose text is blank
+ * in `code`). Its text is as written, comments blanked.
+ */
+function declarationsIn(code: Code): ReadonlyMap<string, string> {
+  const codes = code.code.split("\n")
+  const texts = code.text.split("\n")
+  const starts = codes.flatMap((line, at) => (/^[^\s})\]`]/u.test(line) ? [at] : []))
+  const declared = new Map<string, string>()
+  for (const [n, at] of starts.entries()) {
+    const name = DECLARATION.exec(codes[at] ?? "")?.[1]
+    if (name !== undefined)
+      declared.set(name, texts.slice(at, starts[n + 1] ?? texts.length).join("\n"))
+  }
+  return declared
+}
+
+/**
+ * What the test case at `span` (`caseIn`) reaches in its file, as text:
+ * its own, the titles of the describes around it (`describesAround`), and
+ * each top-level declaration of the file whose name the text so far uses,
+ * and those that one uses in turn. A test that opens a runbook held in a
+ * constant, or built by a helper, reaches the runbook's text.
+ */
+export function reachedBy(code: Code, span: Span): string {
+  const reached = [spanOf(code, span).text, ...describesAround(code, span)]
+  const declared = declarationsIn(code)
+  const taken = new Set<string>()
+  for (let grew = true; grew;) {
+    grew = false
+    const text = reached.join("\n")
+    for (const [name, body] of declared)
+      if (
+        !taken.has(name) &&
+        new RegExp(`(?<![\\w$.])${name.replace(/\$/gu, "\\$")}(?![\\w$])`, "u").test(text)
+      ) {
+        taken.add(name)
+        reached.push(body)
+        grew = true
+      }
+  }
+  return reached.join("\n")
+}
+
 /**
  * What skips the test case at `span` (`caseIn`) or marks it to fail, each
  * as its line, comments blanked: a call in the case; a call in a describe
@@ -564,10 +643,7 @@ function closing(code: string, open: number): number {
  * (`test.describe.skip("…"`).
  */
 export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
-  const declared = [...code.code.matchAll(DECLARED)].map(({ index }) => ({
-    start: index,
-    end: closing(code.code, code.code.indexOf("(", index)),
-  }))
+  const declared = declaredIn(code)
   const own = declared.find(({ start }) => start === span.start - 1) ?? span
   const scopes = [
     { start: 0, end: code.code.length },
@@ -584,8 +660,37 @@ export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
           if (chars[at - scope.start] !== "\n") chars[at - scope.start] = " "
     for (const { index } of chars.join("").matchAll(SKIPS)) found.add(scope.start + index)
   }
+  return linesAtIndexes(code, found)
+}
+
+/** Each focused test or describe in the file, comments blanked, as its line (`FOCUSES`): it leaves every other test in the file unrun. */
+const focusesOf = (code: Code): ReadonlyArray<string> =>
+  linesAtIndexes(
+    code,
+    Array.from(code.code.matchAll(FOCUSES), ({ index }) => index),
+  )
+
+/**
+ * Why the test case at `span` is left unrun, or undefined while nothing
+ * leaves it: it is skipped or marked to fail (`skipsOf`), or a test in the
+ * file is focused (`focusesOf`), each said as what it is.
+ */
+export function unrunOf(code: Code, span: Span): string | undefined {
+  const skips = skipsOf(code, span)
+  const focused = focusesOf(code)
+  const reasons = [
+    ...(skips.length > 0 ? [`is skipped, or marked to fail: ${skips.join("; ")}`] : []),
+    ...(focused.length > 0
+      ? [`is left unrun by a test focused with only: ${focused.join("; ")}`]
+      : []),
+  ]
+  return reasons.length > 0 ? reasons.join(", and ") : undefined
+}
+
+/** Each of `indexes`, places in `code`'s code, as its line, in order: `line 3: test.fixme()`. */
+function linesAtIndexes(code: Code, indexes: Iterable<number>): ReadonlyArray<string> {
   const lines = code.text.split("\n")
-  return [...found]
+  return [...indexes]
     .sort((a, b) => a - b)
     .map((at) => {
       const line = code.code.slice(0, at).split("\n").length
@@ -593,16 +698,60 @@ export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
     })
 }
 
-/** A call that asserts: `expect(`, `expect.poll(`, or a helper named for it, as `expectCleanRunbook(`. */
-const ASSERTS = /(?<![\w$.])expect(?:\w*|\.poll)\s*\(/u
+/**
+ * The helpers of e2e/fixtures.ts's a test may call in place of `expect(`:
+ * each asserts, and clean-checks.spec.ts tests that it fails on each thing
+ * it checks. A helper a spec defines for itself is no assertion.
+ */
+export const ASSERTION_HELPERS = ["expectCleanRunbook"] as const
+
+/** One literal, as a call's whole argument: `true`, `null`, `1`, `"a"`. */
+const LITERAL = "(?:true|false|null|undefined|NaN|[+-]?\\d[\\w.]*|\"[^\"]*\"|'[^']*'|`[^`]*`)"
+
+/**
+ * A call that asserts, as every gate that reads a test asks it:
+ * `expect(`, `expect.poll(` or a call of ASSERTION_HELPERS, unless its
+ * argument is one literal, as in `expect(true).toBe(true)`, which checks
+ * nothing the code under test does. It captures the call's name.
+ */
+const ASSERTING_CALL = `(expect\\.poll|expect|${ASSERTION_HELPERS.join("|")})\\(\\s*(?!${LITERAL}\\s*[,)])`
+
+/** Whether a test's body, as `codeOf`'s code, calls an assertion. */
+const ASSERTS = new RegExp(`(?<![\\w$.])${ASSERTING_CALL}`, "u")
+
+/** An assertion that starts a statement, awaited or not. */
+const ASSERTION = new RegExp(`^(?:await )?${ASSERTING_CALL}`, "u")
+
+/**
+ * The call a statement of a test is an assertion by: `expect`,
+ * `expect.poll` or a helper of ASSERTION_HELPERS, or undefined where it is
+ * not one (`ASSERTING_CALL`).
+ */
+export const assertionCallOf = (statement: string): string | undefined =>
+  ASSERTION.exec(statement)?.[1]
+
+/**
+ * Why the test case at `span` of `code` can't be counted on to run and
+ * assert, or undefined while it can: it is skipped, marked to fail or left
+ * unrun by a focused test (`unrunOf`), or its body calls no assertion
+ * outside a comment or string.
+ */
+function spanFaultOf(code: Code, span: Span): string | undefined {
+  const unrun = unrunOf(code, span)
+  if (unrun !== undefined) return unrun
+  if (!ASSERTS.test(spanOf(code, span).code))
+    return "asserts nothing: it calls no expect( outside a comment or a string"
+  return undefined
+}
 
 /**
  * Why the test case `name` in `source` can't be counted on to run and
  * assert, or undefined while it can: the source can't be read as code
  * (`faultsOf`); no `it(` or `test(` call in code has the title (`caseIn`),
  * so a describe, a skipped, todo or focused test, and a title in a comment,
- * a string or a template are none; the case is skipped or marked to fail
- * (`skipsOf`); or its body calls no assertion outside a comment or string.
+ * a string or a template are none; the case is skipped, marked to fail or
+ * left unrun by a focused test (`unrunOf`); or its body calls no assertion
+ * outside a comment or string.
  */
 export function caseFaultOf(source: string, name: string, file?: string): string | undefined {
   const faults = faultsOf(source, file)
@@ -611,11 +760,103 @@ export function caseFaultOf(source: string, name: string, file?: string): string
   const span = caseIn(code, name)
   if (span === undefined)
     return "is no it(...) or test(...) call in code, as a describe, a skipped, todo or focused test, or a title in a comment or a string is not one"
-  const skips = skipsOf(code, span)
-  if (skips.length > 0) return `is skipped, or marked to fail: ${skips.join("; ")}`
-  if (!ASSERTS.test(spanOf(code, span).code))
-    return "asserts nothing: it calls no expect( outside a comment or a string"
-  return undefined
+  return spanFaultOf(code, span)
+}
+
+/** A test case's call: its callee, the quote that opens its title, and the title. */
+const CASE_CALL = /(?<![\w$])(it|test)\(\s*(["'`])((?:\\.|(?!\2)[^\\])*)\2/gu
+
+/** Each `it(` or `test(` call in code that has a title, with the span `caseIn` gives and its title. */
+function casesIn(code: Code): ReadonlyArray<{ readonly title: string; readonly span: Span }> {
+  return [...code.text.matchAll(CASE_CALL)].flatMap((found) => {
+    const callee = found[1] ?? ""
+    return code.code.startsWith(`${callee}(`, found.index)
+      ? [
+          {
+            title: found[3] ?? "",
+            span: { start: found.index + 1, end: closing(code.code, found.index + callee.length) },
+          },
+        ]
+      : []
+  })
+}
+
+/** Whether `value` is a string in double quotes in `code`, and not in a comment, nor inside another string. */
+function namesString(code: Code, value: string): boolean {
+  const quoted = JSON.stringify(value)
+  const blanked = `"${" ".repeat(quoted.length - 2)}"`
+  for (let at = code.text.indexOf(quoted); at >= 0; at = code.text.indexOf(quoted, at + 1))
+    if (code.code.slice(at, at + quoted.length) === blanked) return true
+  return false
+}
+
+/** What starts a file's top-level `const` at the left margin, as oxfmt prints it. */
+const TOP_LEVEL_CONST = /^(?:export\s+)?const\s+([\w$]+)/u
+
+/**
+ * The names of `code`'s top-level `const`s whose declaration holds `value`
+ * as a string, as `const FIXTURE = path.join(root, "preview")` does: a
+ * declaration runs from its `const` at the left margin to the next line
+ * that starts a statement there, as oxfmt prints one.
+ */
+function constsNaming(code: Code, value: string): ReadonlyArray<string> {
+  const texts = code.text.split("\n")
+  const codes = code.code.split("\n")
+  const names: Array<string> = []
+  let open: { readonly name: string; readonly first: number } | undefined
+  const close = (end: number) => {
+    if (
+      open !== undefined &&
+      namesString(
+        {
+          text: texts.slice(open.first, end).join("\n"),
+          code: codes.slice(open.first, end).join("\n"),
+        },
+        value,
+      )
+    )
+      names.push(open.name)
+    open = undefined
+  }
+  for (const [at, line] of codes.entries()) {
+    if (!/^[A-Za-z_$@]/u.test(line)) continue
+    close(at)
+    const name = TOP_LEVEL_CONST.exec(line)?.[1]
+    if (name !== undefined) open = { name, first: at }
+  }
+  close(codes.length)
+  return names
+}
+
+/**
+ * Why no test case in `source` that runs and asserts names `value` as a
+ * string (`testdata("value")`), or undefined while one does: the source
+ * can't be read as code (`faultsOf`); no `it(` or `test(` call in code holds
+ * the string, or uses a top-level `const` that does (`constsNaming`), so a
+ * comment, a string inside a string, and other code outside a test are
+ * none; or each test that does is skipped, marked to fail or left unrun by a
+ * focused test, or asserts nothing (`caseFaultOf`'s rules, by case).
+ */
+export function caseNamingFaultOf(
+  source: string,
+  value: string,
+  file?: string,
+): string | undefined {
+  const faults = faultsOf(source, file)
+  if (faults.length > 0) return `can't be read as code: ${faults.join("; ")}`
+  const code = codeOf(source, file)
+  const aliases = constsNaming(code, value).map(
+    (name) => new RegExp(`(?<![\\w$.])${name.replace(/\$/gu, "\\$")}(?![\\w$])`, "u"),
+  )
+  const naming = casesIn(code).filter(({ span }) => {
+    const body = spanOf(code, span)
+    return namesString(body, value) || aliases.some((alias) => alias.test(body.code))
+  })
+  if (naming.length === 0)
+    return `no it(...) or test(...) call in code holds ${JSON.stringify(value)} as a string, or uses a top-level const that does: a comment, a string inside a string, and other code outside a test are none`
+  const faulty = naming.map(({ title, span }) => ({ title, fault: spanFaultOf(code, span) }))
+  if (faulty.some(({ fault }) => fault === undefined)) return undefined
+  return faulty.map(({ title, fault }) => `its test "${title}" ${fault}`).join("; ")
 }
 
 /** Where `code`'s first call to `callee` is, from `callee(` to the parenthesis that closes it. */

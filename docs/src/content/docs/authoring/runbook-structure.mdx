@@ -172,7 +172,7 @@ Reference files relative to the runbook's folder:
 <Iframe src="./assets/dashboard/index.html" />
 ```
 
-A file or folder a block names must be inside the runbook's folder once `..` parts and symbolic links are followed. One outside it, or one that doesn't exist, is a configuration error. Runbooks reads each one when the runbook opens, and refuses a file over 1 MiB, and a folder holding over 8 MiB, over 2,000 files and folders, or folders over 16 deep. It leaves out the `.git`, `.svn` and `.hg` folders in a folder a block names. See also [Paths Runbooks refuses](#paths-runbooks-refuses).
+A file or folder a block names must be inside the runbook's folder once `..` parts and symbolic links are followed. One outside it, or one that doesn't exist, is a configuration error. Runbooks reads each one when the runbook opens, and refuses a file over 1 MiB, and a folder holding over 8 MiB, over 2,000 files and folders, or folders over 16 deep. The files a block names may also read at most 1,000 distinct inputs between them (`{{ .inputs.<name> }}`); where they read one more, the block is a configuration error. It leaves out the `.git`, `.svn` and `.hg` folders in a folder a block names. See also [Paths Runbooks refuses](#paths-runbooks-refuses).
 
 These paths are for block props. A script itself starts elsewhere, so it can't use them to find files next to the runbook. See [Where scripts start](#where-scripts-start).
 

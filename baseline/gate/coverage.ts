@@ -48,11 +48,17 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import type { TreeNode } from "@runbooks/core/document/tree"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { FIXTURES } from "../baseline.ts"
-import { AGENT_REFUSED, blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../step3.ts"
+import {
+  AGENT_REFUSED,
+  blockFolderOf,
+  NOT_DRIVEN,
+  type NotDriven,
+  STEP_3_FIXTURES,
+} from "../step3.ts"
 import { folderOf } from "../../scripts/docs/props-table.ts"
 import { LEDGER, type LedgerEntry } from "./coverageLedger.ts"
 import { playwrightRuns } from "./e2eSpecs.ts"
-import { caseFaultOf, codeOf } from "./fakes.ts"
+import { caseFaultOf, caseIn, caseNamingFaultOf, codeOf, reachedBy } from "./fakes.ts"
 import { patchedFixtures } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -445,7 +451,7 @@ const baseTagOf = (reg: Registry, tag: string): string => {
 }
 
 /**
- * Whether `code`, a spec's text with its comments blanked, names a block:
+ * Whether `code`, a test's text with its comments blanked, names a block:
  * its tag as a word, as `<Inputs` or a title does, or its folder in a path,
  * as `blocks/inputs` or `"blocks", "inputs"` to `path.join`.
  */
@@ -455,11 +461,14 @@ const namesBlock = (code: string, tag: string, folder: string): boolean =>
 /**
  * What is wrong with `ledger`, one line each: a file that isn't there, a
  * test that is no test that runs and asserts (`caseFaultOf`: a describe,
- * a skipped or todo test, a title in a comment or string, a body that
+ * a skipped or todo test, one left unrun by a focused `only`, a title in
+ * a comment or string, a body that
  * asserts nothing), an e2e file Playwright doesn't run, a tag the registry
  * doesn't have, and a test that isn't its block's. A block's test is in
- * its folder, or in an e2e spec that names the block, as a spec drives
- * several; a block's name may appear nowhere else in the tests.
+ * its folder, or is an e2e test that names the block, as a spec drives
+ * several: in what it reaches (`reachedBy`), its own text, its describes'
+ * titles and the constants and helpers of its file it uses. Another test
+ * of its spec naming the block doesn't make it the block's.
  */
 export function ledgerProblems(
   reg: Registry,
@@ -472,7 +481,10 @@ export function ledgerProblems(
       return [`${entry.file} is not there, which the ledger names for "${entry.title}"`]
     const test = `${entry.file}'s "${entry.title}"`
     const fault = caseFaultOf(source, entry.title, entry.file)
-    const named = codeOf(source, entry.file).text
+    const code = codeOf(source, entry.file)
+    const span = caseIn(code, entry.title)
+    // A title that is no test is faulted above, and is not also called another block's.
+    const named = span === undefined ? code.text : reachedBy(code, span)
     const inE2e = entry.file.startsWith("e2e/")
     return [
       ...(fault === undefined ? [] : [`${test} ${fault}`]),
@@ -490,6 +502,43 @@ export function ledgerProblems(
             ]
       }),
     ]
+  })
+}
+
+/**
+ * What is wrong with the specs `notDriven` (NOT_DRIVEN) says open each
+ * fixture of a block the window's step 3 spec does not drive, one line
+ * each: a spec that isn't there, one in e2e/ that Playwright doesn't run,
+ * and a fixture that no test of its spec that runs and asserts names
+ * (`caseNamingFaultOf`, by the rules `ledgerProblems` holds a ledger's test
+ * to: a name in a comment or outside a test, a skipped test or one left
+ * unrun by a focused `only`, a body that
+ * asserts nothing). A fixture of an entry's `opens` is the entry's `spec`'s,
+ * and one of its `openedBy` is the spec it gives.
+ */
+export function notDrivenOpenProblems(
+  files: TestFiles,
+  notDriven: Readonly<Record<string, NotDriven>> = NOT_DRIVEN,
+): ReadonlyArray<string> {
+  return Object.entries(notDriven).flatMap(([folder, { spec, opens, openedBy = {} }]) => {
+    const fixture = (name: string) => `blocks/${folder}/testdata/${name}`
+    const bySpec = new Map<string, Array<string>>()
+    for (const [file, name] of [
+      ...opens.map((each) => [spec, each] as const),
+      ...Object.entries(openedBy).map(([each, other]) => [other, each] as const),
+    ])
+      bySpec.set(file, [...(bySpec.get(file) ?? []), name])
+    return [...bySpec].flatMap(([specFile, fixtures]) => {
+      const file = `e2e/${specFile}`
+      const named = `which NOT_DRIVEN's ${folder} entry names to open ${fixtures.map(fixture).join(", ")}`
+      const source = files.text(file)
+      if (source === undefined) return [`${file} is not there, ${named}`]
+      if (!files.runs(file)) return [`${file} is not a spec Playwright runs, ${named}`]
+      return fixtures.flatMap((each) => {
+        const fault = caseNamingFaultOf(source, each, file)
+        return fault === undefined ? [] : [`${file} does not open ${fixture(each)}: ${fault}`]
+      })
+    })
   })
 }
 
@@ -617,7 +666,8 @@ export const uncoveredMessage = ({
 /**
  * What is wrong with the matrix and what it reads, one line each, each
  * saying what to change: a fixture it couldn't read, a ledger entry that
- * doesn't hold, a block whose row covers no interaction but a client
+ * doesn't hold, a spec that doesn't open a fixture NOT_DRIVEN says it does
+ * (`notDrivenOpenProblems`), a block whose row covers no interaction but a client
  * running it, and a cell nothing covers.
  */
 export function coverageProblems(
@@ -631,6 +681,7 @@ export function coverageProblems(
   return [
     ...unread.map(({ folder, why }) => `${folder}: ${why}`),
     ...ledgerProblems(reg, files, ledger).map((problem) => `${LEDGER_FILE}: ${problem}`),
+    ...notDrivenOpenProblems(files),
     ...emptyRows(matrix).map(emptyRowMessage),
     ...uncoveredCells(matrix).map(uncoveredMessage),
   ]

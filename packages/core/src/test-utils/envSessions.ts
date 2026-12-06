@@ -9,7 +9,8 @@
  * - `Fresh` is `Run` with PATH read again before each run
  *   (`TaskBlock.freshPath`), as Prerequisites does.
  * - `Script` writes `writesOutput` to `$RUNBOOK_OUTPUT` and `writesEnv` to
- *   `$RUNBOOK_ENV`, then ends as `ends` says for that run (the first entry
+ *   `$RUNBOOK_ENV`, and a plan for each unit in `plans` to
+ *   `$RUNBOOK_PLAN_DIR`, then ends as `ends` says for that run (the first entry
  *   for its first run, and so on, the last for every run after): with an
  *   exit code, by timing out, or never, until it is stopped. Unset, it
  *   exits 0. It declares the outputs in `declares`; one whose name starts
@@ -99,7 +100,12 @@ export const revealed = (env: RunEnv): Record<string, string> =>
 const RUN_FILES = ["RUNBOOK_OUTPUT", "RUNBOOK_ENV"] as const
 
 /** The variables the engine sets for a process task's run: its files, and the folders it writes to. */
-const RUN_VARIABLES: ReadonlyArray<string> = [...RUN_FILES, "GENERATED_FILES", "REPO_FILES"]
+const RUN_VARIABLES: ReadonlyArray<string> = [
+  ...RUN_FILES,
+  "GENERATED_FILES",
+  "RUNBOOK_PLAN_DIR",
+  "REPO_FILES",
+]
 
 /** Appends `lines` to the run file `file`, as a script would. */
 const write = (
@@ -117,21 +123,51 @@ const write = (
       .pipe(Effect.mapError(() => new TaskFailed({ message: `${file} could not be written.` })))
   })
 
-/** Leaves each `path=content` file in the run's `$GENERATED_FILES`, as a script would. */
-const leave = (input: TaskInput<string>, files: ReadonlyArray<string>) =>
+/**
+ * Leaves each `path=content` file in the run's folder `variable` names
+ * (`$GENERATED_FILES` or `$RUNBOOK_PLAN_DIR`), as a script would: the
+ * content is all past the first `=`.
+ */
+const leave = (
+  input: TaskInput<string>,
+  files: ReadonlyArray<string>,
+  variable: "GENERATED_FILES" | "RUNBOOK_PLAN_DIR" = "GENERATED_FILES",
+) =>
   Effect.gen(function* () {
-    const folder = input.env["GENERATED_FILES"]
+    const folder = input.env[variable]
     if (files.length === 0) return
     if (folder === undefined)
-      return yield* new TaskFailed({ message: "The run has no GENERATED_FILES." })
+      return yield* new TaskFailed({ message: `The run has no ${variable}.` })
     const fs = yield* FileSystem
     for (const file of files) {
-      const [name = "", content = ""] = file.split("=")
-      yield* fs
-        .writeFile(`${Redacted.value(folder)}/${name}`, content)
-        .pipe(Effect.mapError(() => new TaskFailed({ message: `${name} could not be written.` })))
+      const equals = file.indexOf("=")
+      const name = file.slice(0, equals)
+      const at = `${Redacted.value(folder)}/${name}`
+      yield* fs.mkdir(at.slice(0, at.lastIndexOf("/")), { recursive: true }).pipe(
+        Effect.andThen(fs.writeFile(at, file.slice(equals + 1))),
+        Effect.mapError(() => new TaskFailed({ message: `${name} could not be written.` })),
+      )
     }
   })
+
+/**
+ * A plan `show -json` would print for `unit`, creating `resources`
+ * resources, each with one attribute of 250 characters, or, given a
+ * `depth`, a value nested that many levels (written as text: nothing here
+ * recurses that far).
+ */
+export const planOf = (unit: string, resources: number, depth = 0): string => {
+  const after =
+    depth === 0
+      ? JSON.stringify({ input: "v".repeat(250) })
+      : `${'{"a":'.repeat(depth)}1${"}".repeat(depth)}`
+  const changes = Array.from(
+    { length: resources },
+    (_unused, i) =>
+      `{"address":${JSON.stringify(`terraform_data.${unit.replaceAll("/", "_")}_${i}`)},"change":{"actions":["create"],"before":null,"after":${after}}}`,
+  )
+  return `{"format_version":"1.2","resource_changes":[${changes.join(",")}]}`
+}
 
 const declared = (names: ReadonlyArray<string> | undefined) =>
   Object.fromEntries((names ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]))
@@ -184,6 +220,12 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
         writesGenerated: Schema.optionalKey(Schema.Array(Schema.String)),
         /** How many more files to leave in `$GENERATED_FILES`, `many/0` and on. */
         leavesMany: Schema.optionalKey(Schema.Int),
+        /** The units to leave a plan for in `$RUNBOOK_PLAN_DIR`, each `<unit>/tfplan.json`. */
+        plans: Schema.optionalKey(Schema.Array(Schema.String)),
+        /** How many resources each plan creates: 1, unless given. */
+        planResources: Schema.optionalKey(Schema.Int),
+        /** How many levels deep the value each resource creates nests: none, unless given. */
+        planDepth: Schema.optionalKey(Schema.Int),
         /**
          * Reports this many files created, `/reported/0` and on, then
          * `/reported/0` again as modified, as a task that writes files itself does.
@@ -213,6 +255,14 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
               ...(p.writesGenerated ?? []),
               ...Array.from({ length: p.leavesMany ?? 0 }, (_, i) => `many/${i}=${i}`),
             ])
+            yield* leave(
+              input,
+              (p.plans ?? []).map(
+                (unit) =>
+                  `${unit}/tfplan.json=${planOf(unit, p.planResources ?? 1, p.planDepth ?? 0)}`,
+              ),
+              "RUNBOOK_PLAN_DIR",
+            )
             const count = wrote.get(p.label) ?? 0
             wrote.set(p.label, count + 1)
             const ends = p.ends ?? [0]

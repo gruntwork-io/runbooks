@@ -9,7 +9,8 @@
  * title, and one assertion of its body that asserts what the old spec did,
  * as whole lines of code: `expect(`, `expect.poll(` or a call of a helper
  * of fixtures.ts's that ASSERTION_HELPERS allows, that the test makes
- * once, and the test not skipped or marked to fail. An item that says what
+ * once, and the test not skipped, marked to fail or left unrun by a test
+ * focused with `only`. An item that says what
  * a test in e2e/ does cites it the same way, not by a line number. Each
  * thing no test covers is one of three (`Uncovered`): a behaviour the
  * rebuild changes on purpose, which CHANGES names; work an open row of the
@@ -17,7 +18,7 @@
  * holds. The gate exits 1, naming each, while a spec has no counterpart in
  * e2e/, anything is left, or a credit or citation is stale (`faultOf`):
  * it is no assertion, its file can't be read as code, or its test is gone,
- * no longer makes it, makes it twice, or is skipped.
+ * no longer makes it, makes it twice, or is skipped or left unrun.
  * e2eSpecs.test.ts checks, with the unit tests, that the map names every
  * spec of the baseline's and only those, that each credit and citation
  * holds, in a spec `just app-test-e2e` runs, and that each row it cites is
@@ -27,7 +28,17 @@ import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { E2E_SPECS, STEP_0_E2E_SPECS } from "../baseline.ts"
 import type { BehaviourChange } from "../behaviour-changes.ts"
-import { caseIn, codeOf, faultsOf, linesAt, type Proof, skipsOf, spanOf } from "./fakes.ts"
+import {
+  ASSERTION_HELPERS,
+  assertionCallOf,
+  caseIn,
+  codeOf,
+  faultsOf,
+  linesAt,
+  type Proof,
+  spanOf,
+  unrunOf,
+} from "./fakes.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const E2E = path.join(ROOT, "e2e")
@@ -915,7 +926,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/template.spec.ts",
-        test: "renders nothing when a session it generated in comes back",
+        test: "writes nothing when a session it generated in comes back",
         asserts: 'await expect(vpc).toHaveAttribute("data-status", "Done")',
       },
       {
@@ -1531,6 +1542,22 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         what: "the Template re-rendering as an input changes, before any Generate",
         change: "templateGenerate",
+        cites: [
+          {
+            file: "e2e/template.spec.ts",
+            test: "once generated, a changed input shows what Update would change, writes nothing, and Update writes it",
+            asserts: [
+              "await expect(mainTf.locator('tr[data-kind=\"addition\"] .files-diff-text')).toHaveText([",
+              '/^ *Name *= "edge"$/,',
+              "])",
+            ].join("\n"),
+          },
+          {
+            file: "e2e/template.spec.ts",
+            test: "once generated, a changed input shows what Update would change, writes nothing, and Update writes it",
+            asserts: 'expect(fs.readFileSync(main, "utf8")).toContain(\'Name        = "edge"\')',
+          },
+        ],
       },
       {
         what: "GitClone's local checkout taking the checkout by its absolute path",
@@ -1591,14 +1618,6 @@ interface Stale extends SpecProof {
 }
 
 /**
- * The helpers of e2e/fixtures.ts's a credit may call in place of
- * `expect(`: each asserts, and clean-checks.spec.ts tests that it fails on
- * each thing it checks. A helper a spec defines for itself is no credit:
- * credit an `expect(` of the test's own.
- */
-export const ASSERTION_HELPERS = ["expectCleanRunbook"] as const
-
-/**
  * Whether a file, by its path from the root, is a spec `just app-test-e2e`
  * runs: one in e2e/ itself that exists and that its Playwright config's
  * `testMatch` matches.
@@ -1623,12 +1642,6 @@ export async function playwrightRuns(): Promise<(file: string) => boolean> {
 
 /** Where ASSERTION_HELPERS are. */
 const FIXTURES = "e2e/fixtures.ts"
-
-/** An assertion, awaited or not: `expect(`, `expect.poll(` or a call of one of ASSERTION_HELPERS. */
-const ASSERTION = new RegExp(
-  `^(?:await )?(?:expect|expect\\.poll|(${ASSERTION_HELPERS.join("|")}))\\(`,
-  "u",
-)
 
 /** Whether `fixtures` exports a function `helper`, as code. */
 export const definesHelper = (fixtures: string, helper: string): boolean =>
@@ -1657,17 +1670,17 @@ export function statementsOf(asserts: string): ReadonlyArray<string> {
 
 /**
  * Why a credit or citation doesn't hold, or undefined while it does: its
- * lines are not one assertion (`ASSERTION`); its file can't be read as code
+ * lines are not one assertion (`assertionCallOf`); its file can't be read as code
  * (`faultsOf`); its test is gone, or doesn't make the assertion, or makes
- * it more than once, so the credit doesn't say which; the test is skipped
- * or marked to fail (`skipsOf`); or the helper it calls is not one
- * fixtures.ts exports.
+ * it more than once, so the credit doesn't say which; the test is skipped,
+ * marked to fail or left unrun by a focused test (`unrunOf`); or the helper
+ * it calls is not one fixtures.ts exports.
  */
 export function faultOf(proof: Proof, textOf: (file: string) => string): string | undefined {
   const shown = `\`${proof.asserts.split("\n").join(" ")}\``
   const statements = statementsOf(proof.asserts)
-  const assertion = statements.length === 1 ? ASSERTION.exec(statements[0] ?? "") : null
-  if (assertion === null)
+  const call = statements.length === 1 ? assertionCallOf(statements[0] ?? "") : undefined
+  if (call === undefined)
     return `credits ${shown}, which is not one assertion: \`expect(\`, \`expect.poll(\` or a call of ${ASSERTION_HELPERS.join(", ")}`
   const source = textOf(proof.file)
   const faults = faultsOf(source, proof.file)
@@ -1678,9 +1691,9 @@ export function faultOf(proof: Proof, textOf: (file: string) => string): string 
   const times = linesAt(spanOf(code, span), proof.asserts).length
   if (times === 0) return `no longer asserts ${shown}`
   if (times > 1) return `asserts ${shown} ${times} times, so the credit doesn't say which`
-  const skips = skipsOf(code, span)
-  if (skips.length > 0) return `is skipped, or marked to fail: ${skips.join("; ")}`
-  const helper = assertion[1]
+  const unrun = unrunOf(code, span)
+  if (unrun !== undefined) return unrun
+  const helper = ASSERTION_HELPERS.find((name) => name === call)
   if (helper !== undefined && !definesHelper(textOf(FIXTURES), helper))
     return `calls ${helper}, which ${FIXTURES} doesn't export`
   return undefined

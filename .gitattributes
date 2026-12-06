@@ -2,3 +2,7 @@
 # text. Stored LF in every checkout, including Windows ones with
 # core.autocrlf; renderWindowsLauncher gives the batch file its CRLF endings.
 packages/app-main/src/system/cli-launcher/* text eol=lf
+
+# The window's View Plan tests draw these summaries, which the plan summarizer writes:
+# packages/core/src/domain/plan/recordedSummaries.test.ts, with WRITE_PLAN_SUMMARIES=1.
+testdata/test-fixtures/plan-view/summaries.json linguist-generated

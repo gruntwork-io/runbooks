@@ -20,7 +20,9 @@ import type {
   StartProcess,
 } from "@runbooks/core/services/ProcessSpawner"
 import { SpawnError } from "@runbooks/core/errors"
+import { neverRejects } from "@runbooks/core/errors/bug"
 import { lineSplitter } from "./lineSplitter.ts"
+import { watchMemory } from "./watchMemory.ts"
 
 /** How often the spawner checks a run's log channel files for new lines. */
 const LOG_CHANNEL_POLL_MS = 100
@@ -82,9 +84,10 @@ const stopping = new Set<Promise<void>>()
  * none is left for `killUnfinished`. Node waits for the grace's timer by
  * itself; Electron quits without it, so the app waits on this first.
  */
-export const stopsEnded: Effect.Effect<void> = Effect.promise(() => Promise.all(stopping)).pipe(
-  Effect.asVoid,
-)
+export const stopsEnded: Effect.Effect<void> = neverRejects(
+  "the wait for a stopped process group",
+  () => Promise.all(stopping),
+).pipe(Effect.asVoid)
 
 /** The most of a log file one read takes. */
 export const TAIL_CHUNK_BYTES = 64 * 1024
@@ -272,6 +275,16 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
           return false
         }
       }
+
+      // The process's memory, read as it runs when it has a limit. A process
+      // past it is killed at once: one that grows that fast has no grace to
+      // spend, and what it holds is not worth cleaning up.
+      let overMemory = false
+      if (options?.maxMemoryBytes !== undefined)
+        watchMemory(proc, options.maxMemoryBytes, () => {
+          overMemory = true
+          killGroup("SIGKILL")
+        })
 
       const pipes = [proc.stdout, proc.stderr].filter((pipe) => pipe !== null)
       let pending = 0
@@ -469,10 +482,15 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         // still reap it.
         if (stop === undefined && exited) return Effect.void
         const started = (stop ??= startStop())
-        return Effect.promise(() => started)
+        return neverRejects("the stop of a process group", () => started)
       })
 
-      const spawned: SpawnedProcess = { output, exitCode, kill }
+      const spawned: SpawnedProcess = {
+        output,
+        exitCode,
+        overMemoryLimit: Effect.sync(() => overMemory),
+        kill,
+      }
       // Whichever fires first wins; Effect.callback ignores later resumes, so a
       // post-spawn "error" event is handled by exitPromise above instead.
       proc.once("spawn", () => {

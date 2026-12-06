@@ -35,6 +35,7 @@ import {
   DOCS_URL,
   type EngineClient,
   ISSUES_URL,
+  markedOneLine,
   type Settings,
   type SettingsChange,
 } from "@runbooks/core/protocol"
@@ -229,13 +230,19 @@ const windowCommands: CommandSource = (window) => [
   },
 ]
 
-/** Each section's label: its text, with " (2)", " (3)"… when an earlier one reads the same. */
+/**
+ * Each section's label: its text, each character a reader doesn't see
+ * written as its code point (no mark can be drawn in a palette's row, and
+ * a search matches what the row says), with " (2)", " (3)"… when an
+ * earlier one reads the same.
+ */
 function sectionLabels(sections: ReadonlyArray<Section>): ReadonlyArray<string> {
   const seen = new Map<string, number>()
   return sections.map(({ text }) => {
-    const count = (seen.get(text) ?? 0) + 1
-    seen.set(text, count)
-    return count > 1 ? `${text} (${count})` : text
+    const said = markedOneLine(text)
+    const count = (seen.get(said) ?? 0) + 1
+    seen.set(said, count)
+    return count > 1 ? `${said} (${count})` : said
   })
 }
 
@@ -267,7 +274,7 @@ const navigationCommands: CommandSource = ({ navigation, files }) => {
       verb: "Go",
       choices: pages.names.map((name, page) => ({
         key: String(page),
-        label: `${page + 1}. ${name}`,
+        label: `${page + 1}. ${markedOneLine(name)}`,
         depth: 0,
         current: page === pages.current,
         run: () => {

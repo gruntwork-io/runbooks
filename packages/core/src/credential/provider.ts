@@ -186,8 +186,34 @@ export const Level = Schema.Struct({
   typed: Schema.optionalKey(
     Schema.Struct({ label: Schema.String, placeholder: Schema.optionalKey(Schema.String) }),
   ),
+  /**
+   * The provider can check, and sign in to, targets here beyond the one
+   * chosen (`CredentialProvider.reach` and `signInTo`): an Azure tenant a
+   * runbook acts in beside its own. False when absent.
+   */
+  reach: Schema.optionalKey(Schema.Boolean),
 })
 export type Level = typeof Level.Type
+
+/**
+ * Where a target stands for the sign-in, as `reach` answers it: a token for
+ * it is `reachable`; it `needsMfa` or `needsSignIn` first, which `signInTo`
+ * does; the account has `noAccess` to it; or the provider could not tell
+ * (`unknown`), as a network failure. The wire's own set.
+ */
+export const ReachStatus = Wire.ReachStatus
+export type ReachStatus = typeof ReachStatus.Type
+
+/** One target `reach` checked. */
+export const Reached = Schema.Struct({
+  id: Schema.String,
+  status: ReachStatus,
+  /** What the target is called, when the provider knows it. */
+  name: Schema.optionalKey(Schema.String),
+  /** Why it is not reachable, in the provider's words. */
+  message: Schema.optionalKey(Schema.String),
+})
+export type Reached = typeof Reached.Type
 
 /**
  * The most code points a typed target may have: the most the wire's
@@ -195,6 +221,17 @@ export type Level = typeof Level.Type
  * refuses a longer one before it calls the provider.
  */
 export const MAX_TYPED_TARGET = 1024
+
+/**
+ * The most code points one sign-in field may hold. A provider is sent all
+ * of a sign-in's fields in one line, which holds at most 1 MiB
+ * (`LIMITS.maxLineBytes`). What a field holds is far less: a Google
+ * service account's JSON key is about 2.4 KB, an AWS secret access key 40
+ * characters and a token about 100. This is more than ten times the key
+ * file, and leaves the line room for every field a method has. The engine
+ * fails a sign-in with a longer one before it calls the provider.
+ */
+export const MAX_SIGN_IN_FIELD = 32 * 1024
 
 /** What `describe` returns: everything the auth view draws before anything is signed in. */
 export const ProviderInfo = Schema.Struct({
@@ -254,12 +291,14 @@ export interface Detected {
   readonly source: string
 }
 
-/** What a sign-in shows the person while it runs, then its identity. */
-export type SignInEvent =
+/** What a sign-in shows the person while it runs. */
+export type SignInPrompt =
   | { readonly _tag: "OpenUrl"; readonly url: string; readonly code: Option.Option<string> }
   | { readonly _tag: "ShowCode"; readonly code: string }
   | { readonly _tag: "Waiting" }
-  | { readonly _tag: "SignedIn"; readonly identity: Identity }
+
+/** What a sign-in shows the person while it runs, then its identity. */
+export type SignInEvent = SignInPrompt | { readonly _tag: "SignedIn"; readonly identity: Identity }
 
 /** One value a run gets. A declared name that is not returned is unset. */
 export interface CredentialValue {
@@ -322,6 +361,27 @@ export interface CredentialProvider {
   readonly env: Effect.Effect<CredentialEnv, CredentialError>
   /** Drops what the provider holds and deletes the files it wrote. */
   readonly signOut: Effect.Effect<void, CredentialError>
+  /**
+   * Where each target `ids` names at `level` stands for the sign-in
+   * (`ReachStatus`), one answer for each. It asks for a token for each and
+   * changes nothing. A plugin-backed provider has it, and refuses a level it
+   * did not describe with `reach: true`; an in-process one has none. A call
+   * that fails fails the whole.
+   */
+  readonly reach?: (
+    level: string,
+    ids: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<Reached>, CredentialError>
+  /**
+   * Signs in to one more target at `level`, with the sign-in's own method:
+   * the prompts of a sign-in, and the stream ends once the person has
+   * signed in. The identity is the block's, as it was; the block's chosen
+   * target is still the one the sign-in uses afterwards, also when it fails
+   * or is cancelled, unless the provider says otherwise (`notSignedIn`
+   * until a choice is made again). A sign-in with no person in it (a
+   * service principal) is refused. Present where `reach` is.
+   */
+  readonly signInTo?: (level: string, id: string) => Stream.Stream<SignInPrompt, CredentialError>
 }
 
 export interface ProviderConfig {

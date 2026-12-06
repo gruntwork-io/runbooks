@@ -1,0 +1,23 @@
+// scripts/author-text/ checks that no block draws a runbook's own text with a
+// character a reader doesn't see as it is. It is not a package: it opens each
+// block's fixtures in the window, the engine and the registry together, which
+// no package may (the window imports the protocol and the views only), and
+// compiles the window's files it imports as its own.
+{
+  "extends": "../../tsconfig.packages.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "tsBuildInfoFile": "../../node_modules/.tmp/scripts-author-text.tsbuildinfo"
+  },
+  "references": [
+    { "path": "../../blocks/core" },
+    { "path": "../../packages/core" },
+    { "path": "../../blocks" },
+    { "path": "../../packages/ui" }
+  ],
+  "include": ["**/*"]
+}

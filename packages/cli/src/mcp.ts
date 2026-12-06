@@ -93,6 +93,8 @@ const engineFor = <R extends Registry>(options: McpOptions<R>, folder: string) =
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
     processEnvironment: options.env,
+    // As today's runner: a service principal's tenants are not checked.
+    servicePrincipalTenants: "ignore",
   }).pipe(
     Layer.provideMerge(DefaultSettings),
     Layer.provide(options.credentialProviders),

@@ -1964,6 +1964,48 @@ describe("GoogleAuth against the fake", () => {
     })
   })
 
+  it("takes ChangeTarget on a Ready block at its project, Cancel going back to it, and names no level for a button", async () => {
+    // ChangeTarget is the credential engine's action: GoogleAuth's project, chosen after sign-in,
+    // takes it, though its window draws no button for it. Fails if Cancel signs a Ready
+    // GoogleAuth out, or if its Ready names a level to change.
+    const seen = await trusted(
+      `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="oauth" detectCredentials={false} oauthClientFile="/home/someone/fake-client.json" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", { _tag: "SignIn", method: "oauth", fields: {} })
+          yield* once(s, "google", "ChoosingTarget")
+          yield* act(s, "google", {
+            _tag: "ChooseTarget",
+            level: "project",
+            id: "fake-project-dev",
+          })
+          const before = yield* once(s, "google", "Ready")
+          yield* act(s, "google", { _tag: "ChangeTarget", level: "project" })
+          const choosing = yield* once(s, "google", "ChoosingTarget")
+          yield* act(s, "google", { _tag: "Cancel" })
+          const cancelled = yield* once(s, "google", "Ready")
+          yield* act(s, "google", { _tag: "ChangeTarget", level: "project" })
+          yield* once(s, "google", "ChoosingTarget")
+          yield* act(s, "google", {
+            _tag: "ChooseTarget",
+            level: "project",
+            id: "fake-project-prod",
+          })
+          const after = yield* once(s, "google", "Ready")
+          return { before, choosing, cancelled, after }
+        }),
+    )
+    expect(seen.before.credential).not.toHaveProperty("change")
+    expect(seen.choosing.credential).toMatchObject({
+      level: { name: "project" },
+      options: [{ id: "fake-project-dev" }, { id: "fake-project-prod" }],
+      current: "fake-project-dev",
+    })
+    expect(seen.cancelled.credential).toEqual(seen.before.credential)
+    expect(seen.after.outputs).toEqual(shown({ GOOGLE_CLOUD_PROJECT: "fake-project-prod" }))
+  })
+
   it("shows only the tabs it offers, in its order, and without gcloud Config doesn't look for gcloud's own login", async () => {
     const states = await trusted(
       [
@@ -2563,6 +2605,144 @@ const offeredMethods = (view: BlockView) => {
   return credential?._tag === "SignedOut" ? credential.methods : []
 }
 
+describe("GoogleAuth's gcloud configuration, against the fake's machine", () => {
+  const gcloudTab = (attributes = "") =>
+    `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} ${attributes} />`
+  const NONE = { value: "", label: "No configuration" }
+  /** The fake machine's configurations: `fake-dev` is active unless the environment names one. */
+  const FAKE_DEV = { value: "fake-dev", label: "fake-dev" }
+  const DEFAULT = { value: "default", label: "default" }
+  const active = (choice: { readonly value: string }) => ({
+    ...choice,
+    label: `${choice.value} (active)`,
+  })
+  const choicesOf = (view: BlockView) =>
+    offeredMethods(view)
+      .find((method) => method.name === "gcloud")
+      ?.fields.find((field) => field.name === "configuration")?.choices
+
+  it("lists the configuration an absent field uses first, then none, then the rest sorted, and none first when the active one is missing or not a name gcloud takes", async () => {
+    const listed = (environment: Record<string, string>) =>
+      trusted(
+        gcloudTab(),
+        (s) => Effect.map(once(s, "google", "SignedOut"), choicesOf),
+        environment,
+      )
+    expect(await listed({})).toEqual([active(FAKE_DEV), NONE, DEFAULT])
+    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "default" })).toEqual([
+      active(DEFAULT),
+      NONE,
+      FAKE_DEV,
+    ])
+    // A blank variable names nothing, as gcloud reads it.
+    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: " " })).toEqual([
+      active(FAKE_DEV),
+      NONE,
+      DEFAULT,
+    ])
+    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })).toEqual([NONE, DEFAULT, FAKE_DEV])
+    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "Not A Name" })).toEqual([
+      NONE,
+      DEFAULT,
+      FAKE_DEV,
+    ])
+  })
+
+  /** What the tab's sign-in with `fields` leaves: the view it comes to, and the fields the provider got. */
+  const signedInWith = (
+    fields: Record<string, string>,
+    environment: Record<string, string> = {},
+    attributes = "",
+  ) =>
+    trusted(
+      gcloudTab(attributes),
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", {
+            _tag: "SignIn",
+            method: "gcloud",
+            fields: Object.fromEntries(
+              Object.entries(fields).map(([name, value]) => [name, Redacted.make(value)]),
+            ),
+          })
+          const view = yield* viewWhen(
+            s,
+            "google",
+            asCredential,
+            (v) =>
+              v.credential?._tag === "Ready" ||
+              (v.credential?._tag === "SignedOut" && "lastError" in v.credential),
+          )
+          return {
+            credential: view.credential,
+            sent: s.calls().find((call) => call.method === "signIn")?.params["fields"],
+          }
+        }),
+      environment,
+    )
+
+  it("signs in with an untouched field, a configuration the machine has, and none present and empty", async () => {
+    for (const fields of [{}, { configuration: "default" }, { configuration: "" }])
+      expect((await signedInWith(fields)).credential).toMatchObject({
+        _tag: "Ready",
+        identity: { principal: "fake-gcloud@example.com" },
+      })
+  })
+
+  it("refuses an untouched field when the active configuration is missing, saying which and what the machine has, and signs in with none", async () => {
+    const missing = { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" }
+    expect((await signedInWith({}, missing)).credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "notSignedIn",
+        message:
+          "gcloud's active configuration gone doesn't exist; its configurations are default, fake-dev",
+      },
+    })
+    expect((await signedInWith({ configuration: "" }, missing)).credential).toMatchObject({
+      _tag: "Ready",
+    })
+    expect((await signedInWith({ configuration: "default" }, missing)).credential).toMatchObject({
+      _tag: "Ready",
+    })
+  })
+
+  it("refuses a configuration a block names that the machine lacks, saying which and what the machine has", async () => {
+    const named = await signedInWith({}, {}, 'gcloudConfiguration="prod"')
+    expect(named.sent).toEqual({ configuration: "prod" })
+    expect(named.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "invalidParams",
+        message: "gcloud has no configuration prod; its configurations are default, fake-dev",
+      },
+    })
+    // One the machine has signs in.
+    expect((await signedInWith({}, {}, 'gcloudConfiguration="default"')).credential).toMatchObject({
+      _tag: "Ready",
+    })
+  })
+
+  it("refuses a name gcloud would not accept, as the field's or as the active configuration's", async () => {
+    const rule =
+      "a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter"
+    expect((await signedInWith({ configuration: "Prod" })).credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "invalidParams", message: `The configuration field must be ${rule}.` },
+    })
+    expect(
+      (await signedInWith({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "Not A Name" })).credential,
+    ).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "invalidParams",
+        message: `gcloud's active configuration, from CLOUDSDK_ACTIVE_CONFIG_NAME or active_config, must be ${rule}.`,
+      },
+    })
+  })
+})
+
 describe("GoogleAuth's title", () => {
   it("heads the block filled, as a shared title does, and what it reads neither holds up a sign-in nor starts one over", async () => {
     const seen = await trusted(
@@ -2603,5 +2783,11 @@ describe("GoogleAuth's title", () => {
     // Still signed in, by the one provider it opened.
     expect(seen.after.credential?._tag).toBe("Ready")
     expect(seen.configures).toBe(1)
+  })
+})
+
+describe("GoogleAuth and the outputs of a resumed script", () => {
+  it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
+    expect(googleAuth.outsideState).toBeUndefined()
   })
 })

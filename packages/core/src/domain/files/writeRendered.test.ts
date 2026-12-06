@@ -1,0 +1,161 @@
+import { describe, expect, it } from "bun:test"
+import { Effect, Layer, Stream } from "effect"
+import type { RenderedOutput, TaskEvent } from "@runbooks/blocks-core/contract"
+import { FileWriteError } from "../../errors/index.ts"
+import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
+import { caseFoldingFileSystem } from "../../test-utils/CaseFoldingFileSystem.ts"
+import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
+import { type Naming, writeRendered } from "./writeRendered.ts"
+
+const RENDERED = "/state/s1/renders/r1"
+const OUTPUT = "/work/s1/generated"
+
+const NAMING: Naming = {
+  root: "generated",
+  noun: "template's file",
+  renderer: "the template",
+  shown: (path) => path.replaceAll("s3cret", "<redacted>"),
+}
+
+/** The events a run that writes `rendered` gives, or its failure, over `fs`. */
+const write = (fs: FileSystemShape, removed: ReadonlyArray<string> = []) => {
+  const rendered: RenderedOutput = { folder: RENDERED, removed }
+  return Effect.runPromise(
+    Effect.result(Stream.runCollect(writeRendered(rendered, OUTPUT, NAMING))).pipe(
+      Effect.provide(Layer.succeed(FileSystem, fs)),
+    ),
+  )
+}
+
+const events = (got: Awaited<ReturnType<typeof write>>): ReadonlyArray<TaskEvent<never>> => {
+  if (got._tag === "Failure") throw new Error(`It failed: ${JSON.stringify(got.failure)}`)
+  return got.success
+}
+
+const under = (folder: string, files: Record<string, string>) =>
+  Object.fromEntries(Object.entries(files).map(([at, text]) => [`${folder}/${at}`, text]))
+
+describe("writing a render into a task's output folder", () => {
+  it("writes each file at its path, created or modified, then removes each it is told to, as File events", async () => {
+    const fs = testFileSystem(
+      {
+        ...under(RENDERED, { "main.tf": "new\n", "sub/vars.tf": "v\n" }),
+        ...under(OUTPUT, { "main.tf": "old\n", "old.tf": "gone\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    expect(events(await write(fs, ["old.tf", "already-gone.tf"]))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/main.tf`, change: "modified" },
+      { _tag: "File", path: `${OUTPUT}/sub/vars.tf`, change: "created" },
+      { _tag: "File", path: `${OUTPUT}/old.tf`, change: "deleted" },
+    ])
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/main.tf`))).toBe("new\n")
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/sub/vars.tf`))).toBe("v\n")
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.tf`))).toBe(false)
+  })
+
+  it("removes no file that is the one it just wrote under other letters, on a file system that ignores case, and removes the files no written name reaches", async () => {
+    const fs = caseFoldingFileSystem(
+      {
+        ...under(RENDERED, { "README.txt": "new\n", "cafe\u0301.txt": "new\n" }),
+        ...under(OUTPUT, { "readme.txt": "old\n", "caf\u00e9.txt": "old\n", "old.txt": "gone\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    expect(events(await write(fs, ["readme.txt", "caf\u00e9.txt", "old.txt"]))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/README.txt`, change: "modified" },
+      { _tag: "File", path: `${OUTPUT}/cafe\u0301.txt`, change: "modified" },
+      { _tag: "File", path: `${OUTPUT}/old.txt`, change: "deleted" },
+    ])
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/README.txt`))).toBe("new\n")
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/caf\u00e9.txt`))).toBe("new\n")
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/old.txt`))).toBe(false)
+  })
+
+  it("removes a file whose name differs only by case where the file system tells two files apart", async () => {
+    const fs = testFileSystem(
+      {
+        ...under(RENDERED, { "README.txt": "new\n" }),
+        ...under(OUTPUT, { "readme.txt": "old\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    expect(events(await write(fs, ["readme.txt"]))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/README.txt`, change: "created" },
+      { _tag: "File", path: `${OUTPUT}/readme.txt`, change: "deleted" },
+    ])
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/README.txt`))).toBe(true)
+  })
+
+  it("writes over a file its owner may only read, as it keeps a template file's mode: it replaces the file", async () => {
+    // The OS refuses to open a file with no write bit for writing, as copyFile does onto it.
+    const inner = testFileSystem(
+      {
+        ...under(RENDERED, { "ro.txt": "new\n" }),
+        ...under(OUTPUT, { "ro.txt": "old\n" }),
+      },
+      [RENDERED, OUTPUT],
+    )
+    const fs: FileSystemShape = {
+      ...inner,
+      copyFile: (from, to) =>
+        to === `${OUTPUT}/ro.txt`
+          ? Effect.flatMap(inner.exists(to), (there) =>
+              there
+                ? Effect.fail(
+                    new FileWriteError({
+                      path: to,
+                      cause: Object.assign(new Error("EACCES: permission denied"), {
+                        code: "EACCES",
+                      }),
+                    }),
+                  )
+                : inner.copyFile(from, to),
+            )
+          : inner.copyFile(from, to),
+    }
+    expect(events(await write(fs))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/ro.txt`, change: "modified" },
+    ])
+    expect(await Effect.runPromise(fs.readFile(`${OUTPUT}/ro.txt`))).toBe("new\n")
+  })
+
+  it("writes no symbolic link the render gave, and says so in its log", async () => {
+    const fs = testFileSystem(under(RENDERED, { "a.txt": "a" }), [RENDERED, OUTPUT], {
+      [`${RENDERED}/link`]: "/etc/passwd",
+    })
+    expect(events(await write(fs))).toEqual([
+      { _tag: "File", path: `${OUTPUT}/a.txt`, change: "created" },
+      {
+        _tag: "Log",
+        stream: "stderr",
+        line: "Runbooks did not write link: the template rendered a symbolic link.",
+      },
+    ])
+  })
+
+  it("refuses to remove a file whose place leads out of the output folder through a link, its name redacted, and removes nothing there", async () => {
+    const base = testFileSystem(under(OUTPUT, { "s3cret.tf": "x" }), [RENDERED, OUTPUT])
+    const fs: FileSystemShape = {
+      ...base,
+      isContainedInReal: (at, folder) =>
+        at === `${OUTPUT}/s3cret.tf` ? Effect.succeed(false) : base.isContainedInReal(at, folder),
+    }
+    const got = await write(fs, ["s3cret.tf"])
+    expect(got._tag === "Failure" && got.failure).toMatchObject({
+      _tag: "PathOutsideRoot",
+      root: "generated",
+      path: "<redacted>.tf",
+      message:
+        "The template's file <redacted>.tf would be written outside the generated folder, through a symbolic link.",
+    })
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/s3cret.tf`))).toBe(true)
+  })
+
+  it("refuses to write a file into a folder named .git, and writes nothing there", async () => {
+    const fs = testFileSystem(under(RENDERED, { ".git/config": "[core]" }), [RENDERED, OUTPUT])
+    const got = await write(fs)
+    expect(got._tag === "Failure" && got.failure).toMatchObject({ _tag: "PathOutsideRoot" })
+    expect(await Effect.runPromise(fs.exists(`${OUTPUT}/.git/config`))).toBe(false)
+  })
+})

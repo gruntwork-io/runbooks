@@ -72,6 +72,33 @@ const renderer = wasmBoilerplate({
   ),
 )
 
+/**
+ * `renderer`, whose CLI is stopped past 256 MiB, so that a render the
+ * template makes outgrow that is stopped in the first tenth of a second it
+ * takes, not once it has the 4 GB it takes to finish.
+ */
+const lowLimitRenderer = wasmBoilerplate({
+  path: BINARY,
+  whenMissing: "Run `just fetch-boilerplate` before these tests.",
+}).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      NodeFileSystemLive,
+      Layer.effect(
+        ProcessSpawner,
+        Effect.gen(function* () {
+          const real = yield* ProcessSpawner
+          return ProcessSpawner.of({
+            spawn: (command, args, options) =>
+              real.spawn(command, args, { ...options, maxMemoryBytes: 256 * 1024 ** 2 }),
+          })
+        }),
+      ).pipe(Layer.provide(offlineSpawner)),
+      Layer.succeed(WasmRuntime, noWasm),
+    ),
+  ),
+)
+
 const roots: string[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
@@ -112,6 +139,8 @@ async function render(
    * files: `read/` in the temp folder, with the template at `read/template`.
    */
   withReadRoot = false,
+  /** The renderer to render with. */
+  using: typeof renderer = renderer,
 ): Promise<Rendered> {
   if (!existsSync(BINARY))
     throw new Error(`${BINARY} is missing: run \`just fetch-boilerplate\` before these tests.`)
@@ -133,12 +162,32 @@ async function render(
         const r = yield* BoilerplateRenderer
         yield* r.renderTemplate(template, out, variables, withReadRoot ? read : undefined)
       }),
-    ).pipe(Effect.provide(renderer)),
+    ).pipe(Effect.provide(using)),
   )
   return { root, out, result }
 }
 
 describe("the cold render, against the vendored boilerplate CLI", () => {
+  // `repeat` builds a gigabyte in one call, and the CLI holds it whole
+  // while it renders: the memory limit stops it, which no folder
+  // measure or time limit can in time.
+  it("stops a render that holds more memory than it may, and fails saying so, with nothing written", async () => {
+    const { out, result } = await render(
+      { "boilerplate.yml": "variables: []\n", "big.txt": '{{ repeat 1000000 (repeat 1000 "x") }}' },
+      {},
+      undefined,
+      false,
+      lowLimitRenderer,
+    )
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) {
+      expect(result.failure.message).toEndWith(
+        "of memory, so Runbooks stopped it. Make the template render less, or split its largest file into several: the CLI holds a file whole while it renders it.",
+      )
+    }
+    expect(existsSync(path.join(out, "big.txt"))).toBe(false)
+  }, 60_000)
+
   it("renders a template's files with the values it is given", async () => {
     const { out, result } = await render(
       { "boilerplate.yml": "variables:\n  - name: Name\n", "hello.txt": "Hello, {{ .Name }}!\n" },

@@ -35,6 +35,7 @@ import {
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { viewTemplateVariables } from "@runbooks/blocks-core/template"
 import { fill, viewFillSources } from "../document/fill.ts"
+import { scriptSources } from "../domain/exec/scriptTask.ts"
 import { LIMITS } from "../engine/protocol.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
@@ -278,6 +279,33 @@ const run = defineTask({
 })
 
 /**
+ * Task that runs a script, as Command does (`scripts`): `command` or `path`,
+ * starting in the repository `repository` names, with `envFrom` and `env`.
+ * Outputs what `outputs` lists. A resumed session marks its outputs when it
+ * read a block that declares `outsideState`.
+ */
+const script = defineTask({
+  name: "Script",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({
+    command: Schema.optionalKey(Schema.String),
+    path: Schema.optionalKey(RunbookPath),
+    outputs: Schema.optionalKey(Schema.Array(Schema.String)),
+    repository: Schema.optionalKey(BlockId),
+  }),
+  children: { kind: "none" },
+  references: { repository: "repository" },
+  runbookFiles: () => [],
+  scripts: (p) => scriptSources(p),
+  provides: ["run", "env"],
+  effects: ["process"],
+  outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
+  run: () => Stream.empty,
+  instruction: (p) => [{ kind: "code", language: "bash", code: p.command ?? "" }],
+})
+
+/**
  * A rule as a toy form's YAML writes it: a regex's pattern is its text,
  * compiled with no flags, and the decode refuses one that doesn't compile.
  * Each plain kind is a member of its own, so a decode picks the member by
@@ -486,7 +514,11 @@ const picker = defineForm({
   },
 })
 
-/** Task that names a credential by a reference prop of its own, and makes a repository. */
+/**
+ * Task that names a credential by a reference prop of its own, and makes a
+ * repository, whose folder and outputs stand for something outside the
+ * session, as GitClone's do (`outsideState`).
+ */
 const clone = defineTask({
   name: "Clone",
   since: "0.1.0",
@@ -512,6 +544,7 @@ const clone = defineTask({
     },
   }),
   repository: "target",
+  outsideState: true,
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: "bash", code: `git clone ${p.url}` }],
 })
@@ -544,7 +577,8 @@ const GIT_LEVEL_LOOKS: { readonly [level: string]: LevelLook } = {
 /**
  * Credential: gives environment, and a git credential to blocks that name it
  * in `gitAuthId`: GITHUB_TOKEN's for github.com, else GITLAB_TOKEN's for
- * gitlab.com.
+ * gitlab.com. Its login stands for an account outside the session, as
+ * GitAuth's does (`outsideState`).
  */
 const gitLogin = defineCredential({
   name: "GitLogin",
@@ -558,6 +592,7 @@ const gitLogin = defineCredential({
   effects: ["network"],
   scope: "git",
   provider: "git",
+  outsideState: true,
   envNames: ["GITHUB_TOKEN", "GITLAB_TOKEN"],
   outputs: () => ({ user: { sensitive: false } }),
   request: (p) => ({
@@ -678,9 +713,13 @@ const cloudLogin = defineCredential({
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
+    /** By level name, the sign-in field that takes the id of a target at the level. */
+    levelFields: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     note: Schema.optionalKey(Schema.String),
     /** Draws its methods with `CLOUD_LOOKS`. */
     looks: Schema.optionalKey(Schema.Boolean),
+    /** Asks its view for a button to change a Ready block's first level it does not pin. */
+    offersChange: Schema.optionalKey(Schema.Boolean),
     /** Draws its methods with `CLOUD_LOOKS`, each picker listing this many regions. */
     pickerSize: Schema.optionalKey(Schema.Number),
   }),
@@ -724,11 +763,13 @@ const cloudLogin = defineCredential({
         : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
+    ...(p.levelFields === undefined ? {} : { levelFields: p.levelFields }),
     ...(p.pickerSize === undefined
       ? p.looks === true
         ? { methodLooks: CLOUD_LOOKS }
         : {}
       : { methodLooks: lookWithPickerOf(p.pickerSize) }),
+    ...(p.offersChange === true ? { offersChange: true } : {}),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
@@ -822,6 +863,7 @@ export const TOY_REGISTRY = {
   Part: part,
   When: when,
   Run: run,
+  Script: script,
   Form: form,
   Publisher: publisher,
   Embed: embed,

@@ -101,6 +101,15 @@ describe("the block coverage matrix's cells", () => {
     expect(cell("GitHubPullRequest", "reloadEdit")?.kind).toBe("class")
   })
 
+  it("credits DirPicker's trust to its block's test and to the window's, which finds no dropdown before the runbook is trusted", () => {
+    const trust = cell("DirPicker", "trust")
+    const files =
+      trust?.kind === "covered"
+        ? trust.by.map((by) => (by.kind === "test" ? by.file : by.kind))
+        : []
+    expect(files).toEqual(["blocks/dir-picker/block.test.ts", "e2e/dir-picker.spec.ts"])
+  })
+
   it("takes a part in trust for a task, a credential block and a block that reads view data, and in none for a plain form or display block", () => {
     for (const tag of ["Command", "AwsAuth", "DirPicker", "TemplateInline"])
       expect(cell(tag, "trust")?.kind, tag).not.toBe("na")
@@ -261,7 +270,9 @@ describe("the ledger's check of each test it names", () => {
     [
       "a describe of that title, not a test",
       UNIT,
-      unit(`describe("${TITLE}", () => {\n  it("holds", () => {\n    expect(1).toBe(1)\n  })\n})`),
+      unit(
+        `describe("${TITLE}", () => {\n  it("holds", () => {\n    expect(1 + 1).toBe(2)\n  })\n})`,
+      ),
     ],
     [
       "a test in a skipped describe",
@@ -318,6 +329,40 @@ describe("the ledger's check of each test it names", () => {
       problemsOf("Check", SPEC, spec2.replace("Finish in the window", "Check in the window")),
     ).toEqual([])
     expect(problemsOf("Check", SPEC, `// Check\n${spec2}`)).toHaveLength(1)
+  })
+
+  it("names an e2e test that never names the block, though another test in its spec does", () => {
+    const naming = `  test("draws the Check block", async ({ page }) => {\n    await expect(page.getByText("Check")).toBeVisible()\n  })`
+    // Another test names Check; the one the entry credits, and the describe around it, do not.
+    expect(problemsOf("Check", SPEC, spec(naming, e2eHolds))).toHaveLength(1)
+    // It does when its body names the block, or its folder, or the title of a describe around it.
+    expect(
+      problemsOf("Check", SPEC, spec(e2eHolds.replace('toHaveTitle("x")', 'toHaveTitle("Check")'))),
+    ).toEqual([])
+    expect(
+      problemsOf(
+        "Check",
+        SPEC,
+        spec(e2eHolds.replace('toHaveTitle("x")', 'toHaveTitle(path.join("blocks", "check"))')),
+      ),
+    ).toEqual([])
+    expect(
+      problemsOf(
+        "Check",
+        SPEC,
+        spec(naming, e2eHolds).replace("Finish in the window", "Check in the window"),
+      ),
+    ).toEqual([])
+  })
+
+  it("takes an e2e test to name the block through the constant or helper of its file that it uses, and no other", () => {
+    const RUNBOOK = 'const RUNBOOK = `<Check id="c" />`\n'
+    const HELPER = "function opened() {\n  return RUNBOOK\n}\n"
+    const using = (call: string) =>
+      `${RUNBOOK}${HELPER}${spec(e2eHolds.replace('toHaveTitle("x")', `toHaveTitle(${call})`))}`
+    expect(problemsOf("Check", SPEC, using("RUNBOOK"))).toEqual([])
+    expect(problemsOf("Check", SPEC, using("opened()"))).toEqual([])
+    expect(problemsOf("Check", SPEC, using('"x"'))).toHaveLength(1)
   })
 
   it("names an e2e file Playwright does not run", () => {

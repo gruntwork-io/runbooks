@@ -642,8 +642,8 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
   }
 }
 
-/** A footnote's element id, apart from the app's own. */
-const footnoteId = (identifier: string) => `user-content-fn-${identifier}`
+/** A footnote's element id, apart from the app's own, with each character the author hid in it written as its code point. */
+const footnoteId = (identifier: string) => `user-content-fn-${markedOneLine(identifier)}`
 
 function list(
   tree: TreeNode,

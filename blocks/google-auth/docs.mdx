@@ -31,11 +31,25 @@ The block shows one tab per sign-in method the Google provider offers:
 |-----|---------------------|
 | **Service Account Key** | A service account's JSON key, pasted, or the path to its key file, and the project, which the key's own `project_id` fills when the user leaves it blank |
 | **Google Sign-In** | Nothing, given an OAuth client (see [Your own OAuth client](#your-own-oauth-client)). The block shows a link to Google's consent page and waits; then the user chooses a project |
-| **gcloud Config** | The name of a gcloud configuration on the machine, whose Application Default Credentials it uses |
+| **gcloud Config** | A gcloud configuration on the machine, picked from a list, or **No configuration**. It signs in with the Application Default Credentials, and takes the project, region and zone from the configuration |
 
 Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with Google** on **Google Sign-In** and **Continue** on **gcloud Config**, stays off until each field the tab needs holds a value.
 
+**gcloud Config**'s **gcloud configuration** lists the machine's gcloud configurations, in this order:
+
+1. The one a blank field would use, labelled `(active)`: the one `CLOUDSDK_ACTIVE_CONFIG_NAME` names, else the one gcloud's `active_config` file names, else `default`.
+2. **No configuration**, which signs in with the Application Default Credentials alone: no project, region or zone from a configuration, and no `CLOUDSDK_ACTIVE_CONFIG_NAME` for runs.
+3. The rest, sorted by name.
+
+The closed field shows what the sign-in will use. It opens on the first row, or on the one `gcloudConfiguration` names. Choose another row to sign in with it.
+
+The list is read when the block opens. A configuration activated, created or deleted in a terminal after that isn't seen until the runbook reloads, and until then a field left as it opened signs in with whichever configuration gcloud has active at that moment.
+
+When no active configuration can be used, such as an `active_config` that names a configuration since deleted, a `CLOUDSDK_ACTIVE_CONFIG_NAME` that names one the machine lacks, or a name gcloud doesn't accept, that name isn't listed, **No configuration** is the first row, and the tab signs in with it. A `gcloudConfiguration` the machine lacks shows as a row of its own, and the sign-in fails, naming it and the configurations the machine has: `gcloud has no configuration prod; its configurations are default, dev`. A machine with more than 999 configuration files lists none: the field takes a name typed in, and leaves the active one in use when blank.
+
 Each tab also has an optional **Default Region**, which `defaultRegion` fills in. The user picks another from a list of Google Cloud regions, each code beside its name, which a search narrows by either, or picks **No default region**, and the run then gets the region the credentials name. It sets `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`.
+
+A box the user clears signs in with the block's value for it, as one left alone does: a blank box is left out of the sign-in, and the block fills in what is left out, such as `project` on **Service Account Key** (the key's own `project_id` fills it only where the block gives none) or `gcloudConfiguration` on **gcloud Config**. **No default region** is not a blank box: it signs in with the region present and empty, which the `defaultRegion` doesn't fill in again.
 
 Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes, and "How do I get a key?" under its button gives the steps to create one.
 
@@ -90,7 +104,7 @@ Organizations created on or after 3 May 2024 block new keys by default. If you c
 3. Run `gcloud auth application-default login` in a terminal. It opens your browser.
 4. Choose the account to sign in as.
 5. If Google asks which permissions to allow, check **Select all**, then click **Continue**.
-6. On the block's **gcloud Config** tab, choose a configuration from **gcloud configuration**, which lists the machine's: the active one first, then **No configuration**, which signs in with the Application Default Credentials alone, then the others, sorted by name. A sign-in that names none uses the first. With no active configuration and none named `default`, the first is **No configuration**.
+6. On the block's **gcloud Config** tab, choose a configuration in **gcloud configuration**, or **No configuration**, and sign in. The tab opens on the active configuration. With no active configuration and none named `default`, **No configuration** is the first row, and the tab signs in with the Application Default Credentials alone.
 
 To sign in as another account, run `gcloud auth application-default login` again and choose that account. The new login replaces the old one. A configuration is set up for one account, its `core/account`: when the Application Default Credentials sign in as another user, the block refuses them, naming both. Choose a configuration set up for that user, or sign in again as the configuration's account. Only a user's login is compared, not a service account's.
 
@@ -110,7 +124,7 @@ A configuration set up for another account than the Application Default Credenti
 | `scopes` | `string[]` | No |  | No | OAuth scopes the block requires: Google Sign-In asks for them, and the block refuses a user's credentials that don't grant every one. A service account key is exempt. Without it, Google Sign-In asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none. |
 | `defaultRegion` | `string` | No |  | No | The region a run gets, such as `us-central1`, over the one the credentials name, as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`. |
 | `defaultZone` | `string` | No |  | No | The zone a run gets, such as `us-central1-a`, over the one the credentials name, as `CLOUDSDK_COMPUTE_ZONE` and `GOOGLE_ZONE`. |
-| `gcloudConfiguration` | `string` | No |  | No | Fills in the gcloud Config tab's configuration. The `"gcloud"` detection source reads the active configuration, not this one. |
+| `gcloudConfiguration` | `string` | No |  | No | Fills in the gcloud Config tab's configuration, which the machine must have: a sign-in with one it lacks fails, naming it and the ones the machine has. The `"gcloud"` detection source reads the active configuration, not this one. |
 | `defaultTab` | `string` | No | `"service_account"` | No | The tab the block opens on: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). With `methods`, one it lists; without this prop, the first it lists. |
 | `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). Without it, every one. |
 | `oauthClientId` | `string` | No |  | No | The ID of the Desktop app OAuth client Google Sign-In uses. It needs `oauthClientSecret`. |
@@ -175,7 +189,7 @@ Its run gets the Google variables the signed-in credentials hold, of these:
 | `CLOUDSDK_CORE_ACCOUNT` | Who signed in: a user's or a service account's email |
 | `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION`, `GOOGLE_REGION` | The region, when there is one |
 | `CLOUDSDK_COMPUTE_ZONE`, `GOOGLE_ZONE` | The zone, when there is one |
-| `CLOUDSDK_ACTIVE_CONFIG_NAME` | The gcloud configuration, for a **gcloud Config** sign-in |
+| `CLOUDSDK_ACTIVE_CONFIG_NAME` | The gcloud configuration, for a **gcloud Config** sign-in that uses one: not set for **No configuration** |
 
 Google's client libraries and the OpenTofu `google` provider read `GOOGLE_APPLICATION_CREDENTIALS`. Its run button waits until the GoogleAuth block is signed in. A block that doesn't name it gets none of these, nor `GOOGLE_CREDENTIALS` or `GCLOUD_PROJECT`, even from the environment Runbooks started in. Runbooks removes only these variables, and no files, so `gcloud` in a script still finds its own login and application default credentials, and a `CLOUDSDK_CONFIG` the environment sets stays.
 
@@ -404,7 +418,7 @@ tests:
 
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 
-Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs GoogleAuth blocks in against a fake Google provider instead, which never contacts Google. Its service account key is `fake-google-key-0001`, which comes with the project `fake-project-prod`: set it in a test's `env` as `GOOGLE_CREDENTIALS`, or under the prefix the block reads, and the block finds it. Its bearer token is `fake-google-access-0001`: set it in a test's `env` as `GOOGLE_OAUTH_ACCESS_TOKEN` or `CLOUDSDK_AUTH_ACCESS_TOKEN`, and a run gets it under both names, with no credentials file. A run also gets the gcloud configuration, as `CLOUDSDK_ACTIVE_CONFIG_NAME`, that a gcloud sign-in names, or gcloud's active one, or the one the source names beside the credentials. The fake always finds a user's credentials in the Application Default Credentials, with gcloud's default scopes and no project, and in the active gcloud configuration, with the project `fake-project-dev`. Its **Google Sign-In** needs an OAuth client, as the plugin's does: a test that signs in with it gives the block a client, or sets `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to any path in its `env`, or its tab notes that it is not set up and its sign-in is refused. A run gets what the plugin gives it: the credentials file under `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, the project, the account as `CLOUDSDK_CORE_ACCOUNT`, the block's `defaultRegion` as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`, and never `GOOGLE_CREDENTIALS`, which the block reads and never sets. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs GoogleAuth blocks in against a fake Google provider instead, which never contacts Google. Its service account key is `fake-google-key-0001`, which comes with the project `fake-project-prod`: set it in a test's `env` as `GOOGLE_CREDENTIALS`, or under the prefix the block reads, and the block finds it. Its bearer token is `fake-google-access-0001`: set it in a test's `env` as `GOOGLE_OAUTH_ACCESS_TOKEN` or `CLOUDSDK_AUTH_ACCESS_TOKEN`, and a run gets it under both names, with no credentials file. A run also gets the gcloud configuration, as `CLOUDSDK_ACTIVE_CONFIG_NAME`, that a gcloud sign-in names, or gcloud's active one, or the one the source names beside the credentials. The fake always finds a user's credentials in the Application Default Credentials, with gcloud's default scopes and no project, and in the active gcloud configuration, with the project `fake-project-dev`. Its machine has two gcloud configurations, `default` and `fake-dev`, the second active unless `CLOUDSDK_ACTIVE_CONFIG_NAME`, in a test's `env`, names another. The **gcloud configuration** field lists them as above, and a configuration the machine lacks fails as the plugin's does. Its **Google Sign-In** needs an OAuth client, as the plugin's does: a test that signs in with it gives the block a client, or sets `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to any path in its `env`, or its tab notes that it is not set up and its sign-in is refused. A run gets what the plugin gives it: the credentials file under `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, the project, the account as `CLOUDSDK_CORE_ACCOUNT`, the block's `defaultRegion` as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`, and never `GOOGLE_CREDENTIALS`, which the block reads and never sets. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 
@@ -420,7 +434,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - `title` is required. It was "Google Cloud Authentication" by default.
 - The credentials reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).
 - The region and zone come from `defaultRegion` and `defaultZone`, or the login.
-- **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** lists the machine's configurations in a menu, with no search, and greys none out: one set up for another account says so in its name.
+- **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** lists the machine's configurations in a menu, with no search, and with no project or region beside each. It greys none out: one set up for another account says so in its name, and the sign-in refuses it, naming both accounts.
 - **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
 - With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
 - Only **Service Account Key** shows its setup steps, under "How do I get a key?". The others' are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).

@@ -15,13 +15,7 @@ import {
 import { Effect } from "effect"
 import { CheckIcon, type LucideIcon } from "lucide-react"
 import { useState } from "react"
-import { useCopyToClipboard } from "@runbooks/ui/clipboard"
-
-/**
- * How long the button says what a click came to: as long as today's says it
- * copied, and long enough to read a sentence that says why it did not.
- */
-const SAID_FOR = { copiedForMs: 1500, notCopiedForMs: 6000 }
+import { COPY_TOOLTIP_FEEDBACK, useCopyToClipboard } from "@runbooks/ui/clipboard"
 
 export function CopyButton({
   what,
@@ -35,7 +29,7 @@ export function CopyButton({
   readonly text: Effect.Effect<string, string>
 }) {
   const [hovered, setHovered] = useState(false)
-  const { result: said, copy: copyText, notCopied } = useCopyToClipboard(SAID_FOR)
+  const { result: said, copy: copyText, notCopied } = useCopyToClipboard(COPY_TOOLTIP_FEEDBACK)
 
   const label = `Copy ${what}`
   const copy = () => {

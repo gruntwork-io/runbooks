@@ -5,11 +5,13 @@ import { BlockView, DocumentBlock, Settings } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // A form block's frame as a person uses it, in a jsdom page (testDom.ts):
 // what it draws from the engine's view, and what it asks the engine for.
@@ -96,6 +98,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: (_, request) => Effect.sync(() => (asked.push(request), undefined)),
     enter: (_, values) =>
@@ -109,6 +112,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),

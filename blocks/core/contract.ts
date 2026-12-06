@@ -193,6 +193,27 @@ export type RunbookPath = typeof RunbookPath.Type
  */
 export type RunbookTexts = ReadonlyMap<string, string>
 
+/** One file a block names in `runbookFiles`, as the engine read and hashed it. */
+export interface RunbookFile {
+  /** All its bytes, as read: a binary file's, or a text's that `RunbookTexts` holds decoded. */
+  readonly bytes: Uint8Array
+  /**
+   * Its permission bits (`0o777` at most), as the file system keeps them,
+   * `0o644` where it keeps none (Windows): what a run that copies the file
+   * gives the copy, as the `boilerplate` CLI keeps a template file's, so a
+   * key stays readable by its owner only. The hash covers only the owner's
+   * executable bit, the bit git keeps: the others follow the umask, which
+   * differs from one clone to the next.
+   */
+  readonly mode: number
+}
+
+/**
+ * Each file a block names in `runbookFiles` as bytes, with its permission
+ * bits, keyed as `RunbookTexts` keys it.
+ */
+export type RunbookFiles = ReadonlyMap<string, RunbookFile>
+
 /** A reference prop's decoded value: one block, or an ordered list of them. */
 export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
 
@@ -522,6 +543,10 @@ export class TaskBlocked extends Schema.TaggedError<TaskBlocked>()("TaskBlocked"
  * `providerFailed` when the provider could not run at all (not installed, a
  * hash mismatch, it exited or broke the protocol) and `unknown` for a kind
  * newer than this app. A client branches on `kind`, never on `message`.
+ * `interactionRequired` is a provider's answer that the person must sign in
+ * to a target before the sign-in can use it, as an Azure tenant that wants
+ * multi-factor authentication: the error names the target
+ * (`CredentialError.interaction`).
  */
 export const CredentialErrorKind = Schema.Literals([
   "notConfigured",
@@ -532,6 +557,7 @@ export const CredentialErrorKind = Schema.Literals([
   "pinMismatch",
   "requirementNotMet",
   "accessDenied",
+  "interactionRequired",
   "cancelled",
   "timedOut",
   "network",
@@ -660,7 +686,9 @@ export type BlockOutputs = ReadonlyMap<BlockId, ReadonlyMap<string, Redacted.Red
 
 /**
  * The form values a task reads (`{{ .inputs.<name> }}`), by field name: its
- * `inputsId` forms' in order, then its own form's, a later one winning.
+ * `inputsId` forms' in order, then its own form's, a later one winning, but
+ * for a field its own form inherits (`TaskBlock.inheritsFields`), which is
+ * the `inputsId` form's.
  * Every value is redacted, a sensitive one or not, so a block that prints
  * what it got shows none of them, and no block needs to know which fields
  * are sensitive. A block unwraps the one it needs with `Redacted.value`.
@@ -677,6 +705,12 @@ export interface TaskReads {
   readonly outputs: BlockOutputs
   /** The files it names, in `runbookFiles` or as scripts, as the engine read and hashed them when the runbook opened. */
   readonly files: RunbookTexts
+  /**
+   * The same files, as bytes with their permission bits: what a run that
+   * copies them copies, so a binary file and a script's bits come out as
+   * they went in: Template's copy of its template.
+   */
+  readonly fileBytes: RunbookFiles
 }
 
 /**
@@ -772,6 +806,26 @@ export interface QuestionInput<N extends string> {
   readonly values: TaskValues
   readonly paths: { readonly [Name in N]: string }
   readonly roots: Roots
+}
+
+/**
+ * What a run of a task that renders its output (`TaskBlock.renderOutput`)
+ * writes into its `output` path, as the engine rendered it before the run.
+ */
+export interface RenderedOutput {
+  /**
+   * The folder the engine rendered the files in, absolute and of its own:
+   * the run writes each file in it at the same path in `output`. The
+   * engine removes it once the run ends.
+   */
+  readonly folder: string
+  /**
+   * Each file, by its path in `output` with `/` between its folders, that
+   * the block's run before wrote there, created or changed, that the render
+   * no longer gives and that is still there: the run removes it. Empty for
+   * the block's first run, and its first after a reset.
+   */
+  readonly removed: ReadonlyArray<string>
 }
 
 /**
@@ -918,6 +972,11 @@ interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
    * refuses an answer to it (`NotOffered`).
    */
   readonly answer: Option.Option<C>
+  /**
+   * For a task that renders its output (`TaskBlock.renderOutput`), what its
+   * run writes there and removes. Absent for every other task.
+   */
+  readonly rendered?: RenderedOutput
 }
 
 /**
@@ -1027,9 +1086,10 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // the block's `inputsId` names, in order, then a task's own form (a
 // form's starting values until its first Submit, then each change, but a
 // credential block's props each form as of its latest Submit:
-// CredentialBlock), and each output the text names, as its block last
-// published it. It evaluates what today's app evaluates in the text a
-// block shows (web/src/lib/templateUtils.ts,
+// CredentialBlock), a field the task inherits being the `inputsId` form's
+// (`TaskBlock.inheritsFields`), and each output the text names, as its
+// block last published it. It evaluates what today's app evaluates in the
+// text a block shows (web/src/lib/templateUtils.ts,
 // `resolveTemplateReferences`):
 //
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
@@ -1502,6 +1562,18 @@ export interface TaskBlock<
   /** As a form block's: read when the runbook opens, before trust. */
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   /**
+   * Each field of its own form (`fields`) that a form its `inputsId` names
+   * has too is inherited: it takes that form's value, the last such form's,
+   * read-only (the protocol's `FieldView.readOnly` `inherited`), that form
+   * shows its error and what it waits for, and neither a person nor an
+   * agent may set it here.
+   * Template's, as today's app has its variables: the other block's value
+   * wins, read-only, which lets a runbook's author fix a value the person
+   * can't change. Absent: its own form's value wins, as `TaskValues`
+   * merges them.
+   */
+  readonly inheritsFields?: true
+  /**
    * Each path the task reads or writes, by name, inside a root. Before a run
    * the engine resolves each one and fails the run with `PathOutsideRoot` if
    * it leaves its root or names a folder git reads as `.git`; `run` gets
@@ -1576,6 +1648,33 @@ export interface TaskBlock<
    * calls each only in a trusted session.
    */
   readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
+  /**
+   * For a task that writes files into its `output` path, as Template's
+   * Generate does: renders the files a run would write there now into
+   * `into`, at the paths it would write them, and writes nothing else.
+   * `into` is an empty folder of the engine's own, never `output`. It gets
+   * its block's services, as `run` does, and the values and outputs a run
+   * reads, each in clear.
+   *
+   * - Before each run of it, the engine renders, and gives the run what it
+   *   rendered (`TaskInput.rendered`): the run writes those files, and
+   *   removes each its run before wrote that the render no longer gives.
+   * - Once a run of it has ended, while none runs and nothing keeps it
+   *   from running, in a trusted session, the engine renders again each
+   *   time what it reads changes, and diffs the render against what is in
+   *   `output` (the protocol's `NextFiles`), so the person reads what the
+   *   next run would change before it does. A person's run that names
+   *   that diff writes that render, once the engine has read `output`
+   *   again and found it as the diff has it.
+   * - A failure fails the run, as one of `run` would, and is what the
+   *   diff shows in place of the files.
+   *
+   * Absent: the engine renders nothing, and its runs' input has no
+   * `rendered`.
+   */
+  readonly renderOutput?: "output" extends N
+    ? (p: P, reads: TaskReads, into: string) => Effect.Effect<void, TaskError, R>
+    : never
   /**
    * The schema of what its runs find for its view, such as what a
    * Prerequisites check found of each tool: data its view draws that the
@@ -1661,10 +1760,26 @@ export interface TaskBlock<
     p: P,
     resumed: ResumedRun,
   ) => Effect.Effect<Option.Option<Notice>, never, R>
+  /**
+   * Whether what it gives later blocks, here the repository it made and
+   * its outputs, stands for something outside the session that changes
+   * between sessions: a GitClone's folder and branch. A script task
+   * (`scripts`) that reads it, with `repository`, `envFrom`, a
+   * `git-credential` prop or an `{{ .outputs }}` template, or reads a
+   * script task that does, in the same ways, wrote outputs that describe
+   * it as it was. A resumed session takes those outputs back, and the
+   * engine marks them as from an earlier run (the protocol's
+   * `BlockView.fromEarlierRun`) until the block runs again. The mark only
+   * informs: nothing waits for it, and the outputs are still read. Absent:
+   * what it gives is not marked.
+   */
+  readonly outsideState?: true
   readonly shown?: ShownProps<P, S>
   /** Which of the props it shows are its messages (`TaskMessages`). Absent: none, so the window says its own words. */
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>
   readonly cosmetic?: CosmeticProps<P>
+  /** The roles it needs of the credential block in its `envFrom` (`RoleNeeds`). Absent: none. */
+  readonly reaches?: RoleNeeds<P>
   /**
    * As a display block's: what it reads for its view (`ViewData`), as the
    * file TemplateInline shows rendered before a run. Absent: none.
@@ -1712,6 +1827,29 @@ export interface CredentialRequest {
    * provider's labels alone.
    */
   readonly methodLooks?: { readonly [method: string]: MethodLook }
+  /**
+   * By level name, the sign-in field that takes the id of a target at that
+   * level, as AzureAuth's Tenant ID takes a tenant's. When a detection
+   * fails with the provider's `interactionRequired` for a target at the
+   * level, the block is signed out with that field filled in, in each method
+   * that has it, with the target's id: the person signs in to it there. Never
+   * sent to the provider. None when absent.
+   */
+  readonly levelFields?: { readonly [level: string]: string }
+  /**
+   * The view offers a Ready block's person a button to change its first
+   * level after sign-in that the block does not pin (`Ready.change`). The
+   * engine takes a ChangeTarget at any such level whether it is set or not.
+   * False when absent.
+   */
+  readonly offersChange?: boolean
+  /**
+   * With `offersChange`, by level name, the identity kinds whose target at
+   * that level their login fixes (a service principal's tenant): a Ready
+   * block with such an identity has no button to change that level, though
+   * the engine still takes a ChangeTarget there. None when absent.
+   */
+  readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
   /**
    * The levels the provider chooses before sign-in that the sign-in form
    * asks, by level name, each with the block's words for it, as today's
@@ -1784,7 +1922,11 @@ export interface MethodLook {
  * and a field the provider lists `choices` for keeps the provider's.
  */
 export interface FieldPicker {
-  /** The values, in the order shown, each with the name shown beside it. */
+  /**
+   * The values, in the order shown, each with the name shown beside it. At
+   * most 1,000: a block that lists more is Unavailable, with a
+   * `providerFailed` error that names the field.
+   */
   readonly choices: ReadonlyArray<{ readonly value: string; readonly label: string }>
   /** The search box's placeholder. */
   readonly search: string
@@ -1852,6 +1994,18 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   /** For `toolMissing`: the tool and where to get it. */
   tool: Schema.optionalKey(Schema.Struct({ name: Schema.String, installUrl: Schema.String })),
   /**
+   * For `interactionRequired`: the target, at `level`, that the person must
+   * sign in to before this sign-in can use it, with its `name` when the
+   * provider gives one (marked and cut as `shownTargetName` has it).
+   */
+  interaction: Schema.optionalKey(
+    Schema.Struct({
+      level: Schema.String,
+      id: Schema.String,
+      name: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  /**
    * For a detection that checks a login at several targets in turn, as
    * GitAuth's does at each git host: the targets whose login was refused,
    * in the order checked, and those it left unchecked, each with the limit
@@ -1871,6 +2025,203 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
     }),
   ),
 }) {}
+
+/**
+ * The most roles one credential block names: each is a target the engine
+ * checks the provider for, so the count is the size of a check.
+ */
+export const MAX_REACH_ROLES = 20
+
+/** The most characters a role's name has: it names a variable and a row. */
+export const MAX_REACH_ROLE_NAME = 64
+
+/** The most characters a role's label or `when` has: a line of a row. */
+export const MAX_REACH_TEXT = 200
+
+/** The most characters a target's id has, as the block gives it to the provider: a tenant ID is 36, a domain name 253 at most. */
+export const MAX_REACH_ID = 256
+
+/**
+ * What is wrong with a target's id before any provider sees it, whatever
+ * the provider: more than `MAX_REACH_ID` characters, or a control
+ * character, in which a flag, a path or a line break could hide. Undefined
+ * when nothing is, as a phrase for after the role's name.
+ */
+export const reachIdIssue = (id: string): string | undefined => {
+  if (id.length > MAX_REACH_ID)
+    return `is ${id.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_ID} an id may have`
+  for (const character of id) {
+    const code = character.codePointAt(0) ?? 0
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029)
+      return `has a control character, U+${code.toString(16).toUpperCase().padStart(4, "0")}, in it`
+  }
+  return undefined
+}
+
+/** `text` for a message about it: its start, quoted, with "…" where it was cut at `max` characters. */
+const excerpt = (text: string, max = 40): string =>
+  `"${text.length <= max ? text : `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`}"`
+
+/**
+ * A target a runbook uses by name, as an Azure tenant by what it is for:
+ * "landing zone", "billing". A credential block lists them
+ * (`CredentialBlock.reach`) and a task names the ones it needs
+ * (`TaskBlock.reaches`).
+ */
+export const ReachRole = Schema.Struct({
+  /** What the target is for. Spellings that make one `roleKey` are the same role. */
+  role: Schema.String,
+  /**
+   * The target's id, as written: it may read a value, `{{ .outputs.b.Id }}`,
+   * that a block earlier in the runbook gives. Absent: the target the block
+   * signed in at the level (`Reach.level`).
+   */
+  id: Schema.optionalKey(Schema.String),
+  /** Shown in place of the role. */
+  label: Schema.optionalKey(Schema.String),
+  /** An empty id then means the runbook does not need the target this time. */
+  optional: Schema.optionalKey(Schema.Boolean),
+  /** When the runbook needs the target, in words, for the person to read. */
+  when: Schema.optionalKey(Schema.String),
+})
+export type ReachRole = typeof ReachRole.Type
+
+/** The upper-case, underscored form of a role that names it, and the variable it sets: "landing zone" is "LANDING_ZONE". */
+export const roleKey = (role: string): string =>
+  role
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+
+/** The variable a role's target id reaches a run in: the block's `env` prefix, then the role's key. */
+export const roleEnvName = (env: string, role: string): string => `${env}${roleKey(role)}`
+
+/**
+ * What a list of roles gets wrong, each as the issue a schema check
+ * reports at the role's own `role`, `label` or `when`: none that names
+ * nothing or is named past `MAX_REACH_ROLE_NAME`, none whose key is one
+ * `reserved` takes (the variable is the block's own), none that makes the
+ * variable of an earlier one, no label or `when` past `MAX_REACH_TEXT`, and
+ * no more than `MAX_REACH_ROLES` of them, said with how many there are.
+ * An id is not checked here: it may read a value, and the props are checked
+ * again once filled, which would fail the whole block for one role's id. It
+ * is checked where it is read (`Reach.idProblem`). `at` is the roles' path
+ * in the props.
+ */
+export const reachRoleIssues = (
+  roles: ReadonlyArray<ReachRole>,
+  {
+    env,
+    reserved,
+    at,
+  }: {
+    readonly env: string
+    readonly reserved: ReadonlyArray<string>
+    readonly at: ReadonlyArray<PropertyKey>
+  },
+): ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey>; readonly issue: string }> => {
+  const named = new Map<string, string>()
+  const many =
+    roles.length > MAX_REACH_ROLES
+      ? [
+          {
+            path: [...at],
+            issue: `it lists ${roles.length} roles, at most ${MAX_REACH_ROLES}: each is a tenant the block checks`,
+          },
+        ]
+      : []
+  return [
+    ...many,
+    ...roles.flatMap(({ role, label, when }, index) => {
+      const path = [...at, index, "role"]
+      const long = (field: "label" | "when", text: string | undefined) =>
+        text !== undefined && text.length > MAX_REACH_TEXT
+          ? [
+              {
+                path: [...at, index, field],
+                issue: `the ${field} of the role ${excerpt(role)} is ${text.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_TEXT} a line may have`,
+              },
+            ]
+          : []
+      const rest = [...long("label", label), ...long("when", when)]
+      if (role.length > MAX_REACH_ROLE_NAME)
+        return [
+          {
+            path,
+            issue: `the role ${excerpt(role)} is ${role.length.toLocaleString("en-US")} characters long: a role is named in at most ${MAX_REACH_ROLE_NAME}`,
+          },
+          ...rest,
+        ]
+      const key = roleKey(role)
+      if (key === "") return [{ path, issue: "a role is named by letters or digits" }, ...rest]
+      if (reserved.includes(key))
+        return [
+          {
+            path,
+            issue: `the role "${role}" would set ${env}${key}, which the block sets itself: name it something else`,
+          },
+          ...rest,
+        ]
+      const earlier = named.get(key)
+      named.set(key, earlier ?? role)
+      return earlier === undefined
+        ? rest
+        : [
+            {
+              path,
+              issue: `the roles "${earlier}" and "${role}" both set ${env}${key}: give each role its own name`,
+            },
+            ...rest,
+          ]
+    }),
+  ]
+}
+
+/**
+ * The targets a credential block's runbook names, which its engine checks
+ * for: a role is a target the person signed in to the provider for, or one
+ * more it can reach, with the provider's `reach` and `signInTo`.
+ *
+ * - `prop` holds them, as written. The block only shows that prop, as it
+ *   shows its title: what it reads checks, and nothing waits for it, so a
+ *   step that uses the sign-in can give a role's id without holding the
+ *   sign-in up. A role waits for what its own `id` reads.
+ * - Each role gives a run that names the block in `envFrom` a variable,
+ *   `env` and the role's key (`roleEnvName`): its target's id, empty when
+ *   the role is not needed.
+ */
+export interface Reach<P> {
+  readonly prop: keyof P & string
+  /** The provider's level whose targets the roles name. The provider must check it (`level.reach`). */
+  readonly level: string
+  /** What each role's variable starts with: `AZURE_TENANT_`. */
+  readonly env: string
+  readonly roles: (p: P) => ReadonlyArray<ReachRole>
+  /**
+   * Why an id, as a role gives it, is not one the provider takes, as a
+   * phrase for after the role's name ("is not a tenant ID or a domain
+   * name"), or none. The engine asks it, after `reachIdIssue`, of every id
+   * before the provider sees it, written out or read from a value: the
+   * role's row says why, and nothing asks the provider about it. Absent: any
+   * text within `reachIdIssue`.
+   */
+  readonly idProblem?: (id: string) => string | undefined
+}
+
+/**
+ * The roles a task needs of the credential block of one `scope` in its
+ * `envFrom`: a run waits for each, and does not start if the provider
+ * refuses one. The parser checks that exactly one such block is named, and
+ * that it lists each role.
+ */
+export interface RoleNeeds<P> {
+  /** The prop the names are written in. */
+  readonly prop: keyof P & string
+  /** The scope of the credential block that lists them (`CredentialBlock.scope`). */
+  readonly scope: string
+  readonly roles: (p: P) => ReadonlyArray<string>
+}
 
 /**
  * Gives environment under a named scope, with an expiry. Detected, or
@@ -1933,6 +2284,8 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   /** Its props filled, as `request` gets them. */
   readonly instruction: (p: P) => Instruction
   readonly cosmetic?: CosmeticProps<P>
+  /** The targets its runbook names by role (`Reach`). Absent: none. */
+  readonly reach?: Reach<P>
   /**
    * The git credential a task that names this block in a `git-credential`
    * prop gets (`TaskInput.gitCredential`), from the values its provider
@@ -1944,6 +2297,15 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Option.Option<Omit<GitCredentialRef, "block">>
+  /**
+   * Whether its login stands for something outside the session that
+   * changes between sessions: the tenants and subscriptions an Azure
+   * sign-in chose among, or the account a git host token belongs to. As a
+   * task's `outsideState`, a script task that reads it wrote outputs that
+   * describe that as it was, which a resumed session marks as from an
+   * earlier run. Absent: its login is not marked.
+   */
+  readonly outsideState?: true
 }
 
 // ---------------------------------------------------------------------------
@@ -2036,6 +2398,7 @@ export const BEFORE_TRUST = {
   request: true,
   gitCredential: true,
   run: false,
+  renderOutput: false,
   // A chooser's (`Chooser`), not a block's: it returns a variant, no effect.
   choose: true,
 } as const satisfies { readonly [F in BlockFunction]: GetsNoServices<F> } & {

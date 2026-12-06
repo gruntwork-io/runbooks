@@ -14,10 +14,17 @@ import { isContainedIn } from "../path-validation.ts"
 import { type FileStat, FileSystem } from "../services/FileSystem.ts"
 import { ContentHash } from "./contentHash.ts"
 
-/** One file's text, by its path relative to the runbook's folder. */
+/** One file's text, by its path relative to the runbook's folder, and its bytes. */
 export interface FileText {
   readonly path: string
   readonly text: string
+  /** The bytes `text` decodes, as read: what a run that copies the file copies. */
+  readonly bytes: Uint8Array
+  /**
+   * Its permission bits (`permissionsOf`), of which the hash of a folder's
+   * file notes only whether its owner may run it.
+   */
+  readonly mode: number
   /**
    * Why the file's bytes are not text, when they are not: `"nul"` for a NUL
    * byte in them, `"notUtf8"` for a sequence that is not UTF-8, which
@@ -44,7 +51,7 @@ export type FileFact =
        * tagged with its kind, so a file never hashes as a folder does.
        */
       readonly hash: ContentHash
-      /** The file, or each file in the folder: the text of the bytes hashed. */
+      /** The file, or each file in the folder: the text of the bytes hashed, and those bytes. */
       readonly texts: ReadonlyArray<FileText>
     }
   | { readonly _tag: "Missing" }
@@ -64,11 +71,11 @@ export type FileFact =
   /** A file or folder that can't be read. */
   | { readonly _tag: "Unreadable"; readonly path: string }
   /**
-   * Over one of `RUNBOOK_FILE_LIMITS`, at `path`: the file or the folder too
-   * deep, or the folder named, for its file count or total bytes. Nothing
-   * of it is kept.
+   * Over one of `RUNBOOK_FILE_LIMITS` the loader counts, at `path`: the file
+   * or the folder too deep, or the folder named, for its file count or total
+   * bytes. Nothing of it is kept.
    */
-  | { readonly _tag: "OverLimit"; readonly limit: RunbookFileLimit; readonly path: string }
+  | { readonly _tag: "OverLimit"; readonly limit: LoadedFileLimit; readonly path: string }
 
 /**
  * The most a path a block names may hold. A runbook is its author's, so a
@@ -84,9 +91,21 @@ export const RUNBOOK_FILE_LIMITS = {
   entries: 2000,
   /** Folders inside the one named, one in another. */
   depth: 16,
+  /**
+   * Distinct inputs (`{{ .inputs.<name> }}`) the files a block names read
+   * between them, which the parse makes of the files, not the loader. A
+   * file holds tens of thousands, each its own, and a runbook any number
+   * of blocks. The most a template folder in testdata/ reads is 10, and the
+   * most entries under `variables:` in a boilerplate.yml there is 39
+   * (demo2/_infra-live-root), so this is over 25 times the larger.
+   */
+  inputs: 1000,
 } as const
 
 export type RunbookFileLimit = keyof typeof RUNBOOK_FILE_LIMITS
+
+/** The limits the loader counts: all but `inputs`, which the parse does (`BadFileFact`). */
+export type LoadedFileLimit = Exclude<RunbookFileLimit, "inputs">
 
 /** Version control folders: neither hashed nor given to a run. */
 const VCS_DIRS: ReadonlySet<string> = new Set([".git", ".svn", ".hg"])
@@ -130,7 +149,7 @@ export const readRunbookFile = (
     return {
       _tag: "Found",
       hash: fileHash(read.bytes),
-      texts: [fileText(file, read.bytes)],
+      texts: [fileText(file, read.bytes, permissionsOf(stat.success))],
     }
   })
 
@@ -170,7 +189,7 @@ type Refusal = Extract<FileFact, { readonly _tag: "NotAFile" | "Unreadable" | "O
 interface FolderFile {
   /** Relative to the folder, with `/` between names. */
   readonly path: string
-  readonly executable: boolean
+  readonly mode: number
   readonly bytes: Uint8Array
 }
 
@@ -220,7 +239,7 @@ const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, n
           if (read._tag !== "Read") return read.fact
           bytes += read.bytes.length
           if (bytes > RUNBOOK_FILE_LIMITS.folderBytes) return overFolder
-          files.push({ path: child, executable: isExecutable(stat.value), bytes: read.bytes })
+          files.push({ path: child, mode: permissionsOf(stat.value), bytes: read.bytes })
         }
         return undefined
       })
@@ -230,7 +249,7 @@ const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, n
     return {
       _tag: "Found",
       hash: folderHash(files),
-      texts: files.map((file) => fileText(shown(file.path), file.bytes)),
+      texts: files.map((file) => fileText(shown(file.path), file.bytes, file.mode)),
     }
   })
 
@@ -256,26 +275,35 @@ function folderHash(files: ReadonlyArray<FolderFile>): ContentHash {
   for (const file of files) {
     const name = encoder.encode(file.path)
     hash.update(`${name.length}:`).update(name)
-    hash.update(file.executable ? "x" : "-")
+    hash.update(isExecutable(file.mode) ? "x" : "-")
     hash.update(`${file.bytes.length}:`).update(file.bytes)
   }
   return toHash(`sha256:${hash.digest("hex")}`)
 }
 
+/** What a file's permission bits are taken to be where the system keeps none: Windows. */
+const NO_PERMISSIONS = 0o644
+
+/** The permission bits of a file, `NO_PERMISSIONS` where the system keeps none. */
+function permissionsOf(stat: FileStat): number {
+  return Option.getOrElse(stat.mode, () => NO_PERMISSIONS)
+}
+
 /**
- * Whether the owner may run the file, the bit git keeps: the others follow
- * the umask, which differs from one clone to the next. Windows keeps none.
+ * Whether the owner may run a file of permission bits `mode`, the bit git
+ * keeps: the others follow the umask, which differs from one clone to the
+ * next. The hash covers only this.
  */
-function isExecutable(stat: FileStat): boolean {
-  return Option.exists(stat.mode, (mode) => (mode & 0o100) !== 0)
+function isExecutable(mode: number): boolean {
+  return (mode & 0o100) !== 0
 }
 
 /**
  * The file at `at` as text: its bytes as UTF-8, a sequence that isn't
  * UTF-8 replaced, and why they are not text, if they are not
- * (`FileText.notText`), a NUL told first.
+ * (`FileText.notText`), a NUL told first; and the bytes, with `mode`.
  */
-function fileText(at: string, bytes: Uint8Array): FileText {
+function fileText(at: string, bytes: Uint8Array, mode: number): FileText {
   const strict = Result.try(() => strictDecoder.decode(bytes))
   const text = Result.isSuccess(strict) ? strict.success : decoder.decode(bytes)
   const notText: NotText | undefined = bytes.includes(0)
@@ -283,7 +311,8 @@ function fileText(at: string, bytes: Uint8Array): FileText {
     : Result.isSuccess(strict)
       ? undefined
       : "notUtf8"
-  return notText === undefined ? { path: at, text } : { path: at, text, notText }
+  const read = { path: at, text, bytes, mode }
+  return notText === undefined ? read : { ...read, notText }
 }
 
 const byName = (a: { readonly name: string }, b: { readonly name: string }) =>

@@ -119,7 +119,8 @@ function Picked({ picked }: { readonly picked: FileRead | undefined }) {
         </p>
       )
     case "Read":
-      return <FileCard id={PICKED_ID} file={picked.file} />
+      // Each file read is a page of its own (syntax.tsx).
+      return <FileCard id={PICKED_ID} file={picked.file} colour={{ page: picked }} />
     default: {
       const unhandled: never = picked
       throw new Error(`The panel has no view for ${JSON.stringify(unhandled)}.`)

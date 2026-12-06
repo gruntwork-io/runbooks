@@ -1,0 +1,9 @@
+# Generate files as they are
+
+The template holds a script its owner may run, an image and a text that isn't UTF-8.
+
+<Template id="app" path="templates/app" />
+
+Generate keeps the script runnable and copies the image byte for byte. It fills in the value in the text, and keeps the text's other bytes as they are.
+
+<Check id="bits" title="Check the generated files" path="checks/bits.sh" />

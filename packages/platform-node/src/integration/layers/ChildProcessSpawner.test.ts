@@ -388,3 +388,58 @@ describe("the spawner, on real processes", () => {
     expect(lengths).toEqual([MAX_LINE_LENGTH, MAX_LINE_LENGTH, 10])
   })
 })
+
+const MIB = 1024 * 1024
+
+/**
+ * A program that holds 32 MiB more every 25 ms until it holds `ceiling` MiB,
+ * as a Go render that builds a large text does, and prints the MiB it holds
+ * after each step.
+ */
+const GROWS = (ceiling: number) => `
+const held = []
+const timer = setInterval(() => {
+  held.push(Buffer.alloc(32 * 1024 * 1024, 1))
+  console.log(Math.round(process.memoryUsage.rss() / 1048576))
+  if (held.length * 32 >= ${ceiling}) clearInterval(timer)
+}, 25)
+`
+
+/** Runs `GROWS(ceiling)` with `maxMemoryBytes`, and gives how it ended and the most it held when it printed. */
+function grown(ceiling: number, maxMemoryBytes: number) {
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const spawner = yield* ProcessSpawner
+      const proc = yield* spawner.spawn(process.execPath, ["-e", GROWS(ceiling)], {
+        maxMemoryBytes,
+      })
+      const printed: number[] = []
+      yield* Stream.runForEach(proc.output, (line) =>
+        Effect.sync(() => printed.push(Number(line.line))),
+      )
+      const exitCode = yield* proc.exitCode
+      return {
+        exitCode,
+        overMemoryLimit: yield* proc.overMemoryLimit,
+        mostMiB: Math.max(...printed),
+      }
+    }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
+  )
+}
+
+describe("the spawner's memory limit, on real processes", () => {
+  it("stops a process that holds more than its limit, saying so, before it holds much more", async () => {
+    const ended = await grown(1536, 256 * MIB)
+    expect(ended.exitCode).toBe(137)
+    expect(ended.overMemoryLimit).toBe(true)
+    // It grows 32 MiB a step, 1.3 GB a second: the limit is checked more often than it grows by much.
+    expect(ended.mostMiB).toBeLessThan(512)
+  }, 30_000)
+
+  it("leaves a process that stays within its limit alone", async () => {
+    const ended = await grown(160, 1024 * MIB)
+    expect(ended.exitCode).toBe(0)
+    expect(ended.overMemoryLimit).toBe(false)
+    expect(ended.mostMiB).toBeGreaterThanOrEqual(160)
+  }, 30_000)
+})

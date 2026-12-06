@@ -14,6 +14,7 @@ import type { GeneratedFilesShown } from "../files/commands.ts"
 import type { Following } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
 import { makeReloadingStore } from "../reload.ts"
+import { NO_NEXT_FILES } from "../nextFiles.ts"
 import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "../sessionFolder.ts"
 import { makeSettingsStore } from "../settings.ts"
@@ -27,6 +28,7 @@ import type {
   Navigation,
 } from "./commands.ts"
 import type { WindowCommands } from "./windowCommands.ts"
+import { makeNotKeptStore } from "../hidden.ts"
 
 // The command palette (palette.tsx), the Header menu (headerMenu.tsx) and
 // the window's commands (commands.ts, windowCommands.ts), in a jsdom page
@@ -437,6 +439,42 @@ describe("the window's commands", () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
+  it("write each character a reader doesn't see in a page's or a section's name as its code point, and tell sections that read alike once marked apart", () => {
+    const commands = makeWindowCommands(engineOf(welcomeMain()))
+    const navigation: Navigation = {
+      sections: () => [
+        { id: "runbook-section-0", level: 1, text: "In\u202Etro" },
+        { id: "runbook-section-1", level: 2, text: "Intro" },
+        { id: "runbook-section-2", level: 2, text: "Setup\u200B" },
+        { id: "runbook-section-3", level: 2, text: "Setup\u200B" },
+        { id: "runbook-section-4", level: 2, text: "Setup\u200C" },
+      ],
+      jump: () => {},
+      pages: {
+        noun: "chapter",
+        names: ["One\u2066", "Two\u200B\u200B"],
+        current: 0,
+        shown: 0,
+        goTo: () => {},
+      },
+      showHidden: () => false,
+    }
+    const listed = commands.commands({ ...commands.now(), navigation })
+    const labels = (id: string) => {
+      const found = listed.find((command) => command.id === id)
+      if (found?._tag !== "Choices") throw new Error(`${id} isn't listed`)
+      return found.choices.map((choice) => choice.label)
+    }
+    expect(labels("goToPage")).toEqual(["1. One[U+2066]", "2. Two[U+200B ×2]"])
+    expect(labels("jumpToSection")).toEqual([
+      "In[U+202E]tro",
+      "Intro",
+      "Setup[U+200B]",
+      "Setup[U+200B] (2)",
+      "Setup[U+200C]",
+    ])
+  })
+
   it("go to a page and jump to a section once they bring the runbook into view, as today's onRevealRunbook", () => {
     const commands = makeWindowCommands(engineOf(welcomeMain()))
     const calls: string[] = []
@@ -687,6 +725,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -695,6 +734,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),

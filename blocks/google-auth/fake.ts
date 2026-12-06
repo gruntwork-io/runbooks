@@ -21,7 +21,12 @@
  *   every scope here, and chooses a project after.
  * - gcloud Config, and the `gcloud` source: a user whose configuration
  *   names fake-project-dev, with every scope here.
- *   Its machine has the configurations default, dev and production. When
+ *   Its machine has the configurations default, dev and production. The
+ *   configuration field lists them as the plugin does: the one an absent
+ *   field uses, labelled "(active)", then "No configuration", then the rest.
+ *   A name the field gives that the machine lacks, or gcloud would not
+ *   accept, is refused with the machine's configurations, as the plugin
+ *   refuses it. When
  *   CLOUDSDK_ACTIVE_CONFIG_NAME in the environment names another and the
  *   sign-in names none, or "" for No configuration, it signs in as the ADC
  *   login alone and the identity warns in the plugin's words, naming the
@@ -69,7 +74,7 @@
  *
  * Unlike the plugin, it reads no key file or client file.
  */
-import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import { type FakeMachine, type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
 /** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
@@ -303,6 +308,42 @@ const activeConfiguration = (
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
 
+/** The rule the plugin states for a configuration's name. */
+const CONFIGURATION_NAME_RULE =
+  "a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter"
+
+const isConfigurationName = (name: string) => name.length <= 248 && /^[a-z][a-z0-9-]*$/.test(name)
+
+/**
+ * What the plugin finds on `machine`: the choices of the gcloud tab's
+ * configuration field, and its refusal of a configuration the field names that
+ * the machine lacks, or gcloud would not accept, with the machine's
+ * configurations, sorted by name.
+ */
+const gcloudMachine =
+  (machine: GcloudMachine) =>
+  (environment: { readonly [name: string]: string }): FakeMachine => {
+    const names = machine.configurations.map(({ name }) => name).sort()
+    return {
+      choices: { gcloud: { configuration: configurationChoices(machine, environment) } },
+      refuses: (method, fields) => {
+        const given = fields["configuration"]
+        if (method !== "gcloud" || given === undefined || given === "") return undefined
+        if (!isConfigurationName(given))
+          return {
+            kind: "invalidParams",
+            message: `The configuration field must be ${CONFIGURATION_NAME_RULE}.`,
+          }
+        return names.includes(given)
+          ? undefined
+          : {
+              kind: "invalidParams",
+              message: `gcloud has no configuration ${given}; its configurations are ${names.join(", ")}`,
+            }
+      },
+    }
+  }
+
 /** The fake Google provider on `machine`. */
 export const googleFake = (machine: GcloudMachine): FakeScript => ({
   prefix: "GOOGLE",
@@ -324,6 +365,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },
   fieldChecks: { defaultRegion: regionCheck },
   settingChecks,
+  machine: gcloudMachine(machine),
   methods: [
     {
       name: "service_account",
@@ -359,7 +401,6 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
         field("defaultRegion", "Default Region"),
       ],
       signsInAs: "fake-google-gcloud-0001",
-      choices: (environment) => ({ configuration: configurationChoices(machine, environment) }),
       // The field names one, or "" for none; left out, gcloud's active one.
       chooses: (fields, environment) => {
         const named = fields["configuration"]

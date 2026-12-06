@@ -4,7 +4,9 @@
  * the trust prompt, its form filled in, and Generate clicked, with the
  * vendored boilerplate CLI rendering the files into the session's generated
  * folder. Nothing is written before the click, or when the session comes
- * back in a second start of the app.
+ * back in a second start of the app. Once generated, a changed input shows
+ * what Update would change, and only Update writes it. A variable the form
+ * it reads (`inputsId`) has is that form's, read-only.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -27,6 +29,17 @@ const filesNamed = (userData: string, name: string) =>
     .readdirSync(userData, { recursive: true, encoding: "utf8" })
     .filter((file) => path.basename(file) === name)
 
+/**
+ * Each file named `name` in the sessions' own folders (`v1/sessions/dirs`),
+ * by its path from `userData`: not in the renders of what Update would
+ * write, which the engine keeps in the sessions' state folders once a
+ * block has generated.
+ */
+const writtenNamed = (userData: string, name: string) =>
+  filesNamed(userData, name).filter((file) =>
+    file.startsWith(path.join("v1", "sessions", "dirs") + path.sep),
+  )
+
 test.describe("Template in the window", () => {
   test(
     "shows the template's variables as its form, and renders them into the generated folder on Generate, not before",
@@ -47,7 +60,7 @@ test.describe("Template in the window", () => {
       await vpc.getByRole("button", { name: "Generate" }).click()
       await expect(vpc).toHaveAttribute("data-status", "Done")
       await expect(vpc).toHaveAttribute("data-outcome", "success")
-      const written = filesNamed(userDataDir, "main.tf")
+      const written = writtenNamed(userDataDir, "main.tf")
       expect(written).toEqual([
         expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/main\.tf$/),
       ])
@@ -62,7 +75,44 @@ test.describe("Template in the window", () => {
     },
   )
 
-  test("renders nothing when a session it generated in comes back", async ({
+  test("once generated, a changed input shows what Update would change, writes nothing, and Update writes it", async ({
+    launch,
+    userDataDir,
+  }) => {
+    const { page } = await launch({ args: [GENERATE] })
+    await expectCleanRunbook(page)
+    const vpc = page.locator("#runbook-block-vpc")
+    await trust(page)
+    await vpc.getByRole("button", { name: "Generate" }).click()
+    await expect(vpc).toHaveAttribute("data-outcome", "success")
+    const note = vpc.locator(".next-files-note")
+    await expect(note).toHaveText(
+      /^Nothing to update: the files in .+ are as it would write them\.$/,
+    )
+    await expect(vpc.getByRole("button", { name: "Update" })).toHaveCount(0)
+    const [written] = writtenNamed(userDataDir, "main.tf")
+    const main = path.join(userDataDir, written!)
+
+    await vpc.getByRole("textbox", { name: "Vpc Name" }).fill("edge")
+    const changes = vpc.getByRole("region", { name: "What Update would change" })
+    await expect(changes.locator(".next-files-summary")).toHaveText(
+      /^Update would change 2 files in .+:$/,
+    )
+    const mainTf = changes.getByTestId("next-file-main.tf")
+    await expect(mainTf.locator('tr[data-kind="addition"] .files-diff-text')).toHaveText([
+      /^ *Name *= "edge"$/,
+    ])
+    await expect(mainTf.locator('tr[data-kind="deletion"] .files-diff-text')).toHaveText([
+      /^ *Name *= "main"$/,
+    ])
+    expect(fs.readFileSync(main, "utf8")).toContain('Name        = "main"')
+
+    await vpc.getByRole("button", { name: "Update" }).click()
+    await expect(note).toHaveText(/^Nothing to update: /)
+    expect(fs.readFileSync(main, "utf8")).toContain('Name        = "edge"')
+  })
+
+  test("writes nothing when a session it generated in comes back", async ({
     launch,
     userDataDir,
   }) => {
@@ -72,7 +122,7 @@ test.describe("Template in the window", () => {
     await vpc.getByRole("button", { name: "Generate" }).click()
     await expect(vpc).toHaveAttribute("data-status", "Done")
     await expect(vpc).toHaveAttribute("data-outcome", "success")
-    const [written] = filesNamed(userDataDir, "main.tf")
+    const [written] = writtenNamed(userDataDir, "main.tf")
     const main = path.join(userDataDir, written!)
     fs.writeFileSync(main, "edited by hand\n")
     await first.app.close()
@@ -85,5 +135,69 @@ test.describe("Template in the window", () => {
       "success",
     )
     expect(fs.readFileSync(main, "utf8")).toBe("edited by hand\n")
+  })
+
+  test("shows a variable the form it reads has as that form's, read-only, and generates with the form's submitted value", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const runbook = testInfo.outputPath("inherited", "runbook.mdx")
+    const template = path.join(path.dirname(runbook), "templates", "app")
+    fs.mkdirSync(template, { recursive: true })
+    fs.writeFileSync(
+      runbook,
+      [
+        "# Inherited",
+        "",
+        '<Inputs id="env">',
+        "```yaml",
+        "variables:",
+        "  - name: Environment",
+        "    type: string",
+        "    default: prod",
+        "```",
+        "</Inputs>",
+        "",
+        '<Template id="app" path="templates/app" inputsId="env" />',
+        "",
+      ].join("\n"),
+    )
+    fs.writeFileSync(
+      path.join(template, "boilerplate.yml"),
+      [
+        "variables:",
+        "  - name: Environment",
+        "    type: string",
+        "    default: dev",
+        "  - name: Name",
+        "    type: string",
+        "    default: app",
+        "",
+      ].join("\n"),
+    )
+    fs.writeFileSync(path.join(template, "app.txt"), "{{ .Name }} in {{ .Environment }}\n")
+
+    const { page } = await launch({ args: [runbook] })
+    await trust(page)
+    const app = page.locator("#runbook-block-app")
+    // The form's default, not the template's, and no typing in it.
+    const environment = app.getByRole("textbox", { name: "Environment (inherited)" })
+    await expect(environment).toHaveValue("prod")
+    await expect(environment).not.toBeEditable()
+    await expect(app.getByRole("textbox", { name: "Name", exact: true })).toBeEditable()
+
+    const env = page.locator("#runbook-block-env")
+    await env.getByRole("textbox", { name: "Environment" }).fill("staging")
+    await env.getByRole("button", { name: "Submit" }).click()
+    await expect(environment).toHaveValue("staging")
+
+    await app.getByRole("button", { name: "Generate" }).click()
+    await expect(app).toHaveAttribute("data-status", "Done")
+    await expect(app).toHaveAttribute("data-outcome", "success")
+    const written = writtenNamed(userDataDir, "app.txt")
+    expect(written).toEqual([
+      expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/app\.txt$/),
+    ])
+    expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe("app in staging\n")
   })
 })

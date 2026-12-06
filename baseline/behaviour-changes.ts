@@ -1,5 +1,5 @@
 /**
- * The thirty-eight behaviour changes the rebuild makes on purpose
+ * The forty behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -56,6 +56,8 @@ export type BehaviourChange =
   | "dirPickerAfterTrust"
   | "pathNotice"
   | "trustUntilChanged"
+  | "templateTimeLimit"
+  | "inheritedVariable"
   | "templateInputWait"
   | "keyOfKeylessField"
 
@@ -181,12 +183,20 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "They require title; one without, or with a blank one, is a configuration error",
   },
   /**
-   * Template's "What changed" (blocks/template/docs.mdx, "Generate is a
-   * click").
+   * Template's "What changed" (blocks/template/docs.mdx, "Generate, then
+   * Update"). Today's Template writes again, and removes the files an
+   * earlier run wrote that its template no longer gives, as an input
+   * changes, with no say for the person. Once the block has generated, the
+   * rebuilt one shows what Update would add, change and remove against the
+   * files in its folder, and writes only a click on Update, and nothing
+   * over a file edited since it showed. TemplateInline with `generateFile`
+   * does the same (blocks/template-inline/docs.mdx).
    */
   templateGenerate: {
-    before: "A Template that generated renders again as an input changes",
-    after: "It renders only on a click on Generate",
+    before:
+      "A Template that generated renders again as an input changes, writing its files and removing the ones its earlier run wrote that it no longer gives",
+    after:
+      "Generate, then Update with a live diff: once generated, a change shows the files Update would add, change and remove, and only a click on Update writes it",
   },
   /**
    * GitClone's "What changed" (blocks/git-clone/docs.mdx). A checkout at
@@ -440,6 +450,35 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       '"Trust this runbook until it changes", unchecked each time the prompt shows, trusts each session that opens on the path while the runbook and each file its blocks name hold what they held; any change asks again, and the prompt names what changed. Choices made in an earlier version aren\'t kept',
     unpinned:
       "No baseline fixture or old e2e spec checks the banner's \"Don't show me this again\": each trusts its runbook in the session it opens. packages/core/src/engine/rememberedTrust.test.ts tests the new behaviour in the engine, packages/core/src/test-utils/sessionDatabaseContract.ts how the sessions database keeps it, packages/app-renderer/src/trustPrompt.test.tsx the prompt, and e2e/trust.spec.ts drives it.",
+  },
+  /**
+   * Template's and TemplateInline's render runs the boilerplate CLI, which
+   * today's app lets run as long as it takes. It is stopped past
+   * LIMITS.previewTimeLimitMillis (packages/core/src/domain/files/
+   * renderTimeLimit.ts), as a command's preview is, for Generate, Update
+   * and the next files the block shows.
+   */
+  templateTimeLimit: {
+    before: "A Template's or TemplateInline's render runs as long as it takes",
+    after:
+      "A render past the command preview's time limit, 2 seconds, is stopped, and the block fails, saying the render took too long",
+    unpinned:
+      "No fixture or old e2e spec renders a template for that long. blocks/template/block.test.ts stops a render that never ends, for a run and for the next files; blocks/template-inline/block.test.ts gives its renderer the limit, and fails a render stopped at it",
+  },
+  /**
+   * Template's variable a form its `inputsId` names has too
+   * (`TaskBlock.inheritsFields`; blocks/template/docs.mdx). It was read-only
+   * and synced in the app, and today's test CLI took the imported value over
+   * a value a test set for it (cli/test/executor.test.ts, "gives a Template's
+   * shared variables the value of the block it imports"), saying nothing.
+   */
+  inheritedVariable: {
+    before:
+      "A runbook test's input for a Template variable that a form its inputsId names has too is taken, and the Template renders the test's input",
+    after:
+      'The input fails the test, naming the variable: "Env" is read-only: its value comes from a form the block reads (`inputsId`). Set it on the form it comes from',
+    unpinned:
+      "No baseline fixture or old e2e spec sets such a variable. blocks/template/block.test.ts tests that a value typed in it is refused, and blocks/template/cli.test.ts that a test's input for it fails",
   },
   /**
    * Template's "What changed" (blocks/template/docs.mdx). Today's Template

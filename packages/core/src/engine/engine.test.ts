@@ -1,15 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import {
-  DateTime,
-  Deferred,
-  Effect,
-  Fiber,
-  type Layer,
-  Option,
-  Redacted,
-  Schema,
-  Stream,
-} from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   type BlockClass,
@@ -39,10 +29,12 @@ import {
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
-import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import * as showWhenModule from "../domain/boilerplate/showWhen.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
+import { FileReadError } from "../errors/index.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 import { Engine } from "./engine.ts"
 import {
   type Approval,
@@ -166,6 +158,11 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
     }),
     Ask: ask,
     /**
+     * An `<Ask>` whose own form inherits (`TaskBlock.inheritsFields`), as
+     * `<Template>`'s does: the forms it names win over its own.
+     */
+    Inheriting: defineTask({ ...ask, name: "Inheriting", inheritsFields: true }),
+    /**
      * A `<Run>` that asks before each run, as GitClone asks of a folder
      * already there, naming the folder by a shorter label.
      */
@@ -283,6 +280,8 @@ const withEngine = <A, E>(
   settings: SettingsChange = {},
   /** The credential providers: none, so a sign-in block's provider fails to open, by default. */
   providers: Layer.Layer<CredentialProviders> = testCredentialProviders({}, []),
+  /** The file system: one that holds the runbook, by default. */
+  fileSystem: Layer.Layer<FileSystem> = makeTestFileSystem({ [RUNBOOK]: runbook }),
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
@@ -300,7 +299,7 @@ const withEngine = <A, E>(
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database })),
-      Effect.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
+      Effect.provide(fileSystem),
       Effect.provideService(Caller, { origin }),
     ),
   )
@@ -1776,6 +1775,52 @@ describe("Engine", () => {
           "RunbookUnreadable",
         )
       }),
+    )
+  })
+
+  // The path an open names is a client's, of any length and any characters: what the refusal says of
+  // it quotes it as a path is quoted, marked and cut at 1,024 characters.
+  it("quotes the path of a runbook it can't open as a path is quoted: marked, and cut at 1,024 characters", async () => {
+    const [relative, missing, unread] = [
+      `${"r".repeat(2_000)}.mdx`,
+      `/rb/${"m".repeat(2_000)}.mdx`,
+      `/rb/${"u".repeat(2_000)}.mdx`,
+    ]
+    const denied = Layer.succeed(FileSystem, {
+      ...testFileSystem({ [RUNBOOK]: "" }),
+      readFileUpTo: (path: string) =>
+        Effect.fail(new FileReadError({ path, cause: "permission denied" })),
+    })
+    const refused = (path: string) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const failed = yield* Effect.flip(engine.openSession({ path }))
+        return failed._tag === "RunbookUnreadable" ? failed.message : failed._tag
+      })
+    await withEngine(
+      "",
+      {},
+      Effect.gen(function* () {
+        expect(yield* refused(relative)).toBe(`${"r".repeat(1_024)}… is not an absolute path.`)
+        expect(yield* refused(missing)).toBe(`There is no file at /rb/${"m".repeat(1_020)}….`)
+        expect(yield* refused("/rb/gone\u202E.mdx")).toBe(
+          "There is no file at /rb/gone<U+202E>.mdx.",
+        )
+      }),
+    )
+    await withEngine(
+      "",
+      {},
+      Effect.gen(function* () {
+        expect(yield* refused(unread)).toBe(
+          `/rb/${"u".repeat(1_020)}… could not be read: permission denied`,
+        )
+      }),
+      "person",
+      undefined,
+      {},
+      undefined,
+      denied,
     )
   })
 
@@ -3804,6 +3849,64 @@ describe("Engine values", () => {
     )
   })
 
+  // The forms a block names are read last first: the last with the field gives it, so
+  // that is the form a read of one of its keys is checked against. A block whose own
+  // form inherits (`<Inheriting>`, as `<Template>`) is read after the forms it names.
+  describe("a read of a key, in a block that names two forms that both have the field", () => {
+    const owner = (id: string, type: "map" | "string") =>
+      withFields(`<Form id="${id}">`, [
+        "- name: Owner",
+        `  type: ${type}`,
+        type === "map" ? "  default: { name: ana }" : "  default: ana",
+      ])
+    // `fa` has Owner as a map, and `fb` as a string.
+    const FORMS = [owner("fa", "map"), owner("fb", "string")]
+    const READ = 'env={{ X: "{{ .inputs.Owner.name }}" }}'
+    /** A task whose own form inherits, and has Owner as a string, naming `named`. */
+    const inheriting = (named: string) =>
+      withFields(
+        `<Inheriting id="block" command="record" inputsId={${named}} ${READ}>`,
+        ["- name: Owner", "  type: string"],
+        "</Inheriting>",
+      )
+    /** A block with no form of its own, naming `named`. */
+    const command = (named: string) =>
+      `<Run id="block" command="record" inputsId={${named}} ${READ} />`
+    /** The errors that refuse the block that follows the forms: none if it is accepted. */
+    const errorsOf = (block: string) =>
+      withEngine(
+        [...FORMS, block].join("\n\n"),
+        { record: ok },
+        Effect.gen(function* () {
+          const rb = yield* commandsFor(yield* open)
+          const read = (yield* rb.document).blocks[FORMS.length]
+          return read?._tag === "Misconfigured" ? read.errors : []
+        }),
+      )
+    /** What refuses each error's read, and the form it says has Owner as a string. */
+    const refusals = (errors: Awaited<ReturnType<typeof errorsOf>>) =>
+      errors.map((e) => [
+        e.code,
+        /Owner is a string field of <Form id="(\w+)">/.exec(e.message)?.[1],
+      ])
+
+    it("is checked against the last form a task whose own form inherits names, not the first", async () => {
+      expect(refusals(await errorsOf(inheriting('["fa", "fb"]')))).toEqual([["badProp", "fb"]])
+    })
+
+    it("is accepted when the last form a task whose own form inherits names has Owner as a map", async () => {
+      expect(await errorsOf(inheriting('["fb", "fa"]'))).toEqual([])
+    })
+
+    it("is checked against the last form a block with no form of its own names, not the first", async () => {
+      expect(refusals(await errorsOf(command('["fa", "fb"]')))).toEqual([["badProp", "fb"]])
+    })
+
+    it("is accepted when the last form a block with no form of its own names has Owner as a map", async () => {
+      expect(await errorsOf(command('["fb", "fa"]'))).toEqual([])
+    })
+  })
+
   it("quotes at most 60 characters of each name a key of a field that isn't a map is refused with", async () => {
     // The runbook may hold 256 KiB, so 30,000 characters each is the most that fits here.
     const [form, run, field, key] = ["f", "r", "n", "k"].map((letter) => letter.repeat(30_000))
@@ -3829,6 +3932,8 @@ describe("Engine values", () => {
         expect(message).toContain(
           `Read {{ .inputs.${cut("n")} }}, or make ${cut("n")} a map field.`,
         )
+        // And so is the id the error's location holds.
+        expect(errors[0]?.location.block?.id).toBe(cut("r"))
       }),
     )
   })
