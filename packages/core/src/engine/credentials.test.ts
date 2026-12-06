@@ -4834,17 +4834,19 @@ describe("a login that cannot be used", () => {
   })
 
   /**
-   * A cloud provider whose `keys` method cannot be used for `kind`, and whose
-   * two methods both take a Region, which a block may give either.
+   * A cloud provider whose `keys` method is unavailable for `kind`, with
+   * `fields` to type or none, and whose two methods both take a Region, which
+   * a block may give either. It takes keys only with an access key, and
+   * refuses the sign-in of any without, as a provider that wants one does.
    */
-  const keysUnavailableFor = (kind: CredentialError["kind"]) =>
+  const keysUnavailableFor = (kind: CredentialError["kind"], fields = true) =>
     cloud({
       info: {
         ...CLOUD_INFO,
         methods: CLOUD_INFO.methods.map((method) => ({
           ...method,
           fields: [
-            ...method.fields,
+            ...(method.name === "keys" && !fields ? [] : method.fields),
             { name: "region", label: "Region", required: false, secret: false },
           ],
           ...(method.name === "keys"
@@ -4852,28 +4854,49 @@ describe("a login that cannot be used", () => {
             : {}),
         })),
       },
-      signIn: () => Stream.make(signedIn(who("111"))),
+      signIn: (_method, given) =>
+        Object.hasOwn(given, "accessKey")
+          ? Stream.make(signedIn(who("111")))
+          : Stream.fail(credentialError("invalidParams", "The keys are not set up: give them.")),
     })
 
-  /** The `keys` method of a block with `defaults`, as the view draws it, and what a sign-in with it answers. */
-  const keysOf = (kind: CredentialError["kind"], defaults: string) =>
+  /**
+   * The `keys` method of a block with `defaults`, as the view draws it, what
+   * a sign-in with the `typed` fields answers, and the block after it.
+   */
+  const keysOf = (
+    kind: CredentialError["kind"],
+    defaults: string,
+    typed: Readonly<Record<string, string>> = {},
+    fields = true,
+  ) =>
     withCloud(
       `<CloudLogin id="cloud" detect={false} defaults={${defaults}} />`,
-      { cloud: keysUnavailableFor(kind) },
+      { cloud: keysUnavailableFor(kind, fields) },
       (rb) =>
         Effect.gen(function* () {
           const state = yield* rb.until("cloud", "SignedOut")
-          const answer = yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields: {} })
-          if (answer._tag === "Accepted") yield* rb.until("cloud", "Ready")
+          const answer = yield* rb.act("cloud", {
+            _tag: "SignIn",
+            method: "keys",
+            fields: Object.fromEntries(
+              Object.entries(typed).map(([name, text]) => [name, Redacted.make(text)]),
+            ),
+          })
+          const after =
+            answer._tag === "Accepted"
+              ? yield* Effect.raceFirst(rb.until("cloud", "Ready"), rb.until("cloud", "SignedOut"))
+              : undefined
           return {
             keys:
               state._tag === "SignedOut" ? state.methods.find((m) => m.name === "keys") : undefined,
             answer,
+            after,
           }
         }),
     )
 
-  it("offers a method its provider says is not configured when the block gives it a field of its own, and signs in with the block's fields", async () => {
+  it("offers a method its provider says is not configured when the block gives it a field of its own, with no note, and signs in with the block's fields", async () => {
     const { keys, answer } = await keysOf(
       "notConfigured",
       '{ keys: { accessKey: "AKIA1", secretKey: "block-SECRET" } }',
@@ -4885,20 +4908,47 @@ describe("a login that cannot be used", () => {
     expect(Object.keys(given).sort()).toEqual(["accessKey", "secretKey"])
   })
 
-  it("leaves a method its provider says is not configured unavailable when the block gives it nothing, or only a field every method has", async () => {
+  it("offers a method its provider says is not configured with its reason as a note when the block gives it nothing, or only a field every method has, and signs in with what the person types", async () => {
     for (const defaults of ["{}", '{ keys: { region: "eu-west-1" } }']) {
-      const { keys, answer } = await keysOf("notConfigured", defaults)
-      expect(keys?.unavailable).toMatchObject({ kind: "notConfigured" })
+      const { keys, answer, after } = await keysOf("notConfigured", defaults, {
+        accessKey: "AKIA2",
+        secretKey: "typed-SECRET",
+      })
+      expect(keys?.unavailable).toMatchObject({
+        kind: "notConfigured",
+        message: "The keys are not set up.",
+      })
+      expect(answer).toEqual({ _tag: "Accepted" })
+      expect(after?._tag).toBe("Ready")
+      const [, fields] = argsOf("cloud", "signIn").at(-1) ?? []
+      const given = fields as Record<string, Redacted.Redacted<string>>
+      expect(Redacted.value(given.accessKey!)).toBe("AKIA2")
+    }
+  })
+
+  it("shows the provider's refusal, in its words, of a sign-in with a method not configured that is given nothing", async () => {
+    const { answer, after } = await keysOf("notConfigured", "{}")
+    expect(answer).toEqual({ _tag: "Accepted" })
+    expect(after).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "invalidParams", message: "The keys are not set up: give them." },
+    })
+  })
+
+  it("leaves a method unavailable for any other reason, whatever the block gives it or the person types", async () => {
+    for (const kind of ["toolMissing", "providerFailed", "accessDenied"] as const) {
+      const { keys, answer } = await keysOf(kind, '{ keys: { accessKey: "AKIA1" } }', {
+        accessKey: "AKIA2",
+      })
+      expect(keys?.unavailable).toMatchObject({ kind })
       expect(answer).toMatchObject({ _tag: "NotOffered", field: "method", value: "keys" })
     }
   })
 
-  it("leaves a method unavailable for any other reason, whatever the block gives it", async () => {
-    for (const kind of ["toolMissing", "providerFailed", "accessDenied"] as const) {
-      const { keys, answer } = await keysOf(kind, '{ keys: { accessKey: "AKIA1" } }')
-      expect(keys?.unavailable).toMatchObject({ kind })
-      expect(answer).toMatchObject({ _tag: "NotOffered", field: "method", value: "keys" })
-    }
+  it("leaves a method not configured unavailable when it has no field to give, as a sign-in nobody can set up", async () => {
+    const { keys, answer } = await keysOf("notConfigured", "{}", {}, false)
+    expect(keys?.unavailable).toMatchObject({ kind: "notConfigured" })
+    expect(answer).toMatchObject({ _tag: "NotOffered", field: "method", value: "keys" })
   })
 
   it("does not default to an unavailable method", async () => {

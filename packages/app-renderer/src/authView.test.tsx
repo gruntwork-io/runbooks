@@ -238,6 +238,31 @@ describe("the common auth view", () => {
     expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
   })
 
+  it("draws why a method is not set up as a note beside it, keeps its button, and signs in with what is typed", async () => {
+    const NOT_SET_UP = {
+      name: "oauth",
+      label: "Google Sign-In",
+      fields: [{ name: "clientFile", label: "OAuth client file", required: false, secret: false }],
+      defaults: {},
+      unavailable: {
+        _tag: "CredentialError",
+        kind: "notConfigured",
+        message: "Google sign-in is not set up: it needs a Desktop app OAuth client.",
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [NOT_SET_UP], defaultMethod: "oauth" })
+    expect(screen.getByRole("note").textContent).toBe(
+      "Google sign-in is not set up: it needs a Desktop app OAuth client.",
+    )
+    expect(screen.queryByText(/can't be used/)).toBeNull()
+    await userEvent.setup().type(screen.getByLabelText(/OAuth client file/), "/home/me/client.json")
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(request.action.fields).toEqual({ clientFile: Redacted.make("/home/me/client.json") })
+  })
+
   it("sends what the person typed, the secret as a Redacted, and keeps no secret in the page", async () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()

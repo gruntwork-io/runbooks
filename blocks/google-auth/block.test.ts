@@ -1041,8 +1041,16 @@ describe("GoogleAuth against the fake", () => {
       "Google issues a client secret with every Desktop app client, and a credential signed in without it can't be refreshed."
     const BLOCK =
       '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} />'
-    /** The Google Sign-In method of the block's SignedOut state, as the window draws its tab. */
-    const oauthOf = (environment: Record<string, string>, attributes = "") =>
+    /**
+     * Google Sign-In of the block with `attributes`, signed in with `fields`
+     * typed into its tab, in `environment`: the tab as the window draws it,
+     * the engine's answer, the call the provider got, and the block after.
+     */
+    const throughOauth = (
+      attributes: string,
+      fields: Record<string, string> = {},
+      environment: Record<string, string> = {},
+    ) =>
       trusted(
         BLOCK.replace(" />", `${attributes} />`),
         (s) =>
@@ -1051,69 +1059,75 @@ describe("GoogleAuth against the fake", () => {
             const answer = yield* act(s, "google", {
               _tag: "SignIn",
               method: "oauth",
-              fields: {},
+              fields: Object.fromEntries(
+                Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+              ),
             })
-            return { signedOut, answer }
+            const after =
+              answer._tag === "Accepted"
+                ? yield* viewWhen(
+                    s,
+                    "google",
+                    asCredential,
+                    (now) =>
+                      now.credential?._tag === "ChoosingTarget" ||
+                      (now.credential?._tag === "SignedOut" && "lastError" in now.credential),
+                  )
+                : undefined
+            return {
+              method: offeredMethods(signedOut).find((offered) => offered.name === "oauth"),
+              answer,
+              signIn: s.calls().find((call) => call.method === "signIn"),
+              after: after?.credential,
+            }
           }),
         environment,
-      ).then(({ signedOut, answer }) => ({
-        method:
-          signedOut.credential?._tag === "SignedOut"
-            ? signedOut.credential.methods.find((method) => method.name === "oauth")
-            : undefined,
-        answer,
-      }))
+      )
 
-    it("marks the tab unavailable, saying why, while the environment holds no client or half of one, and refuses a sign-in with it", async () => {
-      const none = await oauthOf({})
-      expect(none.method?.unavailable).toMatchObject({ kind: "notConfigured", message: NO_CLIENT })
-      expect(none.answer).toMatchObject({ _tag: "NotOffered", field: "method", value: "oauth" })
-      const half = await oauthOf({ GOOGLE_OAUTH_CLIENT_ID: "fake-client.example" })
-      expect(half.method?.unavailable).toMatchObject({
-        message: `GOOGLE_OAUTH_CLIENT_ID is set without GOOGLE_OAUTH_CLIENT_SECRET. ${MISSING_SECRET}`,
+    it("offers the tab with why it is not set up, while the environment holds no client or half of one, and refuses a sign-in with none in the plugin's words", async () => {
+      for (const attributes of ["", ' defaultRegion="us-central1"']) {
+        const none = await throughOauth(attributes)
+        expect(none.method?.unavailable).toMatchObject({
+          kind: "notConfigured",
+          message: NO_CLIENT,
+        })
+        expect(none.answer).toEqual({ _tag: "Accepted" })
+        expect(none.after).toMatchObject({
+          _tag: "SignedOut",
+          lastError: { kind: "invalidParams", message: NO_CLIENT },
+        })
+      }
+      const half = await throughOauth("", {}, { GOOGLE_OAUTH_CLIENT_ID: "fake-client.example" })
+      const words = `GOOGLE_OAUTH_CLIENT_ID is set without GOOGLE_OAUTH_CLIENT_SECRET. ${MISSING_SECRET}`
+      expect(half.method?.unavailable).toMatchObject({ kind: "notConfigured", message: words })
+      expect(half.after).toMatchObject({
+        _tag: "SignedOut",
+        lastError: { kind: "invalidParams", message: words },
       })
     })
 
-    it("leaves the tab available once the environment names a client file, which configure does not read, or holds an id and a secret", async () => {
+    it("leaves the tab with no note once the environment names a client file, which configure does not read, or holds an id and a secret", async () => {
       for (const environment of [
         { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
         {
           GOOGLE_OAUTH_CLIENT_ID: "fake-client.example",
           GOOGLE_OAUTH_CLIENT_SECRET: "fake-not-secret",
         },
-      ])
-        expect((await oauthOf(environment)).method?.unavailable).toBeUndefined()
+      ]) {
+        const through = await throughOauth("", {}, environment)
+        expect(through.method?.unavailable).toBeUndefined()
+        expect(through.after?._tag).toBe("ChoosingTarget")
+      }
     })
 
-    /** The block with `attributes`, signed in through Google Sign-In with nothing typed, in an environment with no client. */
-    const signedInWith = (attributes: string) =>
-      trusted(
-        `<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false}${attributes} />`,
-        (s) =>
-          Effect.gen(function* () {
-            const signedOut = yield* once(s, "google", "SignedOut")
-            const answer = yield* act(s, "google", {
-              _tag: "SignIn",
-              method: "oauth",
-              fields: {},
-            })
-            if (answer._tag === "Accepted") yield* once(s, "google", "ChoosingTarget")
-            return {
-              method: offeredMethods(signedOut).find((offered) => offered.name === "oauth"),
-              answer,
-              signIn: s.calls().find((call) => call.method === "signIn"),
-            }
-          }),
-      )
-
-    it("offers the tab, with no client in the environment, when the block gives one, and signs in with the block's client", async () => {
-      const file = await signedInWith(' oauthClientFile="/home/someone/fake-client.json"')
+    it("signs in with the client the block gives, with none in the environment", async () => {
+      const file = await throughOauth(' oauthClientFile="/home/someone/fake-client.json"')
       expect(file.method?.unavailable).toBeUndefined()
       expect(file.answer._tag).not.toBe("NotOffered")
       expect(file.signIn?.params["fields"]).toEqual({
         clientFile: "/home/someone/fake-client.json",
       })
-      const pair = await signedInWith(
+      const pair = await throughOauth(
         ' oauthClientId="fake-client.example" oauthClientSecret="fake-not-secret"',
       )
       expect(pair.method?.unavailable).toBeUndefined()
@@ -1123,12 +1137,22 @@ describe("GoogleAuth against the fake", () => {
       })
     })
 
-    it("leaves the tab unavailable, in the plugin's words, when the block gives no client, and a Default Region is none", async () => {
-      for (const attributes of ["", ' defaultRegion="us-central1"']) {
-        const { method, answer } = await oauthOf({}, attributes)
-        expect(method?.unavailable).toMatchObject({ kind: "notConfigured", message: NO_CLIENT })
-        expect(answer).toMatchObject({ _tag: "NotOffered", field: "method", value: "oauth" })
-      }
+    it("signs in with a client typed into the tab, when the block gives none and the environment holds none", async () => {
+      const file = await throughOauth("", { clientFile: "/home/someone/fake-client.json" })
+      expect(file.answer).toEqual({ _tag: "Accepted" })
+      expect(file.after?._tag).toBe("ChoosingTarget")
+      expect(file.signIn?.params["fields"]).toEqual({
+        clientFile: "/home/someone/fake-client.json",
+      })
+      const pair = await throughOauth("", {
+        clientId: "fake-client.example",
+        clientSecret: "fake-not-secret",
+      })
+      expect(pair.after?._tag).toBe("ChoosingTarget")
+      expect(pair.signIn?.params["fields"]).toEqual({
+        clientId: "fake-client.example",
+        clientSecret: "fake-not-secret",
+      })
     })
 
     it("refuses a typed client that is half of one, or a file with an id, in the plugin's words, with a client in the environment", async () => {
