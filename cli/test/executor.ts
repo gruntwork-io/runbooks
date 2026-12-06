@@ -745,6 +745,17 @@ export class TestExecutor {
     return this.getConfigErrorForBlock(block, this.registry.getWarnings())
   }
 
+  /**
+   * Why a step on `block` would end in hidden, as "Block is hidden: ...", or
+   * "" while the block shows. Always "" for an Inputs block, which a step
+   * validates whether or not it shows.
+   */
+  getBlockHiddenReason(block: ParsedComponent): string {
+    if (block.type === "Inputs") return ""
+    const why = this.whyHidden(block)
+    return why ? `Block is hidden: ${why}` : ""
+  }
+
   /** The block types in the runbook that this version doesn't have. */
   getUnknownBlockTypes(): string[] {
     return this.validator
@@ -1155,12 +1166,7 @@ export class TestExecutor {
     result: StepResult,
   ): StepResult | null {
     if (step.expect === "skip") return null
-    const condition = this.showWhenBlocks.get(block.id) ?? null
-    const latest = condition ? this.scriptResults.get(normalizeBlockId(condition.id)) : undefined
-    const why =
-      condition && !showWhenBlockHolds(condition, latest)
-        ? `it shows only when ${describeShowWhenBlock(condition)}, and "${condition.id}" ${latest ? `ended in ${latest}` : "hasn't run"}`
-        : this.hiddenByShowWhen(block)
+    const why = this.whyHidden(block)
 
     if (why) {
       result.actualStatus = "hidden"
@@ -1173,6 +1179,8 @@ export class TestExecutor {
       return result
     }
     if (step.expect === "hidden") {
+      const condition = this.showWhenBlocks.get(block.id) ?? null
+      const latest = condition ? this.scriptResults.get(normalizeBlockId(condition.id)) : undefined
       result.actualStatus = "shown"
       result.passed = false
       result.error = condition
@@ -1183,6 +1191,16 @@ export class TestExecutor {
       return result
     }
     return null
+  }
+
+  /** Why the block's `showWhenBlock` or a <ShowWhen> around it hides it, or null while it shows. */
+  private whyHidden(block: ParsedComponent): string | null {
+    const condition = this.showWhenBlocks.get(block.id)
+    if (!condition) return this.hiddenByShowWhen(block)
+    const latest = this.scriptResults.get(normalizeBlockId(condition.id))
+    if (showWhenBlockHolds(condition, latest)) return this.hiddenByShowWhen(block)
+
+    return `it shows only when ${describeShowWhenBlock(condition)}, and "${condition.id}" ${latest ? `ended in ${latest}` : "hasn't run"}`
   }
 
   /** The <ShowWhen> blocks the block is in, outermost first. */
