@@ -1184,6 +1184,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     )
     expect(result.wants).toMatchObject({
       kind: "interactionRequired",
+      message: "Sign in to Billing to use it: this sign-in holds no account there.",
       interaction: { level: "tenant", id: BILLING, name: "Billing" },
     })
     expect(result.chosen).toBe(BILLING)
