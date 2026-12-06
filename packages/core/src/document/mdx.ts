@@ -10,6 +10,7 @@ import remarkMdx from "remark-mdx"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
 import type { Position } from "./configError.ts"
+import { expressionReader } from "./expressionWork.ts"
 import { markedInvisible } from "./invisible.ts"
 
 /** The fields of the MDX mdast nodes the parser reads (mdast, mdast-util-mdx-jsx, mdast-util-mdx-expression). */
@@ -52,19 +53,31 @@ export interface SyntaxProblem {
 
 /**
  * The tree of `source`; or its first part, in document order, more than
- * `MAX_NESTING` levels deep; or why it does not parse.
+ * `MAX_NESTING` levels deep; or where its expressions took more to read
+ * than `MAX_EXPRESSION_WORK` allows; or why it does not parse.
  */
 export function parseMdx(
   source: string,
 ):
   | { readonly tree: MdxNode }
   | { readonly tooDeep: MdxNode }
+  | { readonly tooSlow: Position }
   | { readonly problem: SyntaxProblem } {
+  const reading = expressionReader()
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkMdx, { acorn: reading.acorn })
+    .use(remarkGfm)
+    .use(refuseTooDeep)
+    .freeze()
   try {
-    return { tree: processor.parse(source) as MdxNode }
+    const tree = processor.parse(source) as MdxNode
+    const unread = reading.unreadAt()
+    return unread === undefined ? { tree } : { tooSlow: unread }
   } catch (error) {
     if (error instanceof TooDeep) return { tooDeep: error.node }
-    return { problem: syntaxProblem(error) }
+    const unread = reading.unreadAt()
+    return unread === undefined ? { problem: syntaxProblem(error) } : { tooSlow: unread }
   }
 }
 
@@ -110,18 +123,6 @@ export function refuseTooDeep(this: Processor): void {
     ],
   })
 }
-
-/**
- * Frozen here, so its plugins attach as the module loads: left to the first
- * parse, a parse that runs out of stack while they attach leaves the
- * processor without a parser for every later call.
- */
-const processor = unified()
-  .use(remarkParse)
-  .use(remarkMdx)
-  .use(remarkGfm)
-  .use(refuseTooDeep)
-  .freeze()
 
 /**
  * The first part of `tree`, in document order, more than `MAX_NESTING`

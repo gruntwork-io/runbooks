@@ -56,6 +56,13 @@ export const RunbookErrorCode = Schema.Literals([
   "tooDeep",
   /** The runbook file holds more than `MAX_RUNBOOK_BYTES` (load.ts), so it is not parsed. At its first line. */
   "tooLarge",
+  /**
+   * The runbook's `{...}` expressions cost more to read than
+   * `MAX_EXPRESSION_WORK` (expressionWork.ts) allows, at the expression where
+   * it ran out. MDX reads an expression over again at each closing brace,
+   * so a long one that holds many takes minutes.
+   */
+  "tooSlow",
 ])
 export type RunbookErrorCode = typeof RunbookErrorCode.Type
 

@@ -1156,7 +1156,7 @@ describe("parseRunbook", () => {
       expect(millis).toBeLessThan(MOST_MILLIS)
       const [error] = errors(`# Deploy\n\n${chain}`)
       // At the `{` of the expression, in the prop `env`.
-      expect(error?.location.span.start).toEqual({ line: 3, column: 18 })
+      expect(error?.location.span.start).toEqual({ line: 3, column: 17 })
     }, 90_000)
 
     it("refuses an env of thousands of references, 130 KB, and braces nested thousands deep", () => {

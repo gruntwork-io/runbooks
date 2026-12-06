@@ -475,6 +475,17 @@ class Parse {
       return []
     }
 
+    if ("tooSlow" in parsed) {
+      this.error(
+        "tooSlow",
+        "The `{...}` expressions in this runbook take too long to read, and this is where the reading stopped. MDX reads an expression over again at each closing brace, so a long one that holds many takes longer than a runbook may. Shorten it, or move its values into a file a block names.",
+        { start: parsed.tooSlow, end: parsed.tooSlow },
+        { expected: `expressions that take under half a second to read, between them` },
+      )
+      this.stopped = this.invalid()
+      return []
+    }
+
     for (const refusal of refusals(parsed.tree)) {
       this.refused.add(refusal.node)
       const { element } = refusal
