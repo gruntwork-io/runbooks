@@ -543,6 +543,10 @@ export class TaskBlocked extends Schema.TaggedError<TaskBlocked>()("TaskBlocked"
  * `providerFailed` when the provider could not run at all (not installed, a
  * hash mismatch, it exited or broke the protocol) and `unknown` for a kind
  * newer than this app. A client branches on `kind`, never on `message`.
+ * `interactionRequired` is a provider's answer that the person must sign in
+ * to a target before the sign-in can use it, as an Azure tenant that wants
+ * multi-factor authentication: the error names the target
+ * (`CredentialError.interaction`).
  */
 export const CredentialErrorKind = Schema.Literals([
   "notConfigured",
@@ -553,6 +557,7 @@ export const CredentialErrorKind = Schema.Literals([
   "pinMismatch",
   "requirementNotMet",
   "accessDenied",
+  "interactionRequired",
   "cancelled",
   "timedOut",
   "network",
@@ -1773,6 +1778,8 @@ export interface TaskBlock<
   /** Which of the props it shows are its messages (`TaskMessages`). Absent: none, so the window says its own words. */
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>
   readonly cosmetic?: CosmeticProps<P>
+  /** The roles it needs of the credential block in its `envFrom` (`RoleNeeds`). Absent: none. */
+  readonly reaches?: RoleNeeds<P>
   /**
    * As a display block's: what it reads for its view (`ViewData`), as the
    * file TemplateInline shows rendered before a run. Absent: none.
@@ -1974,6 +1981,8 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   unmetMore: Schema.optionalKey(LeftOut),
   /** For `toolMissing`: the tool and where to get it. */
   tool: Schema.optionalKey(Schema.Struct({ name: Schema.String, installUrl: Schema.String })),
+  /** For `interactionRequired`: the target, at `level`, that the person must sign in to before this sign-in can use it. */
+  interaction: Schema.optionalKey(Schema.Struct({ level: Schema.String, id: Schema.String })),
   /**
    * For a detection that checks a login at several targets in turn, as
    * GitAuth's does at each git host: the targets whose login was refused,
@@ -1994,6 +2003,203 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
     }),
   ),
 }) {}
+
+/**
+ * The most roles one credential block names: each is a target the engine
+ * checks the provider for, so the count is the size of a check.
+ */
+export const MAX_REACH_ROLES = 20
+
+/** The most characters a role's name has: it names a variable and a row. */
+export const MAX_REACH_ROLE_NAME = 64
+
+/** The most characters a role's label or `when` has: a line of a row. */
+export const MAX_REACH_TEXT = 200
+
+/** The most characters a target's id has, as the block gives it to the provider: a tenant ID is 36, a domain name 253 at most. */
+export const MAX_REACH_ID = 256
+
+/**
+ * What is wrong with a target's id before any provider sees it, whatever
+ * the provider: more than `MAX_REACH_ID` characters, or a control
+ * character, in which a flag, a path or a line break could hide. Undefined
+ * when nothing is, as a phrase for after the role's name.
+ */
+export const reachIdIssue = (id: string): string | undefined => {
+  if (id.length > MAX_REACH_ID)
+    return `is ${id.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_ID} an id may have`
+  for (const character of id) {
+    const code = character.codePointAt(0) ?? 0
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029)
+      return `has a control character, U+${code.toString(16).toUpperCase().padStart(4, "0")}, in it`
+  }
+  return undefined
+}
+
+/** `text` for a message about it: its start, quoted, with "…" where it was cut at `max` characters. */
+const excerpt = (text: string, max = 40): string =>
+  `"${text.length <= max ? text : `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`}"`
+
+/**
+ * A target a runbook uses by name, as an Azure tenant by what it is for:
+ * "landing zone", "billing". A credential block lists them
+ * (`CredentialBlock.reach`) and a task names the ones it needs
+ * (`TaskBlock.reaches`).
+ */
+export const ReachRole = Schema.Struct({
+  /** What the target is for. Spellings that make one `roleKey` are the same role. */
+  role: Schema.String,
+  /**
+   * The target's id, as written: it may read a value, `{{ .outputs.b.Id }}`,
+   * that a block earlier in the runbook gives. Absent: the target the block
+   * signed in at the level (`Reach.level`).
+   */
+  id: Schema.optionalKey(Schema.String),
+  /** Shown in place of the role. */
+  label: Schema.optionalKey(Schema.String),
+  /** An empty id then means the runbook does not need the target this time. */
+  optional: Schema.optionalKey(Schema.Boolean),
+  /** When the runbook needs the target, in words, for the person to read. */
+  when: Schema.optionalKey(Schema.String),
+})
+export type ReachRole = typeof ReachRole.Type
+
+/** The upper-case, underscored form of a role that names it, and the variable it sets: "landing zone" is "LANDING_ZONE". */
+export const roleKey = (role: string): string =>
+  role
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+
+/** The variable a role's target id reaches a run in: the block's `env` prefix, then the role's key. */
+export const roleEnvName = (env: string, role: string): string => `${env}${roleKey(role)}`
+
+/**
+ * What a list of roles gets wrong, each as the issue a schema check
+ * reports at the role's own `role`, `label` or `when`: none that names
+ * nothing or is named past `MAX_REACH_ROLE_NAME`, none whose key is one
+ * `reserved` takes (the variable is the block's own), none that makes the
+ * variable of an earlier one, no label or `when` past `MAX_REACH_TEXT`, and
+ * no more than `MAX_REACH_ROLES` of them, said with how many there are.
+ * An id is not checked here: it may read a value, and the props are checked
+ * again once filled, which would fail the whole block for one role's id. It
+ * is checked where it is read (`Reach.idProblem`). `at` is the roles' path
+ * in the props.
+ */
+export const reachRoleIssues = (
+  roles: ReadonlyArray<ReachRole>,
+  {
+    env,
+    reserved,
+    at,
+  }: {
+    readonly env: string
+    readonly reserved: ReadonlyArray<string>
+    readonly at: ReadonlyArray<PropertyKey>
+  },
+): ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey>; readonly issue: string }> => {
+  const named = new Map<string, string>()
+  const many =
+    roles.length > MAX_REACH_ROLES
+      ? [
+          {
+            path: [...at],
+            issue: `it lists ${roles.length} roles, at most ${MAX_REACH_ROLES}: each is a tenant the block checks`,
+          },
+        ]
+      : []
+  return [
+    ...many,
+    ...roles.flatMap(({ role, label, when }, index) => {
+      const path = [...at, index, "role"]
+      const long = (field: "label" | "when", text: string | undefined) =>
+        text !== undefined && text.length > MAX_REACH_TEXT
+          ? [
+              {
+                path: [...at, index, field],
+                issue: `the ${field} of the role ${excerpt(role)} is ${text.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_TEXT} a line may have`,
+              },
+            ]
+          : []
+      const rest = [...long("label", label), ...long("when", when)]
+      if (role.length > MAX_REACH_ROLE_NAME)
+        return [
+          {
+            path,
+            issue: `the role ${excerpt(role)} is ${role.length.toLocaleString("en-US")} characters long: a role is named in at most ${MAX_REACH_ROLE_NAME}`,
+          },
+          ...rest,
+        ]
+      const key = roleKey(role)
+      if (key === "") return [{ path, issue: "a role is named by letters or digits" }, ...rest]
+      if (reserved.includes(key))
+        return [
+          {
+            path,
+            issue: `the role "${role}" would set ${env}${key}, which the block sets itself: name it something else`,
+          },
+          ...rest,
+        ]
+      const earlier = named.get(key)
+      named.set(key, earlier ?? role)
+      return earlier === undefined
+        ? rest
+        : [
+            {
+              path,
+              issue: `the roles "${earlier}" and "${role}" both set ${env}${key}: give each role its own name`,
+            },
+            ...rest,
+          ]
+    }),
+  ]
+}
+
+/**
+ * The targets a credential block's runbook names, which its engine checks
+ * for: a role is a target the person signed in to the provider for, or one
+ * more it can reach, with the provider's `reach` and `signInTo`.
+ *
+ * - `prop` holds them, as written. The block only shows that prop, as it
+ *   shows its title: what it reads checks, and nothing waits for it, so a
+ *   step that uses the sign-in can give a role's id without holding the
+ *   sign-in up. A role waits for what its own `id` reads.
+ * - Each role gives a run that names the block in `envFrom` a variable,
+ *   `env` and the role's key (`roleEnvName`): its target's id, empty when
+ *   the role is not needed.
+ */
+export interface Reach<P> {
+  readonly prop: keyof P & string
+  /** The provider's level whose targets the roles name. The provider must check it (`level.reach`). */
+  readonly level: string
+  /** What each role's variable starts with: `AZURE_TENANT_`. */
+  readonly env: string
+  readonly roles: (p: P) => ReadonlyArray<ReachRole>
+  /**
+   * Why an id, as a role gives it, is not one the provider takes, as a
+   * phrase for after the role's name ("is not a tenant ID or a domain
+   * name"), or none. The engine asks it, after `reachIdIssue`, of every id
+   * before the provider sees it, written out or read from a value: the
+   * role's row says why, and nothing asks the provider about it. Absent: any
+   * text within `reachIdIssue`.
+   */
+  readonly idProblem?: (id: string) => string | undefined
+}
+
+/**
+ * The roles a task needs of the credential block of one `scope` in its
+ * `envFrom`: a run waits for each, and does not start if the provider
+ * refuses one. The parser checks that exactly one such block is named, and
+ * that it lists each role.
+ */
+export interface RoleNeeds<P> {
+  /** The prop the names are written in. */
+  readonly prop: keyof P & string
+  /** The scope of the credential block that lists them (`CredentialBlock.scope`). */
+  readonly scope: string
+  readonly roles: (p: P) => ReadonlyArray<string>
+}
 
 /**
  * Gives environment under a named scope, with an expiry. Detected, or
@@ -2056,6 +2262,8 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   /** Its props filled, as `request` gets them. */
   readonly instruction: (p: P) => Instruction
   readonly cosmetic?: CosmeticProps<P>
+  /** The targets its runbook names by role (`Reach`). Absent: none. */
+  readonly reach?: Reach<P>
   /**
    * The git credential a task that names this block in a `git-credential`
    * prop gets (`TaskInput.gitCredential`), from the values its provider

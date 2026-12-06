@@ -38,6 +38,7 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 | `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
 | `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
 | `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script. |
+| `azureTenants` | `string \| string[]` | No |  | No | The roles of the Azure tenants the script acts in, as an AzureAuth block's `tenants` names them: `azureTenants={["landing zone", "billing"]}`, or one name as text. The AzureAuth block must be the one in `envFrom`, and must list each role. The script waits for what each role's `id` reads, does not start if the sign-in can't get a token in that tenant, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`. |
 | `successMessage` | `string` | No |  | Yes | What the block's status line says once the check exits 0, in place of "Done". Inline markdown. |
 | `warnMessage` | `string` | No |  | Yes | What the status line says once the check exits 2, a warning, in place of "Done, with warnings". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the status line says once the check exits with any other code, in place of "Failed:" and the exit code. Inline markdown. |
@@ -62,7 +63,11 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 
 More on [messages](#messages), [block outputs](#block-outputs) (`outputs`), [reading repository files](#reading-repository-files) (`repository`), and, in the Command docs, [run order](/authoring/blocks/command/#run-order) (`dependsOn`, `exclusive`), [variables from other blocks](/authoring/blocks/command/#variables-from-other-blocks) (`envFrom`) and [setting variables with env](/authoring/blocks/command/#setting-variables-with-env). [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
 
-### Deprecated props
+### Azure tenants
+
+`azureTenants` names the [tenants](/authoring/blocks/azureauth/#tenants-the-runbook-uses) of an AzureAuth block that the script acts in, a role or a list of them: `azureTenants={["landing zone", "billing"]}`. The AzureAuth block must be the one in `envFrom`, and must list each role, or the block is a configuration error. The script waits for what each role's `id` reads, and does not start, or fail, if the sign-in can't get a token in that tenant. It gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, such as `AZURE_TENANT_LANDING_ZONE`.
+
+
 
 `awsAuthId`, `gitAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block of one kind: `awsAuthId` an [AwsAuth](/authoring/blocks/awsauth/), `googleAuthId` a [GoogleAuth](/authoring/blocks/googleauth/), `azureAuthId` an [AzureAuth](/authoring/blocks/azureauth/), and `gitAuthId` a [GitAuth](/authoring/blocks/gitauth/), GitHubAuth or GitLabAuth, signed in to GitHub or GitLab. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the one `envFrom` to write in place of them and the block's own `envFrom`. One that names a block `envFrom` names already adds nothing. One that names another kind of block, such as `awsAuthId` naming a GoogleAuth or a Command, is a configuration error: name that block in `envFrom` to give the script its variables. `awsAuthId="aws"` and `envFrom={["aws"]}` pass the same variables.
 

@@ -4782,6 +4782,33 @@ describe("a login that cannot be used", () => {
     expect(callsOf("cloud")).not.toContain("env")
   })
 
+  it("is signed out when the provider says a target wants the person, and keeps which target and level it named", async () => {
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" detect={false} />', DEPLOY),
+      {
+        cloud: cloud({
+          signIn: () =>
+            Stream.fail(
+              credentialError("interactionRequired", "It wants multi-factor authentication.", {
+                interaction: { level: "tenant", id: "t-2" },
+              }),
+            ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError).toMatchObject({
+            kind: "interactionRequired",
+            interaction: { level: "tenant", id: "t-2" },
+          })
+          expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+        }),
+    )
+  })
+
   it("is RequirementNotMet when a detected login lacks what the block requires", async () => {
     const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
     await withCloud(
@@ -7304,6 +7331,7 @@ describe("the credential store", () => {
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
           rereadTrust: Effect.void,
           resuming: new Map(),
+          roles: () => [],
           unlocked: (work) => work,
           usersOf: () => [],
           closing: () => false,
@@ -7362,6 +7390,7 @@ describe("the credential store", () => {
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
           rereadTrust: Effect.void,
           resuming: new Map(),
+          roles: () => [],
           unlocked: (work) => work,
           usersOf: () => [],
           closing: () => false,
@@ -7558,6 +7587,7 @@ describe("an agent's credential action awaiting approval", () => {
             approval,
             block: blockId("cloud"),
             action: "ChangeTarget",
+            target: { level: "role" },
           })
           yield* rb.start("job")
           expect(asCredential(yield* rb.view("cloud")).approval).toBeUndefined()
@@ -7600,6 +7630,38 @@ describe("an agent's credential action awaiting approval", () => {
     )
     expect(approvals()).toEqual([`asked ChooseTarget ${approval}`, `denied ${approval}`])
     expect(argsOf("cloud", "select")).toEqual([])
+  })
+
+  it("names the target an agent's ChooseTarget asks for, the name too when the picker lists it, and keeps a long id to a line", async () => {
+    const asked = (rb: EnvSession, id: string) =>
+      Effect.gen(function* () {
+        awaiting(yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id })))
+        return asCredential(yield* rb.view("cloud")).approval
+      })
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          targets: () => Effect.succeed(ROLES),
+          select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* asked(rb, "ReadOnly")).toMatchObject({
+            action: "ChooseTarget",
+            target: { level: "role", id: "ReadOnly" },
+          })
+          // The id is the agent's, whatever its length.
+          const long = (yield* asked(rb, "x".repeat(10_000)))?.target
+          expect(long?.id?.length).toBeLessThanOrEqual(200)
+          expect(long?.id?.startsWith("xxxx")).toBe(true)
+          expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(5_000)
+        }),
+      AGENTS,
+    )
   })
 
   /** Only the person types a target a level does not list: an agent's is refused so. */

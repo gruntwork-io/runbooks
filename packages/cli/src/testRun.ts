@@ -67,7 +67,7 @@ import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRen
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { secretValues } from "@runbooks/core/domain/vcs/redact"
-import { providerWords } from "@runbooks/core/credential/lifecycle"
+import { providerWords, whyUnreached } from "@runbooks/core/credential/lifecycle"
 import { markedInvisible, markedKeepingColour } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
@@ -288,12 +288,31 @@ function waitingFor(blocker: Blocker): string {
       return `a value for ${blocker.input} in ${blocker.block}`
     case "Exclusive":
       return `${blocker.block} to finish`
+    case "TenantUnreachable":
+      return `${blocker.block} to reach its ${blocker.role} tenant`
     default: {
       const unhandled: never = blocker
       throw new Error(`runbooks test has no words for the blocker ${JSON.stringify(unhandled)}.`)
     }
   }
 }
+
+/**
+ * What a blocked block waits for, after "Waiting for", as `waitingFor` says
+ * it, and for a sign-in that cannot reach a role's tenant, which tenant and
+ * why, from the sign-in's row.
+ */
+const waitingWords = (s: Session, blocker: Blocker) =>
+  Effect.gen(function* () {
+    if (blocker._tag !== "TenantUnreachable") return waitingFor(blocker)
+    const view = yield* s.client.GetBlock({ session: s.session, block: blocker.block })
+    const state = view.class === "credential" ? view.credential : undefined
+    const row =
+      state?._tag === "Ready" ? state.reach?.find(({ role }) => role === blocker.role) : undefined
+    const why = row === undefined ? undefined : whyUnreached(row.status)
+    const said = row?.message === undefined ? "" : `: ${shown(row.message)}`
+    return `${blocker.block} to reach the ${row?.label ?? blocker.role} tenant${why === undefined ? "" : `, ${why}`}${said}`
+  })
 
 /**
  * What a block's status says it did, as a step's `actual`. `errors` are its
@@ -751,8 +770,11 @@ const runBlock = (
         switch (reason._tag) {
           case "Misconfigured":
             return { actual: "config_error", message: errors[0], view }
-          case "Blocked":
-            return endedWith({ _tag: "Blocked", by: reason.by }, view, errors)
+          case "Blocked": {
+            const ended = endedWith({ _tag: "Blocked", by: reason.by }, view, errors)
+            const waiting = yield* Effect.forEach(reason.by, (blocker) => waitingWords(s, blocker))
+            return { ...ended, message: `Waiting for ${waiting.join(", ")}` }
+          }
           case "NeedsInput":
             return { actual: "fail", message: `Needs input: ${reason.fields.join(", ")}`, view }
           case "NeedsReview":

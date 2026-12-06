@@ -159,6 +159,7 @@ import {
   type QuestionView,
   type ShownView,
   describeShowCondition,
+  whyUnreached,
   findingsOfPass,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -1142,6 +1143,15 @@ function Blockers({
         })
         break
       }
+      case "TenantUnreachable": {
+        const { block, role } = blocker
+        waiting.push({
+          key: `${block} tenant ${role}`,
+          block,
+          reason: <TenantWaited block={block} role={role} />,
+        })
+        break
+      }
       case "Exclusive": {
         const { block, runsAlone } = blocker
         waiting.push({
@@ -1219,6 +1229,26 @@ function ValuesWaited({
       {link}
     </>
   )
+}
+
+/**
+ * What a block waits for a sign-in to reach: the role's tenant, named as
+ * its row names the role, and why the sign-in cannot, from the row the
+ * sign-in's view holds. A role its row no longer lists is named alone.
+ */
+function TenantWaited({
+  block,
+  role,
+}: {
+  readonly block: BlockView["block"]
+  readonly role: string
+}) {
+  const view = useBlockView(block)
+  const state = view?.class === "credential" ? view.credential : undefined
+  const row =
+    state?._tag === "Ready" ? state.reach?.find((candidate) => candidate.role === role) : undefined
+  const why = row === undefined ? undefined : whyUnreached(row.status)
+  return `to reach the ${row?.label ?? role} tenant${why === undefined ? "" : `, ${why}`}`
 }
 
 /** A Cancel for `block`, which a blocked block waits for, while the engine offers its cancel. */

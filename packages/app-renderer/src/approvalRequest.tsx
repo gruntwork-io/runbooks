@@ -24,9 +24,10 @@
  */
 import { Effect } from "effect"
 import { type ReactNode, useContext, useId, useState } from "react"
-import type { Approval, BlockView } from "@runbooks/core/protocol"
+import type { Approval, ApprovalTarget, BlockView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { FollowingContext, useInstructionMode } from "./following.ts"
+import { ScriptText } from "./scriptText.tsx"
 
 /** Where the person's answer is: not given, sent and not yet answered, or taken. */
 type Answering = "open" | "asking" | "taken"
@@ -70,6 +71,9 @@ export function ApprovalRequest({
       <p>
         <strong>{asked(approval.action)}</strong>
       </p>
+      {approval.action === "run" || approval.target === undefined ? null : (
+        <Target target={approval.target} />
+      )}
       <p>{consequence(approval.action)}</p>
       {/* The answer the agent's run names to its block's question, in the block's words. */}
       {run?.answer === undefined ? null : <p>{run.answer.does}</p>}
@@ -118,6 +122,50 @@ export function ApprovalRequest({
   )
 }
 
+/**
+ * What a credential action acts on: the role, the level, and the target by
+ * its name and ID, or None. The agent chose some of the text and the
+ * provider the rest, so each is drawn as text of a line, each invisible
+ * character marked where it is (`ScriptText`).
+ */
+function Target({ target }: { readonly target: ApprovalTarget }) {
+  const line = (text: string) => <ScriptText text={text} oneLine />
+  const both = target.name !== undefined && target.id != null
+  return (
+    <dl className="block-approval-target">
+      {target.role === undefined ? null : (
+        <>
+          <dt>Role</dt>
+          <dd>{line(target.role)}</dd>
+        </>
+      )}
+      {target.level === undefined ? null : (
+        <>
+          <dt>Level</dt>
+          <dd>{line(target.level)}</dd>
+        </>
+      )}
+      {target.id === undefined && target.name === undefined ? null : (
+        <>
+          <dt>Target</dt>
+          <dd>
+            {target.id === null ? (
+              "None"
+            ) : (
+              <>
+                {target.name === undefined ? null : line(target.name)}
+                {both ? " (" : null}
+                {target.id === undefined ? null : line(target.id)}
+                {both ? ")" : null}
+              </>
+            )}
+          </dd>
+        </>
+      )}
+    </dl>
+  )
+}
+
 /** What the agent asks, in the person's words. */
 function asked(action: Approval["action"]): string {
   switch (action) {
@@ -131,6 +179,8 @@ function asked(action: Approval["action"]): string {
       return "An AI agent asks to choose what this login works on, such as an account or a role."
     case "ChangeTarget":
       return "An AI agent asks to change what this login works on, such as a tenant or a subscription."
+    case "SignInTo":
+      return "An AI agent asks to sign in to another tenant with this login."
     case "SignOut":
       return "An AI agent asks to sign out of this login."
     default: {
@@ -149,6 +199,7 @@ function consequence(action: Approval["action"]): string {
     case "SignIn":
     case "ChooseTarget":
     case "ChangeTarget":
+    case "SignInTo":
       return "The blocks that use this login then run with your credentials, and can change real things, such as a repository or a cloud account."
     case "SignOut":
       return "The blocks that use this login can't run until someone signs in again."

@@ -58,7 +58,19 @@
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { DateTime, Effect, Redacted } from "effect"
-import { AlertTriangle, CheckIcon, ChevronsUpDown, Eye, EyeOff } from "lucide-react"
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CheckIcon,
+  ChevronsUpDown,
+  CircleDashed,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  MinusCircle,
+  XCircle,
+} from "lucide-react"
 import {
   createElement,
   type FormEvent,
@@ -76,6 +88,7 @@ import {
   MAX_TYPED_TARGET,
   markedOneLine,
   providerWords,
+  signInFixes,
   unmetName,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -96,6 +109,7 @@ import { ValueNote } from "./valueNote.tsx"
 /** A credential block's lifecycle state: only a credential block has one. */
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
 type Identity = Extract<State, { readonly _tag: "Ready" }>["identity"]
+type Row = NonNullable<Extract<State, { readonly _tag: "Ready" }>["reach"]>[number]
 type Method = Extract<State, { readonly _tag: "SignedOut" }>["methods"][number]
 type Action = Extract<ViewRequest, { readonly _tag: "ActOnCredential" }>["action"]
 /** The text the person typed or picked in each method's fields, by method, then field. */
@@ -251,6 +265,18 @@ export function AuthView({
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
       )
+    case "SigningInTo":
+      return (
+        <>
+          <p className="block-status">
+            {"Signing in to "}
+            <ScriptText text={tenantOfRole(state.reach, state.role)} oneLine />
+            {"."}
+          </p>
+          <Prompt url={state.url} code={state.code} waiting={state.waiting} />
+          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
+        </>
+      )
     case "ChoosingTarget":
       return (
         <>
@@ -291,13 +317,32 @@ export function AuthView({
           />
         </>
       )
-    case "Ready":
+    case "Ready": {
+      const signInTo = (state.reach ?? []).flatMap((row) =>
+        row.id !== undefined && signInFixes(row.status)
+          ? [
+              [
+                `Sign in to ${tenantName(row)}`,
+                { _tag: "SignInTo", role: row.role },
+                <>
+                  {"Sign in to "}
+                  <ScriptText text={tenantName(row)} oneLine />
+                </>,
+              ] as const,
+            ]
+          : [],
+      )
       return (
         <>
           <p className="block-status">Signed in.</p>
           <IdentityCard identity={state.identity} />
+          {state.reach === undefined ? null : <TenantRows rows={state.reach} onPage={onPage} />}
           <Buttons
             buttons={[
+              ...signInTo,
+              ...(state.reach === undefined || state.reach.length === 0
+                ? []
+                : [["Check again", { _tag: "CheckAgain" }] as const]),
               ...(state.change === undefined
                 ? []
                 : [
@@ -315,6 +360,7 @@ export function AuthView({
           />
         </>
       )
+    }
     case "Expired":
       return (
         <>
@@ -400,7 +446,8 @@ function Buttons({
   current,
   ids,
 }: {
-  readonly buttons: ReadonlyArray<readonly [string, Action]>
+  /** Each button's label, its action, and what to draw in place of the label's text, such as text with marks in it. */
+  readonly buttons: ReadonlyArray<readonly [string, Action, ReactNode?]>
   readonly send: (action: Action) => void
   /** The element id of the button with a label, for one the view moves the focus to. */
   readonly ids?: Readonly<Record<string, string>>
@@ -412,7 +459,7 @@ function Buttons({
 }) {
   return (
     <div className="block-actions">
-      {buttons.map(([label, action], index) => (
+      {buttons.map(([label, action, shown], index) => (
         <Button
           key={label}
           id={ids?.[label]}
@@ -424,7 +471,7 @@ function Buttons({
           aria-current={label === current ? "true" : undefined}
           onClick={() => send(action)}
         >
-          {label}
+          {shown ?? label}
           {label === current ? (
             <>
               {" "}
@@ -1106,6 +1153,99 @@ function Prompt({
       )}
       {waiting ? <p className="block-status">Waiting for you to finish signing in.</p> : null}
     </>
+  )
+}
+
+/** How each status of a row reads, with the icon and colour it has. */
+const ROW_STATUS = {
+  reachable: { words: "Ready", icon: CheckCircle2, tone: "text-success" },
+  needsMfa: { words: "Needs MFA", icon: KeyRound, tone: "text-warning" },
+  needsSignIn: { words: "Needs sign-in", icon: KeyRound, tone: "text-warning" },
+  noAccess: { words: "No access", icon: XCircle, tone: "text-destructive" },
+  unknown: { words: "Couldn't check", icon: AlertTriangle, tone: "text-warning" },
+  pending: { words: "Pending", icon: CircleDashed, tone: "text-muted-foreground" },
+  notNeeded: { words: "Not needed", icon: MinusCircle, tone: "text-muted-foreground" },
+  unchecked: { words: "Checking…", icon: Loader2, tone: "text-info" },
+  invalid: { words: "Bad ID", icon: XCircle, tone: "text-destructive" },
+} satisfies Record<Row["status"], { words: string; icon: typeof CheckCircle2; tone: string }>
+
+/** How a row names its tenant: its name, else its id, else what the role is for. */
+const tenantName = (row: Row): string => row.name ?? row.id ?? row.label ?? row.role
+
+/** The tenant of the role `role` in `rows`, as a sentence names it: by its name, else the role. */
+const tenantOfRole = (rows: ReadonlyArray<Row> | undefined, role: string): string => {
+  const row = rows?.find((candidate) => candidate.role === role)
+  return row === undefined ? role : tenantName(row)
+}
+
+/**
+ * The roles a block lists (`Reach`), one row each: what the role is for,
+ * its tenant by name and id, how it stands, when the runbook needs it, and
+ * why when it is not reachable. A role whose id waits for a block on the
+ * page links to it.
+ */
+function TenantRows({
+  rows,
+  onPage,
+}: {
+  readonly rows: ReadonlyArray<Row>
+  readonly onPage: ReadonlySet<string>
+}) {
+  return (
+    <ul className="auth-tenants" aria-label="Tenants this runbook uses">
+      {rows.map((row) => {
+        const { words, icon: Icon, tone } = ROW_STATUS[row.status]
+        const pending = row.pendingOn ?? []
+        return (
+          <li key={row.role} data-status={row.status}>
+            <Icon
+              className={`auth-tenant-icon ${tone}${row.status === "unchecked" ? " animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <div>
+              <p className="auth-tenant-line">
+                <span className="auth-tenant-role">
+                  <ScriptText text={row.label ?? row.role} oneLine />
+                </span>
+                {row.id === undefined ? null : (
+                  <span>
+                    <ScriptText
+                      text={
+                        row.name === undefined ? row.id : targetName({ id: row.id, name: row.name })
+                      }
+                      oneLine
+                    />
+                  </span>
+                )}
+                <span className={`auth-tenant-status ${tone}`}>
+                  {row.status === "pending" && pending.length > 0 ? (
+                    <>
+                      {"Pending: set by "}
+                      {pending.map((block, index) => (
+                        <Fragment key={block}>
+                          {index === 0 ? null : ", "}
+                          <BlockLink block={block} onPage={onPage} />
+                        </Fragment>
+                      ))}
+                    </>
+                  ) : (
+                    words
+                  )}
+                </span>
+              </p>
+              {row.when === undefined ? null : (
+                <p className="auth-tenant-when">{`Needed when ${row.when}`}</p>
+              )}
+              {row.message === undefined || row.status === "reachable" ? null : (
+                <p className="auth-tenant-message">
+                  <ProviderText text={row.message} />
+                </p>
+              )}
+            </div>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 

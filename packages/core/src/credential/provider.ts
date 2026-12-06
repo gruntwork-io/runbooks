@@ -171,8 +171,40 @@ export const Level = Schema.Struct({
   typed: Schema.optionalKey(
     Schema.Struct({ label: Schema.String, placeholder: Schema.optionalKey(Schema.String) }),
   ),
+  /**
+   * The provider can check, and sign in to, targets here beyond the one
+   * chosen (`CredentialProvider.reach` and `signInTo`): an Azure tenant a
+   * runbook acts in beside its own. False when absent.
+   */
+  reach: Schema.optionalKey(Schema.Boolean),
 })
 export type Level = typeof Level.Type
+
+/**
+ * Where a target stands for the sign-in, as `reach` answers it: a token for
+ * it is `reachable`; it `needsMfa` or `needsSignIn` first, which `signInTo`
+ * does; the account has `noAccess` to it; or the provider could not tell
+ * (`unknown`), as a network failure.
+ */
+export const ReachStatus = Schema.Literals([
+  "reachable",
+  "needsMfa",
+  "needsSignIn",
+  "noAccess",
+  "unknown",
+])
+export type ReachStatus = typeof ReachStatus.Type
+
+/** One target `reach` checked. */
+export const Reached = Schema.Struct({
+  id: Schema.String,
+  status: ReachStatus,
+  /** What the target is called, when the provider knows it. */
+  name: Schema.optionalKey(Schema.String),
+  /** Why it is not reachable, in the provider's words. */
+  message: Schema.optionalKey(Schema.String),
+})
+export type Reached = typeof Reached.Type
 
 /**
  * The most code points a typed target may have: the most the wire's
@@ -314,6 +346,25 @@ export interface CredentialProvider {
   readonly env: Effect.Effect<CredentialEnv, CredentialError>
   /** Drops what the provider holds and deletes the files it wrote. */
   readonly signOut: Effect.Effect<void, CredentialError>
+  /**
+   * Where each target `ids` names at `level` stands for the sign-in
+   * (`ReachStatus`), one answer for each. It asks for a token for each and
+   * changes nothing. Present only for a provider that describes `level`
+   * with `reach: true`. A call that fails fails the whole.
+   */
+  readonly reach?: (
+    level: string,
+    ids: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<Reached>, CredentialError>
+  /**
+   * Signs in to one more target at `level`, with the sign-in's own method:
+   * the prompts of a sign-in, then exactly one `SignedIn`, whose identity
+   * is the block's, its targets as they were. The block's chosen target is
+   * still the one the sign-in uses afterwards, also when it fails or is
+   * cancelled. A sign-in with no person in it (a service principal) is
+   * refused. Present only where `reach` is.
+   */
+  readonly signInTo?: (level: string, id: string) => Stream.Stream<SignInEvent, CredentialError>
 }
 
 export interface ProviderConfig {

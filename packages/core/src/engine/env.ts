@@ -180,12 +180,15 @@ export const credentialFailed = (
  * A credential block, through its handle. It gives only the names the block
  * declares (`envNames`), and unsets those its provider did not return, so
  * a variable from an earlier source cannot pair with this one's. A run it
- * gives any other name fails before it starts.
+ * gives any other name fails before it starts. `roles` are the variables
+ * of the roles it lists (`Reach`), each the id of the role's target or
+ * empty, read as the run starts: the block, not its provider, gives them.
  */
 export const credentialSource = (
   block: BlockId,
   envNames: ReadonlyArray<string>,
   handle: CredentialHandle,
+  roles: () => ReadonlyMap<string, string>,
 ): EnvSource => ({
   block,
   contribution: handle.env.pipe(
@@ -201,7 +204,9 @@ export const credentialSource = (
           }),
         )
       const set = new Map(given.map(({ name, value }) => [name, value]))
-      return Effect.succeed({ set, unset: new Set(envNames.filter((name) => !set.has(name))) })
+      const unset = new Set(envNames.filter((name) => !set.has(name)))
+      for (const [name, id] of roles()) set.set(name, Redacted.make(id))
+      return Effect.succeed({ set, unset })
     }),
   ),
 })

@@ -44,6 +44,7 @@ const viewOf = (
         readonly action: string
         readonly answer?: { readonly choice: string; readonly does: string }
         readonly nextRunVersion?: string
+        readonly target?: Record<string, string | null>
         readonly nextFilesVersion?: string
       }
     | undefined,
@@ -162,6 +163,52 @@ describe("an agent's request in its block's frame", () => {
     cleanup()
     page(viewOf(RUN))
     expect(request()?.textContent).not.toContain("already there")
+  })
+
+  it("names the tenant an agent's sign-in to another is for, by its name and ID and the role, each invisible character in them marked", () => {
+    page(
+      viewOf(
+        {
+          approval: "a-1",
+          action: "SignInTo",
+          target: {
+            role: "bill\u202eing",
+            id: "00000000-0000-0000-0000-0000000fab01",
+            name: "Fake Fabrikam",
+          },
+        },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    const text = request()?.textContent ?? ""
+    expect(text).toContain("Fake Fabrikam")
+    expect(text).toContain("00000000-0000-0000-0000-0000000fab01")
+    expect(text).toContain("billU+202Eing")
+    expect(
+      Array.from(request()?.querySelectorAll("mark") ?? [], (mark) => mark.textContent),
+    ).toEqual(["U+202E"])
+  })
+
+  it("names the level and the target an agent's ChooseTarget asks for, and None for no target", () => {
+    page(
+      viewOf(
+        { approval: "a-1", action: "ChooseTarget", target: { level: "subscription", id: "sub-1" } },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    expect(request()?.textContent).toContain("subscription")
+    expect(request()?.textContent).toContain("sub-1")
+    cleanup()
+    page(
+      viewOf(
+        { approval: "a-1", action: "ChooseTarget", target: { level: "subscription", id: null } },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    expect(request()?.textContent).toContain("None")
   })
 
   it("says an agent's Update writes the changes the block shows, and nothing once a file there changes", () => {

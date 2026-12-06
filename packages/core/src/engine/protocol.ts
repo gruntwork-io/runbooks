@@ -43,7 +43,7 @@ import {
   Tabs,
 } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
-import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
+import { CredentialAction, CredentialState, MAX_ROW_NAME } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
@@ -126,7 +126,7 @@ export { providerWords } from "../credential/lifecycle.ts"
  * block's state, and the most it keeps: the window cuts each name it
  * draws the same way.
  */
-export { MAX_UNMET_NAME, unmetName } from "../credential/lifecycle.ts"
+export { MAX_UNMET_NAME, signInFixes, unmetName, whyUnreached } from "../credential/lifecycle.ts"
 
 /**
  * The characters a window marks in a script it draws, by their code points,
@@ -888,6 +888,7 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
   "SignIn",
   "ChooseTarget",
   "ChangeTarget",
+  "SignInTo",
   "SignOut",
 ] as const satisfies ReadonlyArray<CredentialAction["_tag"]>
 
@@ -962,11 +963,34 @@ export const RunApproval = Schema.Struct({
   nextFilesVersion: Schema.optionalKey(NextFilesVersion),
 })
 
+/** A text of an approval's target: a page's line at most (`MAX_ROW_NAME`). */
+const TargetText = Schema.String.check(Schema.isMaxLength(MAX_ROW_NAME))
+
+/**
+ * What a credential action asks to act on, as the agent named it, so the
+ * person approves one thing and not just "sign in to another tenant":
+ * SignInTo names the role, and the tenant it goes to as the block's row
+ * has it; ChooseTarget the level and the id (null: none), and the
+ * target's name when the picker lists it; ChangeTarget the level. Each
+ * text is cut to `MAX_ROW_NAME`; a window draws it as text it did not
+ * write, each invisible character marked.
+ */
+export const ApprovalTarget = Schema.Struct({
+  level: Schema.optionalKey(TargetText),
+  role: Schema.optionalKey(TargetText),
+  id: Schema.optionalKey(Schema.NullOr(TargetText)),
+  name: Schema.optionalKey(TargetText),
+})
+
+export type ApprovalTarget = typeof ApprovalTarget.Type
+
 /** A credential block's action that waits for the person (`Approval`). */
 export const CredentialApproval = Schema.Struct({
   approval: ApprovalId,
   block: BlockId,
   action: Schema.Literals(APPROVED_CREDENTIAL_ACTIONS),
+  /** What the action acts on, for the actions that name something (`ApprovalTarget`). */
+  target: Schema.optionalKey(ApprovalTarget),
 })
 
 export const Approval = Schema.Union([RunApproval, CredentialApproval])
@@ -2667,7 +2691,7 @@ export const ActResult = Schema.Union([
    * takes a typed target, which it lists to check the id.
    */
   Schema.TaggedStruct("NotOffered", {
-    field: Schema.Literals(["method", "level", "id"]),
+    field: Schema.Literals(["method", "level", "id", "role"]),
     /**
      * What the action named in `field`: its first 1,024 characters, each
      * invisible one marked, and "…" if there was more. Null for an `id`
@@ -2693,12 +2717,14 @@ export const ActResult = Schema.Union([
    */
   Schema.TaggedStruct("ListingFailed", { level: Schema.String, message: Schema.String }),
   /**
-   * A ChangeTarget, or a ChooseTarget on a Ready block, while a run that
-   * uses the block's login is running (`by`, the runs in the runbook's
-   * order): the target the login selects is not moved under a run. A first
-   * choice, before the block is Ready, is not refused so. Asked once the block's state takes the action
-   * and offers what it names, before an approval. Nothing changed; take it
-   * again once they end.
+   * A ChangeTarget, a ChooseTarget on a Ready block, or a SignInTo, while a
+   * run that uses the block's login is running (`by`, the runs in the
+   * runbook's order): the target the login selects is not moved under a
+   * run. A first choice, before the block is Ready, is not refused so. Asked
+   * once the block's state takes the action and offers what it names,
+   * before an approval, and again once the provider has answered a call the
+   * action waited for, for a run that started meanwhile. Nothing changed;
+   * take it again once they end.
    */
   Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
   /**

@@ -689,7 +689,7 @@ function acted(result: ActResult): string | undefined {
     case "ListingFailed":
       return `It couldn't list the targets at the ${result.level} level: ${result.message}`
     case "InUse":
-      return `It can't change what this login works on while ${result.by.join(", ")} ${result.by.length === 1 ? "is" : "are"} running with it. Try again once ${result.by.length === 1 ? "it ends" : "they end"}.`
+      return `It can't change this login while ${result.by.join(", ")} ${result.by.length === 1 ? "is" : "are"} running with it. Try again once ${result.by.length === 1 ? "it ends" : "they end"}.`
     // Only an agent's action is refused so, and the window is a person.
     case "Refused":
       return "It didn't go ahead: a form it reads is not Submitted yet."
