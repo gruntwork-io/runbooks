@@ -11,11 +11,13 @@
  * counted. A line is read after the `>` markers of the quotes that hold it,
  * and a fence in a quote ends where the quote does. A fence may be indented
  * as far as it likes, as MDX reads no indented code, so one under a list
- * item holds code too. Two things leave the rest of the runbook uncounted:
- * a fence in a list item that is never closed, which ends with the item to
- * micromark, and a line that is text to micromark and a fence here, in an
- * HTML block, a JSX attribute or a comment in an expression. So this is a
- * guard on the shapes measured, not a bound on the time of a parse.
+ * item holds code too. Three things are not caught. A fence in a list item
+ * that is never closed ends with the item to micromark, and at the end of
+ * the runbook here. A line that is text to micromark and a fence here, in a
+ * JSX attribute or a comment in an expression, leaves the rest of the
+ * runbook uncounted. And a shape that is slow with no list item or mark in
+ * it, such as a long run of autolink literals (`a.b.c.`), has no count. So
+ * this is a guard on the shapes measured, not a bound on the time of a parse.
  */
 import type { Position } from "./configError.ts"
 

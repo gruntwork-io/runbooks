@@ -10,7 +10,11 @@ A runbook lives in its own folder and must contain a file named `runbook.mdx`. T
 
 `runbook.mdx` may hold at most 256 KiB (262,144 bytes). Runbooks doesn't open a larger one, and says how large it is and what the limit is. [Runbook tests](/authoring/testing/#running-tests) fail the same way. A runbook that is open and is saved larger than that doesn't reload: Runbooks keeps showing it as it was, and says why. To shorten a runbook, move long scripts and templates into files its blocks name with `path`, or split it into more than one runbook.
 
-A runbook is also refused when reading it would take more than about half a second: more than 5,000 list items, or more than 3,000 of the characters `[`, `*`, `~`, `|` and `_` that make links, emphasis and tables (not an `_` inside a word, and not in a fenced code block), or `{...}` expressions together longer than an env of about 1,000 closing braces over 10 KB. Runbooks says which it is and where the limit is passed, and the fix is the same: shorten the text, or split it into more than one runbook. Move the values of a long expression into a file a block names.
+A runbook that would take seconds to read is also refused, at the place where it passes a limit. Runbooks checks three things: `{...}` expressions that together cost more than an env of about 1,000 closing braces over 10 KB, more than 5,000 list items, and more than 3,000 of the characters `[`, `*`, `~`, `|` and `_` that make links, emphasis and tables (an `_` inside a word and fenced code don't count). A table of 5 columns with plain cells holds at most 498 rows.
+
+The limits count the whole file, so splitting a long table or list across `<Chapter>`s doesn't help. Split a long inventory into more than one runbook, and move the values of a long expression into a file a block names.
+
+The markdown limits check the shapes that were measured. They are not a guarantee that a runbook reads in a moment, and a runbook is not refused for a long run of autolink literals such as `a.b.c.`, for the text after a fence-like line inside a JSX attribute or a `{/* */}` comment, or for the text after a fence in a list item that is never closed. Each of those can take seconds to read.
 
 ### Common structure
 
