@@ -1844,12 +1844,31 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
     }
   })
 
-  it("names the configuration as Rust's debug form shows it: quoted, escaped, and cut to 256 characters and an ellipsis", async () => {
-    const named = async (active: string) =>
-      (await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: active }))?.warnings
+  const named = async (active: string) =>
+    (await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: active }))?.warnings
+
+  it("names the configuration as Rust's escape_debug shows it: a quote, an apostrophe, a backslash and a line break escaped, and an invisible character as \\u{hex}", async () => {
     expect(await named("dev\nfoo")).toEqual([{ message: gone(String.raw`dev\nfoo`) }])
     expect(await named('say "hi"')).toEqual([{ message: gone(String.raw`say \"hi\"`) }])
+    expect(await named("it's")).toEqual([{ message: gone(String.raw`it\'s`) }])
+    expect(await named("a\\b")).toEqual([{ message: gone(String.raw`a\\b`) }])
+    expect(await named("dev\u202efoo")).toEqual([{ message: gone(String.raw`dev\u{202e}foo`) }])
+  })
+
+  it("cuts the escaped text to 256 characters, and ends it with an ellipsis only when more is left, even in the middle of an escape", async () => {
+    expect(await named("n".repeat(256))).toEqual([{ message: gone("n".repeat(256)) }])
+    expect(await named("n".repeat(257))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
     expect(await named("n".repeat(400))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
+    // The mark escapes to \u{202e}: 4 of its 8 characters fit.
+    expect(await named(`${"a".repeat(252)}\u202e`)).toEqual([
+      { message: gone(`${"a".repeat(252)}${String.raw`\u{2`}…`) },
+    ])
+  })
+
+  it("warns of nothing when the active name is only whitespace, as it names none", async () => {
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "  \t " })
+    expect(identity?.principal).toBe("fake-gcloud@example.com")
+    expect(identity?.warnings ?? []).toEqual([])
   })
 
   it("signs in as gcloud's configuration, with no warning, when the active one exists, or none is named, or the person names one", async () => {
