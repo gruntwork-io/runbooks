@@ -951,7 +951,7 @@ describe("AzureAuth's tenant rows, against the fake", () => {
           yield* choose(s, "azure", "subscription", null)
           yield* once(s, "azure", "Ready")
           yield* ran(s, "pick")
-          const rows = yield* rowsWhen(s, (all) => all[1]?.status === "needsMfa")
+          const rows = yield* rowsWhen(s, (all) => all[1]?.status === "noAccess")
           return {
             rows,
             refused: yield* act(s, "azure", { _tag: "SignInTo", role: "billing" }),
@@ -962,7 +962,8 @@ describe("AzureAuth's tenant rows, against the fake", () => {
       undefined,
       reaching,
     )
-    expect(seen.rows?.[1]?.status).toBe("needsMfa")
+    // Entra asks a person for MFA, so the plugin answers a service principal's refusal no access.
+    expect(seen.rows?.[1]?.status).toBe("noAccess")
     expect(seen.refused).toEqual({
       _tag: "NotOffered",
       field: "role",

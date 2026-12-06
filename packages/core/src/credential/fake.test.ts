@@ -853,7 +853,7 @@ describe("the fake's reach and signInTo", () => {
     expect(result.answers.map(({ id, status, name }) => [id, status, name])).toEqual([
       ["222222222222", "needsMfa", "Staging"],
       ["111111111111", "reachable", "Production"],
-      ["999", "unknown", undefined],
+      ["999", "noAccess", undefined],
     ])
     expect(result.answers[0]?.message).toBeString()
     expect(result.wrongLevel).toBe("invalidParams")
@@ -928,7 +928,8 @@ describe("the fake's reach and signInTo", () => {
     expect(result.unlisted).toBe("invalidParams")
     expect(result.afterUnlisted[0]?.status).toBe("needsMfa")
     expect(result.servicePrincipal).toBe("invalidParams")
-    expect(result.afterSp[0]?.status).toBe("needsMfa")
+    // A service principal has no person to sign in again: what refuses it is no access.
+    expect(result.afterSp[0]?.status).toBe("noAccess")
   })
 })
 
@@ -977,7 +978,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     ])
   })
 
-  it("answers an id that is no tenant id in its row, naming its place and not its text", async () => {
+  it("answers an id that is neither a tenant id nor a domain in its row, naming its place and not its text", async () => {
     const answers = await withFake(
       (provider) =>
         Effect.gen(function* () {
@@ -991,10 +992,10 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       ["secret-looking-text", "unknown"],
       [BILLING, "needsMfa"],
     ])
-    expect(answers[1]?.message).toBe("ids[1] is not a tenant id")
+    expect(answers[1]?.message).toBe("ids[1] is neither a tenant id nor a domain")
   })
 
-  it("answers a tenant named by its domain, in whatever case, with the id as it was asked", async () => {
+  it("answers a tenant named by its domain, in whatever case, with the id as it was asked, and its name only once the token came back", async () => {
     const answers = await withFake(
       (provider) =>
         Effect.gen(function* () {
@@ -1004,12 +1005,12 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       { script: TENANTS },
     )
     expect(answers.map(({ id, status, name }) => [id, status, name])).toEqual([
-      ["Billing.Example", "needsMfa", "Billing"],
+      ["Billing.Example", "needsMfa", undefined],
       ["home.example", "reachable", "Home"],
     ])
   })
 
-  it("answers a domain no tenant has, and a tenant it does not list, unknown, naming the domain", async () => {
+  it("answers a domain no tenant has unknown, naming the domain, and a tenant GUID it does not list noAccess", async () => {
     const unlisted = "00000000-0000-0000-0000-0000000ffff0"
     const answers = await withFake(
       (provider) =>
@@ -1021,7 +1022,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     )
     expect(answers.map(({ id, status }) => [id, status])).toEqual([
       ["nothing.example", "unknown"],
-      [unlisted, "unknown"],
+      [unlisted, "noAccess"],
     ])
     expect(answers[0]?.message).toBe("no tenant in this sign-in has the domain nothing.example")
   })
@@ -1037,6 +1038,47 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       { script: TENANTS },
     )
     expect(result[0]?.status).toBe("reachable")
+  })
+
+  it("answers noAccess to any refusal of a service principal, and unknown to one that heard nothing, as the plugin does", async () => {
+    const script: FakeScript = {
+      ...tenantsScript({
+        refused: { [BILLING]: "needsMfa", [HOME]: "needsSignIn" },
+        silent: [HOME],
+      }),
+      logins: [
+        ...FAKE_SCRIPT.logins,
+        { token: "fake-sp-token", principal: "sp", kind: "servicePrincipal" },
+      ],
+      methods: [
+        ...FAKE_SCRIPT.methods,
+        { name: "sp", label: "SP", fields: [], signsInAs: "fake-sp-token" },
+      ],
+    }
+    const answers = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "sp", {})
+          return yield* reach(provider, [BILLING, HOME])
+        }),
+      { script },
+    )
+    expect(answers.map(({ id, status }) => [id, status])).toEqual([
+      [BILLING, "noAccess"],
+      [HOME, "unknown"],
+    ])
+  })
+
+  it("refuses to sign in to an id that is neither a tenant id nor a domain with invalidParams", async () => {
+    const kind = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return yield* kindOf(Stream.runCollect(signInTo(provider, "secret-looking-text")))
+        }),
+      { script: TENANTS },
+    )
+    expect(kind).toBe("invalidParams")
   })
 
   it("answers interactionRequired to a listing of the subscriptions of a tenant that wants the person, naming the tenant, until they sign in to it", async () => {
@@ -1103,7 +1145,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     )
     expect(result.wants).toMatchObject({
       kind: "interactionRequired",
-      interaction: { level: "tenant", id: BILLING },
+      interaction: { level: "tenant", id: BILLING, name: "Billing" },
     })
     expect(result.chosen).toBe(BILLING)
   })
