@@ -37,6 +37,8 @@ Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with G
 
 Each tab also has an optional **Default Region**, which `defaultRegion` fills in. The user picks another from a list of Google Cloud regions, each code beside its name, which a search narrows by either, or picks **No default region**, and the run then gets the region the credentials name. It sets `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`.
 
+A box the user clears signs in with the block's value for it, as one left alone does: a blank box is left out of the sign-in, and the block fills in what is left out, such as `project` on **Service Account Key** (the key's own `project_id` fills it only where the block gives none) or `gcloudConfiguration` on **gcloud Config**. **No default region** is not a blank box: it signs in with the region present and empty, which the `defaultRegion` doesn't fill in again.
+
 Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes, and "How do I get a key?" under its button gives the steps to create one.
 
 The block opens on **Service Account Key**. `defaultTab` picks another.

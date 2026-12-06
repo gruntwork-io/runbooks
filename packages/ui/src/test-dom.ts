@@ -2,22 +2,26 @@
  * A DOM for the window's and the kit's tests, from jsdom. `installDom` puts the globals of
  * a jsdom window that `globalThis` lacks on it, and the window's Event and
  * CustomEvent in place of Bun's, and the function it returns puts
- * `globalThis` back: bun runs every test file on one global object, so a
- * test file installs it for itself alone. React DOM, Testing Library and
- * Radix (the form's options popover) decide at load whether there is a DOM,
- * so a test file loads them, through Testing Library or the window's
- * modules, only after `installDom`; scripts/import-graph.test.ts checks that
- * each does.
+ * `globalThis` back, for the test files without a page that run after it in
+ * the same global. React DOM, Testing Library and Radix (the form's options
+ * popover) decide at load whether there is a DOM, so a test file loads them,
+ * through Testing Library or the window's modules, only after `installDom`;
+ * scripts/import-graph.test.ts checks that each does.
+ *
+ * A page is one test file's, in a global of its own: run more than one such
+ * file with `bun test --isolate`, as `just test-unit` does. Without it, bun
+ * runs every file on one global object and one module registry, so a second
+ * file's page would find what the first left in its document, and modules
+ * that loaded, with a page or without, in whichever file ran first. A
+ * second page in one global is refused.
  *
  * It is the kit's, the package every other that tests a page may import,
  * and no window code imports it.
- *
- * Every test file gets the same window: Testing Library loads once for the
- * run, and its `screen` keeps the body of the document it loaded with.
  */
 import { JSDOM } from "jsdom"
 
-let shared: (Window & typeof globalThis) | undefined
+/** This global's page, once a test file installed it. */
+let installed: (Window & typeof globalThis) | undefined
 
 class NoResizeObserver {
   observe(): void {}
@@ -26,12 +30,16 @@ class NoResizeObserver {
 }
 
 export function installDom(): () => void {
+  if (installed !== undefined)
+    throw new Error(
+      "This global has a page already: this test file installed one before, or another test file did. A second would find what the first left, so results would depend on which files ran before it. Install a page once in each test file, and run test files that install a page with `bun test --isolate`, as `just test-unit` does.",
+    )
   // Visual, so the window has requestAnimationFrame, as a browser's does.
-  shared ??= new JSDOM("<!doctype html><html><body></body></html>", {
+  installed = new JSDOM("<!doctype html><html><body></body></html>", {
     url: "http://localhost/",
     pretendToBeVisual: true,
   }).window
-  const window = shared
+  const window = installed
   // jsdom has no ResizeObserver, and no Element.scrollIntoView, which cmdk
   // calls as it draws its list (the form's options list). jsdom lays nothing
   // out, so there is nothing to observe or to scroll to.

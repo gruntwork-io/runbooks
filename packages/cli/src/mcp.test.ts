@@ -17,6 +17,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { Effect, Exit, Scope } from "effect"
 import * as registry from "@runbooks/blocks"
 import type { EngineClient, SettingsView } from "@runbooks/core/protocol"
+import { MAX_ERRORS } from "@runbooks/core/document/configError"
 import { DEFAULT_SETTINGS } from "@runbooks/core/settings"
 import { ENDPOINT_FILE } from "@runbooks/platform-node/mcp/contract"
 import { listen } from "@runbooks/platform-node/mcp/listener"
@@ -265,6 +266,42 @@ describe("runbooks mcp, headless", () => {
     expect(all).toContain('"greeting"')
     for (const secret of [SECRET_DEFAULT, SECRET_FIELD, SECRET_KEY])
       expect(all).not.toContain(secret)
+  }, 60_000)
+
+  // An agent that opens a runbook the engine refuses gets its errors in the result.
+  it("gives an agent a refused runbook's first 100 errors, and one that counts the rest", async () => {
+    const many = path.join(folder.path, "many")
+    mkdirSync(many)
+    writeFileSync(
+      path.join(many, "runbook.mdx"),
+      Array.from({ length: MAX_ERRORS + 30 }, () => "<style>p {}</style>").join("\n\n"),
+    )
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "headless"],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    try {
+      const opened = (
+        (
+          await mcp.callTool({
+            name: "open_session",
+            arguments: { path: path.join(many, "runbook.mdx") },
+          })
+        ).structuredContent as { result: { _tag: string; errors: { message: string }[] } }
+      ).result
+      expect(opened._tag).toBe("Invalid")
+      expect(opened.errors).toHaveLength(MAX_ERRORS + 1)
+      expect(opened.errors.at(-1)?.message).toBe(
+        "And 30 more errors from here on, not listed one by one.",
+      )
+    } finally {
+      await mcp.close()
+    }
   }, 60_000)
 
   it("writes only JSON-RPC to stdout while a default's render runs the WASM out of memory", async () => {

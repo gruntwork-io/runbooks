@@ -294,11 +294,14 @@ const alive = (pid: number) => {
   }
 }
 
-/** Waits up to `millis` for `pid` to be gone: an orphan is reaped by init, not by this process. */
-const gone = async (pid: number, millis = 2_000) => {
-  const until = Date.now() + millis
-  while (alive(pid) && Date.now() < until) await Bun.sleep(20)
-  return !alive(pid)
+/**
+ * Waits until `pid` is gone, however long a loaded machine takes to end it:
+ * an orphan is reaped by init, not by this process, so there is no exit to
+ * wait for. A process that never goes fails the test at its timeout.
+ */
+const gone = async (pid: number) => {
+  while (alive(pid)) await Bun.sleep(20)
+  return true
 }
 
 /** The stub's process id, from the file it writes when it starts. */
@@ -560,7 +563,7 @@ describe("the protocol version", () => {
     run(
       Effect.gen(function* () {
         const error = yield* Effect.flip(open(extra))
-        return { error, stopped: yield* Effect.promise(() => gone(stubPid(), 1_000)) }
+        return { error, stopped: yield* Effect.promise(() => gone(stubPid())) }
       }),
     )
 
@@ -592,7 +595,7 @@ describe("timeouts", () => {
         const session = yield* open()
         const first = yield* Effect.flip(session.call(hang, {}))
         const failedAfter = Date.now() - begun
-        const stubStopped = yield* Effect.promise(() => gone(stubPid(), 1_000))
+        const stubStopped = yield* Effect.promise(() => gone(stubPid()))
         const next = yield* Effect.flip(session.call(echo, { word: "late" }))
         return [first, next, failedAfter, stubStopped] as const
       }),
@@ -611,7 +614,7 @@ describe("timeouts", () => {
         Effect.gen(function* () {
           const session = yield* open({ STUB_IGNORES_STDIN: "1" })
           yield* Effect.flip(session.call(hang, {}))
-          return yield* Effect.promise(() => gone(stubPid(), LIMITS.exitGraceMillis + 1_000))
+          return yield* Effect.promise(() => gone(stubPid()))
         }),
       )
       expect(stopped).toBe(true)
@@ -741,6 +744,32 @@ describe("an exit", () => {
 })
 
 describe("standard output closing", () => {
+  /**
+   * The test clock, noting the millis of each sleep as it begins: the clock
+   * moves only once a wait has begun, so a test waits for that wait to begin
+   * (`waitBegins`) before it moves the clock past it.
+   */
+  const notingClock = Effect.gen(function* () {
+    const clock = yield* TestClock.testClockWith(Effect.succeed)
+    const begun = yield* Queue.unbounded<number>()
+    const noting: Clock.Clock = {
+      currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
+      currentTimeMillis: clock.currentTimeMillis,
+      currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+      currentTimeNanos: clock.currentTimeNanos,
+      monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+      monotonicTimeNanos: clock.monotonicTimeNanos,
+      sleep: (duration) =>
+        Effect.andThen(Queue.offer(begun, Duration.toMillis(duration)), clock.sleep(duration)),
+    }
+    /** Waits until a wait of `millis` begins, however long the plugin takes to get there. */
+    const waitBegins = (millis: number) =>
+      Effect.gen(function* () {
+        while ((yield* Queue.take(begun)) !== millis) {}
+      })
+    return { clock, noting, waitBegins }
+  })
+
   /** Answers configure, closes standard output on the next request, and runs until standard input closes. */
   const CLOSES_STDOUT = [
     "#!/bin/sh",
@@ -753,34 +782,34 @@ describe("standard output closing", () => {
     "",
   ].join("\n")
 
-  it(
-    "while the plugin keeps running ends the session after the grace period, and stops it",
-    async () => {
-      writeFileSync(path.join(bin, BINARY), CLOSES_STDOUT)
-      const [first, took, stopped, after] = await run(
-        Effect.gen(function* () {
+  it("while the plugin keeps running ends the session after the grace period, and stops it", async () => {
+    writeFileSync(path.join(bin, BINARY), CLOSES_STDOUT)
+    const seen = await run(
+      Effect.gen(function* () {
+        const { clock, noting, waitBegins } = yield* notingClock
+        return yield* Effect.gen(function* () {
           const session = yield* open()
-          const called = Date.now()
-          // Bounded here, so this fails as an assertion before the call's own 30 s timeout.
-          const failed = yield* Effect.flip(session.call(echo, { word: "never answered" })).pipe(
-            Effect.timeoutOption(LIMITS.exitGraceMillis + 2_000),
+          const call = yield* Effect.forkChild(
+            Effect.flip(session.call(echo, { word: "never answered" })),
           )
-          const failedAfter = Date.now() - called
-          const stubStopped = yield* Effect.promise(() => gone(stubPid(), 1_000))
-          const next = yield* Effect.flip(session.call(echo, { word: "after" }))
-          return [Option.getOrUndefined(failed), failedAfter, stubStopped, next] as const
-        }),
-        pinnedText(CLOSES_STDOUT),
-      )
-      expect(first).toMatchObject({ _tag: "PluginProtocolViolation", plugin: "stub" })
-      expect(first?.message).toContain("closed its standard output")
-      expect(took).toBeGreaterThanOrEqual(LIMITS.exitGraceMillis - 50)
-      expect(took).toBeLessThan(LIMITS.exitGraceMillis + 1_000)
-      expect(stopped).toBe(true)
-      expect(first).toBe(after)
-    },
-    WAITS_OUT_GRACE,
-  )
+          yield* waitBegins(LIMITS.exitGraceMillis)
+          yield* clock.adjust(LIMITS.exitGraceMillis - 1)
+          const endedBefore = call.pollUnsafe() !== undefined
+          yield* clock.adjust(1)
+          const first = yield* Fiber.join(call)
+          const stopped = yield* Effect.promise(() => gone(stubPid()))
+          const after = yield* Effect.flip(session.call(echo, { word: "after" }))
+          return { endedBefore, first, stopped, after }
+        }).pipe(Effect.provideService(Clock.Clock, noting))
+      }).pipe(Effect.provide(TestClock.layer())),
+      pinnedText(CLOSES_STDOUT),
+    )
+    expect(seen.endedBefore).toBe(false)
+    expect(seen.first).toMatchObject({ _tag: "PluginProtocolViolation", plugin: "stub" })
+    expect(seen.first.message).toContain("closed its standard output")
+    expect(seen.stopped).toBe(true)
+    expect(seen.after).toBe(seen.first)
+  })
 
   /** Answers configure, closes standard output on the next request, and runs until killed. */
   const CLOSES_STDOUT_IGNORES_STDIN = [
@@ -804,29 +833,7 @@ describe("standard output closing", () => {
     try {
       const seen = await run(
         Effect.gen(function* () {
-          const clock = yield* TestClock.testClockWith(Effect.succeed)
-          // Each sleep's millis, noted as it begins: the clock moves only once a wait has begun.
-          const begun = yield* Queue.unbounded<number>()
-          const noting: Clock.Clock = {
-            currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe(),
-            currentTimeMillis: clock.currentTimeMillis,
-            currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
-            currentTimeNanos: clock.currentTimeNanos,
-            monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
-            monotonicTimeNanos: clock.monotonicTimeNanos,
-            sleep: (duration) =>
-              Effect.andThen(
-                Queue.offer(begun, Duration.toMillis(duration)),
-                clock.sleep(duration),
-              ),
-          }
-          /** Whether a wait of `LIMITS.exitGraceMillis` begins within 2 s. */
-          const graceBegins = clock.withLive(
-            Effect.gen(function* () {
-              let millis = 0
-              while (millis !== LIMITS.exitGraceMillis) millis = yield* Queue.take(begun)
-            }).pipe(Effect.timeoutOption(2_000), Effect.map(Option.isSome)),
-          )
+          const { clock, noting, waitBegins } = yield* notingClock
           process.kill = (pid, signal) => {
             if (signal === "SIGKILL") kills.push({ pid, at: clock.currentTimeMillisUnsafe() })
             return kill.call(process, pid, signal)
@@ -837,23 +844,21 @@ describe("standard output closing", () => {
             const call = yield* Effect.forkChild(
               Effect.flip(session.call(echo, { word: "never answered" })),
             )
-            const outputGrace = yield* graceBegins
+            yield* waitBegins(LIMITS.exitGraceMillis)
             yield* clock.adjust(LIMITS.exitGraceMillis)
             const ended = yield* Fiber.join(call)
-            const stopGrace = yield* graceBegins
+            yield* waitBegins(LIMITS.exitGraceMillis)
             const killsBefore = [...kills]
             const aliveBefore = alive(plugin)
             yield* clock.adjust(LIMITS.exitGraceMillis)
             const stopped = yield* Effect.promise(() => gone(plugin))
-            return { outputGrace, ended, stopGrace, killsBefore, aliveBefore, stopped }
+            return { ended, killsBefore, aliveBefore, stopped }
           }).pipe(Effect.provideService(Clock.Clock, noting))
         }).pipe(Effect.provide(TestClock.layer())),
         pinnedText(CLOSES_STDOUT_IGNORES_STDIN),
       )
-      expect(seen.outputGrace).toBe(true)
       expect(seen.ended).toMatchObject({ _tag: "PluginProtocolViolation", plugin: "stub" })
       expect(seen.ended.message).toContain("closed its standard output")
-      expect(seen.stopGrace).toBe(true)
       expect(seen.killsBefore).toEqual([])
       expect(seen.aliveBefore).toBe(true)
       expect(kills).toEqual([{ pid: -plugin, at: 2 * LIMITS.exitGraceMillis }])

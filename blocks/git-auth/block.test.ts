@@ -1605,3 +1605,12 @@ const throughEngine = <A>(
     ),
   )
 }
+
+describe("GitAuth and the outputs of a resumed script", () => {
+  it("declares that its login stands for something outside the session, for GitAuth and each alias, so a resumed script that read it is marked as from an earlier run", () => {
+    expect(gitAuth.outsideState).toBe(true)
+    // An alias is its block with props locked: it declares what the block does.
+    expect(gitHubAuth.of).toBe("GitAuth")
+    expect(gitLabAuth.of).toBe("GitAuth")
+  })
+})
