@@ -249,6 +249,61 @@ describe("readPlanDir's bounds on a folder", () => {
     expect(summary.units.map((u) => u.name)).toContain("small")
     expect(summary.unread).toBe(true)
   })
+
+  it("reads files of 256 MiB in all, with nothing left unread", async () => {
+    const { fs, reads } = sized(plans(4, 64 * MiB))
+    const summary = await readSome(fs)
+    expect(reads).toHaveLength(4)
+    expect(summary).not.toHaveProperty("unread")
+  })
+
+  it("leaves a file unread that would take the bytes read one past 256 MiB", async () => {
+    const { fs, reads } = sized([...plans(4, 64 * MiB), ["last/tfplan.json", 1]])
+    const summary = await readSome(fs)
+    expect(reads).toHaveLength(4)
+    expect(summary.units.map((u) => u.name)).not.toContain("last")
+    expect(summary.unread).toBe(true)
+  })
+
+  /** A walk of `count` entries, the last a plan, the rest files that aren't JSON. */
+  const walkOfEntries = (count: number) =>
+    Stream.fromIterable(
+      Array.from({ length: count }, (_, i): WalkEntry => ({
+        path: `${DIR}/${i === count - 1 ? "plan.json" : `f${i}.txt`}`,
+        relativePath: i === count - 1 ? "plan.json" : `f${i}.txt`,
+        isFile: true,
+        isDirectory: false,
+        size: i === count - 1 ? PLAN.length : 1,
+      })),
+    )
+
+  const readsOfEntries = async (count: number) => {
+    const reads: string[] = []
+    const fs: FileSystemShape = {
+      ...testFileSystem(),
+      walk: () => walkOfEntries(count),
+      readFileUpTo: (path) =>
+        Effect.sync(() => {
+          reads.push(path)
+          return { text: PLAN, truncated: false }
+        }),
+    }
+    return { summary: await readSome(fs), reads }
+  }
+
+  it("reads the plan that is the 10,000th entry, with nothing left unread", async () => {
+    const { summary, reads } = await readsOfEntries(10_000)
+    expect(reads).toEqual([`${DIR}/plan.json`])
+    expect(summary.units.map((u) => u.name)).toEqual(["plan"])
+    expect(summary).not.toHaveProperty("unread")
+  })
+
+  it("leaves unread the plan that is the 10,001st entry, and says so", async () => {
+    const { summary, reads } = await readsOfEntries(10_001)
+    expect(reads).toEqual([])
+    expect(summary.units).toEqual([])
+    expect(summary.unread).toBe(true)
+  })
 })
 
 describe("readPlanDir's memory", () => {
