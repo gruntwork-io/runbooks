@@ -2959,6 +2959,39 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
     })
   })
 
+  it("fills in, and names no tenant by, the domain the block pins the tenant by, as the plugin names it", async () => {
+    const view = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
+      (s) => once(s, "azure", "SignedOut"),
+      { ARM_CLIENT_SECRET: MFA },
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "interactionRequired",
+        interaction: { level: "tenant", id: "fakefabrikam.onmicrosoft.com" },
+      },
+      methods: [
+        { name: "cli", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
+        { name: "device_code", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
+        { name: "service_principal", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
+      ],
+    })
+    const asked = view.credential?._tag === "SignedOut" ? view.credential.lastError : undefined
+    expect(asked?.interaction).not.toHaveProperty("name")
+  })
+
+  it("names the tenant when the block pins it by its id", async () => {
+    const view = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${FABRIKAM}" />`,
+      (s) => once(s, "azure", "SignedOut"),
+      { ARM_CLIENT_SECRET: MFA },
+    )
+    expect(view.credential).toMatchObject({
+      lastError: { interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" } },
+    })
+  })
+
   it("fills each tab's Tenant ID with that tenant's id, where the person signs in to it", async () => {
     const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
       ARM_CLIENT_SECRET: MFA,
