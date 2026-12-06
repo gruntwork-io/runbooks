@@ -91,3 +91,170 @@ describe("a task's plan, as an agent's tools give it", () => {
     }
   })
 })
+
+// What an agent's tools give of the text a sign-in block's provider sends
+// (`AGENT_RESULTS`): each name written as a line, cut to a line's length, and
+// the text drawn as the window draws it. The provider's text holds a right-to-left
+// override, a zero-width joiner, ESC, a line break and a lone surrogate, and is
+// 1,000 characters long.
+const HOSTILE_NAME = `Fa\u202Ek\u200De\u001B[2J\nx\uD800${"n".repeat(1_000)}`
+/** What `HOSTILE_NAME` starts with once marked, every character a reader doesn't see written by its code point. */
+const MARKED_START = "Fa[U+202E]k[U+200D]e[U+001B][2J[U+000A]x[U+D800]"
+/** A provider's message, as long as the warnings of an identity may be. */
+const HOSTILE_WARNING = `Verify\u202E the roles.\n${"w".repeat(3_000)}`
+
+/** Whether `name` is as a name is given an agent: marked, on one line, 200 characters at most, cut with an ellipsis. */
+const isGivenAsName = (name: unknown): boolean =>
+  typeof name === "string" &&
+  name.startsWith(MARKED_START) &&
+  name.length === 200 &&
+  name.endsWith("n…")
+
+const target = (id: string) => ({ id, name: HOSTILE_NAME })
+const identity = {
+  principal: HOSTILE_NAME,
+  kind: "user",
+  method: "sso",
+  targets: { tenant: target("t-1"), subscription: null },
+  warnings: [{ message: HOSTILE_WARNING }],
+}
+
+/** The block `credential` is the state of, as get_block and wait_for_block give it. */
+const credentialBlock = (credential: unknown) => ({ class: "credential", credential })
+
+/** What a tool gives of the success of its command: as the tool's call makes it, the success itself unless the tool projects it. */
+const toolGives = (tag: keyof typeof AGENT_RESULTS, success: unknown): any =>
+  (AGENT_RESULTS[tag]?.project ?? ((same: unknown) => same))(success)
+
+/** What get_block gives of the state, and what wait_for_block gives of it. */
+const credentialGiven = (credential: unknown) => {
+  const block = credentialBlock(credential)
+  return [
+    toolGives("GetBlock", block).credential,
+    toolGives("WaitForBlock", { block, timedOut: false }).block.credential,
+  ]
+}
+
+/** Each identity's text, as given: the principal and the names a name, the warning cut to a page and marked. */
+const expectIdentityGiven = (identityGiven: any) => {
+  expect(isGivenAsName(identityGiven.principal)).toBe(true)
+  expect(isGivenAsName(identityGiven.targets.tenant.name)).toBe(true)
+  // An id is what an action sends: left to the mark every tool result gets.
+  expect(identityGiven.targets.tenant.id).toBe("t-1")
+  expect(identityGiven.targets.subscription).toBeNull()
+  const [warning] = identityGiven.warnings
+  expect(warning.message.startsWith("Verify[U+202E] the roles.[U+000A]w")).toBe(true)
+  expect(warning.message.endsWith("characters long.")).toBe(true)
+  expect(warning.message.length).toBeLessThan(2_100)
+}
+
+describe("a sign-in block's state, as an agent's tools give it", () => {
+  it.each([
+    ["Found", { _tag: "Found", identity, source: "env" }],
+    ["Confirming", { _tag: "Confirming", identity, source: "env" }],
+    ["Ready", { _tag: "Ready", identity, source: "env" }],
+    ["Expired", { _tag: "Expired", identity }],
+    ["RequirementNotMet", { _tag: "RequirementNotMet", identity, unmet: [] }],
+    [
+      "SigningInTo",
+      { _tag: "SigningInTo", identity, source: "env", purpose: { _tag: "Role", role: "r" } },
+    ],
+    ["ChoosingTarget", { _tag: "ChoosingTarget", level: {}, options: [], chosen: {}, identity }],
+  ])(
+    "gives %s's identity with its principal and names as lines and its warnings cut",
+    (_tag, state) => {
+      for (const got of credentialGiven(state)) expectIdentityGiven(got.identity)
+    },
+  )
+
+  it("gives the targets a choice lists, and the ones chosen, and the one that needs a sign-in, each name as a line", () => {
+    for (const got of credentialGiven({
+      _tag: "ChoosingTarget",
+      level: { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
+      options: [target("t-1"), target("t-2")],
+      chosen: { account: target("a-1"), role: null },
+      needsSignIn: { ...target("t-2"), message: "It wants you." },
+    })) {
+      expect(got.options.map((option: any) => isGivenAsName(option.name))).toEqual([true, true])
+      expect(got.options.map((option: any) => option.id)).toEqual(["t-1", "t-2"])
+      expect(isGivenAsName(got.chosen.account.name)).toBe(true)
+      expect(got.chosen.role).toBeNull()
+      expect(isGivenAsName(got.needsSignIn.name)).toBe(true)
+      expect(got.needsSignIn.id).toBe("t-2")
+    }
+  })
+
+  it("gives the targets a sign-in form lists at each level, and each label of a field's choices, as lines", () => {
+    for (const got of credentialGiven({
+      _tag: "SignedOut",
+      methods: [
+        {
+          name: "profile",
+          label: "Local Profile",
+          fields: [
+            {
+              name: "profile",
+              label: "Profile",
+              required: true,
+              secret: false,
+              choices: [{ value: "dev", label: HOSTILE_NAME }],
+            },
+            { name: "token", label: "Token", required: true, secret: true },
+          ],
+          defaults: {},
+        },
+      ],
+      choices: [{ level: { name: "host" }, look: { label: "Host" }, options: [target("h-1")] }],
+    })) {
+      const [method] = got.methods
+      expect(isGivenAsName(method.fields[0].choices[0].label)).toBe(true)
+      expect(method.fields[0].choices[0].value).toBe("dev")
+      expect(method.fields[1]).toEqual({
+        name: "token",
+        label: "Token",
+        required: true,
+        secret: true,
+      })
+      expect(isGivenAsName(got.choices[0].options[0].name)).toBe(true)
+    }
+  })
+
+  it("gives the name of each role's tenant a row lists, and of the tenant a sign-in to one more is for, as lines", () => {
+    const [ready] = credentialGiven({
+      _tag: "Ready",
+      identity,
+      source: "env",
+      reach: [{ role: "billing", id: "t-1", name: HOSTILE_NAME, status: "needsMfa" }],
+    })
+    expect(isGivenAsName(ready.reach[0].name)).toBe(true)
+    for (const got of credentialGiven({
+      _tag: "SigningInTo",
+      identity,
+      source: "env",
+      purpose: { _tag: "Choice", level: "tenant", target: target("t-2") },
+      waiting: true,
+      reach: [{ role: "billing", id: "t-1", name: HOSTILE_NAME, status: "needsMfa" }],
+    })) {
+      expect(isGivenAsName(got.purpose.target.name)).toBe(true)
+      expect(got.purpose.target.id).toBe("t-2")
+      expect(isGivenAsName(got.reach[0].name)).toBe(true)
+    }
+  })
+
+  it("gives the same state in read_events' CredentialChanged, and leaves any other event as it is", () => {
+    const state = { _tag: "Ready", identity, source: "env" }
+    const other = { sequence: 1, event: { _tag: "BlockStatusChanged", block: "a", status: {} } }
+    const page = toolGives("ReadEvents", {
+      events: [{ sequence: 2, event: { _tag: "CredentialChanged", block: "a", state } }, other],
+      next: 2,
+    })
+    expectIdentityGiven(page.events[0].event.state.identity)
+    expect(page.events[1]).toEqual(other)
+    expect(page.next).toBe(2)
+  })
+
+  it("leaves a state with no text from a provider's account as it is", () => {
+    const state = { _tag: "Detecting" }
+    expect(credentialGiven(state)).toEqual([state, state])
+  })
+})

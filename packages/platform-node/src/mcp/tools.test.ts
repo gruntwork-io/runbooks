@@ -1872,14 +1872,14 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("gives an agent the principal, targets and warnings of a login with each invisible character marked and no name cut, and bounds only the result they are in", async () => {
+  it("gives an agent the principal, targets and warnings of a login with each invisible character marked, a name cut to a line's length, and the result they are in bounded", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, HOSTILE_RUNBOOK))
       const read = (block: string) => call(mcp, "get_block", { session, block })
       const found = async (block: string, tag: string) => {
         for (let i = 0; i < 100; i++) {
           const view = await read(block)
-          if (view.structured?.result.credential?._tag === tag || view.isError) return view
+          if (view.structured?.result?.credential?._tag === tag || view.isError) return view
           await Bun.sleep(10)
         }
         throw new Error(`${block} did not reach ${tag}`)
@@ -1899,13 +1899,10 @@ describe("the MCP tools", () => {
       expect(ready.text).toContain("[U+202E]")
       expect(ready.text).not.toContain("\u202e")
       expect(ready.text).not.toContain("\u200b")
-      // A principal as long as a result may be is the one bound: the whole result is refused, naming its size.
-      const huge = await read("huge")
-      expect(huge.isError).toBe(true)
-      expect(huge.structured?.error).toMatchObject({
-        _tag: "ResultTooLarge",
-        limit: MCP_LIMITS.maxResultChars,
-      })
+      // A principal as long as a result may be is cut as a name is, to a line: 199 characters and an ellipsis.
+      const huge = await found("huge", "Found")
+      expect(huge.isError).toBe(false)
+      expect(huge.structured?.result.credential.identity.principal).toBe(`${"p".repeat(199)}…`)
     })
   })
 
