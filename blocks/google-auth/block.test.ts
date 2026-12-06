@@ -662,8 +662,8 @@ const mintKey = defineTask({
 
 /**
  * The names a run of it gets that a Google tool reads, the project and
- * account it gets, and whether the two variables that name the credentials
- * file hold one path.
+ * account it gets, the region under each of its three names, joined by `|`,
+ * and whether the two variables that name the credentials file hold one path.
  */
 const probe = defineTask({
   name: "Probe",
@@ -679,6 +679,7 @@ const probe = defineTask({
     NAMES: { sensitive: false },
     PROJECT: { sensitive: false },
     ACCOUNT: { sensitive: false },
+    REGION: { sensitive: false },
     ONE_FILE: { sensitive: false },
   }),
   run: (_, { env }) =>
@@ -700,6 +701,13 @@ const probe = defineTask({
         _tag: "Output",
         key: "ACCOUNT",
         value: Redacted.value(env["CLOUDSDK_CORE_ACCOUNT"] ?? Redacted.make("")),
+      },
+      {
+        _tag: "Output",
+        key: "REGION",
+        value: ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
+          .map((name) => Redacted.value(env[name] ?? Redacted.make("")))
+          .join("|"),
       },
       {
         _tag: "Output",
@@ -1452,6 +1460,7 @@ describe("GoogleAuth against the fake", () => {
         ].join(" "),
         PROJECT: "fake-project-prod",
         ACCOUNT: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
+        REGION: "||",
         ONE_FILE: "true",
       }),
     )
@@ -1461,12 +1470,58 @@ describe("GoogleAuth against the fake", () => {
         NAMES: "GOOGLE_OAUTH_CLIENT_CREDENTIALS",
         PROJECT: "",
         ACCOUNT: "",
+        REGION: "||",
         ONE_FILE: "false",
       }),
     )
     // The provider starts with the machine's own Google names, which detection reads, and the OAuth client.
     expect(started).toHaveLength(1)
     expect(started[0]).toMatchObject(machine)
+  })
+
+  it("gives a run the region the block sets under the plugin's three names, to a login it finds and to one that signs in with none typed, and gives the one the person typed instead, or none for an empty one", async () => {
+    const withRegion = (region: string | undefined) =>
+      trusted(
+        [
+          '<GoogleAuth id="found" title="Found" detectCredentials={[{ env: { prefix: "PROD_" } }]} project="fake-project-prod" defaultRegion="europe-west1" />',
+          '<GoogleAuth id="google" title="Typed" detectCredentials={false} defaultRegion="europe-west1" />',
+          '<Probe id="from_found" envFrom={["found"]} />',
+          '<Probe id="from_google" envFrom={["google"]} />',
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "google", "SignedOut")
+            yield* act(s, "google", {
+              _tag: "SignIn",
+              method: "service_account",
+              fields: {
+                key: Redacted.make(KEY),
+                ...(region === undefined ? {} : { defaultRegion: Redacted.make(region) }),
+              },
+            })
+            yield* once(s, "google", "Ready")
+            yield* once(s, "found", "Ready")
+            return {
+              found: (yield* ran(s, "from_found")).outputs["REGION"],
+              signedIn: (yield* ran(s, "from_google")).outputs["REGION"],
+            }
+          }),
+        { PROD_GOOGLE_CREDENTIALS: KEY },
+      )
+    const all = (region: string) =>
+      ({ _tag: "Shown", value: `${region}|${region}|${region}` }) as const
+    expect(await withRegion(undefined)).toEqual({
+      found: all("europe-west1"),
+      signedIn: all("europe-west1"),
+    })
+    expect(await withRegion("us-central1")).toEqual({
+      found: all("europe-west1"),
+      signedIn: all("us-central1"),
+    })
+    expect(await withRegion("")).toEqual({
+      found: all("europe-west1"),
+      signedIn: { _tag: "Shown", value: "||" } as const,
+    })
   })
 
   it("asks to confirm a login it finds in the environment, the Application Default Credentials or gcloud's configuration, and needs none when it pins the project the login comes with", async () => {
