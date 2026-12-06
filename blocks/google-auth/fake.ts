@@ -370,8 +370,28 @@ const activeConfiguration = (
   environment: { readonly [name: string]: string },
 ): { readonly [part: string]: string } => {
   const named = trimLikeRust(environment[CONFIGURATION_VARIABLE] ?? "")
-  const active = named === "" ? "default" : named
-  return machine.configurations.some(({ name }) => name === active) ? { configuration: active } : {}
+  return chosenConfiguration(machine, named === "" ? "default" : named)
+}
+
+/**
+ * What a sign-in or a source that uses configuration `name` chooses: its name,
+ * and the region and zone it names as the sign-in's Default Region and the
+ * block's default zone would give them, and the project it names as the
+ * project level. None for a name the machine lacks.
+ */
+const chosenConfiguration = (
+  machine: GcloudMachine,
+  name: string,
+): { readonly [part: string]: string } => {
+  const held = machine.configurations.find((configuration) => configuration.name === name)
+  return held === undefined
+    ? {}
+    : {
+        configuration: name,
+        ...(held.project === undefined ? {} : { project: held.project }),
+        ...(held.region === undefined ? {} : { defaultRegion: held.region }),
+        ...(held.zone === undefined ? {} : { defaultZone: held.zone }),
+      }
 }
 
 /**
@@ -573,7 +593,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
           ? activeConfiguration(machine, environment)
           : named === ""
             ? {}
-            : { configuration: named }
+            : chosenConfiguration(machine, named)
       },
       staleSetting: {
         variable: "CLOUDSDK_ACTIVE_CONFIG_NAME",

@@ -387,7 +387,9 @@ describe("the Google fake's project, region and zone from a gcloud configuration
     adc: { kind: "user", account: ME },
   })
   type Run = { result: { values: ReadonlyArray<{ name: string; value: string }> } }
-  type Identity = { result: { identity?: { targets: { project?: { id: string } } } } }
+  type Targets = { targets: { project?: { id: string } } }
+  /** A sign-in answers its identity; a detect answers it with the source it was found in. */
+  type Identity = { result: Targets | { identity?: Targets } }
 
   /** What a run gets after `signedIn` ran on a session of the machine above. */
   const runAfter = async (
@@ -399,7 +401,8 @@ describe("the Google fake's project, region and zone from a gcloud configuration
     const run = (await session.call("env", {})) as Run
     const values = Object.fromEntries(run.result.values.map(({ name, value }) => [name, value]))
     return {
-      project: answered.result.identity?.targets.project?.id,
+      project: ("targets" in answered.result ? answered.result : answered.result.identity)?.targets
+        .project?.id,
       region: ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"].map(
         (name) => values[name],
       ),

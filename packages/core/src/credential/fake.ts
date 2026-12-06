@@ -1228,7 +1228,10 @@ export const fakeCredentialPlugin =
               continue
             }
             const accepted = yield* Effect.result(
-              accept(script, login, wire.pins, wire.requirements, read.targets),
+              accept(script, login, wire.pins, wire.requirements, {
+                ...read.targets,
+                ...targetsOf(script, chosen),
+              }),
             )
             if (Result.isFailure(accepted)) {
               failures.push({ refusal: accepted.failure, variable: found.variable })
@@ -1377,7 +1380,13 @@ export const fakeCredentialPlugin =
           const pinned = script.reach === undefined ? undefined : wire.pins[script.reach.level]
           if (method.prompts !== undefined && pinned !== undefined)
             signedInTo.add(lowerCase(pinned))
-          const selected = yield* accept(script, login, wire.pins, wire.requirements)
+          const selected = yield* accept(
+            script,
+            login,
+            wire.pins,
+            wire.requirements,
+            targetsOf(script, chosen),
+          )
           const typedIn = Object.values(script.parts ?? {}).flatMap((part) =>
             part.typedIn === undefined ? [] : [part.typedIn],
           )
@@ -1859,6 +1868,17 @@ const readSource = (
   }
 }
 
+/** The targets a choice came with: its parts named for a level of the script, by level. */
+const targetsOf = (
+  script: FakeScript,
+  chosen: { readonly [part: string]: string } | undefined,
+): { readonly [level: string]: string } =>
+  Object.fromEntries(
+    Object.entries(chosen ?? {}).filter(([part]) =>
+      script.levels.some(({ name }) => name === part),
+    ),
+  )
+
 /** `millis` as the plugins write a date and time: UTC, and only the fraction of a second it needs. */
 const rfc3339 = (millis: number): string =>
   new Date(millis)
@@ -1930,14 +1950,14 @@ const fieldValueOf = (config: Configured, state: SignedIn, field: string): strin
   const defaults = config.script.fieldDefaults
   const fallback =
     defaults !== undefined && Object.hasOwn(defaults, field) ? defaults[field] : undefined
-  if (fallback === undefined || (typed === "" && fallback.emptyAsksForNone === true))
-    return undefined
+  // What the credential came with beside it, which the block's own setting beats: a source's, or a configuration's.
+  const came = state.read?.yielding.get(field) ?? state.chosen?.[field]
+  if (fallback === undefined) return undefined
+  if (typed === "" && fallback.emptyAsksForNone === true) return came
   const given = Object.hasOwn(config.given, field) ? config.given[field] : undefined
   const setting =
     given === undefined || config.script.trimmedFields !== true ? given : trimLikeRust(given)
-  return setting === undefined || setting === ""
-    ? (state.read?.yielding.get(field) ?? fallback.otherwise)
-    : setting
+  return setting === undefined || setting === "" ? (came ?? fallback.otherwise) : setting
 }
 
 /**
