@@ -96,7 +96,7 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
     .map((name) => (/^\w{1,64}$/.test(name) ? name : "(a name that is not an identifier)"))
     .sort()
   const bad = (name: string, what: string) => {
-    const value = settings[name]?.trim() ?? ""
+    const value = trimLikeRust(settings[name] ?? "")
     return value === "" || isName(value)
       ? []
       : [`settings.${name} must be a Google Cloud ${what}: ${NAME_RULE}`]
@@ -113,11 +113,13 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
-/** The plugin's check of a sign-in's Default Region: empty, or a name. */
-const regionCheck = (value: string): string | undefined =>
-  isName(value.trim())
+/** The plugin's check of a sign-in's Default Region: empty, or a name, once trimmed. */
+const regionCheck = (value: string): string | undefined => {
+  const trimmed = trimLikeRust(value)
+  return trimmed === "" || isName(trimmed)
     ? undefined
     : `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${NAME_RULE}`
+}
 
 const NO_CLIENT =
   "Google sign-in is not set up: it needs a Desktop app OAuth client. The block can give one, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file, or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET."
@@ -136,7 +138,7 @@ const clientRefusal = (
   environment: { readonly [name: string]: string },
 ): string | undefined => {
   const given = (name: string) => (fields[name] ?? "") !== ""
-  const set = (name: string) => (environment[name] ?? "").trim() !== ""
+  const set = (name: string) => trimLikeRust(environment[name] ?? "") !== ""
   if (given("clientFile") && (given("clientId") || given("clientSecret")))
     return "Give clientId and clientSecret, or clientFile, not both."
   if (given("clientId") && given("clientSecret")) return undefined
