@@ -193,6 +193,8 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
   const list = /<ul aria-label="What trusting it allows">(.*?)<\/ul>/.exec(markup)?.[1] ?? ""
   return [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
     (item ?? "")
+      .replaceAll("<q>", "“")
+      .replaceAll("</q>", "”")
       .replaceAll(/<[^>]+>/g, "")
       .replaceAll("&lt;", "<")
       .replaceAll("&gt;", ">"),
@@ -215,6 +217,15 @@ describe("the trust prompt", () => {
     expect(asked).toBe(0)
     await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
     expect(asked).toBe(1)
+  })
+
+  it("quotes a block's title as the author's own text, with its invisible characters marked, so it can't pass for the prompt's words", () => {
+    const hostile = "x) may only read files. ("
+    const markup = page([{ ...COMMAND, title: hostile }])
+    expect(markup).toContain(`<q>${hostile}</q>`)
+    const reordered = page([{ ...COMMAND, title: "ok\u202Eevil" }])
+    expect(reordered).not.toContain("\u202E")
+    expect(reordered).toMatch(/<q>ok<mark [^>]*data-code-point="8238"[^>]*>[^<]*<\/mark>evil<\/q>/)
   })
 
   it("disables its button while the engine is asked, so the ask can't be sent twice", () => {
@@ -314,7 +325,7 @@ describe("the trust prompt", () => {
     ])
     // Still the prompt it was: what trusting it allows, and its button.
     expect(listedIn(shown)).toEqual([
-      "<Shell> setup (Set up) may run commands and scripts on this computer.",
+      "<Shell> setup “Set up” may run commands and scripts on this computer.",
     ])
   })
 
@@ -555,7 +566,7 @@ describe("the trust prompt", () => {
     expect(shown).toContain("Make sure you trust this runbook")
     expect(shown).toContain("Until you trust this one, nothing in it runs.")
     expect(listedIn(shown)).toEqual([
-      "<Shell> setup (Set up) may run commands and scripts on this computer.",
+      "<Shell> setup “Set up” may run commands and scripts on this computer.",
       "<CloudAuth> cloud may connect over the network and open your web browser.",
     ])
     expect(shown).toContain('<button type="button">I trust this runbook</button>')
@@ -594,7 +605,7 @@ describe("the trust prompt", () => {
 
   // A runbook whose only lifecycle blocks are sign-ins could otherwise never be trusted, and they would wait forever.
   it.each([
-    ["task", COMMAND, ["<Shell> setup (Set up) may run commands and scripts on this computer."]],
+    ["task", COMMAND, ["<Shell> setup “Set up” may run commands and scripts on this computer."]],
     ["form", FORM, []],
     [
       "credential",
@@ -622,7 +633,7 @@ describe("the trust prompt", () => {
 
   it("says what a block's read of view data does, after what its effects allow: a task's, or a form's with no effect", () => {
     expect(listedIn(page([COMMAND, GENERATE, PICKER]))).toEqual([
-      "<Shell> setup (Set up) may run commands and scripts on this computer.",
+      "<Shell> setup “Set up” may run commands and scripts on this computer.",
       "<Generate> config may create and change files and render the file its template shows.",
       "<Picker> target may list the folders under its root folder.",
     ])
@@ -691,7 +702,7 @@ describe("the trust prompt", () => {
     })
     expect(shown).not.toContain("This runbook changed since the window showed it")
     expect(listedIn(shown)).toEqual([
-      "<Shell> setup (Set up) may run commands and scripts on this computer.",
+      "<Shell> setup “Set up” may run commands and scripts on this computer.",
     ])
   })
 
