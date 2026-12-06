@@ -33,6 +33,8 @@ import {
   EngineProtocol,
   type EngineServed,
   Forbidden,
+  type Origin,
+  type SettingsView,
 } from "./protocol.ts"
 import { SettingsStore } from "./settings.ts"
 import { makeAppCommandRelay, makeWindowCommandRelay } from "../domain/system/windowCommands.ts"
@@ -70,6 +72,16 @@ const agentAccess = Layer.effect(
     )
   }),
 )
+
+/**
+ * The settings as `origin` reads them. The runbooks a person hid notes in
+ * name the runbooks they opened, and where they keep them: an agent's
+ * settings list none.
+ */
+const readBy =
+  (origin: Origin) =>
+  (view: SettingsView): SettingsView =>
+    origin === "person" ? view : { ...view, settings: { ...view.settings, hiddenInRunbooks: [] } }
 
 const handlers = EngineProtocol.toLayer(
   Effect.gen(function* () {
@@ -157,9 +169,27 @@ const handlers = EngineProtocol.toLayer(
       GetOutputs: engine.getOutputs,
       ActOnCredential: engine.actOnCredential,
       ResolveApproval: engine.resolveApproval,
-      GetSettings: () => settings.get,
+      GetSettings: () =>
+        Effect.gen(function* () {
+          const { origin } = yield* Caller
+          return readBy(origin)(yield* settings.get)
+        }),
       ChangeSettings: ({ changes }) => settings.change(changes),
-      WatchSettings: () => settings.watch,
+      HideInRunbook: ({ session, key }) =>
+        Effect.gen(function* () {
+          const { origin } = yield* Caller
+          if (origin !== "person")
+            return yield* new Forbidden({ command: "HideInRunbook", origin, reason: "personOnly" })
+          const { path } = yield* engine.getSession({ session })
+          return yield* settings.hide(path, key)
+        }),
+      WatchSettings: () =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const { origin } = yield* Caller
+            return Stream.map(settings.watch, readBy(origin))
+          }),
+        ),
       // Person only: the store says what agents do, which is the person's to watch.
       WatchAgentListener: () =>
         Stream.unwrap(

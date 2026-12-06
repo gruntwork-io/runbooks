@@ -44,7 +44,11 @@ const ACCOUNTS = {
   gl: { provider: "gitlab", host: "gitlab.com", token: "glpat-fake-token-for-gitlab-3" },
   // A GitLab instance whose host is named like a GitHub one: the provider decides, never the host.
   tricky: { provider: "gitlab", host: "github.example.com", token: "glpat-fake-token-tricky-44" },
+  corp: { provider: "gitlab", host: "gitlab.corp.example", token: "glpat-fake-token-for-corp-66" },
   other: { provider: "bitbucket", host: "bitbucket.org", token: "bb-fake-token-for-other-5" },
+  // Tokens of no shape the redaction knows (ghp_, glpat-): only the lookup's own check hides them.
+  ghplain: { provider: "github", host: "github.com", token: "FAKESECRET1234" },
+  glplain: { provider: "gitlab", host: "gitlab.com", token: "FAKESECRET5678" },
 } as const
 type Account = keyof typeof ACCOUNTS
 
@@ -381,6 +385,30 @@ describe("GitClone's lookup, for the GitHub browser", () => {
     )
   })
 
+  it("sends the token and the host when a search is typed, for the owners, the repositories and the refs", async () => {
+    await withLookups({ github }, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("ghe")
+        const { host, token } = ACCOUNTS.ghe
+        const owner = { id: 10, kind: "organization", path: "acme" }
+        expect(yield* ask("clone-ghe", { _tag: "Owners", search: "ze" })).toEqual({
+          _tag: "Owners",
+          owners: [{ id: 20, kind: "organization", path: "zeta" }],
+          truncated: false,
+        })
+        yield* ask("clone-ghe", { _tag: "Repositories", owner, search: "inf" })
+        yield* ask("clone-ghe", { _tag: "Refs", path: "acme/infra", search: "v1" })
+        expect(
+          calls.map((sent) => [sent.call, sent.token, sent.host, ...sent.args.slice(0, -1)]),
+        ).toEqual([
+          ["listOrgs", token, host],
+          ["listRepos", token, host, "acme", "inf"],
+          ["listRefs", token, host, "acme", "infra", "v1"],
+        ])
+      }),
+    )
+  })
+
   it("narrows a list by the search it is given, and says when a list was cut to the most it lists", async () => {
     const many: Partial<GitHubClientShape> = {
       ...github,
@@ -426,6 +454,72 @@ describe("GitClone's lookup, for the GitHub browser", () => {
         expect(reply.truncated).toBe(true)
         expect(reply.refs.filter(({ type }) => type === "branch")).toHaveLength(500)
         expect(reply.refs.filter(({ type }) => type === "tag")).toHaveLength(3)
+      }),
+    )
+  })
+
+  it("says a list is cut only when it held more than 500, for the repositories and for the branches and the tags", async () => {
+    const lists = (count: number): Partial<GitHubClientShape> => ({
+      ...github,
+      listRepos: (_token, owner) =>
+        Effect.succeed(Array.from({ length: count }, (_, at) => repo(owner, `r${at}`, at + 1))),
+      listRefs: () =>
+        Effect.succeed([
+          ...Array.from({ length: count }, (_, at) => ({ ref: `b${at}`, type: "branch" as const })),
+          ...Array.from({ length: count }, (_, at) => ({ ref: `v${at}`, type: "tag" as const })),
+        ]),
+    })
+    const owner = { id: 10, kind: "organization", path: "acme" }
+    for (const [count, truncated] of [
+      [500, false],
+      [501, true],
+    ] as const)
+      await withLookups({ github: lists(count) }, ({ ask, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("gh")
+          const repositories = (yield* ask("clone-gh", { _tag: "Repositories", owner })) as {
+            repositories: Array<unknown>
+            truncated: boolean
+          }
+          expect(repositories.repositories).toHaveLength(500)
+          expect(repositories.truncated).toBe(truncated)
+          const refs = (yield* ask("clone-gh", { _tag: "Refs", path: "acme/infra" })) as {
+            refs: Array<unknown>
+            truncated: boolean
+          }
+          expect(refs.refs).toHaveLength(1000)
+          expect(refs.truncated).toBe(truncated)
+        }),
+      )
+  })
+
+  it("takes a search of 256 characters and a repository's path of 512, and refuses one of a character more, asking the forge nothing", async () => {
+    await withLookups({ github }, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("gh")
+        const owner = { id: 10, kind: "organization", path: "acme" }
+        const path = (length: number) => `${"a".repeat(255)}/${"b".repeat(length - 256)}`
+        expect(yield* ask("clone-gh", { _tag: "Owners", search: "x".repeat(256) })).toMatchObject({
+          _tag: "Owners",
+        })
+        expect(
+          yield* ask("clone-gh", { _tag: "Repositories", owner, search: "x".repeat(256) }),
+        ).toMatchObject({ _tag: "Repositories" })
+        expect(
+          yield* ask("clone-gh", { _tag: "Refs", path: path(512), search: "x".repeat(256) }),
+        ).toMatchObject({ _tag: "Refs" })
+        const asked = calls.length
+        for (const request of [
+          { _tag: "Owners", search: "x".repeat(257) },
+          { _tag: "Repositories", owner, search: "x".repeat(257) },
+          { _tag: "Refs", path: "acme/infra", search: "x".repeat(257) },
+          { _tag: "Refs", path: path(513) },
+        ])
+          expect(yield* Effect.flip(ask("clone-gh", request))).toMatchObject({
+            _tag: "LookupRefused",
+            reason: "badRequest",
+          })
+        expect(calls).toHaveLength(asked)
       }),
     )
   })
@@ -583,6 +677,103 @@ describe("GitClone's lookup, for the GitLab browser", () => {
   })
 })
 
+describe("GitClone's lookup, for a self-hosted GitLab", () => {
+  const { host: HOST, token: TOKEN } = ACCOUNTS.corp
+
+  /**
+   * A GitLab instance at HOST, which answers a request that is addressed to it
+   * and signed with its token as `answer` does, and refuses any other with a
+   * 401, as the real client's request to gitlab.com (the host it is sent to when
+   * given none) would be. The client sends the token as `Authorization: Bearer`.
+   */
+  const instance = (): Partial<GitLabClientShape> => {
+    const refused = Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" }))
+    const answers = <A>(token: string, host: string | undefined, answer: A) =>
+      host === HOST && token === TOKEN ? Effect.succeed(answer) : refused
+    return {
+      listNamespaces: (token, host) =>
+        answers(token, host, [
+          { id: 1, kind: "user" as const, fullPath: "ada" },
+          { id: 2, kind: "group" as const, fullPath: "acme" },
+        ]),
+      listProjects: (token, _namespace, _search, host) =>
+        answers(token, host, {
+          projects: [
+            {
+              id: 7,
+              name: "vpc",
+              pathWithNamespace: "acme/vpc",
+              httpUrlToRepo: `https://${HOST}/acme/vpc.git`,
+              defaultBranch: "main",
+              visibility: "private" as const,
+            },
+          ],
+          truncated: false,
+        }),
+      listRefs: (token, _owner, _repo, _search, host) =>
+        answers(token, host, [
+          { ref: "main", type: "branch" as const },
+          { ref: "v1", type: "tag" as const },
+        ]),
+    }
+  }
+
+  it("lists the owners, then a group's projects, then a project's refs, each sent to the instance's host with its token and no other", async () => {
+    await withLookups({ gitlab: instance() }, ({ ask, calls, signIn, wire }) =>
+      Effect.gen(function* () {
+        yield* signIn("corp")
+        const replies = [
+          yield* ask("clone-corp", { _tag: "Owners" }),
+          yield* ask("clone-corp", {
+            _tag: "Repositories",
+            owner: { id: 2, kind: "group", path: "acme" },
+          }),
+          yield* ask("clone-corp", { _tag: "Refs", path: "acme/vpc" }),
+        ]
+        expect(replies.map((reply) => (reply as { _tag: string })._tag)).toEqual([
+          "Owners",
+          "Repositories",
+          "Refs",
+        ])
+        expect(calls.map(({ call, token, host }) => [call, token, host])).toEqual([
+          ["listNamespaces", TOKEN, HOST],
+          ["listProjects", TOKEN, HOST],
+          ["listRefs", TOKEN, HOST],
+        ])
+        expect(replies.map(wire).join()).not.toContain(TOKEN)
+      }),
+    )
+  })
+
+  it("sends the token and the host when a search is typed, for the owners, the projects and the refs", async () => {
+    await withLookups({ gitlab: instance() }, ({ ask, calls, signIn }) =>
+      Effect.gen(function* () {
+        yield* signIn("corp")
+        expect(yield* ask("clone-corp", { _tag: "Owners", search: "ac" })).toEqual({
+          _tag: "Owners",
+          owners: [{ id: 2, kind: "group", path: "acme" }],
+          truncated: false,
+        })
+        const projects = yield* ask("clone-corp", {
+          _tag: "Repositories",
+          owner: { id: 2, kind: "group", path: "acme" },
+          search: "vp",
+        })
+        expect(projects).toMatchObject({ _tag: "Repositories" })
+        yield* ask("clone-corp", { _tag: "Refs", path: "acme/vpc", search: "v1" })
+        // The instance refuses a call that lacks its host or its token, and a refusal fails the lookup.
+        expect(
+          calls.map((sent) => [sent.call, sent.token, sent.host, ...sent.args.slice(0, -1)]),
+        ).toEqual([
+          ["listNamespaces", TOKEN, HOST],
+          ["listProjects", TOKEN, HOST, { id: 2, kind: "group" }, "vp"],
+          ["listRefs", TOKEN, HOST, "acme", "vpc", "v1"],
+        ])
+      }),
+    )
+  })
+})
+
 describe("GitClone's lookup, when there is nothing to browse", () => {
   it("says there is no forge for a block that names no credential, and for one whose credential is for another provider, and lists nothing for either", async () => {
     await withLookups(
@@ -671,4 +862,83 @@ describe("GitClone's lookup, when the forge says no", () => {
       }),
     )
   })
+})
+
+describe("GitClone's lookup, when a forge's rate limit quotes the token it was sent", () => {
+  /** The words a forge answers with, which quote the Authorization value of the call. */
+  const quotesAuthorization = (token: string): string =>
+    `Rate limit exceeded for Bearer ${token}. Slow down.`
+
+  /**
+   * Each way a forge says it takes no more requests, as its client reports it,
+   * and the wait the person is told: a 429; a 403 with `retry-after: 60`; a 403
+   * with `x-ratelimit-remaining: 0` and a reset two hours away.
+   */
+  const REFUSALS = [
+    ["a 429", { status: 429 }, "Wait, then try again."],
+    [
+      "a 403 with retry-after",
+      { status: 403, retryAfterMillis: 60_000 },
+      "Wait about 1 minute, then try again.",
+    ],
+    [
+      "a 403 with x-ratelimit-remaining: 0",
+      { status: 403, retryAfterMillis: 7_200_000 },
+      "Wait about 2 hours, then try again.",
+    ],
+  ] as const
+
+  const messageOf = (failure: unknown): string =>
+    failure instanceof LookupFailed ? failure.message : ""
+
+  for (const [name, refusal, wait] of REFUSALS) {
+    it(`never shows the token GitHub's words quote, for ${name}`, async () => {
+      const { token } = ACCOUNTS.ghplain
+      const github: Partial<GitHubClientShape> = {
+        listOrgs: (sent) =>
+          Effect.fail(
+            new GitHubApiError({
+              ...refusal,
+              message: quotesAuthorization(sent),
+              rateLimited: true,
+            }),
+          ),
+      }
+      await withLookups({ github }, ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("ghplain")
+          const failed = yield* Effect.flip(ask("clone-ghplain", { _tag: "Owners" }))
+          // The forge quoted the token the lookup sent, so the check is not vacuous.
+          expect(calls.map((call) => call.token)).toEqual([token])
+          expect(messageOf(failed)).toContain("takes no more requests for now")
+          expect(messageOf(failed)).toContain(wait)
+          expect(messageOf(failed)).not.toContain(token)
+        }),
+      )
+    })
+
+    it(`never shows the token GitLab's words quote, for ${name}`, async () => {
+      const { token } = ACCOUNTS.glplain
+      const gitlab: Partial<GitLabClientShape> = {
+        listNamespaces: (sent) =>
+          Effect.fail(
+            new GitLabApiError({
+              ...refusal,
+              message: quotesAuthorization(sent),
+              rateLimited: true,
+            }),
+          ),
+      }
+      await withLookups({ gitlab }, ({ ask, calls, signIn }) =>
+        Effect.gen(function* () {
+          yield* signIn("glplain")
+          const failed = yield* Effect.flip(ask("clone-glplain", { _tag: "Owners" }))
+          expect(calls.map((call) => call.token)).toEqual([token])
+          expect(messageOf(failed)).toContain("takes no more requests for now")
+          expect(messageOf(failed)).toContain(wait)
+          expect(messageOf(failed)).not.toContain(token)
+        }),
+      )
+    })
+  }
 })

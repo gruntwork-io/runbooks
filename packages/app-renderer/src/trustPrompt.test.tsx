@@ -18,6 +18,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore, type Trusting } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // The window's modules load in a page, as in the app: some of what they
 // import decides as it loads whether there is one (testDom.ts).
@@ -160,6 +161,7 @@ const pageOf = (
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),

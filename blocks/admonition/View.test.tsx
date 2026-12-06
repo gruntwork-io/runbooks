@@ -1,15 +1,23 @@
-import { describe, expect, it } from "bun:test"
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
+import { installDom } from "@runbooks/ui/test-dom"
 import type { AdmonitionProps } from "./block.ts"
-import { AdmonitionView } from "./View.tsx"
 
-// What Admonition's view draws from its props. Closing and confirming,
-// and the fade, which need a page to click in, are e2e/admonition.spec.ts's.
+// What Admonition's view draws from its props, and, in a page (test-dom.ts)
+// with the timers its fade runs on made fake, what it draws as a confirmed
+// note waits and fades. The view in the window is e2e/admonition.spec.ts's.
+// The view loads once a page is installed, as the markdown it draws does.
+const uninstall = installDom()
+afterAll(uninstall)
+const { AdmonitionView } = await import("./View.tsx")
+const { act, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+afterEach(cleanup)
 
 /** Nothing hidden in the runbook, and hiding asks nothing. */
 const NOTHING_HIDDEN: Parameters<typeof AdmonitionView>[0]["hidden"] = {
   has: () => false,
   hide: () => {},
+  notKept: () => undefined,
 }
 
 type Markdown = Parameters<typeof AdmonitionView>[0]["markdown"]
@@ -128,8 +136,75 @@ describe("Admonition's view", () => {
   })
 
   it("draws nothing once its storageKey is hidden in its runbook", () => {
-    const hidden = (key: string) => ({ has: (asked: string) => asked === key, hide: () => {} })
+    const hidden = (key: string) => ({
+      ...NOTHING_HIDDEN,
+      has: (asked: string) => asked === key,
+    })
     expect(drawn(forGood, undefined, hidden("welcome"))).toBe("")
     expect(drawn(forGood, undefined, hidden("billing"))).toContain("Got it")
+  })
+
+  it("stays, and says it shows again next time, when its hide was not kept", () => {
+    const why = "Disk full."
+    const hidden = (key: string) => ({
+      ...NOTHING_HIDDEN,
+      notKept: (asked: string) => (asked === key ? why : undefined),
+    })
+    expect(drawn(forGood, undefined, hidden("welcome"))).toContain(
+      '<p role="status" class="mt-3">Runbooks could not keep this note hidden, so it shows again next time. Disk full.</p>',
+    )
+    expect(drawn(forGood, undefined, hidden("billing"))).not.toContain("could not keep")
+  })
+})
+
+describe("Admonition's view as a confirmed note fades", () => {
+  const WELCOME = {
+    type: "info",
+    confirmationText: "Got it",
+    allowPermanentHide: true,
+    storageKey: "welcome",
+  } as const
+
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  /** Lets `ms` milliseconds pass: each timer due by then runs. */
+  const wait = (ms: number) => act(() => void jest.advanceTimersByTime(ms))
+  const note = () => screen.queryByRole("note")
+  const faded = () => note()?.classList.contains("opacity-0")
+
+  /** Draws the note with `hidden`, ticks "Don't show me this again", and confirms it. */
+  const confirmed = (hidden: Parameters<typeof AdmonitionView>[0]["hidden"]) => {
+    render(
+      <AdmonitionView props={WELCOME} markdown={{}} hidden={hidden}>
+        {null}
+      </AdmonitionView>,
+    )
+    act(() => void fireEvent.click(screen.getByRole("checkbox")))
+    act(() => void fireEvent.click(screen.getByRole("button", { name: "Got it" })))
+  }
+
+  it("waits a quarter of a second, fades for a second, and is then gone, its hide kept", () => {
+    const asked: string[] = []
+    confirmed({ ...NOTHING_HIDDEN, hide: (key) => void asked.push(key) })
+    expect(asked).toEqual(["welcome"])
+    wait(249)
+    expect(faded()).toBe(false)
+    wait(1)
+    expect(faded()).toBe(true)
+    wait(999)
+    expect(note()).not.toBeNull()
+    wait(1)
+    expect(note()).toBeNull()
+  })
+
+  it("stays drawn, not faded, long after it would have faded, when its hide was not kept", () => {
+    const why = "Disk full."
+    confirmed({ ...NOTHING_HIDDEN, notKept: (key) => (key === "welcome" ? why : undefined) })
+    wait(250)
+    expect(faded()).toBe(false)
+    wait(10_000)
+    expect(faded()).toBe(false)
+    expect(note()?.textContent).toContain(`it shows again next time. ${why}`)
   })
 })

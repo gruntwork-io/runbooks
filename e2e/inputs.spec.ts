@@ -115,6 +115,52 @@ test.describe("Inputs in the window", () => {
     await expectOutputs(greet, { said: "hello world" })
   })
 
+  test("rules: a Submit pressed straight from a field that turns invalid takes the press, and its error is not what moves the button out from under it", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("rules")] })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const account = page.locator("#runbook-block-account")
+    const submit = account.getByRole("button", { name: "Submit" })
+    // Typed into a text box, and the box still focused: the press is what leaves it. Its error
+    // shows from then, which must not move Submit between the mouse's down and up.
+    await account.getByRole("textbox", { name: "Storage Account" }).fill("ab")
+    await submit.click()
+    await expect(account.getByRole("alert")).toHaveText(
+      "There is 1 validation error above. Please fix it before generating.",
+    )
+    await expect(account).toHaveAttribute("data-status", "NeedsInput")
+    // The same from a list, whose entries the last Add left focus on: four, where three is most.
+    await account.getByRole("textbox", { name: "Storage Account" }).fill("myaccount01")
+    const tags = account.getByTestId("field-Tags")
+    for (const tag of ["a", "b", "c", "d"]) {
+      await tags.locator('input[type="text"]').fill(tag)
+      await tags.getByRole("button", { name: "Add", exact: true }).click()
+    }
+    await submit.click()
+    await expect(account.getByRole("alert")).toHaveText(
+      "There is 1 validation error above. Please fix it before generating.",
+    )
+  })
+
+  test("rules: a field's error shows once the keyboard leaves it for Submit, as for any other control", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("rules")] })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const account = page.locator("#runbook-block-account")
+    await account.getByRole("textbox", { name: "Storage Account" }).fill("ab")
+    await expect(account.locator(".form-error")).toHaveCount(0)
+    // Focus, not a press: only a press by the pointer holds the error back.
+    await account.getByRole("button", { name: "Submit" }).focus()
+    await expect(account.getByTestId("field-StorageAccount").locator(".form-error")).toHaveText(
+      "Must be 3 to 24 characters long",
+    )
+    await expect(account.getByRole("alert")).toHaveCount(0)
+  })
+
   test("end-to-end: every keystroke typed fast is kept, and a reader gets all of it", async ({
     launch,
   }) => {

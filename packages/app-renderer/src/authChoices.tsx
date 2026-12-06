@@ -41,6 +41,9 @@ export type Picks = ReadonlyMap<string, Picked>
 /** The select's value for the level's own choice, which no target's is: each target's is its index. */
 const OTHER = "other"
 
+/** What a level shows when the text typed in its field is the target: with the text, in the form's key. */
+const TYPED = "typed"
+
 /** The select's value while no target is shown. */
 const NONE = ""
 
@@ -89,8 +92,10 @@ const optionName = (choice: Choice, target: Target): string =>
  * What a SignIn sends from the form's levels: each shown level's target
  * as `targets`, or the text typed in its place as `typed`; `ready` is
  * false while a field the person opened is empty, or a level has several
- * targets and none is shown. `key` says what each level shows, which the
- * form's token is bound to.
+ * targets and none is shown. `key` says what each level shows: its target,
+ * or the text typed in its place, a host an Instance URL names as much as one
+ * listed. The form's token is bound to it, so a token goes to the host it was
+ * typed for and no other.
  */
 export function formTargets(
   choices: ReadonlyArray<Choice>,
@@ -103,17 +108,20 @@ export function formTargets(
 } {
   const listed: Array<readonly [string, string]> = []
   const typed: Array<readonly [string, string]> = []
-  const shown: Array<readonly [string, string]> = []
+  const shown: Array<ReadonlyArray<string>> = []
   let ready = true
   for (const choice of choices.filter(shows)) {
     const picked = picks.get(choice.level.name)
     const text = picked?.text?.trim() ?? ""
     const target = shownOf(choice, picked)
     const typing = picked?.typing === true
-    shown.push([choice.level.name, typing ? OTHER : (target?.id ?? NONE)])
-    if (typedFieldOf(choice, picked) !== undefined && text !== "")
+    if (typedFieldOf(choice, picked) !== undefined && text !== "") {
       typed.push([choice.level.name, text])
-    else if (typing && choice.look.typed === undefined) ready = false
+      shown.push([choice.level.name, TYPED, text])
+      continue
+    }
+    shown.push([choice.level.name, typing ? OTHER : (target?.id ?? NONE)])
+    if (typing && choice.look.typed === undefined) ready = false
     else if (target !== undefined) listed.push([choice.level.name, target.id])
     else if (choice.options.length > 0) ready = false
   }
