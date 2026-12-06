@@ -191,6 +191,43 @@ function tooltipAfter(target: () => HTMLElement, ms: number, plan = stack()) {
 }
 const queryDetail = (name: string) => screen.queryByRole("region", { name })
 
+/**
+ * Clicks a unit's copy button with the clock stopped, and says what its
+ * tooltip says as the copy is done, just before `ms` after it, and at `ms`.
+ * The button says what its copy came to for a set time (`useCopyToClipboard`),
+ * which fake timers pin to the millisecond. The clicks are fireEvent's:
+ * user-event waits on a real setTimeout(0), which the fake clock would hold.
+ */
+async function sayingAfterCopy(ms: number) {
+  jest.useFakeTimers()
+  try {
+    render(<ViewPlan {...propsOf(stack())} />)
+    fireEvent.click(unitRow("subscriptions/staging"))
+    const copy = within(detail("subscriptions/staging")).getByRole("button", {
+      name: "Copy unit path subscriptions/staging",
+    })
+    await act(async () => {
+      fireEvent.click(copy)
+    })
+    const says = () =>
+      screen
+        .queryAllByRole("tooltip")
+        .map((t) => t.textContent)
+        .join("")
+    const done = says()
+    act(() => {
+      jest.advanceTimersByTime(ms - 1)
+    })
+    const before = says()
+    act(() => {
+      jest.advanceTimersByTime(1)
+    })
+    return { done, before, at: says() }
+  } finally {
+    jest.useRealTimers()
+  }
+}
+
 /** The selected resource, in OpenTofu plan notation, one string per line. */
 function tofuLines(): string[] {
   const code = screen.getByLabelText("Change in OpenTofu plan notation")
@@ -3326,6 +3363,30 @@ describe("ViewPlan", () => {
         "subscriptions/staging was not copied: Document is not focused.",
       )
       expect(classesOf(copy.querySelector("svg"))).not.toContain("text-success")
+    })
+  })
+
+  describe("how long a copy button says what its copy came to", () => {
+    it("says it copied for a second and a half, then says nothing", async () => {
+      const { done, before, at } = await sayingAfterCopy(1500)
+      expect(done).toBe("Copied subscriptions/staging")
+      expect(before).toBe("Copied subscriptions/staging")
+      expect(at).toBe("")
+    })
+
+    it("says why the clipboard took nothing for six seconds, then says nothing", async () => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: () => Promise.reject(new Error("Document is not focused.")),
+          readText: () => Promise.resolve(""),
+        },
+        configurable: true,
+      })
+      const { done, before, at } = await sayingAfterCopy(6000)
+      const says = "subscriptions/staging was not copied: Document is not focused."
+      expect(done).toBe(says)
+      expect(before).toBe(says)
+      expect(at).toBe("")
     })
   })
 
