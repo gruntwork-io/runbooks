@@ -719,6 +719,17 @@ const REGION = {
   unresolved: [],
 }
 
+/** The utilities the rules of app.css for `selector` apply, each rule's body in turn. */
+const appliedBy = (selector: string): string => {
+  const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+  const bodies = css
+    .split(`  ${selector} {`)
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf("}")))
+  if (bodies.length === 0) throw new Error(`app.css has no rule for ${selector}`)
+  return bodies.join("")
+}
+
 /** The window following a session the engine holds `views` of, as `follow` would show it. */
 const followingViews = (...views: BlockView[]): Following => {
   const live = makeLiveStore()
@@ -3215,17 +3226,12 @@ describe("a task's default view", () => {
       expect(toneOf(status)).toBe("none")
   })
 
+  it("draws a task's buttons under a rule, as today's script blocks do", () => {
+    expect(appliedBy('.block[data-class="task"] .block-actions')).toContain(" border-t ")
+  })
+
   it("draws its outputs and its source's text on the panel's tint, in the panel's gray", () => {
-    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
-    /** The utilities the rules for `selector` apply, each rule's body in turn. */
-    const applied = (selector: string) => {
-      const bodies = css
-        .split(`  ${selector} {`)
-        .slice(1)
-        .map((rest) => rest.slice(0, rest.indexOf("}")))
-      if (bodies.length === 0) throw new Error(`app.css has no rule for ${selector}`)
-      return bodies.join("")
-    }
+    const applied = appliedBy
     // The outputs' list and its sticky head, which must match it, and the source's text.
     for (const body of [
       ".block .block-outputs-list",
