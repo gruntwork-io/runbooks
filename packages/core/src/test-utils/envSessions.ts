@@ -152,16 +152,22 @@ const leave = (
 
 /**
  * A plan `show -json` would print for `unit`, creating `resources`
- * resources, each with one attribute of 250 characters.
+ * resources, each with one attribute of 250 characters, or, given a
+ * `depth`, a value nested that many levels (written as text: nothing here
+ * recurses that far).
  */
-export const planOf = (unit: string, resources: number): string =>
-  JSON.stringify({
-    format_version: "1.2",
-    resource_changes: Array.from({ length: resources }, (_unused, i) => ({
-      address: `terraform_data.${unit.replaceAll("/", "_")}_${i}`,
-      change: { actions: ["create"], before: null, after: { input: "v".repeat(250) } },
-    })),
-  })
+export const planOf = (unit: string, resources: number, depth = 0): string => {
+  const after =
+    depth === 0
+      ? JSON.stringify({ input: "v".repeat(250) })
+      : `${'{"a":'.repeat(depth)}1${"}".repeat(depth)}`
+  const changes = Array.from(
+    { length: resources },
+    (_unused, i) =>
+      `{"address":${JSON.stringify(`terraform_data.${unit.replaceAll("/", "_")}_${i}`)},"change":{"actions":["create"],"before":null,"after":${after}}}`,
+  )
+  return `{"format_version":"1.2","resource_changes":[${changes.join(",")}]}`
+}
 
 const declared = (names: ReadonlyArray<string> | undefined) =>
   Object.fromEntries((names ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]))
@@ -218,6 +224,8 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
         plans: Schema.optionalKey(Schema.Array(Schema.String)),
         /** How many resources each plan creates: 1, unless given. */
         planResources: Schema.optionalKey(Schema.Int),
+        /** How many levels deep the value each resource creates nests: none, unless given. */
+        planDepth: Schema.optionalKey(Schema.Int),
         /**
          * Reports this many files created, `/reported/0` and on, then
          * `/reported/0` again as modified, as a task that writes files itself does.
@@ -250,7 +258,8 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
             yield* leave(
               input,
               (p.plans ?? []).map(
-                (unit) => `${unit}/tfplan.json=${planOf(unit, p.planResources ?? 1)}`,
+                (unit) =>
+                  `${unit}/tfplan.json=${planOf(unit, p.planResources ?? 1, p.planDepth ?? 0)}`,
               ),
               "RUNBOOK_PLAN_DIR",
             )

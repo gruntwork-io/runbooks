@@ -273,3 +273,70 @@ describe("readPlanDir's memory", () => {
     expect(Math.round((last - first) / MiB)).toBeLessThan(50)
   })
 })
+
+describe("readPlanDir's bounds on what a file holds", () => {
+  /**
+   * A plan whose JSON is `depth` levels deep: the file's object, its
+   * resource_changes, a resource, its change, then `after` and what it nests.
+   */
+  const nestedTo = (depth: number): string => {
+    const levels = depth - 4
+    return `{"format_version":"1.2","resource_changes":[{"address":"x.y","change":{"actions":["create"],"before":null,"after":${'{"a":'.repeat(levels)}1${"}".repeat(levels)}}}]}`
+  }
+
+  /** A JSON file of exactly `count` objects and lists: its list and `count - 1` empty objects. */
+  const holding = (count: number): string => `[${"{},".repeat(count - 1)}0]`
+
+  const readFiles = (files: Record<string, string>) =>
+    readSome(
+      testFileSystem(Object.fromEntries(Object.entries(files).map(([k, v]) => [`${DIR}/${k}`, v]))),
+    )
+
+  it("reads a plan nested 100 levels deep, and shows one nested 101 as a unit with an error", async () => {
+    const summary = await readFiles({
+      "ok/tfplan.json": nestedTo(100),
+      "deep/tfplan.json": nestedTo(101),
+    })
+    expect(unitIn(summary, "ok")).toMatchObject({ planned: true })
+    expect(unitIn(summary, "ok").resources).toHaveLength(1)
+    expect(unitIn(summary, "deep")).toMatchObject({
+      planned: false,
+      error: "The plan file nests deeper than 100 levels, more than Runbooks reads.",
+      resources: [],
+    })
+  })
+
+  it("shows a file of 4,000,001 objects and lists as a unit with an error, and doesn't parse it", async () => {
+    const summary = await readFiles({ "many/tfplan.json": holding(4_000_001) })
+    expect(unitIn(summary, "many")).toMatchObject({
+      planned: false,
+      error:
+        "The plan file holds more than 4,000,000 objects and lists, too many for Runbooks to read safely.",
+    })
+  })
+
+  it("shows each of four such files as a unit with an error", async () => {
+    const summary = await readFiles(
+      Object.fromEntries([0, 1, 2, 3].map((i) => [`u${i}/tfplan.json`, holding(4_000_001)])),
+    )
+    expect(summary.units.map((u) => [u.name, u.planned, u.error?.slice(0, 40)])).toEqual(
+      [0, 1, 2, 3].map((i) => [`u${i}`, false, "The plan file holds more than 4,000,000"]),
+    )
+  })
+
+  it("shows a file that opens a million lists and never closes them as too deep, not as invalid JSON", async () => {
+    const summary = await readFiles({ "open/tfplan.json": "[".repeat(1_000_000) })
+    expect(unitIn(summary, "open")).toMatchObject({
+      planned: false,
+      error: "The plan file nests deeper than 100 levels, more than Runbooks reads.",
+    })
+  })
+
+  it("counts no bracket inside a string, however it is escaped", async () => {
+    const brackets = "[".repeat(500)
+    const plan = `{"format_version":"1.2","resource_changes":[],"note":"${brackets}\\"${brackets}\\\\","more":"{{{{"}`
+    const summary = await readFiles({ "quoted/tfplan.json": plan })
+    expect(unitIn(summary, "quoted")).toMatchObject({ planned: true })
+    expect(unitIn(summary, "quoted").error).toBeUndefined()
+  })
+})

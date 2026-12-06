@@ -98,6 +98,25 @@ describe("a run's plan", () => {
     )
   })
 
+  it("keeps the outputs of a run that exited 0 when its plan nests too deeply to read, and shows the plan as unread", async () => {
+    const runbook =
+      '<Script id="p" label="p" plans={["live/app"]} planDepth={20000} writesOutput={["greeting=hi"]} declares={["greeting"]} />'
+    await withSession(runbook, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("p")).toEqual({ _tag: "Done", outcome: "success" })
+        expect(yield* rb.outputs).toEqual({ p: { greeting: { _tag: "Shown", value: "hi" } } })
+        const { plan } = asTask(yield* rb.view("p"))
+        expect(plan?.summary.units).toMatchObject([
+          {
+            name: "live/app",
+            planned: false,
+            error: "The plan file nests deeper than 100 levels, more than Runbooks reads.",
+          },
+        ])
+      }),
+    )
+  })
+
   it("goes with a reset", async () => {
     await withSession(planner("[0]"), (rb) =>
       Effect.gen(function* () {
