@@ -9,7 +9,7 @@ tests:
       reads the stack the first step wrote and writes the plans OpenTofu
       wrote for this change (testdata/test-fixtures/terragrunt-plans) where
       the second step points it. What View Plan shows of them
-      e2e/view-plan.spec.ts checks.
+      e2e/command.spec.ts checks.
     env:
       PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
     steps:

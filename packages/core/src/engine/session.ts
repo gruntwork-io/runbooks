@@ -1841,11 +1841,12 @@ export type FormValues = "afterSubmit" | "live"
  * Whether a run's plan is read, as today's app reads it: once its script
  * exits, whatever the exit code (its events end, or fail as a script's exit
  * code fails them, `TaskFailed`), and once its time limit stops it
- * (`TaskTimedOut`). Not when the person cancels it, as today's reads none
- * then. By the time a stopped run's events end, its script's processes have
- * been asked to end and, past a grace, killed (`ProcessSpawner`'s `kill`),
- * so nothing writes to the folder as it is read; a file cut short reads as
- * a unit whose plan could not be read.
+ * (`TaskTimedOut`). A run the person cancels is interrupted, so it never
+ * gets here: it has none, as today's has none. By the time a stopped run's
+ * events end, its script's processes have been asked to end and, past a
+ * grace, killed (`ProcessSpawner`'s `kill`), so nothing writes to the
+ * folder as it is read; a file cut short reads as a unit whose plan could
+ * not be read.
  */
 const planIsRead = (ran: Exit.Exit<unknown, TaskError>): boolean =>
   Exit.isSuccess(ran) ||

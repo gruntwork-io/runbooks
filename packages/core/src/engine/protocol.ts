@@ -1447,10 +1447,9 @@ const viewKeys = {
    * What the plans of the block's latest run will change: for a process
    * task whose script wrote OpenTofu or Terraform plans as JSON, or a
    * Terragrunt run report, to `$RUNBOOK_PLAN_DIR`. The engine reads that
-   * folder once the script has exited, whatever its exit code. Absent while
-   * a run runs, for a run that was cancelled or stopped at its time limit
-   * (what its script was writing may be cut short), for one that wrote
-   * none, and once the block is reset.
+   * folder once the script has exited, whatever its exit code, or its time
+   * limit has stopped it. Absent while a run runs, for a run that was
+   * cancelled, for one that wrote none, and once the block is reset.
    */
   plan: Schema.optionalKey(PlanView),
   /**
