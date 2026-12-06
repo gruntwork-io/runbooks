@@ -185,3 +185,34 @@ describe("the Google fake's refusal of a gcloud configuration set up for another
     ).toMatchObject({ result: { found: true, source: "adc" } })
   })
 })
+
+describe("the Google fake's gcloud source", () => {
+  const gcloud = { kind: "named", name: "gcloud" }
+
+  it("holds no login when the active configuration is gone, and passes to the next source", async () => {
+    const { session } = await openFake(GOOGLE_FAKE, {
+      environment: { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" },
+    })
+    expect(await session.detect([gcloud])).toEqual({ result: { found: false } })
+    expect(await session.detect([gcloud, { kind: "named", name: "adc" }])).toMatchObject({
+      result: { found: true, source: "adc" },
+    })
+  })
+
+  it("holds none when no configuration is active and the machine has no default", async () => {
+    const { session } = await openFake(
+      googleFake({
+        configurations: [{ name: "dev", account: "fake-gcloud@example.com" }],
+        adc: { kind: "user", account: "fake-gcloud@example.com" },
+      }),
+    )
+    expect(await session.detect([gcloud])).toEqual({ result: { found: false } })
+  })
+
+  it("holds the active configuration's login, or default's", async () => {
+    for (const environment of [{}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "dev" }]) {
+      const { session } = await openFake(GOOGLE_FAKE, { environment })
+      expect(await session.detect([gcloud])).toMatchObject({ result: { found: true } })
+    }
+  })
+})
