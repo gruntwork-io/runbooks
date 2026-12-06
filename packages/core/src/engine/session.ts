@@ -274,6 +274,7 @@ import {
   withReserved,
 } from "./env.ts"
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
+import { readersOfOutsideState } from "./outsideState.ts"
 import { trustChangesOf } from "./rememberedTrust.ts"
 import {
   draftNextRun,
@@ -573,6 +574,12 @@ interface Slot {
   readonly reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>
   /** The outputs its templates read: each block once, with the keys read. */
   readonly readsOutputs: ReadonlyArray<OutputsRead>
+  /**
+   * Whether it is a script task that reads state outside the session
+   * (`readersOfOutsideState`): its outputs from an earlier session's run are
+   * marked (`BlockView.fromEarlierRun`).
+   */
+  readonly readsOutsideState: boolean
   readonly runnable: Option.Option<Runnable>
   /** A form's declared outputs, published while it is done. None for another block. */
   readonly formOutputs: FormOutputDecls
@@ -673,6 +680,13 @@ interface Run {
    * (`checkResumed`).
    */
   awaitsCheck: boolean
+  /**
+   * Whether the outputs the run leaves published, its own when it is done or
+   * those it kept when it was cancelled, are the ones an earlier session's
+   * run made: the session took the run back, or a cancelled rerun of one
+   * kept them. A run that ends well made its own.
+   */
+  fromEarlierRun: boolean
 }
 
 /**
@@ -1742,6 +1756,7 @@ function inputsReadBy(node: BlockNode, indices: ReadonlyMap<BlockId, number>): S
 }
 
 function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
+  const outside = readersOfOutsideState(document)
   const ids = new Map<number, BlockId>()
   for (const node of document.blocks) if (node.id !== undefined) ids.set(node.index, node.id)
   const indices = blockIndicesOf(document)
@@ -1786,6 +1801,7 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
         waits,
         reads,
         readsOutputs,
+        readsOutsideState: outside.has(node.index),
         runnable: runnableOf(node),
         formOutputs: formOutputsOf(node),
       },
@@ -2087,6 +2103,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       awaitsCheck:
         state._tag === "Done" &&
         Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
+      fromEarlierRun: true,
     }
   }
   switch (saved._tag) {
@@ -3593,6 +3610,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         })
       },
       render: renderOfValue(index),
+      fromEarlierRun: (block) => {
+        const slot = slots.find((candidate) => candidate.id === block)
+        return slot !== undefined && earlierRunOf(slot)
+      },
       // As `field` and `output` find them: the last form read that has the field, the block's declaration.
       sensitive: (named) => {
         if (node === undefined) return false
@@ -5238,6 +5259,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
     outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
 
+  /**
+   * Whether the outputs the task in `slot` publishes are an earlier session's
+   * run's, and it read state outside the session: a script task whose
+   * resumed run, or the run a cancelled rerun of it kept, gave outputs
+   * (`BlockView.fromEarlierRun`).
+   */
+  const earlierRunOf = (slot: Slot): boolean => {
+    const run = runAt(slot.index)
+    return (
+      slot.readsOutsideState && run?.fromEarlierRun === true && (outputsOfRun(run)?.size ?? 0) > 0
+    )
+  }
+
   /** The outputs the task at `index` kept of its done run when a rerun was cancelled. */
   const keptAt = (index: number): ReadonlyMap<string, Held<string>> | undefined => {
     const state = runAt(index)?.state
@@ -5397,6 +5431,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             branch: state.branch,
           })),
         }
+        run.fromEarlierRun = false
         if (isCurrent(run))
           emit({
             _tag: "OutputsPublished",
@@ -5407,6 +5442,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const error = taskErrorOf(exit.cause)
         const kept = error._tag === "TaskCancelled" ? state.kept : Option.none()
         run.state = { _tag: "Failed", error, kept }
+        run.fromEarlierRun &&= Option.isSome(kept)
         if (Option.isSome(kept) && isCurrent(run))
           emit({ _tag: "OutputsPublished", block: run.slot.id, outputs: outputsView(kept.value) })
       }
@@ -5691,6 +5727,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             findings: undefined,
             plan: undefined,
             awaitsCheck: false,
+            fromEarlierRun: previous?.fromEarlierRun === true,
             state: {
               _tag: "Running",
               scope: runScope,
@@ -6012,6 +6049,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
           ...published,
           ...(keptOutputs ? { keptOutputs } : {}),
+          ...(earlierRunOf(slot) ? { fromEarlierRun: true as const } : {}),
           ...fields,
           ...(run === undefined || run.files.size === 0
             ? {}

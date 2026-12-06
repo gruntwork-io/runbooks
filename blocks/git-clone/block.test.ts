@@ -3921,3 +3921,9 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     expect(lastValue(top?.env ?? {}, "core.fsmonitor")).toBe("false")
   })
 })
+
+describe("GitClone and the outputs of a resumed script", () => {
+  it("declares that its repository stands for something outside the session, so a resumed script that works in it is marked as from an earlier run", () => {
+    expect(gitClone.outsideState).toBe(true)
+  })
+})

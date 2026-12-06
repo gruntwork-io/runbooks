@@ -728,6 +728,16 @@ const fieldViewFields = {
    */
   unresolved: Schema.Array(Schema.String),
   /**
+   * Each block whose outputs the field's options or its linked default or
+   * typed value read, that is from an earlier run now
+   * (`BlockView.fromEarlierRun`), in the order they are read: what the
+   * field comes to, or lists, may be out of date until each runs again.
+   * A part with a value entered in its place reads nothing, so a block
+   * stays while some other part still reads it. Absent when none is. The
+   * field is still read as it is, and holds nothing back.
+   */
+  fromEarlierRun: Schema.optionalKey(Schema.NonEmptyArray(BlockId)),
+  /**
    * The template the field holds, in parts, while it holds one a window
    * draws as chips: its linked default as written, or a value typed with
    * `{{ }}` in it that renders. What it comes to (`resolvedValue`) is its
@@ -1399,6 +1409,20 @@ const viewKeys = {
    */
   keptOutputs: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * Present for a script task whose `outputs` are those of a run from an
+   * earlier session: its resumed session took the run back, or a cancelled
+   * rerun of it kept them (`keptOutputs`). Only for a task that read, with
+   * `repository`, `envFrom`, a `git-credential` prop or an output template,
+   * a block that declares `outsideState`, or a script task that did
+   * (`TaskBlock.outsideState`): what it read may have changed since, so its
+   * outputs may describe it as it no longer is. It goes when the block's
+   * next run ends, whatever its end but a cancel, and with a reset. Nothing
+   * waits for it: the outputs are still published, and the blocks that read
+   * them still run. A session saves none: a resumed session finds it again
+   * from what it took back.
+   */
+  fromEarlierRun: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * A form block's fields, or a task's own form, in the order the window
    * draws them: those in no section first, then each section's.
    */
@@ -1514,6 +1538,7 @@ export const BlockView = everyClass(
         "log",
         "outputs",
         "keptOutputs",
+        "fromEarlierRun",
         "fields",
         "sections",
         "files",

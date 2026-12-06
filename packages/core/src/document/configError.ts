@@ -227,7 +227,8 @@ export const MAX_BUILT_PER_SOURCE = MAX_WARNINGS + 1
  * `unbuilt` counts, by code, warnings that a source with more than
  * `MAX_BUILT_PER_SOURCE` of them did not build. Each follows `warnings`'
  * first `MAX_BUILT_PER_SOURCE` of its source, so each is after the first
- * of the rest.
+ * of the rest, and its code is one of theirs: the kind of the count rests on
+ * those alone.
  */
 export function firstWarnings(
   warnings: ReadonlyArray<ConfigWarning>,
@@ -235,13 +236,8 @@ export function firstWarnings(
 ): ReadonlyArray<ConfigWarning> {
   const [next, ...after] = warnings.slice(MAX_WARNINGS)
   if (next === undefined) return warnings
-  const unbuiltCodes = [...unbuilt.keys()]
   const unbuiltCount = [...unbuilt.values()].reduce((sum, count) => sum + count, 0)
-  const kind =
-    after.every(({ code }) => code === next.code) &&
-    unbuiltCodes.every((code) => code === next.code)
-      ? MORE_OF[next.code]
-      : "warnings"
+  const kind = after.every(({ code }) => code === next.code) ? MORE_OF[next.code] : "warnings"
   return [
     ...warnings.slice(0, MAX_WARNINGS),
     new ConfigWarning({
