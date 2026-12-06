@@ -979,7 +979,12 @@ export const fakeCredentialPlugin =
             const comes = login.targets?.[level]
             if (comes === null) return yield* refusal("pinMismatch", `The login has no ${level}.`)
             if (comes !== undefined && comes !== id)
-              return yield* refusal("pinMismatch", `The login comes with ${level} ${comes}.`)
+              return yield* refusal(
+                "pinMismatch",
+                // The target a login comes with is the only one it reads: another is one the plugin can't read.
+                script.refusedRead?.pinned({ principal: login.principal, level, id }) ??
+                  `The login comes with ${level} ${comes}.`,
+              )
           }
           const unmet = requirements.flatMap((requirement): Array<Wire.Requirement> => {
             if (requirement.kind === "scopes") {
