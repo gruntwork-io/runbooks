@@ -22,26 +22,30 @@ import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } fro
 import {
   BlockClass,
   BlockId,
+  LookupFailed,
   MachineEffect,
   MAX_CHOICE_KEY_CHARS,
   RunbookPath,
   ShowCondition,
   TaskLabels,
+  TaskFold,
   TaskMessages,
 } from "@runbooks/blocks-core/contract"
 import {
+  Browse,
   ElementTypes,
   FieldValue,
   IconName,
   LengthRule,
+  PathKind,
   PlainRule,
   Section,
   Tabs,
 } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
-import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
+import { CredentialAction, CredentialState, MAX_ROW_NAME } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
-import { CliInstallError, RemoteSourceError } from "../errors/index.ts"
+import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
 import { envNameProblem } from "../document/envName.ts"
 import { TreeNode } from "../document/tree.ts"
@@ -69,7 +73,8 @@ export { MarkdownPart } from "../document/tree.ts"
  * it reaches the block contract through this module only.
  */
 export { BlockId } from "@runbooks/blocks-core/contract"
-export { BlockStatus } from "@runbooks/blocks-core/status"
+export { BlockStatus, findingsOfPass } from "@runbooks/blocks-core/status"
+export { PathKind } from "@runbooks/blocks-core/form"
 
 /**
  * The window makes the URL of a file in a runbook's assets/ folder with the
@@ -89,6 +94,14 @@ export { describeShowCondition } from "../document/showCondition.ts"
  * messages about a field name it the same way.
  */
 export { fieldLabel } from "./label.ts"
+
+/**
+ * A path's place in a folder, as the window shows it in the session's
+ * working folder (`session/<label>`) and a form's Browse… enters a path
+ * picked there: the core's rule, which a GitClone's summary labels its
+ * clone with too.
+ */
+export { labelInside } from "../relative-path.ts"
 
 /** The icons a task's picture, a sign-in method's tab and a field's tabs name, which the window maps to lucide's. */
 export type { IconName } from "@runbooks/blocks-core/form"
@@ -113,7 +126,7 @@ export { providerWords } from "../credential/lifecycle.ts"
  * block's state, and the most it keeps: the window cuts each name it
  * draws the same way.
  */
-export { MAX_UNMET_NAME, unmetName, whyUnreached } from "../credential/lifecycle.ts"
+export { MAX_UNMET_NAME, signInFixes, unmetName, whyUnreached } from "../credential/lifecycle.ts"
 
 /**
  * The characters a window marks in a script it draws, by their code points,
@@ -289,6 +302,32 @@ export const LIMITS = {
   /** The least time between the starts of two reads of one block's view data: four a second at most. */
   viewDataEveryMillis: 250,
   /**
+   * The characters of a lookup's request (`Lookup`), as `JSON.stringify`
+   * writes it: a person's choice of an owner, a repository or a search is
+   * a few hundred at most.
+   */
+  maxLookupRequestChars: 4_096,
+  /**
+   * The characters of a lookup's reply as JSON, counted as
+   * `maxViewDataChars` counts: one longer is not sent (`LookupRefused`,
+   * `tooLarge`). 500 repositories listed with their URLs are about 100,000.
+   */
+  maxLookupReplyChars: 524_288,
+  /**
+   * How long one lookup may take, from its start to its reply: a call
+   * still going is interrupted, which cancels its requests to a host
+   * (`LookupRefused`, `tookTooLong`). A host's list of 100 pages, the
+   * most the forge clients read, takes about a minute at its slowest.
+   */
+  lookupTimeLimitMillis: 60_000,
+  /**
+   * How many lookups one session answers at once: the window asks for an
+   * owner's repositories and a repository's refs together, and again as a
+   * person types a search, but never more than a few. One past it is
+   * refused (`LookupRefused`, `busy`).
+   */
+  maxLookupsInFlight: 4,
+  /**
    * How long one render of a template that a block shows may take, a file
    * it shows rendered or a field's value: one that takes longer is stopped.
    */
@@ -396,6 +435,12 @@ export const LIMITS = {
    * marked: the engine cuts a longer one to fit, with an ellipsis.
    */
   maxTrustChangePathChars: 1_024,
+  /**
+   * The characters of a path picked in the OS's dialog (`PickPath`), and of
+   * the folder it starts in: Linux's longest path, as a launch folder's.
+   * Main answers `PickPathError` for a longer one, naming this limit.
+   */
+  maxPickedPathLength: 4096,
 } as const
 
 /**
@@ -688,6 +733,11 @@ export const FieldView = Schema.Union([
     multiline: Schema.optionalKey(Schema.Literal(true)),
     /** An example of what to type, shown in the empty box (`Field.placeholder`). */
     placeholder: Schema.optionalKey(Schema.String),
+    /**
+     * The path it takes, which the window offers to pick in the OS's
+     * dialog with Browse… (`Field.browse`, `PickPath`). Absent: none.
+     */
+    browse: Browse,
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldViewFields }),
   Schema.Struct({
@@ -768,9 +818,12 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
 
 /**
  * The other credential actions, which never wait: they start nothing on
- * the machine and use no login. None is in APPROVED_CREDENTIAL_ACTIONS. An
- * action in neither waits, and session.ts's approvedAction does not compile
- * until it is in one.
+ * the machine and take no login into use or leave one. Decline and Cancel
+ * give up what was offered. CheckAgain looks for a login again, in the
+ * block's sources, or on a Ready block reads the login it already has, as a
+ * run would, and changes neither it nor its target. None is in
+ * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
+ * approvedAction does not compile until it is in one.
  */
 export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
   "Decline",
@@ -784,8 +837,8 @@ export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
  * What an agent asked for that waits for the person to approve it in the
  * window, while `Settings.confirmAgentRuns` is on: a task's run, or one of
  * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and
- * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and use
- * no login, so none waits. A block has at most one: the same request again gives the same
+ * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and
+ * choose no login to use or leave, so none waits. A block has at most one: the same request again gives the same
  * approval, and another credential action replaces it. While a run waits,
  * its block's actions hold `cancel`.
  *
@@ -823,11 +876,34 @@ export const RunApproval = Schema.Struct({
   answer: Schema.optionalKey(Schema.Struct({ choice: Schema.String, does: Schema.String })),
 })
 
+/** A text of an approval's target: a page's line at most (`MAX_ROW_NAME`). */
+const TargetText = Schema.String.check(Schema.isMaxLength(MAX_ROW_NAME))
+
+/**
+ * What a credential action asks to act on, as the agent named it, so the
+ * person approves one thing and not just "sign in to another tenant":
+ * SignInTo names the role, and the tenant it goes to as the block's row
+ * has it; ChooseTarget the level and the id (null: none), and the
+ * target's name when the picker lists it; ChangeTarget the level. Each
+ * text is cut to `MAX_ROW_NAME`; a window draws it as text it did not
+ * write, each invisible character marked.
+ */
+export const ApprovalTarget = Schema.Struct({
+  level: Schema.optionalKey(TargetText),
+  role: Schema.optionalKey(TargetText),
+  id: Schema.optionalKey(Schema.NullOr(TargetText)),
+  name: Schema.optionalKey(TargetText),
+})
+
+export type ApprovalTarget = typeof ApprovalTarget.Type
+
 /** A credential block's action that waits for the person (`Approval`). */
 export const CredentialApproval = Schema.Struct({
   approval: ApprovalId,
   block: BlockId,
   action: Schema.Literals(APPROVED_CREDENTIAL_ACTIONS),
+  /** What the action acts on, for the actions that name something (`ApprovalTarget`). */
+  target: Schema.optionalKey(ApprovalTarget),
 })
 
 export const Approval = Schema.Union([RunApproval, CredentialApproval])
@@ -2103,6 +2179,12 @@ const configuredKeys = {
    */
   finishesSession: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * For a task whose block folds parts of its frame, for an alias its
+   * block's (`TaskBlock.folds`): its form, once a run is done with a pass
+   * and findings, and its outputs, from the start. Absent: none.
+   */
+  folds: Schema.optionalKey(Schema.NonEmptyArray(TaskFold)),
+  /**
    * For a task that names its messages, for an alias its block's
    * (`TaskBlock.messages`): which of its props says how its run stands,
    * by status. Their text is in `props`, or filled in `ShownView.props`,
@@ -2227,6 +2309,7 @@ export const DocumentBlock = everyClass(
       ...effectsKey,
       ...Struct.pick(configuredKeys, [
         "finishesSession",
+        "folds",
         "messages",
         "viewDataDoes",
         "props",
@@ -2465,12 +2548,22 @@ export const ActResult = Schema.Union([
     message: Schema.optionalKey(Schema.String),
   }),
   /**
-   * A ChangeTarget, or a ChooseTarget on a Ready block, while a run that
-   * uses the block's login is running (`by`, the runs in the runbook's
-   * order): the target the login selects is not moved under a run. A first
-   * choice, before the block is Ready, is not refused so. Asked once the block's state takes the action
-   * and offers what it names, before an approval. Nothing changed; take it
-   * again once they end.
+   * A ChangeTarget, or a ChooseTarget on a Ready block, that could not list
+   * the targets at `level`: the provider failed, or did not answer. The
+   * block stays as it was. `message` is the provider's words, redacted of
+   * secrets, cut to a page and with each invisible character marked, as
+   * any of its words in a state.
+   */
+  Schema.TaggedStruct("ListingFailed", { level: Schema.String, message: Schema.String }),
+  /**
+   * A ChangeTarget, a ChooseTarget on a Ready block, or a SignInTo, while a
+   * run that uses the block's login is running (`by`, the runs in the
+   * runbook's order): the target the login selects is not moved under a
+   * run. A first choice, before the block is Ready, is not refused so. Asked
+   * once the block's state takes the action and offers what it names,
+   * before an approval, and again once the provider has answered a call the
+   * action waited for, for a run that started meanwhile. Nothing changed;
+   * take it again once they end.
    */
   Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
   /**
@@ -2482,14 +2575,6 @@ export const ActResult = Schema.Union([
    * action, and an agent's of any other kind, is not refused so.
    */
   Schema.TaggedStruct("Refused", { reason: BlockedRefusal }),
-  /**
-   * A SignInTo while a run that uses the block's login is running (`by`,
-   * the runs in the runbook's order): the target the login selects is not
-   * moved under a run. Asked once the block's state takes the action and
-   * offers what it names, before an approval. Nothing changed; take it
-   * again once they end.
-   */
-  Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
 ])
 export type ActResult = typeof ActResult.Type
 
@@ -3852,6 +3937,82 @@ export class GetRepositoryFile extends Rpc.make("GetRepositoryFile", {
   error: Schema.Union([UnknownSession, Forbidden, NoRepository]),
 }) {}
 
+/** Why a lookup was refused before, or while, its block answered. A closed set; a client branches on it. */
+export const LookupRefusal = Schema.Literals([
+  /** The session is not trusted: a lookup reads the machine, as a run does. */
+  "notTrusted",
+  /** The block is no task that declares a lookup (`TaskBlock.lookup`). */
+  "noLookup",
+  /** The block has configuration errors, so it never runs and looks nothing up. */
+  "notConfigured",
+  /** The credential block the task names isn't signed in, or can't give its credential now. */
+  "notSignedIn",
+  /** `LIMITS.maxLookupsInFlight` lookups of the session are under way. */
+  "busy",
+  /** The request is no request the block's lookup takes. */
+  "badRequest",
+  /** The reply is over `LIMITS.maxLookupReplyChars` characters as JSON, which the engine does not send. */
+  "tooLarge",
+  /** The lookup took over `LIMITS.lookupTimeLimitMillis` and was stopped. */
+  "tookTooLong",
+])
+export type LookupRefusal = typeof LookupRefusal.Type
+
+/** A lookup the engine refused: `reason` for a client to branch on, `message` for the person, in words that name the block. */
+export class LookupRefused extends Schema.TaggedError<LookupRefused>()("LookupRefused", {
+  block: BlockId,
+  reason: LookupRefusal,
+  message: Schema.String,
+}) {}
+
+const LookupRequestJson = Schema.Json.check(
+  Schema.makeFilter((request: Schema.Json) =>
+    JSON.stringify(request).length <= LIMITS.maxLookupRequestChars
+      ? undefined
+      : `Expected a request of at most ${LIMITS.maxLookupRequestChars} characters as JSON.`,
+  ),
+)
+
+/** A lookup's reply: JSON of at most `LIMITS.maxLookupReplyChars` characters. */
+const LookupReplyJson = Schema.Json.check(
+  Schema.makeFilter((reply: Schema.Json) =>
+    JSON.stringify(reply).length <= LIMITS.maxLookupReplyChars
+      ? undefined
+      : `Expected a reply of at most ${LIMITS.maxLookupReplyChars} characters as JSON.`,
+  ),
+)
+
+/**
+ * Person only. Asks the task `block` something while its form is open
+ * (`TaskBlock.lookup`): what GitClone's repository browsers ask, which
+ * repositories the signed-in account can see. `request` is JSON its
+ * block's schema decodes, and the reply JSON its schema encodes, which
+ * the window decodes with the same one; the engine reads neither. The
+ * block gets the git credential its `git-credential` prop names, once
+ * that block is signed in, and the window never does: a reply holds
+ * what the block lists, no secret.
+ *
+ * A person's click in the window asks, and an agent is `Forbidden` and
+ * MCP has no tool for it: what an account can see is the person's to
+ * choose from, and an agent that needs a value sets it with `SetValues`.
+ * Only in a trusted session, and bounded: at most
+ * `LIMITS.maxLookupsInFlight` in a session at once, each stopped after
+ * `LIMITS.lookupTimeLimitMillis`, with at most
+ * `LIMITS.maxLookupRequestChars` characters of request and
+ * `LIMITS.maxLookupReplyChars` of reply. Interrupted, as when the
+ * person types another search, the call and its requests to a host stop.
+ *
+ * - `LookupRefused` when the engine asked the block nothing or stopped
+ *   it: `reason` says which.
+ * - `LookupFailed` when the block could not answer: `message` says why,
+ *   as the host's own words, with no token in them.
+ */
+export class Lookup extends Rpc.make("Lookup", {
+  payload: { ...block, request: LookupRequestJson },
+  success: LookupReplyJson,
+  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, LookupRefused, LookupFailed]),
+}) {}
+
 /**
  * At most `LIMITS.maxValues` values, of at most `LIMITS.maxValuesChars`
  * characters as JSON. The error names the limit, never a value, which may
@@ -4339,6 +4500,70 @@ export class InstallCli extends Rpc.make("InstallCli", {
   error: Schema.Union([CliInstallError, Forbidden]),
 }) {}
 
+/** A path `PickPath` takes or gives: absolute, of at most `LIMITS.maxPickedPathLength` characters. */
+const PickedPathText = AbsolutePath.check(Schema.isMaxLength(LIMITS.maxPickedPathLength))
+
+/** What came of a person's pick (`PickPath`): the path picked, or that they cancelled. */
+export const PickedPath = Schema.Union([
+  Schema.TaggedStruct("Picked", { path: PickedPathText }),
+  Schema.TaggedStruct("Cancelled", {}),
+]).annotate({ identifier: "PickedPath" })
+export type PickedPath = typeof PickedPath.Type
+
+/**
+ * Person only. Shows the OS's dialog for the person to pick a folder or a
+ * file (`kind`) on this machine, over the app's window, starting in
+ * `startIn` when it is given, and answers the path they picked, or that
+ * they cancelled. Only a person's click in the window asks, as a form's
+ * Browse… does: the engine shows no dialog of its own, and MCP has no
+ * tool for it. What the window does with the path is its own: a form
+ * enters it as if it were typed, so the field checks it as it checks any
+ * typed path. Main serves it (`PathPicker`), one dialog at a time, and an
+ * engine with no app's main, as the CLI's, answers `PickPathError` every
+ * time.
+ *
+ * - `PickPathError` when no dialog could be shown, one is already showing,
+ *   or the dialog gave a path that isn't absolute, is longer than
+ *   `LIMITS.maxPickedPathLength` or holds a control character, which a
+ *   field's box would strip or draw as nothing: `message` says which.
+ * - Interrupted, the dialog stays until the person closes it, and only
+ *   its answer is lost.
+ */
+export class PickPath extends Rpc.make("PickPath", {
+  payload: { kind: PathKind, startIn: Schema.optionalKey(PickedPathText) },
+  success: PickedPath,
+  error: Schema.Union([PickPathError, Forbidden]),
+}) {}
+
+/**
+ * What main tells the window of a launch: why the runbook it named did
+ * not open, or that a drop opened the first of several files. `type` is
+ * its kind, `message` its heading and `detail` its lines, one to each
+ * line break. Main says a later launch's in a box on the window, and
+ * keeps the app's own launch's for the window to take
+ * (`TakeLaunchNotice`). Main writes each line without a secret, cut to
+ * a few hundred characters (packages/app-main/src/launch.ts `noticeOf`).
+ */
+export const LaunchNotice = Schema.Struct({
+  type: Schema.Literals(["error", "info"]),
+  message: Schema.String,
+  detail: Schema.String,
+})
+export type LaunchNotice = typeof LaunchNotice.Type
+
+/**
+ * Person only. Why the runbook the app's own command line named did not
+ * open (`LaunchNotice`), which main finds before it serves the window:
+ * the first ask takes it, and each ask after gets `null`, so a page main
+ * reloads, as for a later launch's runbook, doesn't show it again. `null`
+ * when it opened or the command line named none, and from an engine with
+ * no app's main, as the CLI's (`FirstLaunch`).
+ */
+export class TakeLaunchNotice extends Rpc.make("TakeLaunchNotice", {
+  success: Schema.NullOr(LaunchNotice),
+  error: Forbidden,
+}) {}
+
 /**
  * While agent access is off (`Settings.agentAccess`), every command an
  * agent sends is `Forbidden`, whatever the command: reads, streams and
@@ -4378,6 +4603,7 @@ export const EngineProtocol = RpcGroup.make(
   GetRepositoryInfo,
   GetRepositoryFolder,
   GetRepositoryFile,
+  Lookup,
   SetValues,
   ConfirmValues,
   RunBlock,
@@ -4399,7 +4625,9 @@ export const EngineProtocol = RpcGroup.make(
   WatchAppCommands,
   OpenFromUrl,
   InstallCli,
+  PickPath,
   GetCustomCa,
+  TakeLaunchNotice,
 )
   // Each wraps the ones before it: CallerMiddleware runs first, and gives the next the caller.
   .middleware(AgentAccessMiddleware)
@@ -4420,8 +4648,10 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * folder, taking files a block names (which keeps its trust), answering an
  * approval, changing a setting, asking the window or main to act or
  * hearing either asked, opening a runbook from a URL, installing the
- * `runbooks` command, reading the custom CA file's certificates, whether
- * main reads PATH again, and the Files panel's: the generated files and a
+ * `runbooks` command, picking a path in the OS's dialog, asking a task
+ * what its block lists for the person to choose from (`Lookup`), reading
+ * the custom CA file's certificates, whether main reads PATH again, taking
+ * why the app's own launch did not open, and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
  * files the person reviewed.
@@ -4444,6 +4674,7 @@ export const PERSON_ONLY = [
   "GetRepositoryInfo",
   "GetRepositoryFolder",
   "GetRepositoryFile",
+  "Lookup",
   "ResolveApproval",
   "ChangeSettings",
   "SendWindowCommand",
@@ -4452,8 +4683,10 @@ export const PERSON_ONLY = [
   "WatchAppCommands",
   "OpenFromUrl",
   "InstallCli",
+  "PickPath",
   "GetCustomCa",
   "WatchLoginPath",
+  "TakeLaunchNotice",
 ] as const satisfies ReadonlyArray<EngineCommand["_tag"]>
 export type PersonOnly = (typeof PERSON_ONLY)[number]
 

@@ -38,7 +38,7 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 | `timeoutMs` | `number` | No | `3600000` | No | How long the script may run, in milliseconds, before it is stopped, with every process it started, and the block fails. A whole number greater than 0. Runbook tests ignore it: the test's `timeout` limits every script instead. |
 | `exclusive` | `boolean` | No | `false` | No | Whether the block runs alone: while it runs, no other block that runs commands can start, and it can't start while one is running. |
 | `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script. |
-| `azureTenants` | `string \| string[]` | No |  | No | The roles of the Azure tenants the script acts in, as an AzureAuth block's `tenants` names them: `azureTenants={["landing zone", "billing"]}`, or one name as text. The AzureAuth block must be the one in `envFrom` (or `azureAuthId`), and must list each role. The script waits for what each role's `id` reads, does not start if the sign-in can't get a token in that tenant, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`. |
+| `azureTenants` | `string \| string[]` | No |  | No | The roles of the Azure tenants the script acts in, as an AzureAuth block's `tenants` names them: `azureTenants={["landing zone", "billing"]}`, or one name as text. The AzureAuth block must be the one in `envFrom`, and must list each role. The script waits for what each role's `id` reads, does not start if the sign-in can't get a token in that tenant, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`. |
 | `successMessage` | `string` | No |  | Yes | What the block's status line says once the check exits 0, in place of "Done". Inline markdown. |
 | `warnMessage` | `string` | No |  | Yes | What the status line says once the check exits 2, a warning, in place of "Done, with warnings". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the status line says once the check exits with any other code, in place of "Failed:" and the exit code. Inline markdown. |
@@ -186,7 +186,7 @@ Check scripts get the same `log_info`, `log_warn`, `log_error` and `log_debug` f
 
 ### With variables
 
-A Check takes values the same way a Command does: from `inputsId`, from several `inputsId` values, or from a nested `<Inputs>`. A script runs as written, so Runbooks doesn't fill in a `{{ }}` in it. Pass each value to the script with the `env` prop, and reference it as `{{ .inputs.VariableName }}` in the [message props](#messages), which wait for no value:
+A Check takes values the same way a Command does: from `inputsId`, from several `inputsId` values, or from a nested `<Inputs>`. A script runs as written, so Runbooks doesn't fill in a `{{ }}` in it, and `runbooks validate` and the app warn at each `.inputs` and `.outputs` in a `{{ }}` in one, as for a [Command](/authoring/blocks/command/#values-in-the-script). They warn too at an `env` value that reads a field no form the check reads has, which fails its run, as a [Command's](/authoring/blocks/command/#setting-variables-with-env) does. Pass each value to the script with the `env` prop, and reference it as `{{ .inputs.VariableName }}` in the [message props](#messages), which wait for no value:
 
 ````mdx
 <Inputs id="region-config">

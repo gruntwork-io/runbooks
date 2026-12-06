@@ -23,6 +23,8 @@ import {
 import type { Rpc } from "effect/rpc"
 import {
   type BlockId,
+  type LookupBadRequest,
+  type LookupFailed,
   type Notice,
   type Question,
   type RunbookPath,
@@ -30,8 +32,14 @@ import {
   type TaskEvent,
   TaskTimedOut,
 } from "@runbooks/blocks-core/contract"
-import { type Registry, type ServicesOf, viewDataOf } from "@runbooks/blocks-core/registry"
+import {
+  lookupOf,
+  type Registry,
+  type ServicesOf,
+  viewDataOf,
+} from "@runbooks/blocks-core/registry"
 import { CredentialProviders } from "../credential/provider.ts"
+import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
@@ -59,6 +67,7 @@ import {
   type GetRepositoryFolder,
   type GetRepositoryInfo,
   type GetScriptFiles,
+  type Lookup,
   type GetDocument,
   type GetOutputs,
   type GetSession,
@@ -200,6 +209,8 @@ export interface EngineShape {
   readonly getRepositoryFolder: Command<typeof GetRepositoryFolder, Caller>
   /** Person only: a repository's file may hold a value no read redacts. */
   readonly getRepositoryFile: Command<typeof GetRepositoryFile, Caller>
+  /** Person only: what an account can see is the person's to choose from. */
+  readonly lookup: Command<typeof Lookup, Caller>
   /** Enters values as if typed. An agent's are reviewed; a value a person changes is not. */
   readonly setValues: Command<typeof SetValues, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
@@ -589,6 +600,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               Effect.provideContext(prepareStateDir(config.stateDir), fileSystem),
               providers.open(provider, config),
             ),
+          // As `ask`: made as it runs, so a block that throws as it is asked dies as its effect does.
+          lookup: (block, props, input, request) => {
+            const answered: Effect.Effect<
+              Schema.Json,
+              LookupFailed | LookupBadRequest,
+              ServicesOf<R>
+            > = Effect.suspend(
+              () =>
+                lookupOf(block)?.answer(props, input, request) ??
+                bugInRunbooks(`a lookup was asked of ${block.name}, which declares none`),
+            )
+            return Effect.provideContext(answered, services)
+          },
           readViewData: (block, props, input) => {
             // As `start`'s run: the block is one of `registry`'s. Made as it runs, as `ask` is.
             const read: Effect.Effect<unknown, never, ServicesOf<R>> = Effect.suspend(
@@ -1499,6 +1523,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               readRepositoryFile(folder, relative),
               repositoryReads,
             )
+          }),
+
+          lookup: Effect.fn("Engine.lookup")(function* ({ session, block, request }) {
+            yield* personOnly("Lookup")
+            return yield* (yield* lookup(session)).lookup(block, request)
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {

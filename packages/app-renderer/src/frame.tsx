@@ -31,7 +31,11 @@
  *   today's Command and Check say theirs (`messageOf`);
  * - folding: a task or credential block that asks to (`autoCollapse`)
  *   folds to its header each time it is done, and opens when the person
- *   opens it. A form never folds, nor a display block, which is never done;
+ *   opens it. A form never folds, nor a display block, which is never done.
+ *   A task whose block folds parts of its frame (`DocumentBlock.folds`)
+ *   draws no form while a run is done with a pass and findings, which its
+ *   view draws in the form's place, as today's GitClone's summary, and
+ *   starts its outputs folded;
  * - the body: the block's own view, when the view map has a line for it
  *   (`@runbooks/blocks/viewMap`), or its class's default. A display block's
  *   view gets its props filled when they read a value, but those its block
@@ -102,7 +106,7 @@
  * Classes, statuses, blockers and errors are closed sets: each switch over
  * one names every member, so a new one fails the build here.
  */
-import { Effect, Exit } from "effect"
+import { Effect, Exit, Fiber, type Schema } from "effect"
 import {
   AlertTriangle,
   Check,
@@ -124,12 +128,13 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useContext,
-  useEffect,
   useState,
 } from "react"
 import {
   type Hidden,
   type JsonViews,
+  type LookedUp,
+  type ViewProps,
   type ViewRequest,
   variantViewKey,
   views,
@@ -149,8 +154,11 @@ import {
   type ShownView,
   describeShowCondition,
   whyUnreached,
+  findingsOfPass,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
+import { Announced } from "./announced.tsx"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
@@ -161,8 +169,10 @@ import {
   useBlockView,
   useHidden,
   useInstructionMode,
+  useSessionFolder,
   useShown,
 } from "./following.ts"
+import { FieldSlot, FieldSlots } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
@@ -171,7 +181,8 @@ import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { filesOf, NextRunView } from "./nextRun.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
-import { ScriptText } from "./scriptText.tsx"
+import { ScriptCode, ScriptText } from "./scriptText.tsx"
+import { shortenedIn } from "./sessionFolder.ts"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -189,6 +200,9 @@ type ShowCondition = NonNullable<Extract<Configured, { readonly class: "task" }>
  * document sends (`DocumentBlock.props`), as JSON. Tests give their own.
  */
 export const ViewsContext = createContext<JsonViews>(views)
+
+/** A display or credential block's `slot`: it has no form to draw in. */
+const noSlot = (): ReactNode => null
 
 /** `text` as one line, its invisible characters, tabs and line breaks marked: what each view gets as `oneLine`. */
 const oneLine = (text: string) => <ScriptText text={text} oneLine />
@@ -439,6 +453,20 @@ export function BlockFrame({
     } else if (request._tag === "ResetBlock") setRevealed(NONE_LEFT)
     Effect.runFork(ask(request))
   }
+  // A view's lookup of its block (`ViewProps.lookup`): `done` gets what came of it unless the view stopped it.
+  const lookup = (request: Schema.Json, done: (outcome: LookedUp) => void): (() => void) => {
+    const id = block.id
+    if (id === undefined) {
+      done({ _tag: "Failed", said: "This block has no id, so it can't look anything up." })
+      return () => {}
+    }
+    const fiber = Effect.runFork(
+      Effect.flatMap(following.lookup(id, request), (outcome) => Effect.sync(() => done(outcome))),
+    )
+    return () => {
+      Effect.runFork(Fiber.interrupt(fiber))
+    }
+  }
   // As `ask`, ending with what the frame says of the answer: undefined when the engine took the
   // request. For a view that waits on the answer; Body draws them, which instruction mode never does.
   const tell = (request: ViewRequest): Effect.Effect<string | undefined> =>
@@ -491,8 +519,14 @@ export function BlockFrame({
       ),
     )
   }
+  // Its block's view draws what the run found in the form's place, as today's GitClone's summary.
+  const formFolded =
+    block._tag === "Configured" &&
+    block.class === "task" &&
+    block.folds?.includes("form") === true &&
+    findingsOfPass(task?.status, task?.findings) !== undefined
   const fields =
-    withForm?.fields === undefined ? null : (
+    withForm?.fields === undefined || formFolded ? null : (
       <FormView
         shownErrors={revealed._tag === "Held" ? PRESSED : revealed}
         onLeave={(name) =>
@@ -506,6 +540,7 @@ export function BlockFrame({
         sections={withForm.sections ?? []}
         sequence={withForm.sequence}
         enter={enter}
+        pick={following.pickPath}
         runbook={runbook}
         session={session}
         onPage={onPage}
@@ -655,6 +690,7 @@ export function BlockFrame({
                         block={block}
                         view={view}
                         act={act}
+                        lookup={lookup}
                         hidden={hidden}
                         onPage={onPage}
                         runbook={runbook}
@@ -675,6 +711,7 @@ export function BlockFrame({
                     block={block}
                     view={view}
                     act={act}
+                    lookup={lookup}
                     answer={answer}
                     tell={tell}
                     cancel={cancel}
@@ -1024,31 +1061,6 @@ function BlockNotice({
   )
 }
 
-/**
- * How long after a status region is drawn it gets its words: a screen
- * reader announces a change to a region it already has, and often not a
- * region drawn with its words in it.
- */
-const ANNOUNCE_AFTER_MILLIS = 100
-
-/**
- * A status (`role="status"`) a screen reader announces as it is drawn:
- * drawn empty, then given `children` `ANNOUNCE_AFTER_MILLIS` later. Only
- * a reader has it: what it says is drawn beside it.
- */
-function Announced({ children }: { readonly children: ReactNode }) {
-  const [given, setGiven] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setGiven(true), ANNOUNCE_AFTER_MILLIS)
-    return () => clearTimeout(timer)
-  }, [])
-  return (
-    <div role="status" className="sr-only">
-      {given ? children : null}
-    </div>
-  )
-}
-
 /** A block a blocked block waits for, and what it waits for that block to do. */
 interface Waiting {
   readonly key: string
@@ -1282,7 +1294,12 @@ function Foot({
           runbook={runbook}
         />
       ) : null}
-      {task === undefined ? null : <Outputs outputs={task.outputs} />}
+      {task === undefined ? null : (
+        <Outputs
+          outputs={task.outputs}
+          startsFolded={block.class === "task" && block.folds?.includes("outputs") === true}
+        />
+      )}
       {id === undefined
         ? null
         : scriptFiles.map((path) => (
@@ -1297,6 +1314,7 @@ function Body({
   block,
   view,
   act,
+  lookup,
   answer,
   tell,
   cancel,
@@ -1315,6 +1333,8 @@ function Body({
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  /** The block's lookup, for its view (`ViewProps.lookup`). */
+  readonly lookup: ViewProps<Schema.Json>["lookup"]
   /** As `act`, and gives what to tell the person of the answer, for a view that says it itself. */
   readonly answer: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** As `act`, ending with what the frame said of the answer: undefined when the engine took it. */
@@ -1349,6 +1369,14 @@ function Body({
   const blockersOf = (by: ReadonlyArray<Blocker>) => (
     <Blockers by={by} onPage={onPage} cancel={cancel} />
   )
+  // Drawn under a field of the block's own form, which a form's or a task's frame holds (`FieldSlots`).
+  const slotOf: ViewProps<Schema.Json>["slot"] = (field, { node, placeholder }) => (
+    <FieldSlot
+      field={field}
+      {...(node === undefined ? {} : { node })}
+      {...(placeholder === undefined ? {} : { placeholder })}
+    />
+  )
   // A display or credential block's own view is its whole body.
   if (
     Own !== undefined &&
@@ -1362,6 +1390,8 @@ function Body({
           markdown={markdownOf(block, runbook, session)}
           status={statusOf(view)}
           act={act}
+          lookup={lookup}
+          slot={noSlot}
           hidden={hidden}
           assetUrl={assetOf}
           blockers={blockersOf}
@@ -1377,6 +1407,8 @@ function Body({
   // A form's view gets its fields, and a task's what its latest run found.
   const form = view?.class === "form" ? view : undefined
   const task = view?.class === "task" ? view : undefined
+  // The fields of the block's own form, which a form block's and a task's both have.
+  const ownFields = form?.fields ?? task?.fields
   // A form's or a task's own view takes the place of its markdown children,
   // which it gets to draw where it chooses, and its class's default draws
   // below it. One that writes none of the props it shows gets none
@@ -1390,6 +1422,8 @@ function Body({
         markdown={markdownOf(block, runbook, session)}
         status={statusOf(view)}
         act={act}
+        lookup={lookup}
+        slot={slotOf}
         hidden={hidden}
         assetUrl={assetOf}
         blockers={blockersOf}
@@ -1397,7 +1431,7 @@ function Body({
         instructionMode={instructionMode}
         {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
-        {...(form?.fields === undefined ? {} : { fields: form.fields })}
+        {...(ownFields === undefined ? {} : { fields: ownFields })}
         {...(task?.findings === undefined ? {} : { findings: task.findings })}
       >
         {children}
@@ -1407,28 +1441,30 @@ function Body({
     case "task": {
       const ended = task?.status._tag === "Done" || task?.status._tag === "Failed"
       return (
-        <div className="block-body">
-          {own}
-          {fields}
-          {nextRun}
-          <TaskView
-            view={task}
-            blockers={
-              task?.status._tag === "Blocked" ? (
-                <Blockers by={task.status.by} onPage={onPage} cancel={cancel} />
-              ) : null
-            }
-            row={
-              task?.fields === undefined
-                ? { _tag: "script", runsProcess: block.effects.includes("process"), ended }
-                : { _tag: "ownForm", ended }
-            }
-            act={act}
-            tell={tell}
-            run={runLabel(task)}
-          />
-          {held}
-        </div>
+        <FieldSlots>
+          <div className="block-body">
+            {own}
+            {fields}
+            {nextRun}
+            <TaskView
+              view={task}
+              blockers={
+                task?.status._tag === "Blocked" ? (
+                  <Blockers by={task.status.by} onPage={onPage} cancel={cancel} />
+                ) : null
+              }
+              row={
+                task?.fields === undefined
+                  ? { _tag: "script", runsProcess: block.effects.includes("process"), ended }
+                  : { _tag: "ownForm", ended }
+              }
+              act={act}
+              tell={tell}
+              run={runLabel(task)}
+            />
+            {held}
+          </div>
+        </FieldSlots>
       )
     }
     // views.ts requires a view for every display block: this is one the document sent no props for.
@@ -1436,17 +1472,19 @@ function Body({
       return <div className="block-body">{children}</div>
     case "form":
       return (
-        <div className="block-body">
-          {own}
-          {fields}
-          {/* A task's own form has no Submit: the task's run uses its values. */}
-          {instructionMode || form === undefined || "nestedIn" in block ? null : (
-            <>
-              <Actions buttons={buttonsFor(form, { _tag: "form" }, LABELS.form)} act={act} />
-              {held}
-            </>
-          )}
-        </div>
+        <FieldSlots>
+          <div className="block-body">
+            {own}
+            {fields}
+            {/* A task's own form has no Submit: the task's run uses its values. */}
+            {instructionMode || form === undefined || "nestedIn" in block ? null : (
+              <>
+                <Actions buttons={buttonsFor(form, { _tag: "form" }, LABELS.form)} act={act} />
+                {held}
+              </>
+            )}
+          </div>
+        </FieldSlots>
       )
     case "credential": {
       const credential = view?.class === "credential" ? view : undefined
@@ -1844,9 +1882,6 @@ const SENSITIVE_MASK = "••••••••"
  */
 const SHOWN_CHARS = 100
 
-/** How long a copy button shows its check mark, as today's. */
-const COPIED_FOR_MS = 2000
-
 /** An output as Copy JSON gives it: a hidden one redacted, as today's. */
 function copiedValue(output: OutputView): string {
   switch (output._tag) {
@@ -1865,41 +1900,35 @@ function copiedValue(output: OutputView): string {
  * The outputs the block gives the blocks that read it, by name, as today's
  * View Outputs (ViewOutputs.tsx) draws them: a bar with their count that
  * folds them, open from the start, as today's Command's are once a run
- * gave some, and Copy JSON beside it. Each value is text, cut to three
- * lines with a long one's whole on hover, with its own copy button, or
+ * gave some, or folded, as today's GitClone's (`startsFolded`), and Copy
+ * JSON beside it. Today's Name and Value head the list, for the eye: a
+ * screen reader reads each name and value as the list says them. Each
+ * value is text, a path in the session's folder shown from `session`
+ * (`sessionFolder.ts`), cut to three lines, its whole on hover when it
+ * shows otherwise, with its own copy button, which copies the whole, or
  * a mask for a hidden one, whose value the window never gets. A task's
  * latest done run's, also once a rerun after it was cancelled
  * (`BlockView.keptOutputs`).
  */
 function Outputs({
   outputs,
+  startsFolded = false,
 }: {
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
+  /** Folded until the person opens them (`DocumentBlock.folds`). */
+  readonly startsFolded?: boolean
 }) {
-  const [open, setOpen] = useState(true)
-  // What was copied last, while its button shows the check mark: an output's name, or all of them.
-  const [copied, setCopied] = useState<{ readonly what: string | typeof ALL } | undefined>()
-  const [notCopied, setNotCopied] = useState<string>()
-  useEffect(() => {
-    if (copied === undefined) return
-    const timer = setTimeout(() => setCopied(undefined), COPIED_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
+  const [open, setOpen] = useState(!startsFolded)
+  const { result, copy: copyText } = useCopyToClipboard()
+  // Whose button was clicked last: an output's name, or Copy JSON's. It shows the check mark while the copy is Copied.
+  const [last, setLast] = useState<string | typeof ALL>()
   const named = Object.entries(outputs)
   if (named.length === 0) return null
   const copy = (what: string | typeof ALL, text: string) => {
-    // The window's navigator: in tests, jsdom's (testDom.ts), as Bun has one of its own.
-    window.navigator.clipboard.writeText(text).then(
-      () => {
-        setNotCopied(undefined)
-        setCopied({ what })
-      },
-      (error: unknown) =>
-        setNotCopied(
-          `The clipboard took nothing: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-    )
+    setLast(what)
+    return copyText(text)
   }
+  const copied = result?._tag === "Copied" ? { what: last } : undefined
   const redacted = named.some(([, output]) => output._tag === "Hidden")
   const json = JSON.stringify(
     Object.fromEntries(named.map(([name, output]) => [name, copiedValue(output)])),
@@ -1931,24 +1960,30 @@ function Outputs({
           Copy JSON
         </button>
       </div>
-      {notCopied === undefined ? null : (
+      {result?._tag === "NotCopied" ? (
         <p className="block-outputs-not-copied" role="status">
-          {notCopied}
+          {`The clipboard took nothing: ${result.reason}`}
         </p>
-      )}
-      <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
-        {named.map(([name, output]) => (
-          <Fragment key={name}>
-            <dt>{name}</dt>
-            <OutputValue
-              name={name}
-              output={output}
-              copied={copied?.what === name}
-              onCopy={(value) => copy(name, value)}
-            />
-          </Fragment>
-        ))}
-      </dl>
+      ) : null}
+      <div className="block-outputs-list">
+        <div className="block-outputs-head" aria-hidden="true" hidden={!open}>
+          <span>Name</span>
+          <span>Value</span>
+        </div>
+        <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
+          {named.map(([name, output]) => (
+            <Fragment key={name}>
+              <dt>{name}</dt>
+              <OutputValue
+                name={name}
+                output={output}
+                copied={copied?.what === name}
+                onCopy={(value) => copy(name, value)}
+              />
+            </Fragment>
+          ))}
+        </dl>
+      </div>
     </div>
   )
 }
@@ -1967,17 +2002,19 @@ function OutputValue({
   readonly copied: boolean
   readonly onCopy: (value: string) => void
 }) {
+  const folder = useSessionFolder()
   switch (output._tag) {
     case "Shown": {
       const { value } = output
+      const shown = shortenedIn(folder, value)
       const Icon = copied ? Check : Copy
       return (
         <dd>
           <span
             className="block-output-value"
-            title={value.length > SHOWN_CHARS ? value : undefined}
+            title={shown !== value || value.length > SHOWN_CHARS ? value : undefined}
           >
-            {value}
+            {shown}
           </span>
           <button
             type="button"
@@ -2056,6 +2093,7 @@ function InstructedView({
   block,
   view,
   act,
+  lookup,
   hidden,
   onPage,
   runbook,
@@ -2066,6 +2104,7 @@ function InstructedView({
   readonly block: Configured
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  readonly lookup: ViewProps<Schema.Json>["lookup"]
   readonly hidden: Hidden
   readonly onPage: ReadonlySet<string>
   readonly runbook: string
@@ -2083,6 +2122,8 @@ function InstructedView({
       markdown={markdownOf(block, runbook, session)}
       status={statusOf(view)}
       act={act}
+      lookup={lookup}
+      slot={noSlot}
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}
@@ -2114,11 +2155,7 @@ function InstructionStep({
       )
     case "code":
       // One click selects the whole command, to copy with the keyboard (app.css).
-      return (
-        <pre className="block-command">
-          <code className={`language-${step.language}`}>{step.code}</code>
-        </pre>
-      )
+      return <ScriptCode text={step.code} language={step.language} className="block-command" />
     case "link": {
       const target = linkTarget(step.url)
       return target === undefined ? (

@@ -76,12 +76,20 @@ import {
   Fragment,
   type KeyboardEvent,
   type ReactNode,
+  useEffect,
   useId,
   useRef,
   useState,
 } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  MAX_TYPED_TARGET,
+  providerWords,
+  signInFixes,
+  unmetName,
+  whyUnreached,
+} from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   anyShown,
@@ -135,6 +143,16 @@ export function AuthView({
     setRefused(undefined)
   }
   const typedFields = useRef(new Map<string, HTMLInputElement>())
+  // The picker of a change takes the focus the Change button had, and gives it back where it closes.
+  const picking = state?._tag === "ChoosingTarget" && state.current !== undefined
+  const ready = state?._tag === "Ready"
+  const wasPicking = useRef(false)
+  useEffect(() => {
+    if (picking && !wasPicking.current) document.getElementById(`${formId}-picker`)?.focus()
+    else if (!picking && wasPicking.current && ready)
+      document.getElementById(`${formId}-change`)?.focus()
+    wasPicking.current = picking
+  }, [picking, ready, formId])
   if (state === undefined) return null
   switch (state._tag) {
     case "Detecting":
@@ -248,7 +266,11 @@ export function AuthView({
     case "SigningInTo":
       return (
         <>
-          <p className="block-status">{`Signing in to ${signingInTo(state)}.`}</p>
+          <p className="block-status">
+            {"Signing in to "}
+            <ScriptText text={signingInTo(state)} oneLine />
+            {"."}
+          </p>
           <Prompt url={state.url} code={state.code} waiting={state.waiting} />
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
@@ -261,10 +283,17 @@ export function AuthView({
           <Targets
             // A level of its own each time, so nothing typed at one shows at the next.
             key={state.level.name}
+            id={`${formId}-picker`}
             state={state}
             send={send}
             ask={(action) => ask({ _tag: "ActOnCredential", action })}
           />
+          {state.lastError === undefined ? null : (
+            <p className="form-error" role="alert">
+              {"Not changed: "}
+              <ProviderText text={state.lastError.message} />
+            </p>
+          )}
           <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </>
       )
@@ -291,11 +320,25 @@ export function AuthView({
       // A service principal has no user to sign in again.
       const person = state.identity.kind !== "servicePrincipal"
       const signInTo = (state.reach ?? []).flatMap((row) =>
-        person && row.id !== undefined && SIGN_IN_FIXES.has(row.status)
-          ? [[`Sign in to ${tenantName(row)}`, { _tag: "SignInTo", role: row.role }] as const]
+        person && row.id !== undefined && signInFixes(row.status)
+          ? [
+              [
+                `Sign in to ${tenantName(row)}`,
+                { _tag: "SignInTo", role: row.role },
+                <>
+                  {"Sign in to "}
+                  <ScriptText text={tenantName(row)} oneLine />
+                </>,
+              ] as const,
+            ]
           : [],
       )
-      const cannotSignIn = !person && (state.reach ?? []).some((row) => NOT_REACHED.has(row.status))
+      // A row with a bad ID is the runbook's to fix, not the principal's.
+      const cannotSignIn =
+        !person &&
+        (state.reach ?? []).some(
+          (row) => row.status !== "invalid" && whyUnreached(row.status) !== undefined,
+        )
       return (
         <>
           <p className="block-status">Signed in.</p>
@@ -323,6 +366,9 @@ export function AuthView({
                   ]),
               ["Sign out", { _tag: "SignOut" }],
             ]}
+            {...(state.change === undefined
+              ? {}
+              : { ids: { [`Change ${inSentence(state.change.label)}`]: `${formId}-change` } })}
             send={send}
           />
         </>
@@ -411,9 +457,13 @@ function Buttons({
   lead,
   last,
   current,
+  ids,
 }: {
-  readonly buttons: ReadonlyArray<readonly [string, Action]>
+  /** Each button's label, its action, and what to draw in place of the label's text, such as text with marks in it. */
+  readonly buttons: ReadonlyArray<readonly [string, Action, ReactNode?]>
   readonly send: (action: Action) => void
+  /** The element id of the button with a label, for one the view moves the focus to. */
+  readonly ids?: Readonly<Record<string, string>>
   readonly lead?: string
   /** A button of the caller's own after them, in the same row. */
   readonly last?: ReactNode
@@ -422,9 +472,10 @@ function Buttons({
 }) {
   return (
     <div className="block-actions">
-      {buttons.map(([label, action], index) => (
+      {buttons.map(([label, action, shown], index) => (
         <Button
           key={label}
+          id={ids?.[label]}
           type="button"
           size="sm"
           {...(index === 0 && lead !== undefined
@@ -433,7 +484,7 @@ function Buttons({
           aria-current={label === current ? "true" : undefined}
           onClick={() => send(action)}
         >
-          {label}
+          {shown ?? label}
           {label === current ? (
             <>
               {" "}
@@ -455,10 +506,13 @@ function Buttons({
  * it takes it: the block moves on. Escape closes the field.
  */
 function Targets({
+  id: groupId,
   state,
   send,
   ask,
 }: {
+  /** The group's id, which the view moves the focus to when a change opens it. */
+  readonly id: string
   readonly state: Extract<State, { readonly _tag: "ChoosingTarget" }>
   readonly send: (action: Action) => void
   readonly ask: (action: Action) => Effect.Effect<string | undefined>
@@ -494,7 +548,13 @@ function Targets({
     opener.current?.focus()
   }
   return (
-    <div role="group" aria-label={`Choose the ${level.label}`} className="auth-targets">
+    <div
+      id={groupId}
+      tabIndex={-1}
+      role="group"
+      aria-label={`Choose the ${level.label}`}
+      className="auth-targets"
+    >
       <p className="form-label">{`Choose the ${level.label}:`}</p>
       <Buttons
         buttons={[
@@ -1118,17 +1178,6 @@ function Prompt({
   )
 }
 
-/** The statuses a sign-in to the tenant may fix: it wants the person, or the check could not tell. */
-const SIGN_IN_FIXES: ReadonlySet<Row["status"]> = new Set(["needsMfa", "needsSignIn", "unknown"])
-
-/** The statuses of a row whose tenant the sign-in does not reach. */
-const NOT_REACHED: ReadonlySet<Row["status"]> = new Set([
-  "needsMfa",
-  "needsSignIn",
-  "noAccess",
-  "unknown",
-])
-
 /** How each status of a row reads, with the icon and colour it has. */
 const ROW_STATUS = {
   reachable: { words: "Ready", icon: CheckCircle2, tone: "text-success" },
@@ -1139,6 +1188,7 @@ const ROW_STATUS = {
   pending: { words: "Pending", icon: CircleDashed, tone: "text-muted-foreground" },
   notNeeded: { words: "Not needed", icon: MinusCircle, tone: "text-muted-foreground" },
   unchecked: { words: "Checking…", icon: Loader2, tone: "text-info" },
+  invalid: { words: "Bad ID", icon: XCircle, tone: "text-destructive" },
 } satisfies Record<Row["status"], { words: string; icon: typeof CheckCircle2; tone: string }>
 
 /** How a row names its tenant: its name, else its id, else what the role is for. */
@@ -1182,10 +1232,17 @@ function TenantRows({
             />
             <div>
               <p className="auth-tenant-line">
-                <span className="auth-tenant-role">{row.label ?? row.role}</span>
+                <span className="auth-tenant-role">
+                  <ScriptText text={row.label ?? row.role} oneLine />
+                </span>
                 {row.id === undefined ? null : (
                   <span>
-                    {row.name === undefined ? row.id : targetName({ id: row.id, name: row.name })}
+                    <ScriptText
+                      text={
+                        row.name === undefined ? row.id : targetName({ id: row.id, name: row.name })
+                      }
+                      oneLine
+                    />
                   </span>
                 )}
                 <span className={`auth-tenant-status ${tone}`}>

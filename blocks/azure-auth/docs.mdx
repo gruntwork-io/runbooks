@@ -238,7 +238,7 @@ Each AzureAuth block keeps its own sign-in in its own `AZURE_CONFIG_DIR`, so blo
 
 ### Changing the tenant or subscription
 
-A signed-in block has **Change tenant** beside **Sign out**, or **Change subscription** when `tenantId` pins the tenant. With both pinned there is nothing to change, and no button. The list shows each tenant or subscription by its name and ID, with the one the block has marked **current**, or **None** marked for a tenant-level sign-in. Choosing another changes the block without signing in again, and after another tenant it asks for a subscription in it, as after signing in. **Cancel** goes back to the sign-in as it was.
+A signed-in block has **Change tenant** beside **Sign out**, or **Change subscription** when `tenantId` pins the tenant. With both pinned there is nothing to change, and no button. There is none either when `subscriptionId` pins the subscription and `tenantId` doesn't, since another tenant may not hold it, or for a service principal, which is in the one tenant it signed in to, unless `tenantId` pins that and the subscription is the one to change. The list shows each tenant or subscription by its name and ID, with the one the block has marked **current**, or **None** marked for a tenant-level sign-in. Choosing another changes the block without signing in again, and after another tenant it asks for a subscription in it, as after signing in. **Cancel** goes back to the sign-in as it was. If Azure refuses the choice, such as a tenant that wants multi-factor authentication, or the next list can't be loaded, the list stays open at the level you were choosing, with the reason above **Cancel**, and the block keeps the sign-in it had.
 
 While the list is open, the blocks that name the block in `envFrom` wait, as they do when it is signed out. A change waits for a step that uses the sign-in: with one running, the block says so, and changes nothing. An AI agent changes it with [`act_on_block`'s `ChangeTarget`](/commands/mcp/), which waits for your approval.
 
@@ -285,13 +285,13 @@ Each role has:
 
 | Key | Meaning |
 |-----|---------|
-| `role` | What the tenant is for. A script reads the tenant's ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words: `AZURE_TENANT_LANDING_ZONE`. Two roles that make one name, such as `landing zone` and `Landing-Zone`, are a configuration error, and so are `id` and `name`, which `AZURE_TENANT_ID` and `AZURE_TENANT_NAME` already are |
-| `id` | The tenant's ID or domain. It can read a value, as `{{ .outputs.pick_billing.BillingTenantId }}`. Without it, the role is the tenant the block signed in at |
-| `label` | What the window calls the role, in place of `role` |
+| `role` | What the tenant is for. A script reads the tenant's ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words: `AZURE_TENANT_LANDING_ZONE`. Two roles that make one name, such as `landing zone` and `Landing-Zone`, are a configuration error, and so are `id` and `name`, which `AZURE_TENANT_ID` and `AZURE_TENANT_NAME` already are. A role's name has at most 64 characters |
+| `id` | The tenant's ID or domain: a GUID, or a domain name such as `contoso.onmicrosoft.com`, at most 256 characters with no control character. It can read a value, as `{{ .outputs.pick_billing.BillingTenantId }}`. Without it, the role is the tenant the block signed in at |
+| `label` | What the window calls the role, in place of `role`. At most 200 characters |
 | `optional` | An empty `id` then means the runbook doesn't need the tenant this time |
-| `when` | When the runbook needs it, in words: the window says "Needed when ..." |
+| `when` | When the runbook needs it, in words: the window says "Needed when ...". At most 200 characters |
 
-A step names the roles it needs in `azureTenants`, a name or a list, on a [Command](/authoring/blocks/command/) or a [Check](/authoring/blocks/check/). Its `envFrom` (or `azureAuthId`) must name exactly one AzureAuth block, and that block must list each role, or the step is a configuration error at `azureTenants`. A role is the same however it is spelled: `Landing-Zone` is `landing zone`.
+A step names the roles it needs in `azureTenants`, a name or a list, on a [Command](/authoring/blocks/command/) or a [Check](/authoring/blocks/check/). Its `envFrom` must name exactly one AzureAuth block, and that block must list each role, or the step is a configuration error at `azureTenants`. A role is the same however it is spelled: `Landing-Zone` is `landing zone`.
 
 ### What the window shows
 
@@ -305,6 +305,7 @@ Once the block is signed in, it lists the roles. Each row has the tenant's name 
 | Couldn't check | The check failed, as for a network error |
 | Pending: set by *block* | The role's `id` reads a value that block hasn't given yet |
 | Not needed | An optional role whose `id` is empty |
+| Bad ID | The `id` is no tenant ID or domain name, or is longer than 256 characters or holds a control character. The row says which, and shows only the start of it |
 | Checking... | No answer for the ID it has now yet |
 
 A service principal has no user to sign in again, so its rows have no **Sign in to**. The block says "A service principal can't sign in to another tenant here. Give it access to the tenants it needs, then Check again."
@@ -334,7 +335,7 @@ A role's `id` can be a tenant's domain, which the plugin matches against the dom
 
 ### Waiting
 
-Nothing waits for what `tenants` reads, and a change to it doesn't start the sign-in over, as with `title`. A role's `id` can read the output of a step that itself uses the sign-in. A step that needs a role waits for what that role's `id` reads, and so does that role's row. Once the block is signed in, a step that needs a role also waits while the sign-in can't get a token in the tenant. The step's blockers name the sign-in and the tenant, and why: "Waiting for azure to reach the billing tenant, which needs MFA". A tenant not checked yet doesn't hold a step, nor does a role that isn't needed.
+Nothing waits for what `tenants` reads, and a change to it doesn't start the sign-in over, as with `title`. A role's `id` can read the output of a step that itself uses the sign-in. A step that needs a role waits for what that role's `id` reads, and so does that role's row. Once the block is signed in, a step that needs a role also waits while the sign-in can't get a token in the tenant. The step's blockers name the sign-in and the tenant, and why: "Waiting for azure to reach the billing tenant, which needs MFA". A tenant not checked yet doesn't hold a step, nor does a role that isn't needed. A role whose `id` is a bad ID does: no check is made for it, nothing asks Azure about it, and its variable is empty.
 
 When you run a step, Runbooks asks the sign-in for a token in each tenant the step needs once more, so a tenant that stopped working since the last check, such as after another `az login`, is found before the step runs. If it can't get one, the step doesn't start, no failed run is recorded, and the row shows the answer.
 
@@ -492,6 +493,11 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - The card doesn't show a guest's home tenant.
 - The tenant rows come from the engine, not from a script the window runs, so they appear once the block is signed in and never flash while they are checked again. A step that needs a role no longer starts for a tenant the sign-in can't reach, and nothing is recorded as its failure. See [Tenants the runbook uses](#tenants-the-runbook-uses).
 - A tenant's ID isn't a block output: a step that needs one names its role in `azureTenants` and reads `AZURE_TENANT_<ROLE>`.
+- A step that names the roles it needs in `azureTenants` names the sign-in in `envFrom`. `azureAuthId` still works, with the warning it gives anywhere, but isn't written for it.
+- **Sign in to** *tenant* is on a row that couldn't be checked, as well as one that needs MFA or a sign-in, since the sign-in may be what fixes it.
+- A row shows the tenant's name and ID, not its domain name.
+- A step doesn't wait for a role that hasn't been checked yet, only for one whose check said the sign-in can't reach it.
+- A role's `id` that is no tenant ID or domain name, is empty with no `optional`, or is more than 256 characters, shows **Bad ID** and holds the steps that need it. A role's name has at most 64 characters, and its `label` and `when` 200.
 - Signing in to a tenant waits for the steps that use the sign-in to end, and the steps wait while it runs.
 - Choosing a tenant that wants the user to sign in again keeps the choice open and offers **Sign in to** *tenant*. See [A tenant that wants you to sign in again](#a-tenant-that-wants-you-to-sign-in-again).
 - A sign-in to a tenant that leaves the block with no choice made asks for the choice again. See [What the window shows](#what-the-window-shows).

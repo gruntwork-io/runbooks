@@ -18,8 +18,9 @@ import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
+import type { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
-import { CliInstallError, RemoteSourceError } from "@runbooks/core/errors"
+import { CliInstallError, PickPathError, RemoteSourceError } from "@runbooks/core/errors"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
@@ -31,6 +32,7 @@ import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 import { appEngine, fakeCredentialsOn } from "./engine.ts"
 import { appTrash } from "./sessions/trash.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
+import { dialogPathPicker } from "./system/pathPicker.ts"
 
 // The app's engine over a real user data folder, the real Node layers and
 // bash, driven as a client drives it.
@@ -89,6 +91,8 @@ interface ClientOptions {
   readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
   /** What installs the `runbooks` command for the window. None unless given. */
   readonly cliInstaller?: CliInstaller["Service"]
+  /** What shows the OS's dialog to pick a path. None unless given. */
+  readonly pathPicker?: PathPicker["Service"]
   /** The boilerplate WASM the repository vendors (`just fetch-boilerplate`), in place of none. */
   readonly vendoredWasm?: boolean
 }
@@ -115,6 +119,7 @@ const withClient = <A>(
     trash,
     remoteRunbooks,
     cliInstaller,
+    pathPicker,
     vendoredWasm = false,
   } = options
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
@@ -140,6 +145,7 @@ const withClient = <A>(
         }),
         ...(remoteRunbooks !== undefined && { remoteRunbooks }),
         ...(cliInstaller !== undefined && { cliInstaller }),
+        ...(pathPicker !== undefined && { pathPicker }),
       }),
     ),
   )
@@ -458,6 +464,24 @@ describe("the app's engine", () => {
     const none = await withClient((client) => Effect.flip(client.InstallCli()))
     expect(none).toEqual(
       new CliInstallError({ message: "Only the Runbooks app installs the 'runbooks' command." }),
+    )
+  })
+
+  it("picks a path with the PathPicker it is given, and shows no dialog without", async () => {
+    const pathPicker = dialogPathPicker({
+      window: {} as never,
+      dialog: {
+        showOpenDialog: (() =>
+          Promise.resolve({ canceled: false, filePaths: ["/Users/me/src/infra"] })) as never,
+      },
+    })
+    const given = await withClient((client) => client.PickPath({ kind: "folder" }), {
+      pathPicker,
+    })
+    expect(given).toEqual({ _tag: "Picked", path: "/Users/me/src/infra" })
+    const none = await withClient((client) => Effect.flip(client.PickPath({ kind: "folder" })))
+    expect(none).toEqual(
+      new PickPathError({ message: "Only the Runbooks app shows a dialog to pick a path." }),
     )
   })
 

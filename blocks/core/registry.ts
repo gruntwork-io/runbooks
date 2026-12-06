@@ -17,6 +17,7 @@ import type {
   CredentialBlock,
   DisplayBlock,
   FormBlock,
+  Lookup,
   TaskBlock,
   ViewData,
 } from "./contract.ts"
@@ -253,6 +254,10 @@ export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
 /** What `block` reads for its view (`ViewData`): none for a credential block, or one that reads none. */
 export const viewDataOf = (block: AnyBlock): ViewData<any, unknown, any> | undefined =>
   block.class === "credential" ? undefined : block.viewData
+
+/** What a person may ask `block` (`Lookup`): none for any block but a task that declares one. */
+export const lookupOf = (block: AnyBlock): Lookup<any, any> | undefined =>
+  block.class === "task" ? block.lookup : undefined
 
 /**
  * The schema of the props `block`'s view gets: a display block's own; for

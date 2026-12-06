@@ -6,29 +6,32 @@ import { logFile, logFileName, structuredLog } from "./download.ts"
 // The files a run's log downloads as. Today's tests (web/src/lib/logs.test.ts)
 // are their specification; logView.test.tsx saves them from the view.
 
-/** When the lines were taken: no test reads it. */
-const AT = DateTime.makeUnsafe(0)
+/** When the engine took the line at `index`: a second after the one before it. */
+const at = (index: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 4, 10, 0, index))
+
+/** `at(index)` as the JSON download writes it. */
+const time = (index: number) => `2026-12-04T10:00:0${index}.000Z`
 
 const lines = (...texts: string[]): ReadonlyArray<LogLine> =>
-  texts.map((text) => ({ stream: "stdout", text, at: AT }))
+  texts.map((text, index) => ({ stream: "stdout", text, at: at(index) }))
 
 describe("structuredLog", () => {
   const BLOCK = "test-block"
 
-  it("reads [TIMESTAMP] [LEVEL] Message, with the line's own timestamp", () => {
+  it("reads [TIMESTAMP] [LEVEL] Message, timed when the engine took the line, not by its text", () => {
     expect(structuredLog(lines("[2026-01-04T12:30:00Z] [INFO]  Hello world"), BLOCK)).toEqual([
-      { timestamp: "2026-01-04T12:30:00Z", level: "INFO", message: "Hello world", block_id: BLOCK },
+      { timestamp: time(0), level: "INFO", message: "Hello world", block_id: BLOCK },
     ])
   })
 
-  it("reads [LEVEL] Message, for each level the log helpers write, without a timestamp", () => {
+  it("reads [LEVEL] Message, for each level the log helpers write, each timed when the engine took it", () => {
     expect(
       structuredLog(lines("[INFO]  one", "[WARN] two", "[ERROR] three", "[DEBUG] four"), BLOCK),
     ).toEqual([
-      { level: "INFO", message: "one", block_id: BLOCK },
-      { level: "WARN", message: "two", block_id: BLOCK },
-      { level: "ERROR", message: "three", block_id: BLOCK },
-      { level: "DEBUG", message: "four", block_id: BLOCK },
+      { timestamp: time(0), level: "INFO", message: "one", block_id: BLOCK },
+      { timestamp: time(1), level: "WARN", message: "two", block_id: BLOCK },
+      { timestamp: time(2), level: "ERROR", message: "three", block_id: BLOCK },
+      { timestamp: time(3), level: "DEBUG", message: "four", block_id: BLOCK },
     ])
   })
 
@@ -53,11 +56,18 @@ describe("structuredLog", () => {
       "Starting process\n  Additional detail line 1\n  Additional detail line 2",
       "Next entry",
     ])
+    // An entry keeps the time of the line that started it.
+    expect(entries.map((e) => e.timestamp)).toEqual([time(0), time(3)])
   })
 
   it("starts an INFO entry with lines in neither format before any entry", () => {
     expect(structuredLog(lines("=========", "  Banner text", "========="), BLOCK)).toEqual([
-      { level: "INFO", message: "=========\n  Banner text\n=========", block_id: BLOCK },
+      {
+        timestamp: time(0),
+        level: "INFO",
+        message: "=========\n  Banner text\n=========",
+        block_id: BLOCK,
+      },
     ])
   })
 
@@ -99,7 +109,7 @@ describe("logFile", () => {
 
   it("writes the structured log as its entries in JSON", () => {
     expect(JSON.parse(logFile(lines("[WARN] careful"), "b", "json"))).toEqual([
-      { level: "WARN", message: "careful", block_id: "b" },
+      { timestamp: time(0), level: "WARN", message: "careful", block_id: "b" },
     ])
   })
 
@@ -109,7 +119,7 @@ describe("logFile", () => {
     )
     expect(logFile(linked, "b", "raw")).toBe("[INFO] see docs and more end")
     expect(JSON.parse(logFile(linked, "b", "json"))).toEqual([
-      { level: "INFO", message: "see docs and more end", block_id: "b" },
+      { timestamp: time(0), level: "INFO", message: "see docs and more end", block_id: "b" },
     ])
   })
 })

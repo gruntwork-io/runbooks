@@ -140,7 +140,7 @@ export const azureTenantsProp = {
   azureTenants: Schema.optionalKey(
     AzureTenants.annotate({
       description:
-        "The roles of the Azure tenants the script acts in, as an AzureAuth block's `tenants` names them: `azureTenants={[\"landing zone\", \"billing\"]}`, or one name as text. The AzureAuth block must be the one in `envFrom` (or `azureAuthId`), and must list each role. The script waits for what each role's `id` reads, does not start if the sign-in can't get a token in that tenant, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`.",
+        "The roles of the Azure tenants the script acts in, as an AzureAuth block's `tenants` names them: `azureTenants={[\"landing zone\", \"billing\"]}`, or one name as text. The AzureAuth block must be the one in `envFrom`, and must list each role. The script waits for what each role's `id` reads, does not start if the sign-in can't get a token in that tenant, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`.",
     }),
   ),
 }

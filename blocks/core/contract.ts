@@ -6,8 +6,8 @@
  * This file imports `effect` only. Status, blockers and the form live beside
  * it in `status.ts` and `form.ts`.
  */
-import type { Array as Arr, Effect, Option, Redacted, SchemaAST } from "effect"
-import { Predicate, Schema, SchemaGetter, Stream } from "effect"
+import type { Array as Arr, Option, Redacted, SchemaAST } from "effect"
+import { Effect, Predicate, Schema, SchemaGetter, Stream } from "effect"
 import type { FieldValue, FormSpec, IconName } from "./form.ts"
 
 // ---------------------------------------------------------------------------
@@ -114,6 +114,15 @@ export const TaskMessages = Schema.Struct({
   failure: Schema.optionalKey(Schema.String),
 })
 export type TaskMessages = typeof TaskMessages.Type
+
+/**
+ * A part of a task's frame that its block folds (`TaskBlock.folds`), as
+ * today's GitClone folds them: `form`, its form, once a run is done with a
+ * pass and findings, which its view draws in the form's place, until a
+ * reset; `outputs`, its outputs, from the start, for the person to open.
+ */
+export const TaskFold = Schema.Literals(["form", "outputs"])
+export type TaskFold = typeof TaskFold.Type
 
 /** A task's messages (`TaskMessages`), each a text prop of `P` among `S`, the props it shows. */
 export type TaskMessagesOf<P, S extends keyof P & string> = {
@@ -264,7 +273,9 @@ export type References<P> = {
  * not name it there too. A script runs as written and reads values only
  * from its environment, so the parser reads no `{{ }}` in it as a
  * reference: it makes no edge, and the text is another tool's, such as
- * docker's `{{.Names}}`.
+ * docker's `{{.Names}}`. A `{{ .inputs.X }}` or `{{ .outputs.B.K }}`, or a
+ * `.inputs` or `.outputs` read whole, as in `{{ index .inputs "x" }}`,
+ * which earlier versions filled in, gets a `referenceInScript` warning.
  */
 export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
@@ -1163,6 +1174,97 @@ export interface ViewData<P, V, R> {
   readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
 
+/**
+ * What a task's lookup reads (`Lookup`) of what the engine holds: only the
+ * git credential, which the window never gets.
+ */
+export interface LookupInput {
+  /**
+   * The git credential the task's `git-credential` prop names, once that
+   * block is signed in (`GitCredentialRef`). None when the task names none.
+   */
+  readonly gitCredential: Option.Option<GitCredentialRef>
+}
+
+/**
+ * Why a lookup gave no answer, in words the person reads as they are: the
+ * host refused, a rate limit, a certificate. The block quotes nothing the
+ * host sent that holds the token it used (`quoted`).
+ */
+export class LookupFailed extends Schema.TaggedError<LookupFailed>()("LookupFailed", {
+  message: Schema.String,
+}) {}
+
+/** The request is no request the lookup's block takes: a bug in the window's code for it, not a person's. */
+export class LookupBadRequest extends Schema.TaggedError<LookupBadRequest>()("LookupBadRequest", {
+  message: Schema.String,
+}) {}
+
+/**
+ * What a person asks a task for while its form is open, which only a read
+ * of the machine answers and only a person's click asks: the repositories
+ * a signed-in account can see, for GitClone's browsers. Made with
+ * `defineLookup`, so the engine passes JSON in and out and the block's own
+ * schemas decode and encode it.
+ *
+ * - Person only (`Lookup` in the protocol): an agent is refused, and MCP
+ *   has no tool for it. What it lists is the person's to choose from, and
+ *   an agent that needs a value sets it.
+ * - Only in a trusted session, with the block's services, as its run gets
+ *   them (`BEFORE_TRUST`), and only on a task whose configuration is valid.
+ * - Bounded by the engine, whatever the block does: at most
+ *   `LIMITS.maxLookupRequestChars` characters of request and
+ *   `LIMITS.maxLookupReplyChars` of reply as JSON, `LIMITS.lookupTimeLimitMillis`
+ *   each (the call is interrupted), and `LIMITS.maxLookupsInFlight` in a
+ *   session at once. A block bounds its own work tighter where it can.
+ * - It writes nothing, and the answer is not saved: a resumed session asks
+ *   again. The answer goes to the window as the block gave it, so it holds
+ *   no secret. What the block lists is the window's, never the credential:
+ *   it gets `LookupInput.gitCredential` and nothing else the engine holds.
+ */
+export interface Lookup<P, R> {
+  /**
+   * What an answer may do, in the trust prompt's words after "may", such
+   * as "list the repositories of the account GitHub is signed in as".
+   */
+  readonly does: string
+  /** Decodes `request`, answers it, and encodes the answer. */
+  readonly answer: (
+    p: P,
+    input: LookupInput,
+    request: Schema.Json,
+  ) => Effect.Effect<Schema.Json, LookupFailed | LookupBadRequest, R>
+}
+
+/**
+ * A lookup from the schemas of its requests and replies and the function
+ * that answers one. The compiler infers the props, services and both
+ * types from the literal; the engine sees only JSON.
+ */
+export const defineLookup = <P, Q, A, R>(lookup: {
+  readonly does: string
+  /** The requests it takes, as JSON. */
+  readonly request: Schema.Codec<Q, Schema.Json>
+  /** The replies it gives, as JSON. */
+  readonly reply: Schema.Codec<A, Schema.Json>
+  readonly answer: (p: P, input: LookupInput, request: Q) => Effect.Effect<A, LookupFailed, R>
+}): Lookup<P, R> => ({
+  does: lookup.does,
+  answer: (p, input, request) =>
+    Schema.decodeUnknownEffect(lookup.request)(request).pipe(
+      Effect.mapError((error) => new LookupBadRequest({ message: error.message })),
+      Effect.flatMap((decoded) => lookup.answer(p, input, decoded)),
+      Effect.flatMap((answered) =>
+        Schema.encodeEffect(lookup.reply)(answered).pipe(
+          // A reply its own schema can't encode is a fault in the block, and its words may hold a value.
+          Effect.mapError(
+            () => new LookupFailed({ message: "The lookup's answer doesn't fit its own schema." }),
+          ),
+        ),
+      ),
+    ),
+})
+
 // ---------------------------------------------------------------------------
 // The four block types
 // ---------------------------------------------------------------------------
@@ -1533,6 +1635,12 @@ export interface TaskBlock<
    */
   readonly finishesSession?: true
   /**
+   * The parts of its frame it folds (`TaskFold`), as GitClone folds its
+   * form once a clone is done, and its outputs. Absent: none, and its form
+   * and outputs show open.
+   */
+  readonly folds?: ReadonlyArray<TaskFold>
+  /**
    * Whether a run of it that ends Done with outcome `success` leaves it
    * nothing more to do, as a Finish with no final check: until a reset, its
    * actions hold no `run`, and the engine refuses one (the protocol's
@@ -1569,6 +1677,11 @@ export interface TaskBlock<
    * file TemplateInline shows rendered before a run. Absent: none.
    */
   readonly viewData?: ViewData<P, V, R>
+  /**
+   * What a person asks it while its form is open (`Lookup`), as GitClone's
+   * repository browsers ask what an account can see. Absent: none.
+   */
+  readonly lookup?: Lookup<P, R>
 }
 
 /** The settings, pins and sources a credential block's props turn into. The provider answers it. */
@@ -1610,6 +1723,13 @@ export interface CredentialRequest {
    * False when absent.
    */
   readonly offersChange?: boolean
+  /**
+   * With `offersChange`, by level name, the identity kinds whose target at
+   * that level their login fixes (a service principal's tenant): a Ready
+   * block with such an identity has no button to change that level, though
+   * the engine still takes a ChangeTarget there. None when absent.
+   */
+  readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
   /**
    * The levels the provider chooses before sign-in that the sign-in form
    * asks, by level name, each with the block's words for it, as today's
@@ -1778,6 +1898,36 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  */
 export const MAX_REACH_ROLES = 20
 
+/** The most characters a role's name has: it names a variable and a row. */
+export const MAX_REACH_ROLE_NAME = 64
+
+/** The most characters a role's label or `when` has: a line of a row. */
+export const MAX_REACH_TEXT = 200
+
+/** The most characters a target's id has, as the block gives it to the provider: a tenant ID is 36, a domain name 253 at most. */
+export const MAX_REACH_ID = 256
+
+/**
+ * What is wrong with a target's id before any provider sees it, whatever
+ * the provider: more than `MAX_REACH_ID` characters, or a control
+ * character, in which a flag, a path or a line break could hide. Undefined
+ * when nothing is, as a phrase for after the role's name.
+ */
+export const reachIdIssue = (id: string): string | undefined => {
+  if (id.length > MAX_REACH_ID)
+    return `is ${id.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_ID} an id may have`
+  for (const character of id) {
+    const code = character.codePointAt(0) ?? 0
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029)
+      return `has a control character, U+${code.toString(16).toUpperCase().padStart(4, "0")}, in it`
+  }
+  return undefined
+}
+
+/** `text` for a message about it: its start, quoted, with "…" where it was cut at `max` characters. */
+const excerpt = (text: string, max = 40): string =>
+  `"${text.length <= max ? text : `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "")}…`}"`
+
 /**
  * A target a runbook uses by name, as an Azure tenant by what it is for:
  * "landing zone", "billing". A credential block lists them
@@ -1815,9 +1965,15 @@ export const roleEnvName = (env: string, role: string): string => `${env}${roleK
 
 /**
  * What a list of roles gets wrong, each as the issue a schema check
- * reports at the role's own `role`: none that names nothing, none whose key
- * is one `reserved` takes (the variable is the block's own), and none that
- * makes the variable of an earlier one. `at` is the roles' path in the props.
+ * reports at the role's own `role`, `label` or `when`: none that names
+ * nothing or is named past `MAX_REACH_ROLE_NAME`, none whose key is one
+ * `reserved` takes (the variable is the block's own), none that makes the
+ * variable of an earlier one, no label or `when` past `MAX_REACH_TEXT`, and
+ * no more than `MAX_REACH_ROLES` of them, said with how many there are.
+ * An id is not checked here: it may read a value, and the props are checked
+ * again once filled, which would fail the whole block for one role's id. It
+ * is checked where it is read (`Reach.idProblem`). `at` is the roles' path
+ * in the props.
  */
 export const reachRoleIssues = (
   roles: ReadonlyArray<ReachRole>,
@@ -1832,28 +1988,60 @@ export const reachRoleIssues = (
   },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<PropertyKey>; readonly issue: string }> => {
   const named = new Map<string, string>()
-  return roles.flatMap(({ role }, index) => {
-    const path = [...at, index, "role"]
-    const key = roleKey(role)
-    if (key === "") return [{ path, issue: "a role is named by letters or digits" }]
-    if (reserved.includes(key))
-      return [
-        {
-          path,
-          issue: `the role "${role}" would set ${env}${key}, which the block sets itself: name it something else`,
-        },
-      ]
-    const earlier = named.get(key)
-    named.set(key, earlier ?? role)
-    return earlier === undefined
-      ? []
-      : [
+  const many =
+    roles.length > MAX_REACH_ROLES
+      ? [
           {
-            path,
-            issue: `the roles "${earlier}" and "${role}" both set ${env}${key}: give each role its own name`,
+            path: [...at],
+            issue: `it lists ${roles.length} roles, at most ${MAX_REACH_ROLES}: each is a tenant the block checks`,
           },
         ]
-  })
+      : []
+  return [
+    ...many,
+    ...roles.flatMap(({ role, label, when }, index) => {
+      const path = [...at, index, "role"]
+      const long = (field: "label" | "when", text: string | undefined) =>
+        text !== undefined && text.length > MAX_REACH_TEXT
+          ? [
+              {
+                path: [...at, index, field],
+                issue: `the ${field} of the role ${excerpt(role)} is ${text.length.toLocaleString("en-US")} characters long, more than the ${MAX_REACH_TEXT} a line may have`,
+              },
+            ]
+          : []
+      const rest = [...long("label", label), ...long("when", when)]
+      if (role.length > MAX_REACH_ROLE_NAME)
+        return [
+          {
+            path,
+            issue: `the role ${excerpt(role)} is ${role.length.toLocaleString("en-US")} characters long: a role is named in at most ${MAX_REACH_ROLE_NAME}`,
+          },
+          ...rest,
+        ]
+      const key = roleKey(role)
+      if (key === "") return [{ path, issue: "a role is named by letters or digits" }, ...rest]
+      if (reserved.includes(key))
+        return [
+          {
+            path,
+            issue: `the role "${role}" would set ${env}${key}, which the block sets itself: name it something else`,
+          },
+          ...rest,
+        ]
+      const earlier = named.get(key)
+      named.set(key, earlier ?? role)
+      return earlier === undefined
+        ? rest
+        : [
+            {
+              path,
+              issue: `the roles "${earlier}" and "${role}" both set ${env}${key}: give each role its own name`,
+            },
+            ...rest,
+          ]
+    }),
+  ]
 }
 
 /**
@@ -1876,6 +2064,15 @@ export interface Reach<P> {
   /** What each role's variable starts with: `AZURE_TENANT_`. */
   readonly env: string
   readonly roles: (p: P) => ReadonlyArray<ReachRole>
+  /**
+   * Why an id, as a role gives it, is not one the provider takes, as a
+   * phrase for after the role's name ("is not a tenant ID or a domain
+   * name"), or none. The engine asks it, after `reachIdIssue`, of every id
+   * before the provider sees it, written out or read from a value: the
+   * role's row says why, and nothing asks the provider about it. Absent: any
+   * text within `reachIdIssue`.
+   */
+  readonly idProblem?: (id: string) => string | undefined
 }
 
 /**
@@ -1988,6 +2185,7 @@ type EachClass =
   | TaskBlock<unknown, string, AskedServices, string>
   | TaskQuestion<unknown, string, string, AskedServices>
   | ViewData<unknown, unknown, AskedServices>
+  | Lookup<unknown, AskedServices>
   | CredentialBlock<unknown>
 
 /** Whether `A` is a function. `never`, which extends every type, is not one. */
@@ -2050,6 +2248,7 @@ export const BEFORE_TRUST = {
   ask: false,
   templates: true,
   read: false,
+  answer: false,
   viewValues: true,
   showWhen: true,
   instruction: true,

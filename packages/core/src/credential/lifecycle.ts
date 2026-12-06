@@ -79,6 +79,15 @@ export function unmetName(name: string): string {
 }
 
 /**
+ * A target's text, an id, a name, a level or a role, as an approval carries
+ * it: `text` whole when it fits MAX_ROW_NAME, else its start and "…" in
+ * MAX_ROW_NAME in all, never ending in half a character (`cutText`).
+ */
+export function targetText(text: string): string {
+  return text.length <= MAX_ROW_NAME ? text : `${cutText(text, MAX_ROW_NAME - 1)}…`
+}
+
+/**
  * The block's look of a sign-in method (`MethodLook`), its markdown parsed
  * as the window walks it (`markdownTree`).
  */
@@ -127,15 +136,51 @@ export type MethodView = typeof MethodView.Type
  * Where a role's target stands: what a check last answered (`ReachStatus`),
  * `pending` while the id it reads has no value yet, `notNeeded` for an
  * optional role whose id is empty, `unchecked` before the first answer for
- * the id it has now.
+ * the id it has now, `invalid` for an id that is no target of the level
+ * (the row's message says why, and it has no id): the provider is never
+ * asked about it.
  */
 export const RowStatus = Schema.Literals([
   ...ReachStatus.literals,
   "pending",
   "notNeeded",
   "unchecked",
+  "invalid",
 ])
 export type RowStatus = typeof RowStatus.Type
+
+/**
+ * What each status of a role's row means, one entry each, so a status
+ * added to `RowStatus` fails the build until it says: whether a step that
+ * needs the role waits (`holdsRun`), whether a sign-in to the target may
+ * fix it (`signInFixes`: it wants the person, or the check could not
+ * tell), and why the target cannot be reached, as a phrase for after a
+ * comma (`why`), absent for a status that says it can be, or says nothing
+ * about it.
+ */
+const ROW_STATUS: {
+  readonly [S in RowStatus]: {
+    readonly holdsRun: boolean
+    readonly signInFixes: boolean
+    readonly why?: string
+  }
+} = {
+  reachable: { holdsRun: false, signInFixes: false },
+  needsMfa: { holdsRun: true, signInFixes: true, why: "which needs MFA" },
+  needsSignIn: { holdsRun: true, signInFixes: true, why: "which needs a sign-in" },
+  noAccess: { holdsRun: true, signInFixes: false, why: "which the sign-in has no access to" },
+  unknown: { holdsRun: true, signInFixes: true, why: "which couldn't be checked" },
+  pending: { holdsRun: false, signInFixes: false },
+  notNeeded: { holdsRun: false, signInFixes: false },
+  unchecked: { holdsRun: false, signInFixes: false },
+  invalid: { holdsRun: true, signInFixes: false, why: "whose ID can't be used" },
+}
+
+/** Whether a step that needs a role waits while its row has `status`: the sign-in cannot reach the target. */
+export const holdsRun = (status: RowStatus): boolean => ROW_STATUS[status].holdsRun
+
+/** Whether a sign-in to the target of a row with `status` may fix it. */
+export const signInFixes = (status: RowStatus): boolean => ROW_STATUS[status].signInFixes
 
 /**
  * Why a row's tenant cannot be reached, as a phrase for after a comma:
@@ -144,30 +189,8 @@ export type RowStatus = typeof RowStatus.Type
  * says why a run waits for a role uses it.
  */
 export function whyUnreached(status: RowStatus): string | undefined {
-  switch (status) {
-    case "needsMfa":
-      return "which needs MFA"
-    case "needsSignIn":
-      return "which needs a sign-in"
-    case "noAccess":
-      return "which the sign-in has no access to"
-    case "unknown":
-      return "which couldn't be checked"
-    case "reachable":
-    case "pending":
-    case "notNeeded":
-    case "unchecked":
-      return undefined
-  }
+  return ROW_STATUS[status].why
 }
-
-/**
- * The most characters (UTF-16 code units) of a role's id that the engine asks
- * a provider about: a tenant's GUID, or a domain name, which is at most 253.
- * Each id comes back in the provider's answer, which a line of 1 MiB bounds,
- * so a longer one is not asked about.
- */
-export const MAX_ROLE_ID_LENGTH = 256
 
 /** The most of a target's name, in UTF-16 code units, that a row keeps: a page of text, cut as a provider's words are. */
 export const MAX_ROW_NAME = 200
@@ -310,6 +333,13 @@ export const CredentialState = Schema.Union([
     needsSignIn: Schema.optionalKey(
       Schema.Struct({ ...Target.fields, message: Schema.optionalKey(Schema.String) }),
     ),
+    /**
+     * Why the last choice of a Ready block's change did not go through: the
+     * provider refused it or could not list the next level. The block keeps
+     * the login it had, and the picker stays at the level that was being
+     * chosen, for another choice or Cancel. Absent otherwise.
+     */
+    lastError: Schema.optionalKey(CredentialError),
   }),
   Schema.TaggedStruct("RequirementNotMet", {
     /**

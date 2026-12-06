@@ -57,7 +57,6 @@ import {
   type DetectSource,
   type MethodLook,
   type InstructionStep,
-  MAX_REACH_ROLES,
   ReachRole,
   reachRoleIssues,
   requiredTitle,
@@ -137,6 +136,23 @@ const OWN_TENANT_KEYS = ["ID", "NAME"]
 
 /** The provider's level whose targets the tenant roles name. */
 const TENANT_LEVEL = "tenant"
+
+/** A tenant ID: a GUID. */
+const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
+/** A label of a domain name: letters, digits and hyphens, not starting or ending with one. */
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu
+
+/**
+ * Why `id` is neither a tenant ID nor a domain name (`contoso.onmicrosoft.com`),
+ * which Azure takes for a tenant, as a phrase for after a role's name; none
+ * for either.
+ */
+export const tenantIdProblem = (id: string): string | undefined =>
+  TENANT_GUID.test(id) ||
+  (id.includes(".") && id.split(".").every((label) => DOMAIN_LABEL.test(label)))
+    ? undefined
+    : "is not a tenant ID or a domain name"
 
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
@@ -271,7 +287,7 @@ const AzureAuthProps = Schema.Struct({
     }),
   ),
   tenants: Schema.optionalKey(
-    Schema.Array(ReachRole).check(Schema.isMaxLength(MAX_REACH_ROLES)).annotate({
+    Schema.Array(ReachRole).annotate({
       description:
         "The tenants the runbook acts in, each by what it is for: `{ role, id?, label?, optional?, when? }`. A `Command` or `Check` names the roles it needs in `azureTenants`, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words, such as `AZURE_TENANT_LANDING_ZONE`. A role with no `id` is the tenant the block signed in at. An `id` may read a value, `{{ .outputs.pick.BillingTenantId }}`. `optional` makes an empty `id` mean the runbook does not need the tenant, and `when` says in words when it does. The block shows each, checks the sign-in can get a token there, and offers a sign-in to one that needs it. Nothing waits for what `tenants` reads, and a change to it does not start the sign-in over; a step that needs a role waits for what that role's `id` reads. `id` and `name` are the block's own, so no role is named either.",
     }),
@@ -351,7 +367,11 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
     methodLooks: LOOKS,
-    offersChange: true,
+    // Today's app offers Change tenant with neither the tenant nor the subscription pinned. A
+    // pinned subscription with a free tenant would pick a pair that may not exist.
+    offersChange: subscription === undefined || tenant !== undefined,
+    // A service principal is in the one tenant it signed in to.
+    changeFixedFor: { tenant: ["servicePrincipal"] },
   }
 }
 
@@ -420,5 +440,11 @@ export const azureAuth = defineCredential({
   request,
   instruction,
   cosmetic: ["title"],
-  reach: { prop: "tenants", level: TENANT_LEVEL, env: TENANT_ENV, roles: (p) => p.tenants ?? [] },
+  reach: {
+    prop: "tenants",
+    level: TENANT_LEVEL,
+    env: TENANT_ENV,
+    roles: (p) => p.tenants ?? [],
+    idProblem: tenantIdProblem,
+  },
 })

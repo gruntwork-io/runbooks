@@ -161,9 +161,28 @@ describe("step 3's fixtures", () => {
       ]),
     ).toEqual(
       ["a", "b", "c"].map(
-        (name) => `blocks/chapter/testdata/${name} is in neither opens nor unopened`,
+        (name) => `blocks/chapter/testdata/${name} is in none of opens, openedBy and unopened`,
       ),
     )
+    // A fixture another spec opens: named there as a string, and in no other list.
+    expect(
+      notDrivenProblems(
+        {
+          chapter: {
+            spec: "chapter.spec.ts",
+            opens: ["chapters"],
+            openedBy: { a: "chapter.spec.ts", b: "chapter.spec.ts" },
+            how: "",
+            unopened: { b: "why", c: "why" },
+          },
+        },
+        [...fixtures, "blocks/chapter/testdata/chapters/runbook_test.yml"],
+      ),
+    ).toEqual([
+      "blocks/chapter/testdata/b is in openedBy and in opens or unopened",
+      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/a",
+      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/b",
+    ])
   })
 
   it("expect an agent refused only in test cases they run", () => {

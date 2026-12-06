@@ -1216,6 +1216,16 @@ describe("the MCP tools", () => {
       expect(JSON.stringify(act?.inputSchema)).toContain('"SignInTo"')
       expect(act?.description).toContain("SignInTo")
       expect(act?.description).toContain("needsSignIn")
+      // The paragraph that says what a row is, which the action list alone does not.
+      expect(act?.description).toContain(
+        "has a row for each: its tenant, and whether the sign-in reaches it",
+      )
+      expect(act?.description).toContain(
+        "SignInTo takes a role of a row that needs a sign-in or MFA, or that could not be checked",
+      )
+      expect(act?.description).toContain(
+        "It is refused (InUse) while a run that uses the login is running",
+      )
       const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
       for (const key of [
         "reach",

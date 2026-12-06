@@ -5,6 +5,7 @@ import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
@@ -41,6 +42,7 @@ const viewOf = (
         readonly action: string
         readonly answer?: { readonly choice: string; readonly does: string }
         readonly nextRunVersion?: string
+        readonly target?: Record<string, string | null>
       }
     | undefined,
   rest: Record<string, unknown> = {},
@@ -97,6 +99,7 @@ function page(
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: (asked, approval, approve) =>
@@ -109,6 +112,8 @@ function page(
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
   render(
     <FollowingContext value={following}>
@@ -155,10 +160,57 @@ describe("an agent's request in its block's frame", () => {
     expect(request()?.textContent).not.toContain("already there")
   })
 
+  it("names the tenant an agent's sign-in to another is for, by its name and ID and the role, each invisible character in them marked", () => {
+    page(
+      viewOf(
+        {
+          approval: "a-1",
+          action: "SignInTo",
+          target: {
+            role: "bill\u202eing",
+            id: "00000000-0000-0000-0000-0000000fab01",
+            name: "Fake Fabrikam",
+          },
+        },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    const text = request()?.textContent ?? ""
+    expect(text).toContain("Fake Fabrikam")
+    expect(text).toContain("00000000-0000-0000-0000-0000000fab01")
+    expect(text).toContain("billU+202Eing")
+    expect(
+      Array.from(request()?.querySelectorAll("mark") ?? [], (mark) => mark.textContent),
+    ).toEqual(["U+202E"])
+  })
+
+  it("names the level and the target an agent's ChooseTarget asks for, and None for no target", () => {
+    page(
+      viewOf(
+        { approval: "a-1", action: "ChooseTarget", target: { level: "subscription", id: "sub-1" } },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    expect(request()?.textContent).toContain("subscription")
+    expect(request()?.textContent).toContain("sub-1")
+    cleanup()
+    page(
+      viewOf(
+        { approval: "a-1", action: "ChooseTarget", target: { level: "subscription", id: null } },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    expect(request()?.textContent).toContain("None")
+  })
+
   it.each([
     ["Confirm", "An AI agent asks to use the login found here."],
     ["SignIn", "An AI agent asks to sign in here."],
     ["ChooseTarget", "An AI agent asks to choose what this login works on"],
+    ["ChangeTarget", "An AI agent asks to change what this login works on, such as a tenant"],
     ["SignOut", "An AI agent asks to sign out of this login."],
   ])("says what a credential block's %s an agent asked for does", (action, said) => {
     page(viewOf({ approval: "a-1", action }, { class: "credential" }), {
