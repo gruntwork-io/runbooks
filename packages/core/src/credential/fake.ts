@@ -596,8 +596,7 @@ export const fakeCredentialPlugin =
             if (target !== undefined) selected.set(level, target)
           }
           for (const [level, target] of selected)
-            if (target !== null)
-              yield* needsInteraction(script, login, level, target, pins[level])
+            if (target !== null) yield* needsInteraction(script, login, level, target, pins[level])
           return selected
         })
 
