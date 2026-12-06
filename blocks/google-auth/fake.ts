@@ -60,7 +60,7 @@
  *
  * Unlike the plugin, it reads no key file or client file.
  */
-import { type FakeScript, trimLikeRust } from "@runbooks/core/credential/fake"
+import { type FakeScript, shownName, trimLikeRust } from "@runbooks/core/credential/fake"
 
 /** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
 const DEFAULT_SCOPES = [
@@ -97,7 +97,7 @@ const isName = (value: string): boolean =>
 const settingChecks = (settings: { readonly [setting: string]: string }): string | undefined => {
   const unknown = Object.keys(settings)
     .filter((name) => name !== "defaultRegion" && name !== "defaultZone")
-    .map((name) => (/^\w{1,64}$/.test(name) ? name : "(a name that is not an identifier)"))
+    .map(shownName)
     .sort()
   const bad = (name: string, what: string) => {
     const value = trimLikeRust(settings[name] ?? "")

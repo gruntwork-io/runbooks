@@ -1079,6 +1079,14 @@ const fieldValueOf = (config: Configured, state: SignedIn, field: string): strin
   return setting === undefined || setting === "" ? fallback.otherwise : setting
 }
 
+/**
+ * `name` as the plugins' `shown_name` lets an error show it: a name of at most
+ * 64 bytes made of letters, digits and underscores, which the empty name is,
+ * and any other as a placeholder, as it could be pasted material.
+ */
+export const shownName = (name: string): string =>
+  /^\w{0,64}$/.test(name) ? name : "(a name that is not an identifier)"
+
 /** A sign-in's fields as a plugin that trims them reads them (`FakeScript.trimmedFields`). */
 const trimmedFieldsOf = (fields: { readonly [name: string]: string }) =>
   Object.fromEntries(Object.entries(fields).map(([name, text]) => [name, trimLikeRust(text)]))

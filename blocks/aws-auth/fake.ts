@@ -23,7 +23,7 @@
  *   accounts, so the person chooses an account, then a role.
  * - Local Profile `fake-dev`: as the static key's user.
  */
-import type { FakeScript } from "@runbooks/core/credential/fake"
+import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 
 /** The longest region name the plugin takes, in bytes. */
 const MAX_REGION_LENGTH = 32
@@ -87,13 +87,16 @@ const regionCheck =
  * The plugin's check of the settings `configure` gets: it has one,
  * `defaultRegion`, which must be a region name. Every problem is in its
  * one refusal, joined by `; `, and a setting's name it shows only as an
- * identifier of 64 bytes or fewer.
+ * identifier of 64 bytes or fewer, each name once as the plugin's set holds it.
  */
 const settingChecks = (settings: { readonly [setting: string]: string }): string | undefined => {
-  const unknown = Object.keys(settings)
-    .filter((name) => name !== "defaultRegion")
-    .map((name) => (/^\w{1,64}$/.test(name) ? name : "(a name that is not an identifier)"))
-    .sort()
+  const unknown = [
+    ...new Set(
+      Object.keys(settings)
+        .filter((name) => name !== "defaultRegion")
+        .map(shownName),
+    ),
+  ].sort()
   const region = settings["defaultRegion"]
   const problems = [
     ...(unknown.length === 0
