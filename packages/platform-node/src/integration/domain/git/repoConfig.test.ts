@@ -591,12 +591,30 @@ describe("a checkout's own git config and hooks (real git)", () => {
   }
 
   /**
-   * Where the temporary folder can be, from a checkout: the empty folder is
-   * made in it, so git finds the checkout looking up from there.
+   * Where the temporary folder can be, from a checkout, each made by a
+   * function that gives its path: the empty folder is made in it, so git
+   * finds the checkout looking up from there.
    */
   const TEMPORARY_FOLDERS: ReadonlyArray<readonly [string, (checkout: string) => string]> = [
-    ["a folder in the checkout", (checkout) => path.join(checkout, "tmp")],
+    [
+      "a folder in the checkout",
+      (checkout) => {
+        const folder = path.join(checkout, "tmp")
+        fs.mkdirSync(folder)
+        return folder
+      },
+    ],
     ["the checkout's own folder", (checkout) => checkout],
+    [
+      "a link to a folder in the checkout",
+      (checkout) => {
+        const folder = path.join(checkout, "tmp")
+        fs.mkdirSync(folder)
+        const link = path.join(path.dirname(checkout), "tmp-link")
+        fs.symlinkSync(folder, link)
+        return link
+      },
+    ],
   ]
 
   describe("over http, to a server that asks for a login", () => {
@@ -729,7 +747,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
     for (const [where, temporaryFolderOf] of TEMPORARY_FOLDERS) {
       it(`lists a remote's refs with no credential helper of the checkout the temporary folder is in (${where}), and the user's still`, async () => {
         const temporary = temporaryFolderOf(repo)
-        fs.mkdirSync(temporary, { recursive: true })
         plain(repo, ["config", "credential.helper", `!${marker("repo-helper")}`])
         await plainMayFailAsync(temporary, ["ls-remote", "--refs", url])
         expect(ran("repo-helper")).toBe(true)
@@ -746,7 +763,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
 
       it(`lists the refs of the URL it is given, not of the one the checkout the temporary folder is in (${where}) rewrites it to`, async () => {
         const temporary = temporaryFolderOf(repo)
-        fs.mkdirSync(temporary, { recursive: true })
         const planted = path.join(tmp, "planted.git")
         plain(tmp, ["init", "-q", "--bare", planted])
         plain(repo, ["push", "-q", planted, "main:planted"])
@@ -792,7 +808,6 @@ describe("a checkout's own git config and hooks (real git)", () => {
   for (const [where, temporaryFolderOf] of TEMPORARY_FOLDERS) {
     it(`reads a config value from the user's config, not from the checkout the temporary folder is in (${where})`, async () => {
       const temporary = temporaryFolderOf(repo)
-      fs.mkdirSync(temporary, { recursive: true })
       plain(repo, ["config", "http.extraHeader", "X-Hostile: 1"])
       expect(plain(temporary, ["config", "--get", "http.extraHeader"])).toBe("X-Hostile: 1\n")
       expect(
