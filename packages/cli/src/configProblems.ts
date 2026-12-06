@@ -5,17 +5,18 @@
  */
 import path from "node:path"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
-import { markedInvisible } from "@runbooks/core/document/invisible"
+import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
 
 /**
  * `file` as the person named it: relative to where they ran the command,
  * when it is under it. Each character a reader doesn't see in it, such as
  * one in the name of a folder a runbook was cloned into, is written as its
- * code point: the path is printed to a terminal.
+ * code point, and so is a tab or a line break: the path is printed to a
+ * terminal, on one line.
  */
 export const shownPath = (file: string, cwd: string): string => {
   const relative = path.relative(cwd, file)
-  return markedInvisible(
+  return markedOneLine(
     relative === "" || relative.startsWith("..") || path.isAbsolute(relative) ? file : relative,
   )
 }

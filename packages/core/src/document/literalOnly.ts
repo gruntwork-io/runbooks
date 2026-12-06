@@ -110,6 +110,8 @@ const BLOCKED_ELEMENTS = new Set([
   "iframe",
   "frame",
   "frameset",
+  "fencedframe",
+  "portal",
   "object",
   "embed",
   "webview",

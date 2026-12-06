@@ -67,8 +67,13 @@ import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRen
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { secretValues } from "@runbooks/core/domain/vcs/redact"
+import { cutText } from "@runbooks/core/cut-text"
 import { providerWords, whyUnreached } from "@runbooks/core/credential/lifecycle"
-import { markedInvisible, markedKeepingColour } from "@runbooks/core/document/invisible"
+import {
+  markedInvisible,
+  markedKeepingColour,
+  markedOneLine,
+} from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
@@ -96,14 +101,14 @@ interface CaseOptions<R extends Registry> {
   readonly stop: Deferred.Deferred<void>
   /** What fuzz inputs are drawn from. */
   readonly fuzzSeed: string
+  /** With `verbose`, where each log line goes as it arrives: stderr. */
+  readonly log: (line: string) => Effect.Effect<void>
 }
 
 interface RunOptions<R extends Registry> extends CaseOptions<R> {
   readonly appVersion: string
   /** The environment `runbooks test` was started with. Each test case's `env` goes on top. */
   readonly env: Readonly<Record<string, string>>
-  /** With `verbose`, where each log line goes as it arrives: stderr. */
-  readonly log: (line: string) => Effect.Effect<void>
   /** What each test case's credential blocks sign in with. */
   readonly credentialProviders: Layer.Layer<CredentialProviders, never, FileSystem>
 }
@@ -926,6 +931,51 @@ function conditionNow(
   }
 }
 
+/** The longest value `--verbose` prints of an input, as today's runner cut it. */
+const MAX_INPUT_CHARS = 80
+
+/** A value as one line of at most `MAX_INPUT_CHARS`, each character a reader can't see written as its code point. */
+const inputShown = (value: FieldValue): string => {
+  const text = typeof value === "string" ? value : JSON.stringify(value)
+  return markedOneLine(
+    text.length > MAX_INPUT_CHARS ? `${cutText(text, MAX_INPUT_CHARS - 3)}...` : text,
+  )
+}
+
+/**
+ * What `--verbose` prints of a test case's inputs, once they are entered:
+ * a header, then each input as `block.field = value`, in order. A field
+ * that is not shown to be sensitive prints as `<redacted>`.
+ */
+const inputLines = (
+  client: CaseClient,
+  session: SessionId,
+  label: string,
+  testName: string,
+  answers: ReadonlyMap<string, Readonly<Record<string, FieldValue>>>,
+) =>
+  Effect.gen(function* () {
+    const entries: Array<readonly [string, string]> = []
+    for (const [id, values] of answers) {
+      const view = yield* client.GetBlock({ session, block: toBlockId(id), logLimit: 0 })
+      const fields = view.class === "form" || view.class === "task" ? (view.fields ?? []) : []
+      for (const [name, value] of Object.entries(values))
+        entries.push([
+          `${id}.${name}`,
+          fields.find((field) => field.name === name)?.sensitive === false
+            ? inputShown(value)
+            : "<redacted>",
+        ])
+    }
+    const prefix = markedOneLine(label)
+    return [
+      `${prefix} --- Test Inputs: ${markedOneLine(testName)} ---`,
+      ...entries
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, value]) => `${prefix}   ${markedOneLine(key)} = ${value}`),
+    ]
+  })
+
 /** The last lines of the block's latest run's log, as text. */
 const logOf = (s: Session, block: BlockId) =>
   Effect.gen(function* () {
@@ -1042,7 +1092,11 @@ const runStep = (
       }
     }
     const ran = ended.actual !== "skip" && ended.actual !== "missing"
-    const log = ran && (verbose || !passed) ? yield* logOf(s, toBlockId(step.block)) : undefined
+    // Only a task has a log, so a step that ended on another class's view, such as a
+    // sign-in the closing session ended, has none to ask a session that may be gone for.
+    const hasLog = ended.view === undefined || ended.view.class === "task"
+    const log =
+      ran && hasLog && (verbose || !passed) ? yield* logOf(s, toBlockId(step.block)) : undefined
     return yield* report(ended, passed, message, log)
   })
 
@@ -1629,7 +1683,7 @@ const openInProcess =
       const logs = options.verbose
         ? yield* streamLogs(client, session, (block, text) =>
             // A terminal draws these lines: the report's marks, and its colors kept, as for a failed step's log.
-            options.log(`${markedInvisible(loaded.label)} ${block} | ${markedKeepingColour(text)}`),
+            options.log(`${markedOneLine(loaded.label)} ${block} | ${markedKeepingColour(text)}`),
           )
         : undefined
       yield* Effect.addFinalizer(() =>
@@ -1644,19 +1698,15 @@ const openInProcess =
       })
     })
 
-/**
- * One test case, in the session `open` gives it: its inputs entered, then
- * each step in order, then its assertions. However it ends, its report
- * says how; the session closes with the scope.
- */
-export const runCase = <R extends Registry, E, Q>(
+/** One test case, begun at `started`, as `runCase` runs it. */
+const runCaseFrom = <R extends Registry, E, Q>(
+  started: bigint,
   options: CaseOptions<R>,
   loaded: Loaded,
   test: TestCase,
   open: OpenCase<E, Q>,
-): Effect.Effect<TestCaseReport, never, FileSystem | Exclude<Q, Scope.Scope>> =>
+) =>
   Effect.gen(function* () {
-    const started = yield* Clock.monotonicTimeNanos
     const notBuilt = notBuiltForFile(loaded.testFile) ?? notBuiltForCase(test)
     if (notBuilt !== undefined) return yield* failedCase(test.name, started, notBuilt)
     // As today's runner: every input is drawn before anything runs.
@@ -1695,6 +1745,15 @@ export const runCase = <R extends Registry, E, Q>(
       )
       if (invalid.length > 0) invalidInputs.set(toBlockId(id), invalid)
     }
+    if (options.verbose && answers.success.size > 0)
+      for (const line of yield* inputLines(
+        client,
+        session,
+        loaded.label,
+        test.name,
+        answers.success,
+      ))
+        yield* options.log(line)
 
     const s: Session = {
       client,
@@ -1751,12 +1810,26 @@ export const runCase = <R extends Registry, E, Q>(
       steps: reports,
       assertions,
     } satisfies TestCaseReport
-  }).pipe(
-    Effect.scoped,
-    // Anything the engine or the file system refuses fails this test case, not the run.
-    Effect.catchCause((cause) =>
-      Effect.flatMap(Clock.monotonicTimeNanos, (now) =>
-        failedCase(test.name, now, `runbooks test could not run it: ${Cause.pretty(cause)}`),
+  })
+
+/**
+ * One test case, in the session `open` gives it: its inputs entered, then
+ * each step in order, then its assertions. However it ends, its report
+ * says how, with the time it ran from its start; the session closes with
+ * the scope.
+ */
+export const runCase = <R extends Registry, E, Q>(
+  options: CaseOptions<R>,
+  loaded: Loaded,
+  test: TestCase,
+  open: OpenCase<E, Q>,
+): Effect.Effect<TestCaseReport, never, FileSystem | Exclude<Q, Scope.Scope>> =>
+  Effect.flatMap(Clock.monotonicTimeNanos, (started) =>
+    runCaseFrom(started, options, loaded, test, open).pipe(
+      Effect.scoped,
+      // Anything the engine or the file system refuses fails this test case, not the run.
+      Effect.catchCause((cause) =>
+        failedCase(test.name, started, `runbooks test could not run it: ${Cause.pretty(cause)}`),
       ),
     ),
   )

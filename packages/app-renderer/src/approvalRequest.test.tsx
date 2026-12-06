@@ -351,21 +351,21 @@ describe("an agent's request in its block's frame", () => {
       expect(drawnIn()).toEqual(["body"])
     })
 
-    it("turns Approve off, and says why, while the window shows another next run than the one asked", async () => {
+    it("turns Approve off, and says why without claiming the run changed, while the window shows another next run than the one asked", async () => {
       const user = userEvent.setup()
       const { answered } = page(viewOf({ ...RUN, nextRunVersion: ASKED }), {
         block: SCRIPTED,
         shown: nextRunAt(OTHER, "Bob"),
       })
       expect(request()?.textContent).toContain(
-        "What it would run changed since the agent asked, so it can't be approved. The request goes, and the agent can ask again.",
+        "This window shows a different run than the one the agent asked about, so it can't approve yet. If the run changed, the request goes and the agent can ask again.",
       )
       // Approve stays focusable, does nothing, and is described by why.
       const approve = screen.getByRole("button", { name: "Approve" })
       expect(approve.getAttribute("aria-disabled")).toBe("true")
       expect(approve).toHaveProperty("disabled", false)
       const why = document.getElementById(approve.getAttribute("aria-describedby") ?? "")
-      expect(why?.textContent).toContain("What it would run changed since the agent asked")
+      expect(why?.textContent).toContain("shows a different run than the one the agent asked about")
       expect(why?.getAttribute("role")).toBe("status")
       await user.click(approve)
       expect(answered).toEqual([])
@@ -386,7 +386,9 @@ describe("an agent's request in its block's frame", () => {
       })
       expect(drawnIn()).toEqual(["request"])
       expect(request()?.querySelector(".next-run-vars")?.textContent).toBe("NAMEAda")
-      expect(request()?.textContent).not.toContain("changed since the agent asked")
+      expect(request()?.textContent).not.toContain(
+        "a different run than the one the agent asked about",
+      )
       expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
       expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", false)
     })

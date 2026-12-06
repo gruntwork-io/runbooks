@@ -38,8 +38,8 @@ import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer
 import type { BoilerplateRendererShape } from "@runbooks/core/services/BoilerplateRenderer"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { drainOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
-import type { SpawnedProcess } from "@runbooks/core/services/ProcessSpawner"
+import { drainOutput, ProcessSpawner, stdoutWithin } from "@runbooks/core/services/ProcessSpawner"
+import type { OutputBounds, SpawnedProcess } from "@runbooks/core/services/ProcessSpawner"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import { RenderError } from "@runbooks/core/errors"
 import { checkWrites } from "./boilerplateWrites.ts"
@@ -129,6 +129,14 @@ export interface BoilerplateCli {
   readonly whenMissing: string
 }
 
+/**
+ * How much the CLI may print on standard output before Runbooks stops it:
+ * 65,536 characters and 1,000 lines. It prints nothing when a render
+ * succeeds, and nothing reads its stdout: 0 characters in each of the 30
+ * renders `runbooks test testdata/...` makes.
+ */
+const CLI_STDOUT_BOUNDS: OutputBounds = { chars: 65_536, lines: 1_000 }
+
 /** What to do about a render stopped for its memory: the CLI holds one file whole. */
 const LESS_MEMORY =
   "Make the template render less, or split its largest file into several: the CLI holds a file whole while it renders it."
@@ -165,9 +173,20 @@ function runBoilerplateCli(
     // Wait for the subprocess to finish and map its exit code.
     const awaitExit = (proc: SpawnedProcess) =>
       Effect.gen(function* () {
-        // Drain output: stdout is the data asked for, stderr the error
-        // detail a failure quotes, as much of it as a failure keeps.
-        const { stdout, stderr } = yield* drainOutput(proc.output)
+        // Drain output: stdout, within CLI_STDOUT_BOUNDS, and stderr, the
+        // error detail a failure quotes, as much of it as a failure keeps.
+        const { stdout, stderr } = yield* drainOutput(
+          stdoutWithin(proc.output, CLI_STDOUT_BOUNDS),
+        ).pipe(
+          Effect.catchTag("OutputTooLarge", (error) =>
+            Effect.fail(
+              new RenderError({
+                message: `Runbooks stopped ${label}: ${error.message}.`,
+                cause: error,
+              }),
+            ),
+          ),
+        )
 
         const code = yield* proc.exitCode
         if (yield* proc.overMemoryLimit)

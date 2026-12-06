@@ -108,6 +108,8 @@ const diffOf = (folder: string, file: Listed, entry: DiffEntry | undefined, room
     if (file.folder)
       return unreadable("It is a folder git lists as one entry: a repository of its own.", entry)
     if (entry?.isBinary === true) return kept({ _tag: "Binary" }, entry)
+    // git's diff held none of a committed text this long, which the window doesn't show.
+    if (entry?.originalTooLarge === true) return kept({ _tag: "TooLarge" }, entry)
     const before = file.change === "created" ? "" : entry?.originalContent
     if (before === undefined) return unreadable("git could not give its committed version.", entry)
     if (Buffer.byteLength(before) > LIMITS.maxRepositoryFileBytes)

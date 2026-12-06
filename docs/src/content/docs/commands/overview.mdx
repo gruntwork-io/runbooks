@@ -4,7 +4,7 @@ sidebar:
   order: 1
 ---
 
-Runbooks is a desktop app. Start it with a local path or a remote URL on its command line, and it opens that runbook. The `runbooks` command will start it that way once `runbooks open` is built: today `runbooks open`, and `runbooks` with no command, print "not built yet" and exit 1.
+Runbooks is a desktop app. Start it with a local path or a remote URL on its command line, and it opens that runbook. The [`runbooks` command](/intro/installation/#installing-the-runbooks-command) the app installs starts it that way: `runbooks open <source>`. The CLI in the app's `bin` folder has no `open` yet: there, `runbooks open`, and `runbooks` with no command, print "not built yet" and exit 1.
 
 - [`runbooks open`](/commands/open/) opens a runbook in the desktop app.
 - [Watch mode](/commands/watch/) reloads a runbook while you author it.
@@ -14,7 +14,7 @@ Runbooks is a desktop app. Start it with a local path or a remote URL on its com
 
 ## Launching from the command line
 
-Until `runbooks open` is built, start the app itself with the runbook's source, as [Until `runbooks open` is built](/commands/open/#until-runbooks-open-is-built) says. The app opens the runbook in its most recent [session](/commands/sessions/#resuming-a-session). Started with no source, it shows the welcome screen. When the runbook doesn't open, such as for a path with nothing there, the app shows the welcome screen with a notice above it that says why, and writes the reason to standard error. See [`runbooks open`](/commands/open/#what-it-does).
+Run `runbooks open <source>`, or start the app itself with the runbook's source, as [Starting the app without the `runbooks` command](/commands/open/#starting-the-app-without-the-runbooks-command) says. The app opens the runbook in its most recent [session](/commands/sessions/#resuming-a-session). Started with no source, it shows the welcome screen. When the runbook doesn't open, such as for a path with nothing there, the app shows the welcome screen with a notice above it that says why, and writes the reason to standard error. See [`runbooks open`](/commands/open/#what-it-does).
 
 ## Remote URLs
 

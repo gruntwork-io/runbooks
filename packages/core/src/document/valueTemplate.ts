@@ -97,13 +97,16 @@ export interface ActionSpan {
  * read. Every reader of a template's actions reads them here.
  */
 export function* actionSpans(text: string): Generator<ActionSpan | UnclosedAction> {
+  // How the scans for each action's end have read the text (`actionEnd`), made once there is a `{{`.
+  let taken: Uint8Array | undefined
   let at = 0
   while (true) {
     const start = text.indexOf("{{", at)
     if (start < 0) return
     const trimBefore = text[start + 2] === "-" && isSpace(text[start + 3])
     const codeStart = start + (trimBefore ? 3 : 2)
-    const close = actionEnd(text, codeStart)
+    taken ??= new Uint8Array(text.length)
+    const close = actionEnd(text, codeStart, taken)
     if (close < 0) {
       yield { _tag: "Unclosed", start }
       at = start + 2
@@ -315,18 +318,58 @@ const TRAILING_SPACE = /[ \t\r\n]+$/
 const isSpace = (char: string | undefined) =>
   char === " " || char === "\t" || char === "\r" || char === "\n"
 
-/** The index of the `}}` that closes the action whose code starts at `start`, or -1. */
-function actionEnd(text: string, start: number): number {
+/**
+ * How a scan for an action's `}}` reads the text at an index: as code, as a
+ * comment, as code after a comment, or inside a constant, by its quote. Each
+ * is a bit of the byte `taken` holds for the index.
+ */
+const CODE = 1
+const COMMENT = 2
+const AFTER_COMMENT = 4
+const DOUBLE_QUOTED = 8
+const SINGLE_QUOTED = 16
+const RAW_QUOTED = 32
+
+/** How a scan reads inside the constant that opens with `quote`. */
+const readingConstant = (quote: string | undefined): number =>
+  quote === '"' ? DOUBLE_QUOTED : quote === "'" ? SINGLE_QUOTED : RAW_QUOTED
+
+/** Whether a scan read the index `at` as `reading` before, marking that it is read so now. */
+function readBefore(taken: Uint8Array, at: number, reading: number): boolean {
+  const before = taken[at] ?? 0
+  taken[at] = before | reading
+  return (before & reading) !== 0
+}
+
+/**
+ * The index of the `}}` that closes the action whose code starts at `start`, or -1.
+ *
+ * `taken` is shared by the scans of one text. It holds, for each index, the
+ * ways a scan has read it. A scan goes on from an index as any scan that
+ * read it that way did, so one that reaches an index an earlier scan read
+ * that way ends as that scan did, without a `}}`: a scan that found one is
+ * followed only by scans that start after it. A text is read once in each
+ * way an index can be read, where a scan from each `{{` read it again from
+ * each, as `{{ ` repeated before a stray `"` made it.
+ */
+function actionEnd(text: string, start: number, taken: Uint8Array): number {
   let at = start
   while (at < text.length && isSpace(text[at])) at++
+  let reading = CODE
   if (text.startsWith("/*", at)) {
-    const end = text.indexOf("*/", at + 2)
-    return end < 0 ? -1 : text.indexOf("}}", end + 2)
+    reading = COMMENT
+    at += 2
   }
   while (at < text.length) {
+    if (readBefore(taken, at, reading)) return -1
     const char = text[at]
-    if (char === "`" || char === '"' || char === "'") {
-      at = constantEnd(text, at)
+    if (reading === COMMENT) {
+      if (text.startsWith("*/", at)) {
+        reading = AFTER_COMMENT
+        at += 2
+      } else at++
+    } else if (reading === CODE && (char === "`" || char === '"' || char === "'")) {
+      at = constantEnd(text, at, taken)
       if (at < 0) return -1
     } else if (text.startsWith("}}", at)) return at
     else at++
@@ -359,11 +402,17 @@ export function blankConstants(code: string): string {
   return kept.join("")
 }
 
-/** The index after the constant that starts with the quote at `start`, or -1. */
-function constantEnd(text: string, start: number): number {
+/**
+ * The index after the constant that starts with the quote at `start`, or -1.
+ * With `taken`, a constant read at an index the scans read before as one
+ * has no end either (`actionEnd`).
+ */
+function constantEnd(text: string, start: number, taken?: Uint8Array): number {
   const quote = text[start]
+  const reading = readingConstant(quote)
   let at = start + 1
   while (at < text.length) {
+    if (taken !== undefined && readBefore(taken, at, reading)) return -1
     const char = text[at]
     if (char === quote) return at + 1
     if (quote !== "`" && char === "\\") at++
