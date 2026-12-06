@@ -93,14 +93,31 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
 }
 
 /**
- * The plugin's check of an `env` source's prefix: upper-case letters,
- * digits and underscores, starting with a letter and ending with an
- * underscore. It shows the first 64 characters.
+ * The plugin's check of the sources: the first it can't read, in the order
+ * given. An `env` prefix is upper-case letters, digits and underscores,
+ * starting with a letter and ending with an underscore (empty is none); AWS
+ * names no source. Each shows the first 64 characters of what it refuses.
  */
-const prefixCheck = (prefix: string): string | undefined =>
-  /^[A-Z][A-Z0-9_]*_$/.test(prefix)
-    ? undefined
-    : `the env source's prefix ${debugQuoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
+const sourcesCheck = (
+  sources: ReadonlyArray<{
+    readonly kind: string
+    readonly prefix?: string
+    readonly name?: string
+  }>,
+): string | undefined => {
+  for (const source of sources) {
+    if (source.kind === "named")
+      return `AWS has no detection source named ${debugQuoted(
+        Array.from(source.name ?? "")
+          .slice(0, 64)
+          .join(""),
+      )}: it reads env and an earlier block's values`
+    const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
+    if (prefix !== "" && !/^[A-Z][A-Z0-9_]*_$/.test(prefix))
+      return `the env source's prefix ${debugQuoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
+  }
+  return undefined
+}
 
 /** The plugin's check of an account pin: 12 digits. It shows the first 32 characters. */
 const accountPinCheck = (id: string): string | undefined =>
@@ -185,7 +202,7 @@ export const AWS_FAKE: FakeScript = {
     ssoStartUrl: startUrlCheck,
   },
   settingChecks,
-  prefixCheck,
+  sourcesCheck,
   missingFields: (method, missing) => `the ${method} method needs ${missing.join(", ")}`,
   constraintsCheck,
   methods: [

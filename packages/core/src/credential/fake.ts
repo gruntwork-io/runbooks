@@ -364,12 +364,13 @@ export interface FakeScript {
     requirements: ReadonlyArray<Wire.Requirement>,
   ) => string | undefined
   /**
-   * What the real plugin checks of an `env` source's prefix, as the words
-   * of its refusal, none for one it reads. A detect with a source it
-   * refuses answers `invalidParams` with them, before it reads any. An
-   * empty prefix is none.
+   * What the real plugin checks of the sources a `detect` names, before it
+   * reads any, as the words of its refusal: an `env` prefix it won't read, a
+   * named source it lacks. A `detect` with a source it refuses answers
+   * `invalidParams` with them. Absent: a named source the script lacks is
+   * refused in the fake's own words, and every prefix is read.
    */
-  readonly prefixCheck?: (prefix: string) => string | undefined
+  readonly sourcesCheck?: (sources: ReadonlyArray<Wire.Source>) => string | undefined
   readonly methods: ReadonlyArray<FakeMethod>
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
@@ -866,18 +867,15 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.DetectParams, params, "detect")
           yield* checkConstraints(script, "detect", wire.pins, wire.requirements)
-          for (const source of wire.sources) {
-            const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
-            const refused = prefix === "" ? undefined : script.prefixCheck?.(prefix)
-            if (refused !== undefined) return yield* invalid(refused)
-          }
+          const unreadable = script.sourcesCheck?.(wire.sources)
+          if (unreadable !== undefined) return yield* invalid(unreadable)
           // A script that names no token value has none to find.
           const tokenNames = [
             script.tokenVariable ?? fakeName(script, "token")[0],
             ...(script.moreTokenVariables ?? []),
           ].filter((name): name is string => name !== undefined)
           const trim = script.trimmedFields === true
-          let unreadable: string | undefined
+          let unreadableRegion: string | undefined
           for (const source of wire.sources) {
             const named = script.named ?? {}
             if (source.kind === "named" && !Object.hasOwn(named, source.name))
@@ -909,7 +907,7 @@ export const fakeCredentialPlugin =
             const read = readSource(script, source, environment)
             if (read === undefined) continue
             if (read.unreadable !== undefined) {
-              unreadable ??= read.unreadable
+              unreadableRegion ??= read.unreadable
               continue
             }
             const login = loginOf(script, found.token)
@@ -937,7 +935,7 @@ export const fakeCredentialPlugin =
             )
             return { found: true, identity: identityOf(state), source: found.source }
           }
-          if (unreadable !== undefined) return yield* invalid(unreadable)
+          if (unreadableRegion !== undefined) return yield* invalid(unreadableRegion)
           return { found: false }
         })
 
