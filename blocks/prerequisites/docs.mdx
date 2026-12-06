@@ -262,6 +262,7 @@ tests:
 - The block needs a `title`. Before, it defaulted to "Tools this runbook needs".
 - The check reads PATH again from your login shell before every check, and says under the block's description when it couldn't; the window says so too, in a notice at the top, until a read ends well or you dismiss it. Before, it read PATH again only when a tool was missing, and said so only in its log. Runbooks also reads it again each time its window comes to the front, for every script.
 - The check runs with the environment Runbooks started with, the variables of the blocks it names in `envFrom`, and its own `env`. Before, it ran with the session's environment, which held every variable earlier blocks exported.
+- `awsAuthId`, `googleAuthId`, `azureAuthId`, `githubAuthId` and `gitAuthId` work as more `envFrom` sources, each with a warning that gives the `envFrom` to write. Before, the block had none of these props.
 - The block shows each tool's version command, before the runbook is trusted. Before, the commands showed only in instruction mode.
 - An argument in `versionArgs` that reads a value is a configuration error. Before, it reached the tool as text.
 - An argument in `versionArgs` with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters is a configuration error, which names it. Before, the check ran it.

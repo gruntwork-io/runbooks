@@ -156,7 +156,7 @@ Earlier versions waited forever for a block that read `{{ .inputs.region.name }}
 
 ## `envFrom` replaces the `*AuthId` props
 
-Earlier versions named credentials with five props: `awsAuthId`, `googleAuthId`, `azureAuthId`, `githubAuthId` and `gitAuthId`. Now one ordered list, `envFrom`, names every block a script takes variables from, auth blocks and scripts alike. On a Command, Check or Finish, each `*AuthId` still works as one more `envFrom` source, after `envFrom`'s own, with a warning that gives the `envFrom` to write:
+Earlier versions named credentials with five props: `awsAuthId`, `googleAuthId`, `azureAuthId`, `githubAuthId` and `gitAuthId`. Now one ordered list, `envFrom`, names every block a script takes variables from, auth blocks and scripts alike. On a block that takes `envFrom`, which is a Command, Check, Finish, Prerequisites, GitClone or GitPullRequest, each `*AuthId` that isn't the block's own prop still works as one more `envFrom` source, after `envFrom`'s own, with a warning that gives the `envFrom` to write:
 
 ```text
 `awsAuthId` still works, and `envFrom` replaces it: envFrom={["aws"]} passes the same variables.
