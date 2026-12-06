@@ -195,3 +195,58 @@ describe("the AWS fake's refusal of a sign-in's fields", () => {
     )
   })
 })
+
+describe("the AWS fake's values for a run", () => {
+  /** What `env` gives a run, by name: its value, whether it is sensitive, and where it goes. */
+  const runOf = async (answer: Promise<FakeAnswer>) => {
+    const answered = await answer
+    if (!("result" in answered)) throw new Error(`refused: ${answered.refusal.message}`)
+    const values = (
+      answered.result as {
+        values: ReadonlyArray<{ name: string; value: string; sensitive: boolean; to: string[] }>
+      }
+    ).values
+    return Object.fromEntries(
+      values.map(({ name, value, sensitive, to }) => [name, { value, sensitive, to }]),
+    )
+  }
+  const BOTH = ["env", "output"]
+  const SECRET = "fake-aws-secret-0001"
+
+  it("gives the keys a sign-in typed, as typed, with no session token for keys that have none", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    await session.signIn("credentials", { accessKeyId: "AKIATYPED", secretAccessKey: SECRET })
+    expect(await runOf(session.call("env", {}))).toEqual({
+      AWS_ACCESS_KEY_ID: { value: "AKIATYPED", sensitive: false, to: BOTH },
+      AWS_SECRET_ACCESS_KEY: { value: SECRET, sensitive: true, to: BOTH },
+      // The variable is left unset; the output is empty.
+      AWS_SESSION_TOKEN: { value: "", sensitive: true, to: ["output"] },
+      AWS_REGION: { value: "us-east-1", sensitive: false, to: BOTH },
+    })
+  })
+
+  it("gives the session token a sign-in typed, to the run and the outputs", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    await session.signIn("credentials", {
+      accessKeyId: "ASIATYPED",
+      secretAccessKey: "fake-aws-role-0001",
+      sessionToken: "typed-token",
+    })
+    expect(await runOf(session.call("env", {}))).toMatchObject({
+      AWS_ACCESS_KEY_ID: { value: "ASIATYPED", sensitive: false, to: BOTH },
+      AWS_SESSION_TOKEN: { value: "typed-token", sensitive: true, to: BOTH },
+    })
+  })
+
+  it("gives a login a source held its own keys, and an empty session token to the outputs when the source has none", async () => {
+    const { session } = await openFake(AWS_FAKE, {
+      environment: { AWS_ACCESS_KEY_ID: "AKIASOURCE", AWS_SECRET_ACCESS_KEY: SECRET },
+    })
+    await session.detect([{ kind: "env" }])
+    expect(await runOf(session.call("env", {}))).toMatchObject({
+      AWS_ACCESS_KEY_ID: { value: "AKIASOURCE", sensitive: false, to: BOTH },
+      AWS_SECRET_ACCESS_KEY: { value: SECRET, sensitive: true, to: BOTH },
+      AWS_SESSION_TOKEN: { value: "", sensitive: true, to: ["output"] },
+    })
+  })
+})
