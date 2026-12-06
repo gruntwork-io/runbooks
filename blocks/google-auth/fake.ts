@@ -149,8 +149,28 @@ const clientRefusal = (
   return NO_CLIENT
 }
 
-/** The gcloud configurations the fake's machine has. Any other name is one that is gone. */
-const GCLOUD_CONFIGURATIONS = ["default", "dev", "production"]
+/** Who the Application Default Credentials are on the fake's machine, as `configure` finds out from tokeninfo. */
+export type GcloudAdc =
+  | { readonly kind: "user"; readonly account: string }
+  | { readonly kind: "tokeninfoFails" }
+  | { readonly kind: "serviceAccount" }
+
+/** The fake's machine: its gcloud configurations, and who its Application Default Credentials are. */
+export interface GcloudMachine {
+  /** In gcloud's order, each with the account it is set up for, when it has one. Any other name is one that is gone. */
+  readonly configurations: ReadonlyArray<{ readonly name: string; readonly account?: string }>
+  readonly adc: GcloudAdc
+}
+
+/** The machine `GOOGLE_FAKE` has: the account of the gcloud tab's login holds two configurations, and another account one. */
+const DEFAULT_MACHINE: GcloudMachine = {
+  configurations: [
+    { name: "default", account: "fake-gcloud@example.com" },
+    { name: "dev", account: "fake-gcloud@example.com" },
+    { name: "production", account: "ops@example.com" },
+  ],
+  adc: { kind: "user", account: "fake-gcloud@example.com" },
+}
 
 /** The most characters of a configuration's name, escaped, the plugin's warning holds before its ellipsis. */
 const MAX_WARNED_NAME = 256
@@ -209,7 +229,8 @@ const staleConfigurationWarning = (name: string): string =>
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
 
-export const GOOGLE_FAKE: FakeScript = {
+/** The fake Google provider on `machine`. */
+export const googleFake = (machine: GcloudMachine): FakeScript => ({
   prefix: "GOOGLE",
   // A login is found by its token in GOOGLE_CREDENTIALS, which the plugin reads and never sets.
   tokenVariable: "GOOGLE_CREDENTIALS",
@@ -261,7 +282,7 @@ export const GOOGLE_FAKE: FakeScript = {
       staleSetting: {
         variable: "CLOUDSDK_ACTIVE_CONFIG_NAME",
         field: "configuration",
-        exists: GCLOUD_CONFIGURATIONS,
+        exists: machine.configurations.map(({ name }) => name),
         signsInAs: "fake-google-adc-0001",
         warning: staleConfigurationWarning,
       },
@@ -334,4 +355,6 @@ export const GOOGLE_FAKE: FakeScript = {
     },
   ],
   file: true,
-}
+})
+
+export const GOOGLE_FAKE = googleFake(DEFAULT_MACHINE)
