@@ -39,6 +39,29 @@ const devServerNonce: Plugin = {
   config: () => ({ html: { cspNonce: DEV_SERVER_NONCE } }),
 }
 
+/**
+ * The syntax worker (packages/app-renderer/src/files/syntaxWorker.ts) runs
+ * where there is no document. refractor decodes entities with
+ * decode-named-character-reference, whose browser build makes an element
+ * as it loads, and so stops the worker: this takes the package's build for
+ * a worker, which decodes from a table. A build's worker bundle takes it
+ * from `worker.plugins`. The dev server serves the worker's packages from
+ * pre-bundles, which no plugin of the page reaches, so it takes it from
+ * `optimizeDeps`; the page's own copy of the package, in the same
+ * pre-bundles, is the table build too, there.
+ */
+const workerBuilds = (): Plugin => ({
+  name: "runbooks:worker-builds",
+  enforce: "pre",
+  async resolveId(source, importer, options) {
+    if (source !== "decode-named-character-reference") return null
+    const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+    return resolved === null
+      ? null
+      : { ...resolved, id: resolved.id.replace(/index\.dom\.js$/, "index.js") }
+  },
+})
+
 export default defineConfig({
   main: {
     define: { __RUNBOOKS_VERSION__: JSON.stringify(appVersion()) },
@@ -88,6 +111,14 @@ export default defineConfig({
     plugins: [reactWithCompiler(), tailwindcss(), devServerNonce],
     // The palette's version row (packages/app-renderer/src/main.tsx).
     define: { __RUNBOOKS_VERSION__: JSON.stringify(appVersion()) },
+    worker: { plugins: () => [workerBuilds()] },
+    optimizeDeps: {
+      // The page's modules don't import the worker's packages: it is a
+      // module of its own, started by URL (files/syntax.tsx). Naming it
+      // has the server pre-bundle them as it starts.
+      entries: ["index.html", "src/files/syntaxWorker.ts"],
+      rolldownOptions: { plugins: [workerBuilds()] },
+    },
     build: {
       outDir: path.join(OUT, "renderer"),
       rolldownOptions: {

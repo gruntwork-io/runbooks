@@ -15,6 +15,12 @@
  * typing asks the forge (`useSearched`). Each list is loaded when the panel
  * opens, and a list that fails says why under its box, never as an empty
  * list.
+ *
+ * A name a forge gives, which anyone with push access can set for a branch
+ * or a tag, is drawn with each invisible character, tab and line break
+ * marked (`markedOneLine`), in a list and in the box that holds the pick, so
+ * none reorders or hides what is read. The form is filled with the name as
+ * the forge gave it.
  */
 import {
   Check as Tick,
@@ -26,6 +32,7 @@ import {
   Tag,
 } from "lucide-react"
 import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react"
+import { markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { cn } from "@runbooks/ui/cn"
 import {
@@ -338,7 +345,7 @@ export function RepositoryBrowser({
                 ) : owner === undefined ? (
                   muted(`Select ${words.ownerOne}...`)
                 ) : (
-                  <span className="text-foreground truncate">{owner.path}</span>
+                  <span className="text-foreground truncate">{markedOneLine(owner.path)}</span>
                 )
               }
             >
@@ -367,7 +374,7 @@ export function RepositoryBrowser({
                           owner?.path === each.path ? "opacity-100" : "opacity-0",
                         )}
                       />
-                      <span className="text-foreground truncate">{each.path}</span>
+                      <span className="text-foreground truncate">{markedOneLine(each.path)}</span>
                       {each.kind === "user" && (
                         <span className={cn(DEFAULT_BADGE, "ml-auto")}>personal</span>
                       )}
@@ -399,7 +406,9 @@ export function RepositoryBrowser({
                 ) : repository !== "" ? (
                   <span className="flex items-center gap-2 truncate">
                     {chosen?.private === true && <Lock className="size-3 text-muted-foreground" />}
-                    <span className="text-foreground">{insideOwner(repository, owner)}</span>
+                    <span className="text-foreground">
+                      {markedOneLine(insideOwner(repository, owner))}
+                    </span>
                   </span>
                 ) : (
                   muted(
@@ -440,7 +449,7 @@ export function RepositoryBrowser({
                       />
                       {each.private && <Lock className="size-3 text-muted-foreground shrink-0" />}
                       <span className="text-foreground truncate">
-                        {insideOwner(each.path, owner)}
+                        {markedOneLine(insideOwner(each.path, owner))}
                       </span>
                     </CommandItem>
                   ))}
@@ -526,7 +535,7 @@ function RefPicker({
               ) : (
                 <GitBranch className="size-3 text-muted-foreground" />
               )}
-              <span className="text-foreground">{selected}</span>
+              <span className="text-foreground">{markedOneLine(selected)}</span>
               {isDefault(selectedRef) && <span className={DEFAULT_BADGE}>default</span>}
             </span>
           ) : (
@@ -561,7 +570,7 @@ function RefPicker({
                   )}
                 />
                 <GitBranch className="size-3 text-muted-foreground shrink-0" />
-                <span className="text-foreground truncate">{each.name}</span>
+                <span className="text-foreground truncate">{markedOneLine(each.name)}</span>
                 {isDefault(each) && <span className={cn(DEFAULT_BADGE, "ml-auto")}>default</span>}
               </CommandItem>
             ))}
@@ -583,7 +592,7 @@ function RefPicker({
                   )}
                 />
                 <Tag className="size-3 text-muted-foreground shrink-0" />
-                <span className="text-foreground truncate">{each.name}</span>
+                <span className="text-foreground truncate">{markedOneLine(each.name)}</span>
               </CommandItem>
             ))}
           </CommandGroup>

@@ -635,6 +635,20 @@ function linesAtIndexes(code: Code, indexes: Iterable<number>): ReadonlyArray<st
 const ASSERTS = /(?<![\w$.])expect(?:\w*|\.poll)\s*\(/u
 
 /**
+ * Why the test case at `span` of `code` can't be counted on to run and
+ * assert, or undefined while it can: it is skipped, marked to fail or left
+ * unrun by a focused test (`unrunOf`), or its body calls no assertion
+ * outside a comment or string.
+ */
+function spanFaultOf(code: Code, span: Span): string | undefined {
+  const unrun = unrunOf(code, span)
+  if (unrun !== undefined) return unrun
+  if (!ASSERTS.test(spanOf(code, span).code))
+    return "asserts nothing: it calls no expect( outside a comment or a string"
+  return undefined
+}
+
+/**
  * Why the test case `name` in `source` can't be counted on to run and
  * assert, or undefined while it can: the source can't be read as code
  * (`faultsOf`); no `it(` or `test(` call in code has the title (`caseIn`),
@@ -650,11 +664,103 @@ export function caseFaultOf(source: string, name: string, file?: string): string
   const span = caseIn(code, name)
   if (span === undefined)
     return "is no it(...) or test(...) call in code, as a describe, a skipped, todo or focused test, or a title in a comment or a string is not one"
-  const unrun = unrunOf(code, span)
-  if (unrun !== undefined) return unrun
-  if (!ASSERTS.test(spanOf(code, span).code))
-    return "asserts nothing: it calls no expect( outside a comment or a string"
-  return undefined
+  return spanFaultOf(code, span)
+}
+
+/** A test case's call: its callee, the quote that opens its title, and the title. */
+const CASE_CALL = /(?<![\w$])(it|test)\(\s*(["'`])((?:\\.|(?!\2)[^\\])*)\2/gu
+
+/** Each `it(` or `test(` call in code that has a title, with the span `caseIn` gives and its title. */
+function casesIn(code: Code): ReadonlyArray<{ readonly title: string; readonly span: Span }> {
+  return [...code.text.matchAll(CASE_CALL)].flatMap((found) => {
+    const callee = found[1] ?? ""
+    return code.code.startsWith(`${callee}(`, found.index)
+      ? [
+          {
+            title: found[3] ?? "",
+            span: { start: found.index + 1, end: closing(code.code, found.index + callee.length) },
+          },
+        ]
+      : []
+  })
+}
+
+/** Whether `value` is a string in double quotes in `code`, and not in a comment, nor inside another string. */
+function namesString(code: Code, value: string): boolean {
+  const quoted = JSON.stringify(value)
+  const blanked = `"${" ".repeat(quoted.length - 2)}"`
+  for (let at = code.text.indexOf(quoted); at >= 0; at = code.text.indexOf(quoted, at + 1))
+    if (code.code.slice(at, at + quoted.length) === blanked) return true
+  return false
+}
+
+/** What starts a file's top-level `const` at the left margin, as oxfmt prints it. */
+const TOP_LEVEL_CONST = /^(?:export\s+)?const\s+([\w$]+)/u
+
+/**
+ * The names of `code`'s top-level `const`s whose declaration holds `value`
+ * as a string, as `const FIXTURE = path.join(root, "preview")` does: a
+ * declaration runs from its `const` at the left margin to the next line
+ * that starts a statement there, as oxfmt prints one.
+ */
+function constsNaming(code: Code, value: string): ReadonlyArray<string> {
+  const texts = code.text.split("\n")
+  const codes = code.code.split("\n")
+  const names: Array<string> = []
+  let open: { readonly name: string; readonly first: number } | undefined
+  const close = (end: number) => {
+    if (
+      open !== undefined &&
+      namesString(
+        {
+          text: texts.slice(open.first, end).join("\n"),
+          code: codes.slice(open.first, end).join("\n"),
+        },
+        value,
+      )
+    )
+      names.push(open.name)
+    open = undefined
+  }
+  for (const [at, line] of codes.entries()) {
+    if (!/^[A-Za-z_$@]/u.test(line)) continue
+    close(at)
+    const name = TOP_LEVEL_CONST.exec(line)?.[1]
+    if (name !== undefined) open = { name, first: at }
+  }
+  close(codes.length)
+  return names
+}
+
+/**
+ * Why no test case in `source` that runs and asserts names `value` as a
+ * string (`testdata("value")`), or undefined while one does: the source
+ * can't be read as code (`faultsOf`); no `it(` or `test(` call in code holds
+ * the string, or uses a top-level `const` that does (`constsNaming`), so a
+ * comment, a string inside a string, and other code outside a test are
+ * none; or each test that does is skipped, marked to fail or left unrun by a
+ * focused test, or asserts nothing (`caseFaultOf`'s rules, by case).
+ */
+export function caseNamingFaultOf(
+  source: string,
+  value: string,
+  file?: string,
+): string | undefined {
+  const faults = faultsOf(source, file)
+  if (faults.length > 0) return `can't be read as code: ${faults.join("; ")}`
+  const code = codeOf(source, file)
+  const aliases = constsNaming(code, value).map(
+    (name) => new RegExp(`(?<![\\w$.])${name.replace(/\$/gu, "\\$")}(?![\\w$])`, "u"),
+  )
+  const naming = casesIn(code).filter(({ span }) => {
+    const body = spanOf(code, span)
+    return namesString(body, value) || aliases.some((alias) => alias.test(body.code))
+  })
+  if (naming.length === 0)
+    return `no it(...) or test(...) call in code holds ${JSON.stringify(value)} as a string, or uses a top-level const that does: a comment, a string inside a string, and other code outside a test are none`
+  const faulty = naming.map(({ title, span }) => ({ title, fault: spanFaultOf(code, span) }))
+  if (faulty.some(({ fault }) => fault === undefined)) return undefined
+  return faulty.map(({ title, fault }) => `its test "${title}" ${fault}`).join("; ")
 }
 
 /** Where `code`'s first call to `callee` is, from `callee(` to the parenthesis that closes it. */
