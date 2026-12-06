@@ -1042,7 +1042,11 @@ const runStep = (
       }
     }
     const ran = ended.actual !== "skip" && ended.actual !== "missing"
-    const log = ran && (verbose || !passed) ? yield* logOf(s, toBlockId(step.block)) : undefined
+    // Only a task has a log, so a step that ended on another class's view, such as a
+    // sign-in the closing session ended, has none to ask a session that may be gone for.
+    const hasLog = ended.view === undefined || ended.view.class === "task"
+    const log =
+      ran && hasLog && (verbose || !passed) ? yield* logOf(s, toBlockId(step.block)) : undefined
     return yield* report(ended, passed, message, log)
   })
 
