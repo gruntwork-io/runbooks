@@ -4,7 +4,8 @@
  * that holds too much (`SpawnOptions.maxMemoryBytes`).
  *
  *  - Linux: `VmRSS` in `/proc/<pid>/status`, which takes no process to read.
- *  - macOS and the other Unixes: `ps -o rss= -p <pid>`.
+ *  - macOS and the other Unixes: `/bin/ps -o rss= -p <pid>`, the system's, not
+ *    the first `ps` on PATH.
  *  - Windows: nothing is read, so a process there has no limit. `tasklist`
  *    would give a working set, but no Windows runs this code in a test or
  *    in CI, and a reading no one has seen is not shipped.
@@ -12,7 +13,7 @@
 import { execFile } from "node:child_process"
 import { readFile } from "node:fs/promises"
 
-/** How long `ps` or `tasklist` has to answer. */
+/** How long `ps` has to answer. */
 const TOOL_TIMEOUT_MS = 2_000
 
 const KIB = 1024
@@ -56,6 +57,6 @@ export async function residentBytes(
     return procStatusBytes(await readFile(`/proc/${pid}/status`, "utf8").catch(() => ""))
   if (!readsMemory(platform)) return undefined
   // macOS, and any other Unix.
-  const output = await printed("ps", ["-o", "rss=", "-p", String(pid)])
+  const output = await printed("/bin/ps", ["-o", "rss=", "-p", String(pid)])
   return output === undefined ? undefined : psBytes(output)
 }
