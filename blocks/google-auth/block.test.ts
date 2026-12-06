@@ -2287,6 +2287,42 @@ describe("the Google fake, reading a region or zone trimmed as Rust's trim does"
   })
 })
 
+describe("the Google fake, reading the scopes a block requires as the plugin does", () => {
+  /** What detection in the Application Default Credentials, whose login has gcloud's default scopes, answers for `scopes`. */
+  const detectWith = (scopes: ReadonlyArray<string>) =>
+    onGoogleFake({}, (provider) =>
+      provider
+        .detect([{ kind: "named", name: "adc" }], {
+          pins: {},
+          requirements: [{ kind: "scopes", scopes }],
+        })
+        .pipe(
+          Effect.match({
+            onFailure: (error) => ({ kind: error.kind, unmet: error.unmet }),
+            onSuccess: (found) => (Option.isSome(found) ? found.value.source : "nothing"),
+          }),
+        ),
+    )
+  const EMAIL = "https://www.googleapis.com/auth/userinfo.email"
+
+  it("splits an entry on white space, as the plugin does, and takes the login that holds each scope in it", async () => {
+    expect(await detectWith([`openid ${EMAIL}`])).toBe("adc")
+    // A tab, a line break and a no-break space are white space to Rust; an entry of only white space asks for none.
+    expect(await detectWith([`openid\n\t${EMAIL}\u00a0`, " \u0085 "])).toBe("adc")
+  })
+
+  it("names only the scopes the login lacks, one by one, and keeps U+FEFF, which Rust's split leaves in a scope", async () => {
+    expect(await detectWith([`openid ${ADMIN_SCOPE}`])).toEqual({
+      kind: "requirementNotMet",
+      unmet: [{ kind: "scopes", scopes: [ADMIN_SCOPE] }],
+    })
+    expect(await detectWith(["openid\ufeff"])).toEqual({
+      kind: "requirementNotMet",
+      unmet: [{ kind: "scopes", scopes: ["openid\ufeff"] }],
+    })
+  })
+})
+
 describe("the Google fake, refusing a setting it hasn't", () => {
   const hasNo = (names: string) =>
     `settings has no ${names}; this plugin's settings are defaultRegion and defaultZone`
