@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import {
   hasChanges,
+  mergeFileSummaries,
   parseRunReport,
   summarizePlan,
   summarizePlanDir,
@@ -1069,6 +1070,16 @@ describe("summarizePlanDir", () => {
         reason: "run error",
         cause: "exit status 1",
       }),
+    ])
+  })
+
+  it("joins a run report of a million entries, as a call with that many arguments could not", () => {
+    const entries = Array.from({ length: 1_000_000 }, () => ({
+      name: "app",
+      result: "failed" as const,
+    }))
+    expect(mergeFileSummaries([{ _tag: "Report", entries }])?.units).toEqual([
+      expect.objectContaining({ name: "app", planned: false, result: "failed" }),
     ])
   })
 
