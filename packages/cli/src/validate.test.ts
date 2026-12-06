@@ -422,8 +422,21 @@ describe("the runbooks command line", () => {
       expect(error).toContain(allowed)
       expect(run.stderr).not.toContain('"config"')
       expect(run.stderr).not.toContain("Invalid value for flag")
+      expect(run.stderr).not.toContain("SchemaError")
     },
   )
+
+  it("names RUNBOOKS_MAX_PARALLEL and --max-parallel when the variable is below 1", async () => {
+    const run = await runCliForTest(["test", "./x"], {
+      registry: TOY_REGISTRY,
+      cwd: folder.path,
+      env: { RUNBOOKS_MAX_PARALLEL: "0" },
+    })
+    expect(run.code).toBe(EXIT.failure)
+    expect(run.stderr).toContain("RUNBOOKS_MAX_PARALLEL")
+    expect(run.stderr).toContain("--max-parallel")
+    expect(run.stderr).not.toContain("SchemaError")
+  })
 
   it("names the variable, with its value marked, in the json report of a command line it refuses", async () => {
     const run = await runCliForTest(["test", "./x", "--output", "json"], {

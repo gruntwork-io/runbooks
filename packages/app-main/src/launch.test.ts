@@ -123,6 +123,7 @@ describe("launchArgument", () => {
     ["nothing after open alone", ["Runbooks", "open"], false, undefined],
     ["a folder named open, written ./open", ["Runbooks", "./open"], false, "./open"],
     ["a folder named open, after open", ["Runbooks", "open", "open"], false, "open"],
+    ["the source, with an open after it", ["Runbooks", "./rb", "open"], false, "./rb"],
   ]
   it.each(cases)("takes %s", (_name, argv, defaultApp, expected) => {
     expect(launchArgument(argv, defaultApp)).toBe(expected)
