@@ -184,7 +184,7 @@ test.describe("GoogleAuth in the window", () => {
     // gcloudConfiguration fills in the tab; the configuration comes with its project.
     const gcloud = blockOf(page, "gcloud")
     await expect(gcloud.getByRole("tab", { selected: true })).toHaveText("gcloud Config")
-    await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveValue("fake-dev")
+    await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveValue("dev")
     await gcloud.getByRole("button", { name: "Continue" }).click()
     await expect(gcloud.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "gcloud")).toHaveText([

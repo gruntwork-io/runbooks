@@ -110,6 +110,14 @@ export interface FakeMethod {
    */
   readonly unavailableWithoutEnvironment?: true
   /**
+   * The choices of some of its fields, by field name, which the machine the
+   * plugin runs on gives, as the gcloud configurations it has: `configure`
+   * lists them with the field. Other fields list the choices they hold.
+   */
+  readonly choices?: (environment: { readonly [name: string]: string }) => {
+    readonly [field: string]: ReadonlyArray<{ readonly value: string; readonly label: string }>
+  }
+  /**
    * A setting the machine's environment holds that names what the machine
    * lacks, as gcloud's active configuration can: when the environment's
    * `variable` names a value `exists` does not list, and the sign-in names
@@ -412,6 +420,15 @@ interface Configured {
   readonly settings: ReadonlyArray<readonly [setting: string, value: string]>
 }
 
+/** `method`'s fields, with the choices its machine gives some of them in `environment`. */
+const choicesOf = (method: FakeMethod, environment: { readonly [name: string]: string }) => {
+  const given = method.choices?.(environment) ?? {}
+  return method.fields.map((field) => {
+    const choices = Object.hasOwn(given, field.name) ? given[field.name] : undefined
+    return choices === undefined ? field : { ...field, choices }
+  })
+}
+
 /** What `configure` says of why `method` cannot be used: its own reason, or the environment's. */
 const unavailabilityOf = (method: FakeMethod, environment: { readonly [name: string]: string }) => {
   if (method.unavailable !== undefined) return { unavailable: method.unavailable }
@@ -487,7 +504,7 @@ export const fakeCredentialPlugin =
             methods: script.methods.map((method) => ({
               name: method.name,
               label: method.label,
-              fields: method.fields,
+              fields: choicesOf(method, environment),
               ...(method.oneOf === undefined ? {} : { oneOf: method.oneOf }),
               ...unavailabilityOf(method, environment),
             })),

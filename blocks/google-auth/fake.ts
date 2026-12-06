@@ -222,6 +222,39 @@ const quotedName = (name: string): string => {
   return `"${head}${chars.length > MAX_WARNED_NAME ? "…" : ""}"`
 }
 
+/**
+ * The choices of the gcloud tab's configuration field, as the plugin lists
+ * them: the active configuration, when the machine has it, then No
+ * configuration, then the others, in gcloud's order. A label notes `active`,
+ * and, for one set up for another account than the credentials' user, as
+ * tokeninfo names it, `another account:` and that account, quoted as the
+ * sign-in's refusal quotes it. An account of the same address in another case,
+ * none, a service account's credentials, and tokeninfo failing mark nothing.
+ */
+const configurationChoices = (
+  machine: GcloudMachine,
+  environment: { readonly [name: string]: string },
+) => {
+  const named = (environment["CLOUDSDK_ACTIVE_CONFIG_NAME"] ?? "").trim()
+  const active = named === "" ? "default" : named
+  const held = machine.configurations.some(({ name }) => name === active) ? active : undefined
+  const user = machine.adc.kind === "user" ? machine.adc.account.toLowerCase() : undefined
+  const listed = machine.configurations.map(({ name, account }) => {
+    const notes = [
+      ...(name === held ? ["active"] : []),
+      ...(user !== undefined && account !== undefined && account.toLowerCase() !== user
+        ? [`another account: ${quotedName(account)}`]
+        : []),
+    ]
+    return { value: name, label: notes.length === 0 ? name : `${name} (${notes.join(", ")})` }
+  })
+  return [
+    ...listed.filter(({ value }) => value === held),
+    { value: "", label: "No configuration" },
+    ...listed.filter(({ value }) => value !== held),
+  ]
+}
+
 /** The plugin's warning for an active gcloud configuration that doesn't exist. */
 const staleConfigurationWarning = (name: string): string =>
   `gcloud's active configuration ${quotedName(name)} doesn't exist, so this sign-in uses the Application Default Credentials with no configuration.`
@@ -279,6 +312,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
         field("defaultRegion", "Default Region"),
       ],
       signsInAs: "fake-google-gcloud-0001",
+      choices: (environment) => ({ configuration: configurationChoices(machine, environment) }),
       staleSetting: {
         variable: "CLOUDSDK_ACTIVE_CONFIG_NAME",
         field: "configuration",
