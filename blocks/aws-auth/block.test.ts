@@ -683,6 +683,85 @@ describe("AwsAuth against the fake", () => {
     })
   })
 
+  it("finds no login in a source that lacks the access key id or holds it empty, and refuses one whose region is no region name, in the plugin's words", async () => {
+    const states = await trusted(
+      [
+        '<AwsAuth title="Sign in to AWS" id="secret_only" detectCredentials={[{ env: { prefix: "ONLY_" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="empty_id" detectCredentials={[{ env: { prefix: "EMPTY_" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="bad_region" detectCredentials={[{ env: { prefix: "BAD_" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="bad_default" detectCredentials={[{ env: { prefix: "DEFAULT_" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="region_wins" detectCredentials={[{ env: { prefix: "WINS_" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="long" detectCredentials={[{ env: { prefix: "LONG_" } }]} />',
+        '<AwsAuth title="Sign in to AWS" id="good" detectCredentials={[{ env: { prefix: "GOOD_" } }]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const out: Record<string, unknown> = {}
+          for (const id of [
+            "secret_only",
+            "empty_id",
+            "bad_region",
+            "bad_default",
+            "region_wins",
+            "long",
+            "good",
+          ])
+            out[id] = (yield* viewWhen(
+              s,
+              id,
+              asCredential,
+              (view) => view.credential?._tag !== "Detecting",
+            )).credential
+          return out
+        }),
+      {
+        ONLY_AWS_SECRET_ACCESS_KEY: SECRET,
+        EMPTY_AWS_ACCESS_KEY_ID: "",
+        EMPTY_AWS_SECRET_ACCESS_KEY: SECRET,
+        BAD_AWS_ACCESS_KEY_ID: "AKIABAD0001",
+        BAD_AWS_SECRET_ACCESS_KEY: SECRET,
+        BAD_AWS_REGION: "us=east-1",
+        DEFAULT_AWS_ACCESS_KEY_ID: "AKIADEFAULT0001",
+        DEFAULT_AWS_SECRET_ACCESS_KEY: SECRET,
+        DEFAULT_AWS_DEFAULT_REGION: "US-EAST-1",
+        WINS_AWS_ACCESS_KEY_ID: "AKIAWINS0001",
+        WINS_AWS_SECRET_ACCESS_KEY: SECRET,
+        WINS_AWS_REGION: "us-west-2",
+        WINS_AWS_DEFAULT_REGION: "not a region",
+        LONG_AWS_ACCESS_KEY_ID: "AKIALONG0001",
+        LONG_AWS_SECRET_ACCESS_KEY: SECRET,
+        LONG_AWS_REGION: "r".repeat(40),
+        GOOD_AWS_ACCESS_KEY_ID: "AKIAGOOD0001",
+        GOOD_AWS_SECRET_ACCESS_KEY: SECRET,
+        GOOD_AWS_REGION: "eu-west-3",
+      },
+    )
+    const refusal = (id: string) => {
+      const state = states[id] as { lastError?: { kind: string; message: string } }
+      return state.lastError === undefined
+        ? undefined
+        : { kind: state.lastError.kind, message: state.lastError.message }
+    }
+    // Nothing was found, so nothing is refused.
+    for (const id of ["secret_only", "empty_id"])
+      expect({ id, state: states[id] }).toMatchObject({ state: { _tag: "SignedOut" } })
+    expect(refusal("secret_only")).toBeUndefined()
+    expect(refusal("empty_id")).toBeUndefined()
+    const invalid = (message: string) => ({ kind: "invalidParams", message })
+    expect(refusal("bad_region")).toEqual(
+      invalid('BAD_AWS_REGION: "us=east-1" is not an AWS region name like us-east-1'),
+    )
+    expect(refusal("bad_default")).toEqual(
+      invalid('DEFAULT_AWS_DEFAULT_REGION: "US-EAST-1" is not an AWS region name like us-east-1'),
+    )
+    // AWS_REGION is the one it reads when both are set.
+    expect(states["region_wins"]).toMatchObject({ _tag: "Found", source: "env" })
+    expect(refusal("long")).toEqual(
+      invalid("LONG_AWS_REGION: a 40-character value is not an AWS region name like us-east-1"),
+    )
+    expect(states["good"]).toMatchObject({ _tag: "Found", source: "env" })
+  })
+
   it("refuses a region the AWS plugin refuses, in either region field, in its words and without showing a long one, and gives one it takes as AWS_REGION", async () => {
     const signIn = (method: "credentials" | "sso", field: string, value: string) =>
       trusted('<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />', (s) =>
