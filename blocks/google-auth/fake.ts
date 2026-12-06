@@ -22,8 +22,9 @@
  *   CLOUDSDK_ACTIVE_CONFIG_NAME in the environment names another and the
  *   sign-in names none, or "" for No configuration, it signs in as the ADC
  *   login alone and the identity warns in the plugin's words, naming the
- *   configuration as Rust's `{:?}` shows it (`staleConfigurationWarning`). A
- *   choice of a project keeps the warning. It reads no active_config file.
+ *   configuration as Rust's `escape_debug` writes it (`staleConfigurationWarning`).
+ *   A name of only whitespace is none. A choice of a project keeps the
+ *   warning. It reads no active_config file.
  * - The `adc` source: a user with gcloud's default scopes only, and no
  *   project, so a block that requires the admin scope goes past it.
  * - The token `fake-google-locked-0001` in GOOGLE_CREDENTIALS: a user whose
@@ -151,31 +152,54 @@ const clientRefusal = (
 /** The gcloud configurations the fake's machine has. Any other name is one that is gone. */
 const GCLOUD_CONFIGURATIONS = ["default", "dev", "production"]
 
-/** The most characters of a configuration's name the plugin's warning holds, before its ellipsis. */
+/** The most characters of a configuration's name, escaped, the plugin's warning holds before its ellipsis. */
 const MAX_WARNED_NAME = 256
 
 /**
- * `name` quoted and escaped as Rust's `{:?}` writes a string: a quote, a
- * backslash, and a line break, tab or other control character as an escape,
- * after it is cut to MAX_WARNED_NAME characters and an ellipsis.
+ * The characters Rust's `str::escape_debug` writes as `\u{hex}`, which this
+ * mirrors by Unicode property, not by Rust's tables: control, private-use
+ * and unassigned characters, whitespace other than the space, grapheme
+ * extenders (marks Mn and Me), and the default-ignorable and format
+ * characters, such as U+200B and U+202E.
+ */
+const WRITTEN_AS_CODE_POINT =
+  /[\p{Cc}\p{Co}\p{Cn}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u
+
+/** `char` as Rust's `str::escape_debug` writes it (`WRITTEN_AS_CODE_POINT`). */
+const escapedChar = (char: string): string => {
+  switch (char) {
+    case '"':
+      return '\\"'
+    case "'":
+      return "\\'"
+    case "\\":
+      return "\\\\"
+    case "\n":
+      return "\\n"
+    case "\t":
+      return "\\t"
+    case "\r":
+      return "\\r"
+    case "\0":
+      return "\\0"
+  }
+  const code = char.codePointAt(0) ?? 0
+  // Printable ASCII, and the two halfwidth marks Rust keeps.
+  if ((code >= 0x20 && code <= 0x7e) || code === 0xff9e || code === 0xff9f) return char
+  return WRITTEN_AS_CODE_POINT.test(char) ? `\\u{${code.toString(16)}}` : char
+}
+
+/**
+ * `name` as the plugin's warning quotes it: every character escaped as Rust's
+ * `str::escape_debug` writes it, the first MAX_WARNED_NAME characters of that
+ * text, an ellipsis if any is left, in double quotes. An escape may be cut
+ * in the middle.
  */
 const quotedName = (name: string): string => {
-  const chars = Array.from(name)
-  const shown =
-    chars.length > MAX_WARNED_NAME ? `${chars.slice(0, MAX_WARNED_NAME).join("")}…` : name
-  const escaped = Array.from(shown)
-    .map((char) => {
-      const code = char.codePointAt(0) ?? 0
-      if (char === '"') return '\\"'
-      if (char === "\\") return "\\\\"
-      if (char === "\n") return "\\n"
-      if (char === "\r") return "\\r"
-      if (char === "\t") return "\\t"
-      if (code === 0) return "\\0"
-      return code < 0x20 || code === 0x7f ? `\\u{${code.toString(16)}}` : char
-    })
-    .join("")
-  return `"${escaped}"`
+  const written = Array.from(name).map(escapedChar).join("")
+  const chars = Array.from(written)
+  const head = chars.slice(0, MAX_WARNED_NAME).join("")
+  return `"${head}${chars.length > MAX_WARNED_NAME ? "…" : ""}"`
 }
 
 /** The plugin's warning for an active gcloud configuration that doesn't exist. */
