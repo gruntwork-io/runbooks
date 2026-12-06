@@ -319,16 +319,28 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "SSH_PRIVATE",
     "STORAGE_SAS",
     "WEBHOOK_SIGNATURE",
+    "LOGIN_COOKIES",
+    "WEBHOOK_SIGNATURES",
+    "HMAC",
   ])("redacts the value of %s, a name with a secret word", (name) => {
     expect(quoted(name)).toBe("refused [REDACTED]")
   })
 
-  it.each(["GITHUBTOKEN", "NPMTOKEN", "PGPASSWORD", "DBPASSWORD", "CLIENTSECRET"])(
-    "redacts the value of %s, a word that ends in TOKEN, PASSWORD or SECRET",
-    (name) => {
-      expect(quoted(name)).toBe("refused [REDACTED]")
-    },
-  )
+  it.each([
+    "GITHUBTOKEN",
+    "NPMTOKEN",
+    "PGPASSWORD",
+    "DBPASSWORD",
+    "CLIENTSECRET",
+    "NPMTOKENS",
+    "DBPASSWORDS",
+    "MYSECRETS",
+    "CLIENTSECRETKEY",
+    "STRIPEAPIKEY",
+    "SSHPRIVATEKEY",
+  ])("redacts the value of %s, a word that ends in a secret word", (name) => {
+    expect(quoted(name)).toBe("refused [REDACTED]")
+  })
 
   // A word counts only whole: PATH starts with PAT, KEYCHAIN with KEY,
   // AUTHOR with AUTH, and OLDPWD is one word.
@@ -350,6 +362,9 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "SSL_CERT_DIR",
     "TOKENIZER_PATH",
     "PASSWORDLESS_LOGIN",
+    "MONKEY",
+    "SECRETARY",
+    "HMACLIB_DIR",
   ])("prints the value of %s, a name with no secret word", (name) => {
     expect(quoted(name)).toBe(`refused ${VALUE}`)
   })
