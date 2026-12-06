@@ -128,7 +128,7 @@ describe("wasmBoilerplate's renderTemplate", () => {
     expect(Result.isFailure(result)).toBe(true)
     if (Result.isFailure(result)) {
       expect(result.failure.message).toBe(
-        "boilerplate used more than 1 GiB of memory, so Runbooks stopped it.",
+        "boilerplate used more than 1 GiB of memory, so Runbooks stopped it. Make the template render less, or split its largest file into several: the CLI holds a file whole while it renders it.",
       )
     }
   })
