@@ -26,6 +26,16 @@ describe("stripAnsi", () => {
     expect(stripAnsi("✅ success")).toBe("✅ success")
     expect(stripAnsi("\x1b[32m✅ success\x1b[0m")).toBe("✅ success")
   })
+
+  it("should keep the text of hyperlinks terminated by BEL or ST", () => {
+    expect(stripAnsi("see \x1b]8;;http://a\x07docs\x1b]8;;\x07 end")).toBe("see docs end")
+    expect(stripAnsi("see \x1b]8;;http://a\x1b\\docs\x1b]8;;\x1b\\ end")).toBe("see docs end")
+    expect(
+      stripAnsi(
+        "see \x1b]8;;http://a\x1b\\docs\x1b]8;;\x1b\\ and \x1b]8;;http://b\x1b\\more\x1b]8;;\x1b\\ end",
+      ),
+    ).toBe("see docs and more end")
+  })
 })
 
 describe("parseLogLine", () => {
