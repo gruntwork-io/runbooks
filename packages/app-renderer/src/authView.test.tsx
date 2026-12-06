@@ -2800,6 +2800,60 @@ describe("names and words a provider gives, drawn in the card", () => {
     expect(problems).toEqual([])
   })
 
+  it("marks the characters in the labels of a field's choices, which a select draws as text, and signs in with the value as the provider gave it", async () => {
+    const user = userEvent.setup()
+    const profile = `dev${HOSTILE}`
+    const sent = drawn({
+      _tag: "SignedOut",
+      methods: [
+        {
+          name: "profile",
+          label: "Local Profile",
+          fields: [
+            {
+              name: "profile",
+              label: "Profile",
+              required: true,
+              secret: false,
+              choices: [
+                { value: profile, label: `Dev${HOSTILE} profile` },
+                { value: "prod", label: "prod" },
+              ],
+            },
+          ],
+          defaults: {},
+        },
+      ],
+    })
+    const select = screen.getByLabelText(/^Profile/) as HTMLSelectElement
+    expect(Array.from(select.options, (option) => option.textContent)).toEqual([
+      "Dev[U+202E][U+200B][U+0007] profile",
+      "prod",
+    ])
+    // What a sign-in sends is the value, which names the profile as the machine does.
+    await user.selectOptions(select, "prod")
+    await user.selectOptions(select, profile)
+    await click("Authenticate")
+    const signIn = sent.find(
+      (request) => request._tag === "ActOnCredential" && request.action._tag === "SignIn",
+    )
+    if (signIn?._tag !== "ActOnCredential" || signIn.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(Redacted.value(signIn.action.fields["profile"] ?? Redacted.make("none"))).toBe(profile)
+  })
+
+  it("marks the characters in the page and the code a sign-in shows, whether or not the page is one a link opens", () => {
+    drawn({
+      _tag: "SigningIn",
+      method: "sso",
+      url: `javascript:${HOSTILE}`,
+      code: `AB${HOSTILE}CD`,
+      waiting: true,
+    })
+    // The page's address, drawn as text, and the code: two texts.
+    marked(2)
+  })
+
   it.each([
     ["a role's tenant", { _tag: "Role", role: "billing" }],
     ["the tenant a choice waits on", { _tag: "Choice", level: "tenant", target: TENANT }],
