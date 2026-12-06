@@ -8,11 +8,12 @@
  * that holds more than the limits, before it reads it.
  *
  * A fenced code block holds no markdown to resolve, so its lines are not
- * counted. A fence is read as CommonMark reads one at the top of a line:
- * another that a list or a quote holds is counted, which counts too much.
- * A text that reads as a fence here and not to micromark, such as one inside
- * an HTML block, is left uncounted, so this is a guard on the shapes
- * measured, not a bound on the time of a parse.
+ * counted. A line is read after the `>` markers of the quotes that hold it,
+ * and a fence in a quote ends where the quote does. A fence that a list
+ * holds is read as one at the top of a line: another is counted, which
+ * counts too much. A text that reads as a fence here and not to micromark,
+ * such as one inside an HTML block, is left uncounted, so this is a guard
+ * on the shapes measured, not a bound on the time of a parse.
  */
 import type { Position } from "./configError.ts"
 
@@ -58,9 +59,30 @@ function listMarkerLength(text: string, at: number): number {
   return next === undefined || next === " " || next === "\t" || next === "\r" ? end - at : 0
 }
 
+/**
+ * How many `>` markers of quotes start `text`, each with the space after it
+ * and any before it, no more than `most`; and where the text after them
+ * starts.
+ */
+function quoteMarkers(
+  text: string,
+  most: number,
+): { readonly depth: number; readonly end: number } {
+  let depth = 0
+  let end = 0
+  for (let at = 0; depth < most; depth++) {
+    while (text[at] === " " || text[at] === "\t") at++
+    if (text[at] !== ">") break
+    at += text[at + 1] === " " ? 2 : 1
+    end = at
+  }
+  return { depth, end }
+}
+
 /** The first place `source` holds more of something than a runbook may, if it does. */
 export function tooMuchMarkdown(source: string): TooMuchMarkdown | undefined {
-  let fence: string | undefined
+  /** The fence a line is in: what closes it, and how many quotes hold it. */
+  let fence: { readonly marker: string; readonly depth: number } | undefined
   let items = 0
   let marks = 0
   let line = 0
@@ -70,33 +92,44 @@ export function tooMuchMarkdown(source: string): TooMuchMarkdown | undefined {
     const text = source.slice(start, found < 0 ? source.length : found)
     start = found < 0 ? source.length + 1 : found + 1
 
-    const opens = FENCE.exec(text)
     if (fence !== undefined) {
-      // A closing fence: the same character, at least as long, and nothing after it.
-      if (opens !== null && opens[1]!.startsWith(fence) && opens[2]!.trim() === "")
-        fence = undefined
-      continue
+      const inside = quoteMarkers(text, fence.depth)
+      if (inside.depth === fence.depth) {
+        // A closing fence: the same character, at least as long, and nothing after it.
+        const closes = FENCE.exec(text.slice(inside.end))
+        if (closes !== null && closes[1]!.startsWith(fence.marker) && closes[2]!.trim() === "")
+          fence = undefined
+        continue
+      }
+      // A line without the quote's marker is no part of it, nor of the fence it held.
+      fence = undefined
     }
+
+    const quoted = quoteMarkers(text, Infinity)
+    const rest = text.slice(quoted.end)
+    const opens = FENCE.exec(rest)
     if (opens !== null && !(opens[1]!.startsWith("`") && opens[2]!.includes("`"))) {
-      fence = opens[1]![0]!.repeat(opens[1]!.length)
+      fence = { marker: opens[1]!, depth: quoted.depth }
       continue
     }
 
-    let from = text.length - text.trimStart().length
-    const marker = listMarkerLength(text, from)
+    let from = rest.length - rest.trimStart().length
+    const marker = listMarkerLength(rest, from)
     if (marker > 0) {
-      if (++items > MAX_LIST_ITEMS) return { of: "listItems", at: { line, column: from + 1 } }
+      if (++items > MAX_LIST_ITEMS)
+        return { of: "listItems", at: { line, column: quoted.end + from + 1 } }
       from += marker
     }
-    for (let at = from; at < text.length; at++) {
-      const char = text[at]
+    for (let at = from; at < rest.length; at++) {
+      const char = rest[at]
       const isMark =
         char === "[" ||
         char === "*" ||
         char === "~" ||
         char === "|" ||
-        (char === "_" && !(isWord(text[at - 1]) && isWord(text[at + 1])))
-      if (isMark && ++marks > MAX_INLINE_MARKS) return { of: "marks", at: { line, column: at + 1 } }
+        (char === "_" && !(isWord(rest[at - 1]) && isWord(rest[at + 1])))
+      if (isMark && ++marks > MAX_INLINE_MARKS)
+        return { of: "marks", at: { line, column: quoted.end + at + 1 } }
     }
   }
   return undefined
