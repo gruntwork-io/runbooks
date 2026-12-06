@@ -342,3 +342,18 @@ describe("the AWS fake's detection across sources", () => {
     expect(second).toEqual(none)
   })
 })
+
+describe("the AWS fake's words for a block that is not signed in", () => {
+  it("says so as the plugin does, for the run, the targets and a choice", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    for (const [method, params] of [
+      ["env", {}],
+      ["targets", { level: "account" }],
+      ["select", { targets: { account: "111111111111" } }],
+    ] as const)
+      expect(await refused(session.call(method, params))).toEqual({
+        kind: "notSignedIn",
+        message: "not signed in to AWS: sign in first",
+      })
+  })
+})

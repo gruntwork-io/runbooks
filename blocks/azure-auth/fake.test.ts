@@ -204,3 +204,70 @@ describe("the Azure fake's refusal of the block's settings", () => {
       })
   })
 })
+
+describe("the Azure fake's words for reach, signInTo and a block that is not signed in", () => {
+  const TENANT = "00000000-0000-0000-0000-0000000c0501"
+  const callOf = async (method: string, params: unknown) => {
+    const { session } = await openFake(AZURE_FAKE)
+    return refused(session.call(method, params))
+  }
+
+  it("says a level without reach as the plugin does, showing it only if it is an identifier", async () => {
+    expect(await callOf("reach", { level: "subscription", ids: [TENANT] })).toEqual(
+      invalid("reach: level subscription does not offer reach: only tenant does"),
+    )
+    expect(await callOf("signInTo", { level: "a b", id: TENANT })).toEqual(
+      invalid(
+        "signInTo: level (a name that is not an identifier) does not offer reach: only tenant does",
+      ),
+    )
+  })
+
+  it("refuses more ids than a reach takes, and an id past the schema's length, in the plugin's words", async () => {
+    expect(await callOf("reach", { level: "tenant", ids: Array(101).fill(TENANT) })).toEqual(
+      invalid("reach: ids holds 101 ids, more than 100"),
+    )
+    expect(await callOf("reach", { level: "tenant", ids: ["x".repeat(257)] })).toEqual(
+      invalid("the params of reach do not match credential.schema.json#/$defs/reachParams"),
+    )
+  })
+
+  it("refuses a signInTo for what is no tenant, or from a service principal, in the plugin's words", async () => {
+    const tenant = (shown: string) =>
+      invalid(
+        `signInTo: id is ${shown}, not a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com`,
+      )
+    expect(await callOf("signInTo", { level: "tenant", id: "contoso" })).toEqual(tenant("contoso"))
+    expect(await callOf("signInTo", { level: "tenant", id: "x y" })).toEqual(
+      tenant("(a name that is not an identifier)"),
+    )
+    const { session } = await openFake(AZURE_FAKE)
+    await session.signIn("service_principal", {
+      clientId: "00000000-0000-0000-0000-0000000a9901",
+      tenantId: TENANT,
+      clientSecret: "fake-azure-secret-0001",
+    })
+    expect(await refused(session.call("signInTo", { level: "tenant", id: TENANT }))).toEqual(
+      invalid(
+        "signInTo: a service principal signs in to its own tenant, with no person to sign in again",
+      ),
+    )
+  })
+
+  it("says the block is not signed in as the plugin does", async () => {
+    for (const method of ["env", "targets", "select"])
+      expect(
+        await callOf(
+          method,
+          method === "targets"
+            ? { level: "tenant" }
+            : method === "select"
+              ? { targets: { tenant: TENANT } }
+              : {},
+        ),
+      ).toEqual({
+        kind: "notSignedIn",
+        message: "This block isn't signed in to Azure. Sign in first.",
+      })
+  })
+})
