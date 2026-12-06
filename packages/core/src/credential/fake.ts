@@ -405,12 +405,31 @@ export interface FakeScript {
   readonly targets: { readonly [level: string]: ReadonlyArray<FakeTarget> }
   /** The detection sources it names itself, each with the token of the login it finds there. */
   readonly named?: { readonly [source: string]: string }
-  /** By named source: what a login found there is given beside its token, by part, from the machine's environment (`FakeMethod.chooses`). */
+  /**
+   * By named source: what a login found there is given beside its token, by
+   * part, from the machine's environment (`FakeMethod.chooses`); none when the
+   * machine holds no login there, as the gcloud source holds none for an
+   * active configuration that is gone.
+   */
   readonly namedChooses?: {
-    readonly [source: string]: (environment: { readonly [name: string]: string }) => {
-      readonly [part: string]: string
-    }
+    readonly [source: string]: (environment: { readonly [name: string]: string }) =>
+      | {
+          readonly [part: string]: string
+        }
+      | undefined
   }
+  /**
+   * What the machine refuses of what a sign-in or a named source chose
+   * (`FakeMethod.chooses`, `namedChooses`), as the plugin refuses a gcloud
+   * configuration set up for another account than the credentials': a refusal
+   * of its own kind, before the pins and requirements are checked. A `detect`
+   * goes on to its next source, and answers the refusal, led by "Credentials
+   * were found but can't be used: ", only if none finds a login.
+   */
+  readonly choiceRefusal?: (
+    chosen: { readonly [part: string]: string },
+    environment: { readonly [name: string]: string },
+  ) => { readonly kind: Wire.ErrorKind; readonly message: string } | undefined
   /**
    * What the plugin says of a target whose `read` was refused: the words of
    * the identity's `warning` while it is selected, and of the `pinned`
@@ -904,6 +923,7 @@ export const fakeCredentialPlugin =
           ].filter((name): name is string => name !== undefined)
           const trim = script.trimmedFields === true
           let unreadableRegion: string | undefined
+          const failures: Array<{ readonly kind: Wire.ErrorKind; readonly message: string }> = []
           for (const source of wire.sources) {
             const named = script.named ?? {}
             if (source.kind === "named" && !Object.hasOwn(named, source.name))
@@ -944,11 +964,17 @@ export const fakeCredentialPlugin =
                 "accessDenied",
                 `The token in ${found.source} is not one the fake knows.`,
               )
-            const selected = yield* accept(script, login, wire.pins, wire.requirements)
             const chosen =
-              source.kind === "named"
+              source.kind === "named" && Object.hasOwn(script.namedChooses ?? {}, source.name)
                 ? script.namedChooses?.[source.name]?.(environment)
-                : undefined
+                : {}
+            if (chosen === undefined) continue
+            const unusable = script.choiceRefusal?.(chosen, environment)
+            if (unusable !== undefined) {
+              failures.push(unusable)
+              continue
+            }
+            const selected = yield* accept(script, login, wire.pins, wire.requirements)
             const state = yield* signInWith(
               login,
               found.method,
@@ -963,6 +989,12 @@ export const fakeCredentialPlugin =
             )
             return { found: true, identity: identityOf(state), source: found.source }
           }
+          const [first] = failures
+          if (first !== undefined)
+            return yield* refusal(
+              first.kind,
+              `Credentials were found but can't be used: ${failures.map(({ message }) => message).join("; ")}`,
+            )
           if (unreadableRegion !== undefined) return yield* invalid(unreadableRegion)
           return { found: false }
         })
@@ -1036,6 +1068,8 @@ export const fakeCredentialPlugin =
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
 
           const chosen = method.chooses?.(fields, environment)
+          const unusable = script.choiceRefusal?.(chosen ?? {}, environment)
+          if (unusable !== undefined) return yield* refusal(unusable.kind, unusable.message)
           const gone = staleOf(method, fields, environment)
           const token = gone === undefined ? tokenOf(method, fields) : gone.signsInAs
           for (const kind of method.prompts ?? []) {

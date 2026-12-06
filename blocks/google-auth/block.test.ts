@@ -1557,7 +1557,8 @@ describe("GoogleAuth against the fake", () => {
   })
 
   it("gives a run the gcloud configuration the plugin chose, and none for No configuration or a login that has none", async () => {
-    const ofRun = (environment: Record<string, string>) =>
+    // The configurations the person types are set up for the credentials' account, as the plugin requires.
+    const ofRun = (environment: Record<string, string>, typedConfiguration: string) =>
       trusted(
         [
           '<GoogleAuth id="typed" title="Typed" detectCredentials={false} />',
@@ -1572,7 +1573,7 @@ describe("GoogleAuth against the fake", () => {
         (s) =>
           Effect.gen(function* () {
             for (const [id, configuration] of [
-              ["typed", "production"],
+              ["typed", typedConfiguration],
               ["none", ""],
             ] as const) {
               yield* once(s, id, "SignedOut")
@@ -1596,21 +1597,24 @@ describe("GoogleAuth against the fake", () => {
     const shownConfiguration = (value: string) => ({ _tag: "Shown", value }) as const
     // gcloud's active configuration is the one the machine's environment names.
     expect(
-      await ofRun({
-        CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
-        PROD_GOOGLE_CREDENTIALS: KEY,
-        PROD_CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
-      }),
+      await ofRun(
+        {
+          CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
+          PROD_GOOGLE_CREDENTIALS: KEY,
+          PROD_CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
+        },
+        "default",
+      ),
     ).toEqual({
-      typed: shownConfiguration("production"),
+      typed: shownConfiguration("default"),
       none: shownConfiguration(""),
       active: shownConfiguration("dev"),
       gcloud: shownConfiguration("dev"),
       found: shownConfiguration("dev"),
     })
     // Without one, it is default; and a source that names none gives none.
-    expect(await ofRun({ PROD_GOOGLE_CREDENTIALS: KEY })).toEqual({
-      typed: shownConfiguration("production"),
+    expect(await ofRun({ PROD_GOOGLE_CREDENTIALS: KEY }, "dev")).toEqual({
+      typed: shownConfiguration("dev"),
       none: shownConfiguration(""),
       active: shownConfiguration("default"),
       gcloud: shownConfiguration("default"),
@@ -2229,7 +2233,7 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
     for (const [fields, environment] of [
       [{}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "default" }],
       [{}, {}],
-      [{ configuration: "production" }, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" }],
+      [{ configuration: "dev" }, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" }],
     ] as const) {
       const identity = await throughGcloud(fields, environment)
       expect(identity?.principal).toBe("fake-gcloud@example.com")

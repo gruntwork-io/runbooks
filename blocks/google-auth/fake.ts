@@ -353,6 +353,28 @@ const activeConfiguration = (
   return machine.configurations.some(({ name }) => name === active) ? { configuration: active } : {}
 }
 
+/**
+ * The plugin's refusal of a user's login whose gcloud configuration is set up
+ * for another account, naming both: `notSignedIn`. Accounts are compared
+ * without regard to case. Only the credentials of a user Google names are
+ * compared, and a configuration set up for no account matches any.
+ */
+const anotherAccount = (
+  machine: GcloudMachine,
+  chosen: { readonly [part: string]: string },
+): { readonly kind: "notSignedIn"; readonly message: string } | undefined => {
+  const name = chosen["configuration"]
+  const account = machine.configurations.find((held) => held.name === name)?.account
+  if (machine.adc.kind !== "user" || account === undefined) return undefined
+  const user = machine.adc.account
+  return account.toLowerCase() === user.toLowerCase()
+    ? undefined
+    : {
+        kind: "notSignedIn",
+        message: `gcloud configuration ${name} is set up for ${quotedName(account)}, but the Application Default Credentials sign in as ${quotedName(user)}. Choose a configuration set up for ${quotedName(user)}, or sign in without one.`,
+      }
+}
+
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
 
@@ -379,6 +401,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   settingChecks,
   constraintsCheck,
   sourcesCheck,
+  choiceRefusal: (chosen) => anotherAccount(machine, chosen),
   fieldProblems: ({ method, unknown, known }) =>
     unknown.length === 0
       ? undefined
