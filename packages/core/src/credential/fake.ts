@@ -463,22 +463,25 @@ export const fakeCredentialPlugin =
         return key === undefined ? undefined : checks.refused[key]
       }
 
-      /** `interactionRequired` for a target the person has to sign in to first, naming it, with `message` or the plugin's words for a commit. */
+      /** `interactionRequired` for a target the person has to sign in to first, naming it, in the plugin's words. */
       const needsInteraction = (
         script: FakeScript,
         login: FakeLogin,
         level: string,
         target: Wire.Target,
-        message: string = `Sign in to ${target.name} to use it.`,
       ) => {
         const status = refusalOf(script, login, level, target.id)
         return status === "needsMfa" || status === "needsSignIn"
-          ? refusal("interactionRequired", message, {
-              kind: "interactionRequired",
-              level,
-              id: target.id,
-              name: target.name,
-            })
+          ? refusal(
+              "interactionRequired",
+              `Sign in to ${target.name} to use it: this sign-in holds no account there.`,
+              {
+                kind: "interactionRequired",
+                level,
+                id: target.id,
+                name: target.name,
+              },
+            )
           : Effect.void
       }
 
@@ -709,13 +712,7 @@ export const fakeCredentialPlugin =
               ? undefined
               : script.targets[above.name]?.find((listed) => listed.id === wire.parent)
           if (login !== undefined && above !== undefined && parent !== undefined)
-            yield* needsInteraction(
-              script,
-              login,
-              above.name,
-              { id: parent.id, name: parent.name },
-              `Sign in to ${parent.name} to use it: this sign-in holds no account there.`,
-            )
+            yield* needsInteraction(script, login, above.name, { id: parent.id, name: parent.name })
           return {
             targets: (script.targets[level.name] ?? [])
               .filter((target) => wire.parent === undefined || target.parent === wire.parent)
