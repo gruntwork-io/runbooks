@@ -1,7 +1,9 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { createHash } from "node:crypto"
 import { Effect, Schema, Stream } from "effect"
+import { RE2JS } from "re2js"
 import { defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
+import { goRegexRule } from "../domain/boilerplate/goRegex.ts"
 import { FileNotFoundError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { errorsOf } from "../test-utils/blockNode.ts"
@@ -585,5 +587,57 @@ describe("a block's files", () => {
     expect(
       await onlyBlock('<Apart id="b" path="./a.sh" script="a.sh" />', { "/rb/a.sh": "echo a\n" }),
     ).toEqual({ files: ["./a.sh", "a.sh"], errors: [] })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The patterns a document's blocks compile: once for the document
+// ---------------------------------------------------------------------------
+
+describe("a block that compiles a pattern in each of the parser's steps", () => {
+  it("gets the document's one compile of it, whether it asks for further files or for its ignored settings", async () => {
+    // Each of the three reads the pattern, as a form block's reads its form.
+    const reads = { further: 0, ignored: 0 }
+    const compiling = {
+      ...TOY_REGISTRY,
+      Compiler: {
+        ...toyRun,
+        name: "Compiler",
+        runbookFilesFrom: () => {
+          reads.further++
+          goRegexRule("^[a-z]+$")
+          return []
+        },
+        ignoredSettings: () => {
+          reads.ignored++
+          goRegexRule("^[a-z]+$")
+          return []
+        },
+      },
+    }
+    const compile = spyOn(RE2JS, "compile")
+    try {
+      // It names a file, so the loader asks it for further ones in a step of its own, `more`.
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          yield* fs.mkdir("/rb/main", { recursive: true })
+          return yield* loadRunbook(RUNBOOK, compiling, { appVersion: "0.31.0" })
+        }).pipe(
+          Effect.provide(
+            makeTestFileSystem({
+              [RUNBOOK]: '<Compiler id="c" path="main" />',
+              "/rb/main/a.txt": "a",
+            }),
+          ),
+        ),
+      )
+      // Both steps ran, and the second and third read the first's compile.
+      expect(reads.further).toBeGreaterThan(0)
+      expect(reads.ignored).toBeGreaterThan(0)
+      expect(compile.mock.calls.length).toBe(1)
+    } finally {
+      compile.mockRestore()
+    }
   })
 })

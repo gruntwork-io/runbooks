@@ -2359,7 +2359,9 @@ export const OpenResult = Schema.Union([
   /**
    * The runbook has an error that refuses it (`RunbookErrorCode`): it does
    * not parse, would run code, uses a block this version lacks, or needs
-   * another version. `errors` holds every error found. Nothing was started.
+   * another version. `errors` holds the first `MAX_ERRORS` errors found,
+   * those that refuse it among them, and one that counts the rest. Nothing
+   * was started.
    * A runbook whose errors are all in blocks opens, those blocks `Misconfigured`.
    */
   Schema.TaggedStruct("Invalid", {
@@ -2679,7 +2681,9 @@ export type ReloadFilesResult = typeof ReloadFilesResult.Type
  * The bounds of `Settings.hiddenInRunbooks`: the most runbooks it keeps, the
  * most keys for one runbook, a key's longest, and the longest runbook path.
  * At its bounds, with every other setting at its longest, the settings stay
- * within the settings file's size for paths in ASCII.
+ * within the settings file's size for paths in ASCII. Paths and keys of
+ * other characters take more bytes, so a hide (`HideInRunbook`) forgets the
+ * runbooks hidden in longest ago until the file fits.
  */
 export const HIDDEN_LIMITS = { runbooks: 16, keys: 16, keyLength: 64, runbookPath: 1024 } as const
 
@@ -2747,7 +2751,8 @@ export const Settings = Schema.Struct({
    * What the person asked a runbook's display blocks not to show again, as
    * "Don't show me this again" asks: by runbook file, the runbook hidden in
    * last first, each with the keys hidden in it. A key hides only in its
-   * own runbook.
+   * own runbook. An agent's settings list none: the paths name the
+   * runbooks a person opened, and where they keep them.
    */
   hiddenInRunbooks: HiddenInRunbooks,
 })
@@ -4191,6 +4196,20 @@ export class ChangeSettings extends Rpc.make("ChangeSettings", {
 }).annotate(Rpc.ParseOptions, { onExcessProperty: "error", errors: "all" }) {}
 
 /**
+ * Person only. Keeps `key` hidden in the runbook `session` has open, as a
+ * note's "Don't show me this again" asks: merged into the settings the
+ * engine holds, so of two windows hiding at once neither undoes the
+ * other. Past the most `hiddenInRunbooks` or the settings file keeps, the
+ * runbooks hidden in longest ago are forgotten, never this hide.
+ * `SettingsNotSaved` says why a hide was not kept.
+ */
+export class HideInRunbook extends Rpc.make("HideInRunbook", {
+  payload: { session: SessionId, key: HiddenKey },
+  success: ChangeSettingsResult,
+  error: Schema.Union([Forbidden, UnknownSession, SettingsNotSaved]),
+}) {}
+
+/**
  * The settings now, then again after each change. A reader that falls
  * behind gets the latest, not each one. Ends when the engine stops.
  */
@@ -4568,6 +4587,7 @@ export const EngineProtocol = RpcGroup.make(
   ResolveApproval,
   GetSettings,
   ChangeSettings,
+  HideInRunbook,
   WatchSettings,
   WatchAgentListener,
   WatchLoginPath,
@@ -4629,6 +4649,7 @@ export const PERSON_ONLY = [
   "Lookup",
   "ResolveApproval",
   "ChangeSettings",
+  "HideInRunbook",
   "SendWindowCommand",
   "WatchWindowCommands",
   "SendAppCommand",

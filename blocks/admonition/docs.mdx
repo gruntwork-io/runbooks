@@ -197,7 +197,11 @@ When the reader ticks "Don't show me this again" and confirms, the admonition st
 
 - **One runbook only.** An admonition in another runbook with the same `storageKey` still shows. Within a runbook, admonitions that share a `storageKey` are hidden together.
 - **The runbook's file.** A runbook moved or copied to another folder shows its admonitions again. So does a runbook opened from a URL, since Runbooks downloads it to a new folder each time.
-- **Up to 16 runbooks, with up to 16 hidden admonitions each.** Past that, the runbook hidden in longest ago, or a runbook's oldest hide, is forgotten, and its admonitions show again.
+- **Up to 16 runbooks, with up to 16 hidden admonitions each.** Past that, the runbook hidden in longest ago, or a runbook's oldest hide, is forgotten, and its admonitions show again. So are the runbooks hidden in longest ago when the settings would pass the 64 KiB the file may hold, which very long paths can do. The hide just made is never the one forgotten.
+- **Windows hiding at once.** Two windows that hide an admonition at the same moment each keep theirs.
+- **Agents.** An agent that reads Runbooks' settings sees no runbook in `hiddenInRunbooks`: the paths name the runbooks you opened and where you keep them.
+
+When Runbooks cannot keep a hide, the admonition stays on screen and says so: "Runbooks could not keep this note hidden, so it shows again next time", with the reason, such as a settings file that a newer version of Runbooks wrote.
 
 To show the hidden admonitions again, quit Runbooks and remove `hiddenInRunbooks` from `settings.json` in its user data folder.
 

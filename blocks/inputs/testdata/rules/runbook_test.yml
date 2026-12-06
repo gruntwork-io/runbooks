@@ -1,0 +1,38 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: passes
+    inputs:
+      account.StorageAccount: myaccount01
+      account.Tags: [a, b]
+    steps:
+      - block: account
+        expect: success
+      - block: show
+        expect: success
+        assertions:
+          - type: output_equals
+            block: show
+            output: name
+            value: myaccount01
+  - name: too-short
+    inputs:
+      account.StorageAccount: ab
+    steps:
+      - block: account
+        expect: fail
+  - name: breaks-the-pattern
+    inputs:
+      account.StorageAccount: My-Account
+    steps:
+      - block: account
+        expect: fail
+  - name: too-many-items
+    inputs:
+      account.StorageAccount: myaccount01
+      account.Tags: [a, b, c, d]
+    steps:
+      - block: account
+        expect: fail

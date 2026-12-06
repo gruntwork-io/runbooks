@@ -235,9 +235,11 @@ Both reports give each runbook's configuration errors and warnings the same way.
 | `location` | Where it is: the `file`, the `span` from `start` to `end`, each a `line` and a `column` counted from 1, and the `block` (its `tag` and `id`, each cut at 60 characters with `…` after, in an error and in a warning, as a message cuts a name) and `prop` when there is one. |
 | `expected` | What was expected, for an error, such as `a block id`. |
 | `received` | The kind of value that was given, for an error: text, a number, a list, an object, true, false or null. Never the value itself, as a prop may hold a secret. |
-| `suggestion` | The likely fix, such as the nearest block id or prop name. |
+| `suggestion` | The likely fix. For a `deprecatedProp` warning, the `envFrom` that replaces the old props. Otherwise the nearest name, such as a block id or prop name, chosen from at most 500 candidates: with more, there is none. |
 
-A runbook lists its first 100 warnings, in file order. With more, one more warning, at the first of the rest, counts them: `And 50 more ignored settings from here on, not listed one by one.`
+A runbook lists its first 100 errors and its first 100 warnings, each in file order. With more, one more of that kind, at the first of the rest, counts them: `And 50 more errors from here on, not listed one by one.` or `And 50 more ignored settings from here on, not listed one by one.` Errors that refuse the runbook rank ahead of the others, whatever their place in the file, so a refused runbook lists the error that refuses it. Of more than 100 of them, it lists the first 100 and counts the rest. A block whose errors are all in the rest shows that count in its place, and doesn't run.
+
+`runbooks validate` lists the errors the parser finds. The app, `runbooks test` and an AI agent also get the errors the engine finds when the runbook opens, which share the 100: the parser's come first, and the engine's fill what is left, with a count of their own.
 
 ### Failures
 

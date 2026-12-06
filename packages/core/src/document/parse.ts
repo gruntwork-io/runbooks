@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import { Cause, Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
+import { PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
 import {
   BlockId,
@@ -28,12 +29,11 @@ import {
 import {
   type BlockErrorCode,
   byPlace,
-  ConfigError,
+  type ConfigError,
   ConfigWarning,
   type ConfigWarningCode,
   firstWarnings,
   MAX_BUILT_PER_SOURCE,
-  refusesRunbook,
   type RunbookErrorCode,
   type Span,
 } from "./configError.ts"
@@ -50,6 +50,7 @@ import {
 } from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
+import { type FoundError, FoundErrors } from "./foundErrors.ts"
 import type { TreeNode } from "./tree.ts"
 import {
   type FileFact,
@@ -79,7 +80,13 @@ import {
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
-import { rootReads, templateReferences } from "./templateReferences.ts"
+import {
+  distinctOutputs,
+  referencesIn,
+  rootReads,
+  type TemplateReference,
+  templateReferences,
+} from "./templateReferences.ts"
 
 export interface ParseOptions {
   /** The runbook file, as every location names it. */
@@ -125,11 +132,15 @@ export function startParse(
   options: ParseOptions,
 ): StartedParse {
   const parse = new Parse(source, registry, options)
-  const files = parse.start()
+  // The blocks read their forms as the parse decodes their props, names their
+  // files and lists their ignored settings: each step reads patterns through
+  // the document's scope.
+  const { patterns } = parse
+  const files = withPatternScope(patterns, () => parse.start())
   return {
     files,
-    more: (facts) => parse.more(facts).unread,
-    finish: (facts) => parse.finish(facts),
+    more: (facts) => withPatternScope(patterns, () => parse.more(facts).unread),
+    finish: (facts) => withPatternScope(patterns, () => parse.finish(facts)),
   }
 }
 
@@ -312,7 +323,9 @@ interface Written {
 type Where = { readonly tag: string; readonly id?: string }
 
 /** The rest of an error: its details, and the block, prop and file it is in. */
-type ErrorDetail = Partial<Pick<ConfigError, "expected" | "received" | "suggestion">> & {
+type ErrorDetail = Partial<Pick<ConfigError, "expected" | "received">> & {
+  /** The likely fix, or how to search for it if the document lists the error (`FoundErrors`). */
+  readonly suggestion?: NonNullable<FoundError["suggestion"]>
   readonly block?: Where
   readonly prop?: string
   /** A file the runbook's blocks name, when the error is in it. */
@@ -349,10 +362,8 @@ interface Further {
 type Walked = Omit<NodeFields, "files"> & GraphBlock
 
 class Parse {
-  /** Every error, the runbook's and the blocks'. */
-  private readonly errors: ConfigError[] = []
-  /** Each block's errors, by its index. */
-  private readonly blockErrors = new Map<number, ConfigError[]>()
+  /** Every error, the runbook's and the blocks': it lists the first `MAX_ERRORS`. */
+  private readonly found: FoundErrors
   private warnings: ConfigWarning[] = []
   /** The warnings a source did not build, by code (`warnEach`). */
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
@@ -393,6 +404,8 @@ class Parse {
     number,
     { readonly doc: Document.Parsed; readonly lines: LineCounter; readonly start: Span["start"] }
   >()
+  /** The regex patterns the blocks' forms compile, within the document's budget. */
+  readonly patterns = new PatternScope()
   private frontMatterRead: FrontMatter = {}
   private tree: TreeNode = { type: "root", children: [] }
   /** The result when the parse stopped early, at the front matter's version or a syntax error. */
@@ -406,36 +419,36 @@ class Parse {
     this.source = source
     this.registry = registry
     this.options = options
+    this.found = new FoundErrors(options.file)
   }
 
   /** Reads the runbook. Returns each path its blocks name, once, for `finish`. */
   start(): ReadonlyArray<RunbookPath> {
     const { yaml, body } = splitFrontMatter(this.source)
     if (yaml !== undefined) this.frontMatterRead = this.frontMatter(yaml)
-    const version = this.errors.find((error) => error.code === "versionRequired")
-    if (version !== undefined) {
-      this.stopped = this.invalid(version)
+    if (this.found.find("versionRequired") !== undefined) {
+      this.stopped = this.invalid()
       return []
     }
 
     const parsed = parseMdx(body)
     if ("problem" in parsed) {
       const { reason, at } = parsed.problem
-      this.stopped = this.invalid(this.error("syntax", reason, { start: at, end: at }))
+      this.error("syntax", reason, { start: at, end: at })
+      this.stopped = this.invalid()
       return []
     }
 
     // A tree too deep is refused before any walk that recurses: the
     // refusals, the tree's conversion, the engine's encoding and the window's walk.
     if ("tooDeep" in parsed) {
-      this.stopped = this.invalid(
-        this.error(
-          "tooDeep",
-          `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
-          spanOf(parsed.tooDeep),
-          { expected: `at most ${MAX_NESTING} levels of nesting` },
-        ),
+      this.error(
+        "tooDeep",
+        `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
+        spanOf(parsed.tooDeep),
+        { expected: `at most ${MAX_NESTING} levels of nesting` },
       )
+      this.stopped = this.invalid()
       return []
     }
 
@@ -541,11 +554,11 @@ class Parse {
         warning.location.prop === undefined ||
         !refused.has(placeOf(warning.location.prop, warning.location.span)),
     )
-    const refusing = this.errors.find((error) => refusesRunbook(error.code))
-    if (refusing !== undefined) return this.invalid(refusing)
+    if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     this.unknownFields(blocks, texts)
     const order = byPlace(this.options.file)
+    const { errors, more } = this.found.list()
     return {
       _tag: "Parsed",
       document: {
@@ -556,7 +569,13 @@ class Parse {
           nodeOf(
             walked,
             this.named.flatMap((named) => (named.index === walked.index ? [named.path] : [])),
-            [...(this.blockErrors.get(walked.index) ?? [])].sort(order),
+            [
+              ...errors
+                .filter(({ index }) => index === walked.index)
+                .map(({ error }) => error)
+                .sort(order),
+              ...(more?.blocks.has(walked.index) === true ? [more.error] : []),
+            ],
           ),
         ),
         edges,
@@ -566,6 +585,7 @@ class Parse {
       texts,
       source: this.source,
       files,
+      patterns: this.patterns,
     }
   }
 
@@ -678,7 +698,7 @@ class Parse {
     texts: ReadonlyMap<number, RunbookTexts>,
   ): ReadonlySet<string> | undefined {
     const { block, props, index } = walked
-    if (props === undefined || this.blockErrors.has(index)) return undefined
+    if (props === undefined || this.found.hasErrorIn(index)) return undefined
     const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
     if (fields === undefined) return new Set()
     // `fields` gets no services and does no I/O, so it runs here as it does when a session opens.
@@ -753,9 +773,11 @@ class Parse {
   }
 
   /**
-   * Each `{{ .outputs.<id>.<key> }}` in the files a block names, at its line
-   * in the file, and each `{{ .inputs.<path> }}`, which joins the inputs its
-   * run is given (`NodeFields.inputs`) after its props'.
+   * Each `{{ .outputs.<id>.<key> }}` in the files a block names, once for
+   * each file, at its first line in it (`distinctOutputs`), and each
+   * `{{ .inputs.<path> }}`, which joins the inputs its run is given
+   * (`NodeFields.inputs`) after its props'. The file's reads are taken as
+   * they are found, so a MiB of them is held only as the few outputs they read.
    */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     const walked = this.blocks[named.index]
@@ -765,17 +787,19 @@ class Parse {
         path: relative,
         location: namedFileLocation(this.options.file, relative),
       }
-      for (const reference of templateReferences(text)) {
-        if (reference._tag === "Input") {
-          if (!inputs.has(reference.path))
+      function* outputsOnly(): Generator<TemplateReference> {
+        for (const reference of referencesIn(text)) {
+          if (reference._tag !== "Input") yield reference
+          else if (!inputs.has(reference.path))
             inputs.set(reference.path, {
               path: reference.path,
               ...(named.prop !== undefined ? { prop: named.prop } : {}),
               span: reference.span,
               inFile: relative,
             })
-          continue
         }
+      }
+      for (const reference of distinctOutputs(outputsOnly())) {
         this.references.push({
           from: named.index,
           ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -843,15 +867,21 @@ class Parse {
     if (more > 0) this.unbuilt.set(code, (this.unbuilt.get(code) ?? 0) + more)
   }
 
-  /** Every error so far, in file order. `first` is one of them, so there is at least one. */
-  private invalid(first: ConfigError): ParseResult {
-    const errors: [ConfigError, ...ConfigError[]] = [
-      first,
-      ...this.errors.filter((error) => error !== first),
+  /**
+   * The errors the document lists, in file order, then the one that counts
+   * the rest. An error that refuses the runbook was found, and ranks first
+   * (`FoundErrors`), so there is at least one.
+   */
+  private invalid(): ParseResult {
+    const { errors, more } = this.found.list()
+    const [first, ...rest] = [
+      ...errors.map(({ error }) => error).sort(byPlace(this.options.file)),
+      ...(more === undefined ? [] : [more.error]),
     ]
+    if (first === undefined) throw new Error("A runbook was refused with no error that refuses it.")
     return {
       _tag: "Invalid",
-      errors: errors.sort(byPlace(this.options.file)),
+      errors: [first, ...rest],
       warnings: this.listed(),
     }
   }
@@ -877,26 +907,21 @@ class Parse {
   }
 
   /** An error that refuses the runbook, or one in the block at `index`, which stops only it. */
-  private error(
-    code: RunbookErrorCode,
-    message: string,
-    span: Span,
-    more?: ErrorDetail,
-  ): ConfigError
+  private error(code: RunbookErrorCode, message: string, span: Span, more?: ErrorDetail): void
   private error(
     code: BlockErrorCode,
     message: string,
     span: Span,
     more: ErrorDetail & { readonly index: number },
-  ): ConfigError
+  ): void
   private error(
     code: RunbookErrorCode | BlockErrorCode,
     message: string,
     span: Span,
     more: ErrorDetail & { readonly index?: number } = {},
-  ): ConfigError {
-    const { block, prop, index, file, ...detail } = more
-    const error = new ConfigError({
+  ): void {
+    const { block, prop, file, ...detail } = more
+    this.found.add({
       code,
       message,
       location: {
@@ -907,10 +932,6 @@ class Parse {
       },
       ...detail,
     })
-    this.errors.push(error)
-    if (index !== undefined)
-      this.blockErrors.set(index, [...(this.blockErrors.get(index) ?? []), error])
-    return error
   }
 
   private warn(
@@ -1051,12 +1072,17 @@ class Parse {
     const span = spanOf(node)
     const resolved = resolveTag(this.registry, tag, this.asWritten(node))
     if (resolved === undefined) {
-      const suggestion = nearest(tag, Object.keys(this.registry))
       this.error(
         "unknownBlock",
         `This runbook uses <${said(tag)}>, a block that Runbooks ${this.options.appVersion} doesn't have. If a later version of Runbooks added it, update Runbooks to use this runbook. Otherwise, check its name.`,
         span,
-        { block: { tag }, ...(suggestion ? { suggestion: `<${suggestion}>` } : {}) },
+        {
+          block: { tag },
+          suggestion: () => {
+            const near = nearest(tag, Object.keys(this.registry))
+            return near === undefined ? undefined : `<${near}>`
+          },
+        },
       )
       return []
     }
@@ -1548,7 +1574,7 @@ class Parse {
   }
 
   /**
-   * Each `{{ .outputs.<id>.<key> }}` in the strings of one prop, as a
+   * Each `{{ .outputs.<id>.<key> }}` in the strings of one prop, once, as a
    * reference, `shown` when the block only shows the prop. Returns the
    * path of each `{{ .inputs.<path> }}` in them.
    */
@@ -1559,25 +1585,19 @@ class Parse {
     span: Span,
     shown: boolean,
   ): ReadonlyArray<string> {
-    const inputs: string[] = []
-    for (const text of strings(value)) {
-      for (const reference of templateReferences(text)) {
-        if (reference._tag === "Input") {
-          inputs.push(reference.path)
-          continue
-        }
-        this.references.push({
-          from,
-          prop,
-          target: reference.block,
-          targetAsWritten: reference.blockAsWritten,
-          source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
-          span,
-          ...(shown ? { shown } : {}),
-        })
-      }
+    const references = strings(value).flatMap((text) => templateReferences(text))
+    for (const reference of distinctOutputs(references)) {
+      this.references.push({
+        from,
+        prop,
+        target: reference.block,
+        targetAsWritten: reference.blockAsWritten,
+        source: { _tag: "Output", key: reference.key, guarded: reference.guarded },
+        span,
+        ...(shown ? { shown } : {}),
+      })
     }
-    return inputs
+    return references.flatMap((reference) => (reference._tag === "Input" ? [reference.path] : []))
   }
 
   /**
