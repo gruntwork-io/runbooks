@@ -842,7 +842,8 @@ export function mergeFileSummaries(parts: Iterable<FileSummary>): PlanSummary | 
 
   for (const part of parts) {
     if (part._tag === "Unit") units.set(part.unit.name, part.unit)
-    else if (part._tag === "Report") reports.push(...part.entries)
+    // Not `push(...part.entries)`: V8 refuses a call with a few hundred thousand arguments.
+    else if (part._tag === "Report") for (const entry of part.entries) reports.push(entry)
   }
 
   for (const entry of reports) {
