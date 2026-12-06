@@ -773,25 +773,50 @@ export interface ReportEntry {
 
 const isUnitResult = Schema.is(UnitResult)
 
+/** An entry of a Terragrunt run report, as it is written. */
+interface ReportItem {
+  readonly Name: string
+  readonly Result: UnitResult
+  readonly Reason?: unknown
+  readonly Cause?: unknown
+}
+
+const isReportItem = (item: unknown): item is ReportItem =>
+  isObject(item) && typeof item["Name"] === "string" && isUnitResult(item["Result"])
+
+const entryOf = ({ Name, Result, Reason, Cause }: ReportItem): ReportEntry => ({
+  name: bounded(Name),
+  result: Result,
+  ...(typeof Reason === "string" && Reason ? { reason: bounded(Reason) } : {}),
+  ...(typeof Cause === "string" && Cause ? { cause: bounded(Cause) } : {}),
+})
+
+/**
+ * The entries of a Terragrunt run report in JSON (schema run/report), made
+ * one at a time as they are read, or null when `items` aren't one: each
+ * is checked before the first is made, and none is kept.
+ */
+function reportEntries(items: () => Iterable<unknown>): Iterable<ReportEntry> | null {
+  let any = false
+  for (const item of items()) {
+    if (!isReportItem(item)) return null
+    any = true
+  }
+  if (!any) return null
+  return {
+    *[Symbol.iterator]() {
+      for (const item of items()) if (isReportItem(item)) yield entryOf(item)
+    },
+  }
+}
+
 /**
  * The entries of a Terragrunt run report in JSON (schema run/report), or null
  * when `value` isn't one.
  */
 export function parseRunReport(value: unknown): ReportEntry[] | null {
-  if (!Array.isArray(value) || value.length === 0) return null
-  const entries: ReportEntry[] = []
-  for (const item of value) {
-    if (!isObject(item)) return null
-    const { Name, Result, Reason, Cause } = item
-    if (typeof Name !== "string" || !isUnitResult(Result)) return null
-    entries.push({
-      name: bounded(Name),
-      result: Result,
-      ...(typeof Reason === "string" && Reason ? { reason: bounded(Reason) } : {}),
-      ...(typeof Cause === "string" && Cause ? { cause: bounded(Cause) } : {}),
-    })
-  }
-  return entries
+  const entries = Array.isArray(value) ? reportEntries(() => value) : null
+  return entries === null ? null : [...entries]
 }
 
 // ---------------------------------------------------------------------------
@@ -802,9 +827,18 @@ export function parseRunReport(value: unknown): ReportEntry[] | null {
 export interface PlanDirFile {
   /** Its path relative to the plan folder, with `/` separators */
   readonly relativePath: string
-  /** Its parsed JSON, or why it couldn't be read */
-  readonly content: { readonly json: unknown } | { readonly error: string }
+  /**
+   * Its parsed JSON; its items, for a JSON list too long to parse whole
+   * (jsonList.ts), which a run report is; or why it couldn't be read
+   */
+  readonly content:
+    | { readonly json: unknown }
+    | { readonly items: () => Iterable<unknown> }
+    | { readonly error: string }
 }
+
+/** Why a file that is not JSON couldn't be read. */
+export const NOT_JSON = "The file isn't valid JSON."
 
 /**
  * The name a plan file stands for: the folder it's in, as Terragrunt's
@@ -824,16 +858,26 @@ export function unitNameOf(relativePath: string): string {
  */
 export type FileSummary =
   | { readonly _tag: "Unit"; readonly unit: PlanUnit }
-  | { readonly _tag: "Report"; readonly entries: ReadonlyArray<ReportEntry> }
+  | { readonly _tag: "Report"; readonly entries: Iterable<ReportEntry> }
   | { readonly _tag: "Neither" }
 
 /** What `file` gives (`FileSummary`). */
 export function summarizeFile(file: PlanDirFile): FileSummary {
   const name = unitNameOf(file.relativePath)
-  if ("error" in file.content) return { _tag: "Unit", unit: unreadUnit(name, file.content.error) }
-  const { json } = file.content
+  const { content } = file
+  if ("error" in content) return { _tag: "Unit", unit: unreadUnit(name, content.error) }
+  if ("items" in content) {
+    try {
+      const entries = reportEntries(content.items)
+      return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
+    } catch {
+      // A chunk of the list that isn't JSON: the list's text is checked here, not before.
+      return { _tag: "Unit", unit: unreadUnit(name, NOT_JSON) }
+    }
+  }
+  const { json } = content
   if (isPlanJson(json)) return { _tag: "Unit", unit: summarizePlan(name, json) }
-  const entries = parseRunReport(json)
+  const entries = Array.isArray(json) ? reportEntries(() => json) : null
   return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
 }
 
@@ -844,9 +888,6 @@ interface Sized {
 }
 
 const sized = (unit: PlanUnit): Sized => ({ unit, size: JSON.stringify(unit).length })
-
-/** `a` and `b` by name, as a summary lists its units. */
-const byName = (a: PlanUnit, b: PlanUnit): number => a.name.localeCompare(b.name)
 
 /**
  * The most JSON a folder's units hold while its files are read
@@ -867,6 +908,23 @@ export interface FileMerge {
   readonly finish: () => PlanSummary | null
 }
 
+/** What a report gives a unit: its result, and its reason and cause where it has them. */
+interface FromReport {
+  readonly result?: UnitResult
+  readonly reason?: string
+  readonly cause?: string
+}
+
+/** What `entry` gives a unit: its result, and its reason and cause where it has them. */
+const fromReport = (entry: ReportEntry): FromReport => ({
+  result: entry.result,
+  ...(entry.reason ? { reason: entry.reason } : {}),
+  ...(entry.cause ? { cause: entry.cause } : {}),
+})
+
+/** The shortest JSON a unit that only a report names can be, less its name. */
+const REPORT_UNIT_CHARS = JSON.stringify({ ...unplannedUnit(""), result: "failed" }).length
+
 /**
  * The summary of every plan and report in the plan folder, as each file
  * gave it: `add` each, then `finish`. A unit a later file names again
@@ -876,20 +934,36 @@ export interface FileMerge {
  * The units held are cut to `heldChars` of JSON as they come: from the
  * last unit back, as `fitPlan` cuts, each unit's attributes, then its
  * resources and outputs, then whole units. A unit left out is counted
- * (`omittedUnits`), and its changes are in the totals. A cut is made only
- * when what is held is past `heldChars`, a size `fitPlan` cuts to as well,
- * and more units never un-cut a unit: so `fitPlan` of the result, to any
- * size of at most `heldChars`, is `fitPlan` of the whole.
+ * (`omittedUnits`), and its changes are in the totals. A report's entries
+ * are joined as they come and none is kept, so a report of millions of
+ * entries costs no more than its units held: one for a unit held gives it
+ * its result, one for a unit a plan names and left out gives nothing, and
+ * one for a unit no plan names is a unit of no changes, held or counted as
+ * left out (without being made, when it sorts after what is held and the
+ * units are cut to their names). The units only a report names are counted
+ * each time they are left out, as one named twice is, and a report read
+ * before the plan of a unit it left out counts it again.
+ *
+ * `fitPlan` of the result is `fitPlan` of the whole when `heldChars` is at
+ * least four times its size, which is how it is used. Nearer, they can
+ * differ, because a unit cut while it was the last held stays cut, though a
+ * unit that comes later and sorts after it is one `fitPlan` cuts first.
  */
 export function mergingFileSummaries(heldChars: number): FileMerge {
   /** The units held, in order by name. */
   const held: Sized[] = []
+  /** The names of the units held. */
+  const heldNames = new Set<string>()
   /** The length of the held units' JSON. */
   let size = 0
-  /** What each unit counted, those left out among them, by name: the totals are their sum. */
+  /** Whether a held unit lists a resource or an output: if not, every cut but of whole units is made. */
+  let hasDetail = false
+  /** What each unit a plan names counted, those left out among them, by name: the totals are their sum. */
   const counts = new Map<string, PlanCounts>()
-  const omitted = new Set<string>()
-  const reports: ReportEntry[] = []
+  /** The units a plan names that are left out. */
+  const omittedPlans = new Set<string>()
+  /** The units only a report names that are left out. */
+  let omittedReports = 0
 
   /** Where a unit named `name` goes: after the held units that sort before it or with it. */
   const placeOf = (name: string): number => {
@@ -903,56 +977,108 @@ export function mergingFileSummaries(heldChars: number): FileMerge {
     return low
   }
 
+  /** Where the held unit named `name` is: the unit before the place a unit of that name goes. */
+  const indexOf = (name: string): number => {
+    for (let i = placeOf(name) - 1; i >= 0; i--) {
+      const unit = held[i]?.unit
+      if (unit === undefined || unit.name.localeCompare(name) !== 0) break
+      if (unit.name === name) return i
+    }
+    return -1
+  }
+
+  /** Takes the unit at `index` out of what is held. */
+  const remove = (index: number): Sized | undefined => {
+    const [entry] = held.splice(index, 1)
+    if (entry !== undefined) {
+      size -= entry.size
+      heldNames.delete(entry.unit.name)
+    }
+    return entry
+  }
+
   /** Cuts the held units as `fitPlan` cuts them, until what is held is `heldChars` or less. */
   const shrink = (): void => {
     size = cutDetail(held, size, heldChars)
+    // Past every cut but whole units: none lists a resource or an output.
+    if (size > heldChars) hasDetail = false
     while (size > heldChars) {
       const last = held.pop()
       if (last === undefined) return
       size -= last.size
-      omitted.add(last.unit.name)
+      heldNames.delete(last.unit.name)
+      if (counts.has(last.unit.name)) omittedPlans.add(last.unit.name)
+      else omittedReports++
     }
   }
 
-  const addUnit = (unit: PlanUnit): void => {
-    const earlier = held.findIndex((entry) => entry.unit.name === unit.name)
-    if (earlier >= 0) size -= held.splice(earlier, 1)[0]?.size ?? 0
-    omitted.delete(unit.name)
-    counts.set(unit.name, unit.counts)
+  /** Holds `unit`, in its place by name, and cuts what is held if it is past `heldChars`. */
+  const hold = (unit: PlanUnit): void => {
     const entry = sized(unit)
     held.splice(placeOf(unit.name), 0, entry)
+    heldNames.add(unit.name)
     size += entry.size
+    if (unit.resources.length > 0 || unit.outputs.length > 0) hasDetail = true
     if (size > heldChars) shrink()
+  }
+
+  /** What a report has given `unit` already, to give a unit that takes its place. */
+  const fromReportOf = (unit: PlanUnit): FromReport => ({
+    ...(unit.result === undefined ? {} : { result: unit.result }),
+    ...(unit.reason === undefined ? {} : { reason: unit.reason }),
+    ...(unit.cause === undefined ? {} : { cause: unit.cause }),
+  })
+
+  const addUnit = (unit: PlanUnit): void => {
+    const earlier = indexOf(unit.name)
+    const given = earlier < 0 ? {} : fromReportOf(held[earlier]?.unit ?? unit)
+    if (earlier >= 0) remove(earlier)
+    omittedPlans.delete(unit.name)
+    counts.set(unit.name, unit.counts)
+    hold({ ...unit, ...given })
+  }
+
+  const addEntry = (entry: ReportEntry): void => {
+    const { name } = entry
+    if (heldNames.has(name)) {
+      const at = indexOf(name)
+      const earlier = held[at]
+      if (earlier === undefined) return
+      const given = { ...earlier.unit, ...fromReport(entry) }
+      const next = sized(given)
+      size += next.size - earlier.size
+      held[at] = next
+      if (size > heldChars) shrink()
+      return
+    }
+    // A unit a plan names that was left out has no detail to give a result to.
+    if (counts.has(name)) return
+    // Once held units are cut to their names, one that sorts after the last is the first cut.
+    const last = held.at(-1)?.unit.name
+    if (
+      !hasDetail &&
+      last !== undefined &&
+      name.localeCompare(last) >= 0 &&
+      size + REPORT_UNIT_CHARS + name.length > heldChars
+    ) {
+      omittedReports++
+      return
+    }
+    hold({ ...unplannedUnit(name), ...fromReport(entry) })
   }
 
   return {
     add: (part) => {
       if (part._tag === "Unit") addUnit(part.unit)
-      // Not `push(...part.entries)`: V8 refuses a call with a few hundred thousand arguments.
-      else if (part._tag === "Report") for (const entry of part.entries) reports.push(entry)
+      else if (part._tag === "Report") for (const entry of part.entries) addEntry(entry)
     },
     finish: () => {
-      const units = new Map(held.map((entry) => [entry.unit.name, entry.unit]))
-      for (const entry of reports) {
-        const unit = units.get(entry.name)
-        // A unit left out has no detail to give a result to.
-        if (unit === undefined && omitted.has(entry.name)) continue
-        const fromReport = {
-          result: entry.result,
-          ...(entry.reason ? { reason: entry.reason } : {}),
-          ...(entry.cause ? { cause: entry.cause } : {}),
-        }
-        units.set(
-          entry.name,
-          unit ? { ...unit, ...fromReport } : { ...unplannedUnit(entry.name), ...fromReport },
-        )
-        if (!counts.has(entry.name)) counts.set(entry.name, emptyCounts())
-      }
-      if (counts.size === 0) return null
+      const omittedUnits = omittedPlans.size + omittedReports
+      if (counts.size === 0 && held.length === 0 && omittedUnits === 0) return null
       return {
-        units: [...units.values()].sort(byName),
+        units: held.map((entry) => entry.unit),
         totals: [...counts.values()].reduce<PlanCounts>(addCounts, emptyCounts()),
-        ...(omitted.size > 0 ? { omittedUnits: omitted.size } : {}),
+        ...(omittedUnits > 0 ? { omittedUnits } : {}),
       }
     },
   }
@@ -1073,8 +1199,12 @@ function fitted(summary: PlanSummary, maxChars: number): PlanSummary {
   size = cutDetail(units, size, maxChars)
   if (size <= maxChars) return { ...summary, units: units.map((entry) => entry.unit) }
 
-  // Whole units, from the end: each takes its JSON and a comma with it.
-  const allowance = `,"omittedUnits":${summary.units.length + (summary.omittedUnits ?? 0)}`.length
+  // Whole units, from the end: each takes its JSON and a comma with it. The count of units left
+  // out is a key of the summary's own, which its size has already, where it had one.
+  const omittedKey = (count: number): number => `,"omittedUnits":${count}`.length
+  const allowance =
+    omittedKey(summary.units.length + (summary.omittedUnits ?? 0)) -
+    (summary.omittedUnits === undefined ? 0 : omittedKey(summary.omittedUnits))
   let kept = units.length
   while (kept > 0 && size + allowance > maxChars) {
     kept--

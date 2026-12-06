@@ -15837,7 +15837,6 @@
         {
           "name": "live/broken",
           "planned": false,
-          "error": "The file isn't valid JSON.",
           "counts": {
             "add": 0,
             "change": 0,
@@ -15848,12 +15847,12 @@
             "move": 0
           },
           "resources": [],
-          "outputs": []
+          "outputs": [],
+          "error": "The file isn't valid JSON."
         },
         {
           "name": "live/huge",
           "planned": false,
-          "error": "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads.",
           "counts": {
             "add": 0,
             "change": 0,
@@ -15864,7 +15863,8 @@
             "move": 0
           },
           "resources": [],
-          "outputs": []
+          "outputs": [],
+          "error": "The plan file is 68,157,440 bytes, more than the 67,108,864 (64 MiB) Runbooks reads."
         },
         {
           "name": "subscriptions/dev",
