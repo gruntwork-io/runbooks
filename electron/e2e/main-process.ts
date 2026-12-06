@@ -33,6 +33,23 @@ export async function runInMain<Arg>(
 }
 
 /**
+ * Make the tests' pointer the only one the app's windows see. The OS pointer,
+ * wherever it rests over the window, would otherwise end a drag a test is
+ * making. Left alone in a Playwright debug session (PWDEBUG), where the
+ * person debugging clicks in the window.
+ */
+export async function ignoreOsPointer(app: ElectronApplication): Promise<void> {
+  if (process.env["PWDEBUG"]) return
+  await runInMain(
+    app,
+    ({ BrowserWindow }) => {
+      for (const w of BrowserWindow.getAllWindows()) w.setIgnoreMouseEvents(true)
+    },
+    undefined,
+  )
+}
+
+/**
  * Resize the app's only window. setSize sets Electron's logical window size,
  * which is the size the page's viewport (window.innerWidth/innerHeight) gets.
  * window.outerWidth/outerHeight can read larger, because they also count any
