@@ -18,6 +18,12 @@
  *   every scope here, and chooses a project after.
  * - gcloud Config, and the `gcloud` source: a user whose configuration
  *   names fake-project-dev, with every scope here.
+ *   Its machine has the configurations default, dev and production. When
+ *   CLOUDSDK_ACTIVE_CONFIG_NAME in the environment names another and the
+ *   sign-in names none, it signs in as the ADC login alone and the identity
+ *   warns, naming it, in words that are a placeholder until the plugin's
+ *   release gives its own (`staleConfigurationWarning`). It reads no
+ *   active_config file.
  * - The `adc` source: a user with gcloud's default scopes only, and no
  *   project, so a block that requires the admin scope goes past it.
  * - The token `fake-google-locked-0001` in GOOGLE_CREDENTIALS: a user whose
@@ -142,6 +148,16 @@ const clientRefusal = (
   return NO_CLIENT
 }
 
+/** The gcloud configurations the fake's machine has. Any other name is one that is gone. */
+const GCLOUD_CONFIGURATIONS = ["default", "dev", "production"]
+
+/**
+ * PLACEHOLDER words: the plugin's exact ones for an active configuration that
+ * is gone come from the plugins' release, and replace this constant's.
+ */
+const staleConfigurationWarning = (name: string): string =>
+  `gcloud's active configuration "${name}" does not exist: signed in with the Application Default Credentials alone.`
+
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
 
@@ -194,6 +210,13 @@ export const GOOGLE_FAKE: FakeScript = {
         field("defaultRegion", "Default Region"),
       ],
       signsInAs: "fake-google-gcloud-0001",
+      staleSetting: {
+        variable: "CLOUDSDK_ACTIVE_CONFIG_NAME",
+        field: "configuration",
+        exists: GCLOUD_CONFIGURATIONS,
+        signsInAs: "fake-google-adc-0001",
+        warning: staleConfigurationWarning,
+      },
     },
   ],
   levels: [{ name: "project", label: "Project", chosen: "afterSignIn" }],

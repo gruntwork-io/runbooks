@@ -109,6 +109,20 @@ export interface FakeMethod {
    * with it still answers `refusal`'s.
    */
   readonly unavailableWithoutEnvironment?: true
+  /**
+   * A setting the machine's environment holds that names what the machine
+   * lacks, as gcloud's active configuration can: when the environment's
+   * `variable` names a value `exists` does not list, and the sign-in names
+   * none itself in `field`, the sign-in goes on without it, as `signsInAs`,
+   * and the identity warns with `warning`, naming the value.
+   */
+  readonly staleSetting?: {
+    readonly variable: string
+    readonly field: string
+    readonly exists: ReadonlyArray<string>
+    readonly signsInAs: string
+    readonly warning: (stale: string) => string
+  }
   /** What it shows the person, in order, before it signs in. */
   readonly prompts?: ReadonlyArray<"openUrl" | "showCode" | "waiting">
   /** How long it then waits for the person: none, a time, or until it runs out of time. */
@@ -385,6 +399,8 @@ interface SignedIn {
   readonly selected: Map<string, Wire.Target | null>
   /** What the sign-in held in each field `fieldNames` names, by field: none for a detected login. */
   readonly fields: ReadonlyMap<string, string>
+  /** The warnings the sign-in itself gave, as a setting that is gone (`FakeMethod.staleSetting`). */
+  readonly notes: ReadonlyArray<string>
   issuedAt: number
 }
 
@@ -559,9 +575,10 @@ export const fakeCredentialPlugin =
         method: string,
         selected: Map<string, Wire.Target | null>,
         fields: ReadonlyMap<string, string> = new Map(),
+        notes: ReadonlyArray<string> = [],
       ) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
-          signedIn = { login, method, selected, fields, issuedAt: now }
+          signedIn = { login, method, selected, fields, notes, issuedAt: now }
           return signedIn
         })
 
@@ -569,20 +586,24 @@ export const fakeCredentialPlugin =
       const warningsOf = (state: SignedIn) => {
         const script = configured?.script
         const refused = script?.refusedRead
-        if (script === undefined || refused === undefined) return []
-        return [...state.selected].flatMap(([level, target]) =>
-          target !== null && isRefused(script, level, target.id)
-            ? [
-                {
-                  message: refused.warning({
-                    principal: state.login.principal,
-                    level,
-                    id: target.id,
-                  }),
-                },
-              ]
-            : [],
-        )
+        const own = state.notes.map((message) => ({ message }))
+        if (script === undefined || refused === undefined) return own
+        return [
+          ...own,
+          ...[...state.selected].flatMap(([level, target]) =>
+            target !== null && isRefused(script, level, target.id)
+              ? [
+                  {
+                    message: refused.warning({
+                      principal: state.login.principal,
+                      level,
+                      id: target.id,
+                    }),
+                  },
+                ]
+              : [],
+          ),
+        ]
       }
 
       const identityOf = (state: SignedIn) => {
@@ -735,7 +756,8 @@ export const fakeCredentialPlugin =
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
           yield* checkConstraints(script, wire.pins, wire.requirements)
 
-          const token = tokenOf(method, wire.fields)
+          const gone = staleOf(method, wire.fields, environment)
+          const token = gone === undefined ? tokenOf(method, wire.fields) : gone.signsInAs
           for (const kind of method.prompts ?? []) {
             const code = faulty("secretInPrompt") ? token : "FAKE-CODE"
             yield* notify(
@@ -770,7 +792,15 @@ export const fakeCredentialPlugin =
                 : [[name, value] as const]
             }),
           )
-          return identityOf(yield* signInWith(login, method.name, selected, held))
+          return identityOf(
+            yield* signInWith(
+              login,
+              method.name,
+              selected,
+              held,
+              gone === undefined ? [] : [gone.warning],
+            ),
+          )
         })
 
       const targets = (script: FakeScript, params: unknown) =>
@@ -959,6 +989,28 @@ export const fakeCredentialPlugin =
           }),
       }
     })
+
+/**
+ * What a setting the machine holds that names what it lacks gives the
+ * sign-in (`FakeMethod.staleSetting`): the login it signs in as instead, and
+ * the warning, or none when the setting is absent, names what exists, or the
+ * sign-in names its own in the field.
+ */
+const staleOf = (
+  method: FakeMethod,
+  fields: { readonly [name: string]: string },
+  environment: { readonly [name: string]: string },
+): { readonly signsInAs: string; readonly warning: string } | undefined => {
+  const stale = method.staleSetting
+  const named = stale === undefined ? undefined : (environment[stale.variable] ?? "").trim()
+  return stale === undefined ||
+    named === undefined ||
+    named === "" ||
+    (fields[stale.field] ?? "") !== "" ||
+    stale.exists.includes(named)
+    ? undefined
+    : { signsInAs: stale.signsInAs, warning: stale.warning(named) }
+}
 
 /**
  * The token a sign-in with `method` gives: the one its token field holds,
