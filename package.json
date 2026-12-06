@@ -16,7 +16,7 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "knip": "knip && knip --production --files --no-config-hints",
-    "test": "bun scripts/no-nested-node-modules.ts && bun scripts/boilerplate/lock.ts fetch && bun test --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'"
+    "test": "bun scripts/no-nested-node-modules.ts && bun scripts/boilerplate/lock.ts fetch && bun test --isolate --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

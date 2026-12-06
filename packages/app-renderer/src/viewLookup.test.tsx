@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useState } from "react"
 import type { LookedUp, View } from "@runbooks/blocks/viewMap"
 import { BlockView, DocumentBlock, Settings } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
@@ -90,6 +91,7 @@ function drawn(Own: View<Schema.Json, Schema.Json, Schema.Json>) {
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    notKept: makeNotKeptStore(),
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
