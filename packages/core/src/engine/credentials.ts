@@ -35,7 +35,8 @@
  *   same bounded text with no secret in it.
  * - A person or agent moves the block with an action (`act`). `TAKEN_IN`
  *   says which states take which action; anything else is NotAllowed, and
- *   a method, level or target the state does not offer is NotOffered.
+ *   a method, level or target the state does not offer is NotOffered, which
+ *   echoes at most MAX_TYPED_TARGET characters of what the action named.
  * - At a level that takes a typed target (`Level.typed`), an id the level
  *   does not list goes to the provider's `targets` as `typed`, within the
  *   action and bounded as any call: the one target it answers is chosen,
@@ -172,7 +173,7 @@ import type {
   SourceValue,
   Target,
 } from "../credential/provider.ts"
-import { MAX_CHOICES, MAX_TYPED_TARGET } from "../credential/provider.ts"
+import { MAX_CHOICES, MAX_SIGN_IN_FIELD, MAX_TYPED_TARGET } from "../credential/provider.ts"
 import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import { cutText } from "../cut-text.ts"
@@ -180,6 +181,8 @@ import type { CredentialStore } from "./credentialStore.ts"
 import type { RoleRead } from "./roleIds.ts"
 import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
+import { said } from "../domain/boilerplate/said.ts"
+import { namedWord } from "../domain/exec/blockEnv.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { markedInvisible } from "../document/invisible.ts"
 import { markdownTree } from "../document/markdown.ts"
@@ -530,6 +533,29 @@ const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyAr
       ...(look === undefined ? {} : { look: lookView(look, method) }),
     }
   })
+
+/**
+ * Why a sign-in's field goes to no provider: the first of `fields` that
+ * holds more than MAX_SIGN_IN_FIELD characters, by the label the form
+ * shows, cut as a name is (`said`), and the limit. A provider's label may
+ * be any length, and a message is cut at MAX_PROVIDER_WORDS: the limit
+ * comes after the label, and a label that fills the message would take it
+ * with it. Never the text of the field: it may be a secret.
+ */
+const fieldTooLong = (
+  method: MethodView | undefined,
+  fields: Fields,
+): CredentialError | undefined => {
+  for (const [name, value] of Object.entries(fields)) {
+    if (!longerThan(Redacted.value(value), MAX_SIGN_IN_FIELD)) continue
+    const label = said(method?.fields.find((field) => field.name === name)?.label ?? name)
+    return new CredentialError({
+      kind: "invalidParams",
+      message: `${label} is longer than ${MAX_SIGN_IN_FIELD.toLocaleString("en-US")} characters, the most a sign-in takes. Shorten it and sign in again.`,
+    })
+  }
+  return undefined
+}
 
 /** A sign-in's fields: the method's defaults as the view shows them, then what the client sent. */
 const signInFields = (method: MethodView, given: Fields): Fields => ({
@@ -1297,8 +1323,8 @@ export function makeCredentials(
       const own = id._tag === "Own" ? identity.targets[reach.level] : undefined
       const target = id._tag === "Known" ? { id: id.id, name: undefined } : own
       if (target === undefined || target === null) return { ...shown, status: "pending" }
-      const said = credential.answers.get(roleKey(role.role))
-      const answer = said?.id === target.id ? said : undefined
+      const last = credential.answers.get(roleKey(role.role))
+      const answer = last?.id === target.id ? last : undefined
       const name = answer?.name ?? target.name
       return {
         ...shown,
@@ -1965,6 +1991,11 @@ export function makeCredentials(
   ) =>
     start(credential, (turn) =>
       Effect.gen(function* () {
+        const tooLong = fieldTooLong(
+          opened.methods.find((candidate) => candidate.name === method),
+          fields,
+        )
+        if (tooLong !== undefined) return yield* tooLong
         const { pins, requirements } = requestOf(credential)
         const { levels } = opened.info
         let picked = chosen
@@ -2134,6 +2165,12 @@ export function makeCredentials(
       )
     })
 
+  /**
+   * A method, level or id the action named that the block does not offer.
+   * What it named comes from a window or an agent, of any length, and the
+   * refusal is the reply: `value` is its first MAX_TYPED_TARGET characters,
+   * with each invisible one marked (`namedWord`), and "…" if there is more.
+   */
   const notOffered = (
     field: Extract<ActResult, { _tag: "NotOffered" }>["field"],
     value: string | null,
@@ -2142,7 +2179,7 @@ export function makeCredentials(
   ): ActResult => ({
     _tag: "NotOffered",
     field,
-    value,
+    value: value === null ? null : namedWord(value, MAX_TYPED_TARGET),
     offered,
     ...(message === undefined ? {} : { message }),
   })

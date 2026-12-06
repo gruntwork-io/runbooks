@@ -232,6 +232,41 @@ describe("FormView", () => {
     ).toEqual(["read_landing_zone"])
   })
 
+  it("draws the invisible characters of a field that reads outputs from an earlier run as marks, beside a hint that holds only the blocks' ids", () => {
+    const earlier = [Schema.decodeSync(BlockId)("read_landing_zone")] as const
+    lateEngine(
+      [
+        field("Name", "string", { value: shown("web\u202Es"), fromEarlierRun: earlier }),
+        field("Size", "enum", {
+          options: ["s\u200Bm", "xl"],
+          value: shown("xl"),
+          fromEarlierRun: earlier,
+        }),
+      ],
+      [],
+      new Set(["read_landing_zone"]),
+    ).page()
+    const name = screen.getByTestId("field-Name")
+    const size = screen.getByTestId("field-Size")
+    // The value a text box holds has its note; the hint says the same words under each field.
+    expect(inside(name).getByRole("note").textContent).toBe(
+      "This value holds characters no one can see: web[U+202E]s",
+    )
+    expect(
+      [name, size].map((card) => card.querySelector(".form-earlier-run")?.textContent),
+    ).toEqual(Array(2).fill("From an earlier run of read_landing_zone. Run it again to refresh."))
+    expect(
+      [...inside(size).getByRole<HTMLSelectElement>("combobox").options].map(
+        (option) => option.value,
+      ),
+    ).toEqual(["s[U+200B]m", "xl"])
+    // No text of either field, hint included, is a character no one sees.
+    expect([name, size].map((card) => /[\u202E\u200B]/u.test(card.textContent ?? ""))).toEqual([
+      false,
+      false,
+    ])
+  })
+
   it("marks a field's control invalid while the field has an error, for today's red border, and a valid one not", () => {
     lateEngine([
       field("repoOrg", "string", { error: "Repo Org is required" }),
@@ -797,6 +832,52 @@ describe("FormView", () => {
     expect(size.value).toBe("m")
   })
 
+  it("draws a field's invisible characters as marks in a note under it, and an enum's options' values as marks, sending the option as it is written", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("Name", "string", { value: shown("web\u202Es") }),
+      field("Plain", "string", { value: shown("webs") }),
+      field("Size", "enum", { options: ["s\u200Bm", "xl"], value: shown("xl") }),
+    ])
+    engine.page()
+    const notes = screen.getAllByRole("note").map((note) => note.textContent)
+    expect(notes).toEqual(["This value holds characters no one can see: web[U+202E]s"])
+    const size = screen.getByRole("combobox", { name: "Size" }) as HTMLSelectElement
+    expect([...size.options].map((option) => option.value)).toEqual(["s[U+200B]m", "xl"])
+    await user.selectOptions(size, "s[U+200B]m")
+    expect(engine.sent).toEqual([{ Size: "s\u200Bm" }])
+  })
+
+  it("says nothing of what is typed in a sensitive field, which holds a character no one sees, where a field that isn't sensitive does", async () => {
+    const engine = lateEngine([
+      field("Token", "string", { sensitive: true, value: { _tag: "Hidden" } }),
+      field("Name", "string", { value: shown("web") }),
+    ])
+    engine.page()
+    fireEvent.change(screen.getByLabelText("Token"), { target: { value: "s3cr3t\u200Bkey" } })
+    expect(screen.queryAllByRole("note")).toEqual([])
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "web\u202Es" } })
+    expect(screen.getAllByRole("note").map((note) => note.textContent)).toEqual([
+      "This value holds characters no one can see: web[U+202E]s",
+    ])
+  })
+
+  it("names a field's test id, and selects the option its value is, by the field's name and the option as marks, where a name or option holds a character no one sees", () => {
+    const engine = lateEngine([
+      field("so\u202Eurce", "enum", {
+        options: ["clone", "local"],
+        tabs: { icons: {}, label: "Repository source" },
+        value: shown("local"),
+      }),
+      field("Size", "enum", { options: ["xl", "s\u200Bm"], value: shown("s\u200Bm") }),
+    ])
+    engine.page()
+    expect(screen.getByTestId("field-so[U+202E]urce")).toBeDefined()
+    expect((screen.getByRole("combobox", { name: "Size" }) as HTMLSelectElement).value).toBe(
+      "s[U+200B]m",
+    )
+  })
+
   it("draws an enum as tabs when its view asks: a tab per option with its icon, the chosen one selected, no label or Reset over them, named as the view says, and sends the one clicked", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
@@ -1340,8 +1421,8 @@ describe("FormView's labels", () => {
       field("kind", "enum", { options: ["clone"], tabs: { icons: {}, label: odd("Repo") } }),
       field(odd("zones"), "list", { items: { _tag: "Choices", options: ["us-east-1a"] } }),
     ]).page()
-    // The id as written: its tab and line break are not spaces.
-    const region = screen.getByTestId(`field-${odd("region")}`, { normalizer: (id) => id })
+    // The id has each invisible character, tab and line break as its mark: it is no text a reader sees, and none reorders it.
+    const region = screen.getByTestId(`field-${said("region")}`)
     const label = region.querySelector("label")
     const named = (role: string) => screen.getByRole(role).getAttribute("aria-label")
     const tablists = screen.getAllByRole("tablist").map((tabs) => tabs.getAttribute("aria-label"))

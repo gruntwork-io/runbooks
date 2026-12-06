@@ -10,33 +10,46 @@
  *   (`formSpec.ts`), as an Inputs block's `path` is. A folder with neither,
  *   or a malformed config, is a configuration error at `path`.
  * - Its form is its own (`TaskBlock.fields`), and it provides `values`, so
- *   another block's `inputsId` may name it and read its fields.
- * - A run renders those texts, the ones the person trusted, never the
- *   folder on disk, with the values it reads (each form its `inputsId`
- *   names, then its own) and the outputs its files read
- *   (`{{ .outputs.<id>.<key> }}`, which the engine waits for). It writes
- *   each file into its output folder, the session's generated folder or,
- *   with `target="worktree"`, the repository `repository` names, and
- *   reports each as a `File` event. A file that would leave the folder,
- *   as written or through a symbolic link, fails the run.
- * - Nothing renders before a click on Generate: a run happens only when a
- *   person or an agent runs the block, so neither an open nor a resume
- *   writes a file.
+ *   another block's `inputsId` may name it and read its fields. A variable
+ *   a form its `inputsId` names has too is that form's, read-only
+ *   (`TaskBlock.inheritsFields`).
+ * - It renders (`renderOutput`) those files, the bytes the person trusted
+ *   with each one's permission bits (`TaskReads.fileBytes`), never the
+ *   folder on disk, with the values it reads (each form its
+ *   `inputsId` names, then its own) and the outputs its files read
+ *   (`{{ .outputs.<id>.<key> }}`, which the engine waits for), into a
+ *   folder the engine gives it, never its output folder.
+ * - A run, Generate the first time and Update after, writes the files the
+ *   engine rendered into its output folder, the session's generated folder
+ *   or, with `target="worktree"`, the repository `repository` names, and
+ *   removes each file its run before wrote there that the template no
+ *   longer renders, each as a `File` event (`writeRendered`). A file that
+ *   would leave the folder through a symbolic link, or go into `.git`,
+ *   fails the run.
+ * - A render that takes over the command preview's time limit
+ *   (`RENDER_TIME_LIMIT_MILLIS`) is stopped, its CLI with it, and fails the
+ *   run, or shows as the next files' failure.
+ * - Only a run writes: neither an open, a resume nor a change of a value
+ *   does. Once it has run, the engine renders again as what it reads
+ *   changes, and shows what Update would write, change and remove
+ *   (`ShownView.nextFiles`); an Update the person clicks writes that.
  */
 import { Array as Arr, Effect, Result, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
   type Instruction,
-  PathOutsideRoot,
   PropError,
   type PropErrors,
+  type RunbookFile,
+  type RunbookFiles,
   RunbookPath,
   type RunbookTexts,
   type TaskError,
   type TaskEvent,
   TaskFailed,
   type TaskInput,
+  type TaskReads,
   type TaskValues,
 } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
@@ -50,7 +63,11 @@ import {
   readBoilerplateFile,
 } from "@runbooks/core/domain/boilerplate/formSpec"
 import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
-import { gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
+import {
+  RENDER_TIME_LIMIT_MILLIS,
+  renderTookTooLong,
+} from "@runbooks/core/domain/files/renderTimeLimit"
+import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 
@@ -97,29 +114,41 @@ const TemplateProps = Schema.Struct({
 )
 export type TemplateProps = typeof TemplateProps.Type
 
+const encoder = new TextEncoder()
+
 /**
  * Each file of the template's folder and of each dependency's
  * (`dependencyFolders`), by its path in the runbook's folder, so a
- * dependency's template-url leads where it does there. The CLI reads only a
- * boilerplate.yml, so a template whose config is a boilerplate.yaml gives it
- * under that name. The CLI takes only a list of strings as an enum's
- * options, and the form has checked each value against the options already,
- * so a config with options from an output or with labels is given with
- * options it takes (`boilerplateOptionsConfig`).
+ * dependency's template-url leads where it does there: its bytes as read,
+ * a binary file's whole, with its permission bits (`TaskReads.fileBytes`).
+ * The CLI reads only a boilerplate.yml, so a template whose config is a
+ * boilerplate.yaml gives it under that name. The CLI takes only a list of
+ * strings as an enum's options, and the form has checked each value
+ * against the options already, so a config with options from an output or
+ * with labels is given with options it takes (`boilerplateOptionsConfig`).
  */
-function templateFiles(p: TemplateProps, files: RunbookTexts): ReadonlyMap<string, string> {
+function templateFiles(
+  p: TemplateProps,
+  texts: RunbookTexts,
+  files: RunbookFiles,
+): ReadonlyMap<string, RunbookFile> {
   const all = new Map(files)
   const yml = joinedPath(p.path, "boilerplate.yml")
-  const yaml = all.get(joinedPath(p.path, "boilerplate.yaml"))
-  if (yaml !== undefined && !all.has(yml)) {
-    all.delete(joinedPath(p.path, "boilerplate.yaml"))
+  const yamlAt = joinedPath(p.path, "boilerplate.yaml")
+  const yaml = all.get(yamlAt)
+  const renamed = yaml !== undefined && !all.has(yml)
+  if (renamed) {
+    all.delete(yamlAt)
     all.set(yml, yaml)
   }
-  const config = all.get(yml)
+  const config = texts.get(renamed ? yamlAt : yml)
   const taken = config === undefined ? undefined : boilerplateOptionsConfig(config)
-  if (taken !== undefined) all.set(yml, taken)
+  if (taken !== undefined) all.set(yml, { bytes: encoder.encode(taken), mode: DEFAULT_MODE })
   return all
 }
+
+/** The mode of a config the block writes itself: the umask decides the rest, as for any file a run makes. */
+const DEFAULT_MODE = 0o644
 
 /** The form the template's config gives, or why there is none. */
 function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropErrors> {
@@ -154,66 +183,6 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
 
 const failed = (message: string) => new TaskFailed({ message })
 
-/**
- * Writes each file the template rendered in `folder` into `into`, as a
- * `File` event with its change. A message or refusal names a file's path
- * as `shown` gives it: a value the path's name was filled with shows
- * redacted.
- */
-const copyRendered = (
-  fs: FileSystemShape,
-  folder: string,
-  into: string,
-  root: "generated" | "repository",
-  shown: (path: string) => string,
-): Stream.Stream<TaskEvent<never>, TaskError> =>
-  fs.walk(folder).pipe(
-    Stream.mapError(() => failed("Runbooks could not read the files the template rendered.")),
-    Stream.filter((entry) => !entry.isDirectory),
-    Stream.mapEffect(
-      Effect.fnUntraced(function* (entry): Effect.fn.Return<TaskEvent<never>, TaskError> {
-        const name = shown(entry.relativePath)
-        if (!entry.isFile)
-          return {
-            _tag: "Log",
-            stream: "stderr",
-            line: `Runbooks did not write ${name}: the template rendered a symbolic link.`,
-          }
-        const to = joinedPath(into, entry.relativePath)
-        if (!(yield* fs.isContainedInReal(to, into)))
-          return yield* new PathOutsideRoot({
-            root,
-            path: name,
-            message: `The template's file ${name} would be written outside the ${root} folder, through a symbolic link.`,
-          })
-        // A file named into `.git`, or a link a cloned repository holds into its own.
-        const intoGit = yield* gitFolderPartReal(fs, to, into).pipe(
-          Effect.catchTag("FileReadError", () =>
-            Effect.fail(
-              new PathOutsideRoot({
-                root,
-                path: name,
-                message: `Runbooks could not follow the symbolic links in the place of the template's file ${name}.`,
-              }),
-            ),
-          ),
-        )
-        if (intoGit !== undefined)
-          return yield* new PathOutsideRoot({
-            root,
-            path: name,
-            message: `The template's file ${name} would be written into ${shown(intoGit)}, which git reads as a repository's own folder.`,
-          })
-        const existed = yield* fs.exists(to)
-        yield* Effect.andThen(
-          fs.mkdir(parentOf(to), { recursive: true }),
-          fs.copyFile(entry.path, to),
-        ).pipe(Effect.mapError(() => failed(`Runbooks could not write ${name}.`)))
-        return { _tag: "File", path: to, change: existed ? "modified" : "created" }
-      }),
-    ),
-  )
-
 /** The folder `file`, an absolute path written with `/`, is in. */
 const parentOf = (file: string): string => file.slice(0, file.lastIndexOf("/")) || "/"
 
@@ -227,50 +196,68 @@ const runFolder = (fs: FileSystemShape, prefix: string) =>
   )
 
 /**
- * Renders the template's texts, as the engine read them, into a folder of
- * the run's own, then writes each file it rendered into the output folder.
+ * Renders the template's texts, as the engine read them, copied into a
+ * folder of the render's own, into `into`, the folder the engine gives it.
  */
-const render = (
+const renderTemplate = (
   p: TemplateProps,
-  input: TaskInput<"output">,
-): Stream.Stream<TaskEvent<never>, TaskError, FileSystem | BoilerplateRenderer> =>
-  Stream.unwrap(
+  reads: TaskReads,
+  into: string,
+): Effect.Effect<void, TaskError, FileSystem | BoilerplateRenderer> =>
+  Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem
       const renderer = yield* BoilerplateRenderer
-      // The runbook's files the block named, each at its path there: its template's and its dependencies'.
+      // The runbook's files the block named, each at its path there: its template's and its
+      // dependencies', byte for byte with its permission bits.
       const copy = yield* runFolder(fs, "runbooks-template-")
-      const rendered = yield* runFolder(fs, "runbooks-rendered-")
-      for (const [file, text] of templateFiles(p, input.files)) {
+      for (const [file, read] of templateFiles(p, reads.files, reads.fileBytes)) {
         const at = joinedPath(copy, file)
         yield* Effect.andThen(
           fs.mkdir(parentOf(at), { recursive: true }),
-          fs.writeFile(at, text),
+          // The file's own bits, as the CLI keeps them: the umask clears what it does for any file a run makes.
+          fs.writeFile(at, Buffer.from(read.bytes), { mode: read.mode }),
         ).pipe(Effect.mapError(() => failed(`Runbooks could not copy the template's ${file}.`)))
       }
       yield* renderer
         .renderTemplate(
           joinedPath(copy, p.path),
-          rendered,
-          templateVariables(input.values, input.outputs),
+          into,
+          templateVariables(reads.values, reads.outputs),
           copy,
         )
         .pipe(
           Effect.mapError((error) =>
             failed(
-              `The template could not be rendered: ${withoutValues(error.message, input.values, input.outputs)}`,
+              `The template could not be rendered: ${withoutValues(error.message, reads.values, reads.outputs)}`,
             ),
           ),
+          // Stopping the render ends the CLI it runs.
+          Effect.timeoutOrElse({
+            duration: RENDER_TIME_LIMIT_MILLIS,
+            orElse: () => Effect.fail(renderTookTooLong()),
+          }),
         )
-      return copyRendered(
-        fs,
-        rendered,
-        input.paths.output,
-        (p.target ?? DEFAULT_TARGET) === "worktree" ? "repository" : "generated",
-        (path) => withoutValues(path, input.values, input.outputs),
-      )
     }),
   )
+
+/**
+ * Generate, and Update: writes the files the engine rendered
+ * (`TaskInput.rendered`) into the output folder, and removes each its run
+ * before wrote there that the template no longer renders.
+ */
+const write = (
+  p: TemplateProps,
+  input: TaskInput<"output">,
+): Stream.Stream<TaskEvent<never>, TaskError, FileSystem> =>
+  input.rendered === undefined
+    ? Stream.fail(failed("Runbooks did not render the template before the run."))
+    : writeRendered(input.rendered, input.paths.output, {
+        root: (p.target ?? DEFAULT_TARGET) === "worktree" ? "repository" : "generated",
+        noun: "template's file",
+        renderer: "the template",
+        shown: (path) => withoutValues(path, input.values, input.outputs),
+      })
 
 /**
  * Today's instruction: the boilerplate command that renders the same
@@ -322,13 +309,16 @@ export const template = defineTask({
   effects: ["files"],
   outputs: () => ({}),
   fields: templateForm,
+  // A variable a form `inputsId` names has too is that form's, read-only.
+  inheritsFields: true,
   paths: (p) => ({
     output:
       p.target === "worktree"
         ? { root: "repository" as const, path: "." }
         : { root: "generated" as const, path: "." },
   }),
-  run: render,
+  renderOutput: renderTemplate,
+  run: write,
   instruction: (p, reads) => instruction(p, reads.values),
-  labels: { run: "Generate", running: "Generating" },
+  labels: { run: "Generate", running: "Generating", again: "Update" },
 })

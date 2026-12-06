@@ -33,7 +33,7 @@ The [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 <Template id="vpc-setup" path="templates/vpc" />
 ```
 
-A Template renders its files each time you click **Generate**. After you change its inputs, click **Generate** again to update the files.
+A Template writes its files when you click **Generate**. Once it has generated, its button reads **Update**: after you change its inputs, the block lists the files Update would add, change and remove, and writes them when you click it.
 
 ### Command and Check blocks with $GENERATED_FILES
 
@@ -51,7 +51,7 @@ Files written to `$GENERATED_FILES` appear in the workspace when the script exit
 
 ### Reviewing changed files
 
-The workspace highlights each generated file that changed since you last reviewed it. A Template you have already generated renders again when you change an input, so the highlights show what that change did to the files.
+The workspace highlights each generated file that changed since you last reviewed it. A Template you have already generated shows what Update would change when you change an input, and writes only when you click **Update**, so the highlights show what Update did to the files.
 
 - In the file tree, a file marked **A** was added and a file marked **M** was modified. A dot next to a folder means a file inside it changed.
 - In the code, the file has a colored border and an **Added** or **Modified** label with its count of added and removed lines. The changed lines are highlighted, and a red line marks where lines were removed.

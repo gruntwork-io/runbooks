@@ -32,7 +32,7 @@ import { ExternalLink, FileCode, Globe, RotateCw } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { PAGE_MESSAGE_CHANNEL, VIEW_MESSAGE_CHANNEL } from "@runbooks/core/document/embedMessages"
-import type { FieldView, ShownView } from "@runbooks/core/protocol"
+import { type FieldView, markedOneLine, type ShownView } from "@runbooks/core/protocol"
 import { cssHeight, type IframeProps, outputsOf } from "./block.ts"
 import { inputsMessage, pageMessageOf, showsPage, submitStep } from "./messages.ts"
 
@@ -187,17 +187,19 @@ export function IframeView({
         )}
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           {named ? (
-            <span className="min-w-0 truncate font-medium text-foreground">{props.title}</span>
+            <span className="min-w-0 truncate font-medium text-foreground">
+              {markedOneLine(props.title ?? "")}
+            </span>
           ) : null}
           {/* rtl puts the ellipsis on the left, so the end of a host shows
               (…signin.evil.example, not console.aws.amazon.com…); bdi keeps
               the text itself left to right. */}
           <span
             className="max-w-[70%] shrink-0 overflow-hidden text-left font-mono text-xs text-ellipsis whitespace-nowrap [direction:rtl]"
-            title={url ?? source.location}
+            title={markedOneLine(url ?? source.location)}
             data-testid="iframe-location"
           >
-            <bdi dir="ltr">{source.location}</bdi>
+            <bdi dir="ltr">{markedOneLine(source.location)}</bdi>
           </span>
         </div>
         {loaded && url !== undefined ? (
@@ -237,7 +239,7 @@ export function IframeView({
           key={loads}
           ref={(element) => setWebview(element as EmbedWebview | null)}
           src={url}
-          title={named ? props.title : source.location}
+          title={markedOneLine(named ? props.title : source.location)}
           className="w-full bg-white"
           style={{ height: cssHeight(props.height) }}
         />

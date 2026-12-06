@@ -181,6 +181,27 @@ export function fileSystemContract(
       ])
     })
 
+    it("gives a file the same identity by each path that leads to it, and two files, or a file and a folder, different ones", async () => {
+      const { fs, root } = make({ link: "one.txt" })
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(
+        Effect.all([
+          fs.writeFile(at("one.txt"), "x"),
+          fs.writeFile(at("two.txt"), "x"),
+          fs.mkdir(at("folder")),
+        ]),
+      )
+      const identity = (file: string) =>
+        Effect.runPromise(Effect.map(fs.stat(at(file)), (stat) => stat.identity))
+      const one = await identity("one.txt")
+      expect(Option.isSome(one)).toBe(true)
+      expect(await identity("one.txt")).toEqual(one)
+      // A link is followed, as stat follows it.
+      expect(await identity("link")).toEqual(one)
+      expect(await identity("two.txt")).not.toEqual(one)
+      expect(await identity("folder")).not.toEqual(one)
+    })
+
     it("deletes a folder with the folders in it", async () => {
       const { fs, root } = make()
       const at = (file: string) => path.join(root, file)

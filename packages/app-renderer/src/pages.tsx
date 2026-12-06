@@ -45,7 +45,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { DocumentView } from "@runbooks/core/protocol"
+import { type DocumentView, markedOneLine } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   DropdownMenu,
@@ -59,6 +59,7 @@ import { FIND_IGNORE } from "./find/matches.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { tellJumped } from "./jumps.ts"
 import { framedBlocksIn } from "./markdown.tsx"
+import { ScriptText } from "./scriptText.tsx"
 import { progressOf, type Step, stepsAmong } from "./step.ts"
 
 /** A page of the runbook, as the document places it. */
@@ -326,7 +327,9 @@ function PageBar({
       <p className="page-position">
         <span>{`${noun} ${current + 1} of ${entries.length}`}</span>
         <span aria-hidden="true"> · </span>
-        <span className="page-position-name">{shown.name}</span>
+        <span className="page-position-name">
+          <ScriptText text={shown.name} oneLine />
+        </span>
       </p>
       <Button
         type="button"
@@ -337,7 +340,7 @@ function PageBar({
         aria-label={
           previous === undefined
             ? `Previous ${shown.noun}`
-            : `Previous ${previous.noun}: ${previous.name}`
+            : `Previous ${previous.noun}: ${markedOneLine(previous.name)}`
         }
         onClick={() => goTo(current - 1)}
       >
@@ -349,7 +352,11 @@ function PageBar({
         size="icon"
         className="page-step size-8"
         disabled={next === undefined}
-        aria-label={next === undefined ? `Next ${shown.noun}` : `Next ${next.noun}: ${next.name}`}
+        aria-label={
+          next === undefined
+            ? `Next ${shown.noun}`
+            : `Next ${next.noun}: ${markedOneLine(next.name)}`
+        }
         onClick={() => goTo(current + 1)}
       >
         <ChevronRight aria-hidden="true" />
@@ -396,7 +403,9 @@ function Contents({
               ) : (
                 <span className="page-number">{number + 1}</span>
               )}
-              <span className="page-name">{entry.name}</span>
+              <span className="page-name">
+                <ScriptText text={entry.name} oneLine />
+              </span>
               {entry.total === 0 ? null : (
                 <span className="page-steps">{`${entry.done}/${entry.total}`}</span>
               )}
@@ -432,7 +441,9 @@ function PageLinks({
             <ChevronLeft aria-hidden="true" />
             Previous
           </span>
-          <span className="page-link-name">{previous.name}</span>
+          <span className="page-link-name">
+            <ScriptText text={previous.name} oneLine />
+          </span>
         </button>
       )}
       {next === undefined ? (
@@ -447,7 +458,9 @@ function PageLinks({
             Next
             <ChevronRight aria-hidden="true" />
           </span>
-          <span className="page-link-name">{next.name}</span>
+          <span className="page-link-name">
+            <ScriptText text={next.name} oneLine />
+          </span>
         </button>
       )}
     </nav>

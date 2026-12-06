@@ -213,6 +213,17 @@ export type Reached = typeof Reached.Type
  */
 export const MAX_TYPED_TARGET = 1024
 
+/**
+ * The most code points one sign-in field may hold. A provider is sent all
+ * of a sign-in's fields in one line, which holds at most 1 MiB
+ * (`LIMITS.maxLineBytes`). What a field holds is far less: a Google
+ * service account's JSON key is about 2.4 KB, an AWS secret access key 40
+ * characters and a token about 100. This is more than ten times the key
+ * file, and leaves the line room for every field a method has. The engine
+ * fails a sign-in with a longer one before it calls the provider.
+ */
+export const MAX_SIGN_IN_FIELD = 32 * 1024
+
 /** What `describe` returns: everything the auth view draws before anything is signed in. */
 export const ProviderInfo = Schema.Struct({
   methods: Schema.Array(Method),

@@ -22,6 +22,7 @@ import { Clock, Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from
 import { CredentialError, endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
 import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import {
   FAKE_SCRIPT,
@@ -823,6 +824,21 @@ tests:
       "rb/runbook.mdx deploy | boom",
     ])
     expect(stdout).toContain("✓ setup: success (expected success")
+  })
+
+  it("writes each hidden character and each escape sequence but a color's in a log line as code points with --verbose, as the report does", async () => {
+    const said = ["a\u202Eb\u200Bc\u{E0041}d", "\u001b]0;title\u0007e", "\u001b[31mred\u001b[0m"]
+    runbook(`# Hostile\n\n<Script id="said" say={${JSON.stringify(said)}} />`, DEPLOY_TEST)
+    const { stderr } = await runTest(["rb", "--verbose"])
+    expect(stderr.split("\n")).toEqual([
+      "rb/runbook.mdx said | a[U+202E]b[U+200B]c[U+E0041]d",
+      "rb/runbook.mdx said | [U+001B]]0;title[U+0007]e",
+      "rb/runbook.mdx said | \u001b[31mred\u001b[0m",
+    ])
+    // Nothing but a color reaches the terminal as a character it would act on.
+    expect(stderr.replaceAll("\u001b[31m", "").replaceAll("\u001b[0m", "")).not.toMatch(
+      INVISIBLE_CHARACTER,
+    )
   })
 
   it("gives a run each ${RUNBOOKS_TEST_DIR} in its test case's env as the real folder runbook_test.yml is in, and each $${ as ${", async () => {

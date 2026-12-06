@@ -10,5 +10,13 @@
     "tsBuildInfoFile": "../node_modules/.tmp/scripts.tsbuildinfo"
   },
   "include": ["**/*.ts"],
-  "exclude": ["plugins/**", "boilerplate/**", "cli/**", "docs/**", "source/**", "test-files/**"]
+  "exclude": [
+    "author-text/**",
+    "plugins/**",
+    "boilerplate/**",
+    "cli/**",
+    "docs/**",
+    "source/**",
+    "test-files/**"
+  ]
 }

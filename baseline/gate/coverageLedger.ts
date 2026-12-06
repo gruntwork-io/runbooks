@@ -228,7 +228,7 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
   of(["Template"])(
     ["reloadEdit"],
     "blocks/template/block.test.ts",
-    "renders nothing when a session it generated in comes back, until it runs in this one",
+    "writes nothing when a session it generated in comes back, and shows a hand edit since as what Update writes over, until it runs in this one",
   ),
   of(["Template"])(
     ["resetRerun"],
