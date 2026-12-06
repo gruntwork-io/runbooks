@@ -258,3 +258,65 @@ describe("a sign-in block's state, as an agent's tools give it", () => {
     expect(credentialGiven(state)).toEqual([state, state])
   })
 })
+
+// What an agent's tools give of what its own action on a sign-in block acts
+// on (`ApprovalTarget`), which holds its text and the provider's.
+describe("a sign-in block's approval, as an agent's tools give it", () => {
+  /** A target of an approval: the role, level and id the agent named, and the name the provider gave, each a line the engine cut to 200. */
+  const approved = {
+    approval: "ap-1",
+    block: "swap",
+    action: "ChooseTarget",
+    target: {
+      level: "ten\u202Eant",
+      role: "r\u200Dole",
+      id: "i\nd",
+      name: `Fa\u202Ek\u200De\u001B[2J\nx\uD800${"n".repeat(180)}`,
+    },
+  }
+  const run = { approval: "ap-2", block: "build", action: "run" }
+
+  /** Expects `approval` as given: each text of its target a line, the name cut to 200. */
+  const expectGiven = (got: any) => {
+    expect(got.target.level).toBe("ten[U+202E]ant")
+    expect(got.target.role).toBe("r[U+200D]ole")
+    expect(got.target.id).toBe("i[U+000A]d")
+    expect(got.target.name.startsWith(MARKED_START)).toBe(true)
+    expect(got.target.name).toHaveLength(200)
+    expect(got.target.name.endsWith("n…")).toBe(true)
+    expect({ ...got, target: undefined }).toEqual({ ...approved, target: undefined })
+  }
+
+  it("gives each text of the target a line, in get_block, wait_for_block, get_session and open_session, and a task's approval as it is", () => {
+    const credential = { class: "credential", approval: approved }
+    expectGiven(toolGives("GetBlock", credential).approval)
+    expectGiven(toolGives("WaitForBlock", { block: credential, timedOut: false }).block.approval)
+    const session = { blocks: [credential, { class: "task", approval: run }] }
+    for (const got of [
+      toolGives("GetSession", session),
+      toolGives("OpenSession", { _tag: "Opened", session }).session,
+    ]) {
+      expectGiven(got.blocks[0].approval)
+      expect(got.blocks[1].approval).toEqual(run)
+    }
+  })
+
+  it("gives the target of an approval a read_events page holds, a null id as it is, and a run's approval as it is", () => {
+    const page = toolGives("ReadEvents", {
+      events: [
+        { sequence: 1, event: { _tag: "ApprovalRequested", approval: approved } },
+        {
+          sequence: 2,
+          event: {
+            _tag: "ApprovalRequested",
+            approval: { ...approved, target: { level: "tenant", id: null } },
+          },
+        },
+        { sequence: 3, event: { _tag: "ApprovalRequested", approval: run } },
+      ],
+    })
+    expectGiven(page.events[0].event.approval)
+    expect(page.events[1].event.approval.target).toEqual({ level: "tenant", id: null })
+    expect(page.events[2].event.approval).toEqual(run)
+  })
+})

@@ -530,7 +530,23 @@ const HOSTILE_IDENTITY_MARKED = {
   warnings: [{ message: `Verify${MARKED} the roles.` }],
 }
 
-/** `<CloudLogin>`'s provider, whose detection finds a login as `identity`. */
+/**
+ * A name a provider sends that holds what a reader can't see: a right-to-left
+ * override, a joiner, ESC, a line break and a lone surrogate, then a thousand
+ * characters. As an agent gets it, each is written by its code point, on one
+ * line, and the name is cut to 200 characters.
+ */
+const HOSTILE_NAME = `Fa\u{202E}k\u{200D}e\u001B[2J\nx\uD800${"n".repeat(1_000)}`
+const MARKED_NAME_START = "Fa[U+202E]k[U+200D]e[U+001B][2J[U+000A]x[U+D800]"
+
+/** Whether `name` is a name as an agent is given one: that start, 199 characters and an ellipsis. */
+const isNameGiven = (name: unknown): boolean =>
+  typeof name === "string" &&
+  name.startsWith(MARKED_NAME_START) &&
+  name.length === 200 &&
+  name.endsWith("n…")
+
+/** `<CloudLogin>`'s provider, whose detection finds a login as `identity`, and lists two tenants to change to, by names that hold the same. */
 const hostileProvider = (identity: typeof HOSTILE_IDENTITY): ScriptedProvider => ({
   info: {
     methods: [{ name: "sso", label: "SSO", fields: [] }],
@@ -543,6 +559,16 @@ const hostileProvider = (identity: typeof HOSTILE_IDENTITY): ScriptedProvider =>
     names: [],
   },
   detect: () => Effect.succeed(Option.some({ identity, source: "env" })),
+  targets: () =>
+    Effect.succeed([
+      { id: "t-1", name: HOSTILE_NAME },
+      { id: "t-2", name: HOSTILE_NAME },
+    ]),
+  select: (chosen) =>
+    Effect.succeed({
+      ...identity,
+      targets: { ...identity.targets, tenant: { id: chosen.tenant ?? "t-1", name: HOSTILE_NAME } },
+    }),
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
@@ -1903,6 +1929,103 @@ describe("the MCP tools", () => {
       const huge = await found("huge", "Found")
       expect(huge.isError).toBe(false)
       expect(huge.structured?.result.credential.identity.principal).toBe(`${"p".repeat(199)}…`)
+    })
+  })
+
+  it("gives an agent the targets a choice lists, and what its own choice asks to act on, as lines cut to 200 characters, in every tool that gives them", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, HOSTILE_RUNBOOK))
+      const read = () => call(mcp, "get_block", { session, block: "hostile" })
+      const reach = async (tag: string) => {
+        for (let i = 0; i < 100; i++) {
+          const view = await read()
+          if (view.structured?.result?.credential?._tag === tag) return view
+          await Bun.sleep(10)
+        }
+        throw new Error(`hostile did not reach ${tag}`)
+      }
+      await reach("Found")
+      await person((client) =>
+        client.ActOnCredential({ session, block: blockId("hostile"), action: { _tag: "Confirm" } }),
+      )
+      await reach("Ready")
+      const change = await call(mcp, "act_on_block", {
+        session,
+        block: "hostile",
+        action: { _tag: "ChangeTarget", level: "tenant" },
+      })
+      await person((client) =>
+        client.ResolveApproval({
+          session,
+          approval: change.structured?.result.approval,
+          approve: true,
+        }),
+      )
+      const choosing = await reach("ChoosingTarget")
+      // The targets it lists, each name a line, and the identity it has now, as any state gives it.
+      const { options, identity } = choosing.structured?.result.credential ?? {}
+      expect(options.map((option: { name: string }) => isNameGiven(option.name))).toEqual([
+        true,
+        true,
+      ])
+      expect(options.map((option: { id: string }) => option.id)).toEqual(["t-1", "t-2"])
+      expect(identity.targets.tenant.name).toBe(`Fake${MARKED}Fabrikam`)
+      // Its choice waits for the person: what it asks to act on is the target, by its id and its name.
+      const asked = await call(mcp, "act_on_block", {
+        session,
+        block: "hostile",
+        action: { _tag: "ChooseTarget", level: "tenant", id: "t-2" },
+      })
+      expect(asked.structured?.result._tag).toBe("AwaitingApproval")
+      const approvalOf = (approval: { target: { id: string; name: string } }) => {
+        expect(approval.target.id).toBe("t-2")
+        expect(isNameGiven(approval.target.name)).toBe(true)
+        return approval
+      }
+      // A tool whose result holds a name that marks to more than the schema allows answers an error, not the result.
+      const result = (view: Awaited<ReturnType<typeof call>>) => {
+        if (view.isError) throw new Error(`the tool answered an error: ${view.text.slice(0, 300)}`)
+        return view.structured?.result
+      }
+      approvalOf(result(await read()).approval)
+      approvalOf(
+        result(await call(mcp, "wait_for_block", { session, block: "hostile", timeoutMillis: 1 }))
+          .block.approval,
+      )
+      const { blocks } = result(await call(mcp, "get_session", { session }))
+      approvalOf(blocks.find((block: { block: string }) => block.block === "hostile").approval)
+      // A page holds as many events as fit its size: read on from where each ends.
+      const events: Array<{ event: { _tag: string; state?: any; approval?: any } }> = []
+      for (let after: number | undefined; ;) {
+        const page = result(
+          await call(mcp, "read_events", {
+            session,
+            timeoutMillis: 0,
+            ...(after === undefined ? {} : { after }),
+          }),
+        )
+        if (page.events.length === 0) break
+        events.push(...page.events)
+        after = page.next
+      }
+      const requested = events.filter(
+        (envelope: { event: { _tag: string } }) => envelope.event._tag === "ApprovalRequested",
+      )
+      expect(requested).toHaveLength(2)
+      approvalOf(requested[1]?.event.approval)
+      // Each state the block was in, as its events say it, gave its names as lines too.
+      const changed = events.flatMap((envelope: { event: any }) =>
+        envelope.event._tag === "CredentialChanged" &&
+        envelope.event.state._tag === "ChoosingTarget"
+          ? [envelope.event.state]
+          : [],
+      )
+      expect(changed.length).toBeGreaterThan(0)
+      for (const state of changed)
+        expect(state.options.map((option: { name: string }) => isNameGiven(option.name))).toEqual([
+          true,
+          true,
+        ])
     })
   })
 
