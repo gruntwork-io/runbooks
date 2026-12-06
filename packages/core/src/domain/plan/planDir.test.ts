@@ -344,6 +344,46 @@ describe("readPlanDir's memory", () => {
   })
 })
 
+describe("readPlanDir's bounds on what the files hold together", () => {
+  /** A plan of 500 resources of 100 short attributes each: 0.6 MB, and some 3 MB of JSON as a summary. */
+  const dense = JSON.stringify({
+    format_version: "1.2",
+    resource_changes: Array.from({ length: 500 }, (_, i) => ({
+      address: `aws_x.r${i}`,
+      change: {
+        actions: ["create"],
+        before: null,
+        after: Object.fromEntries(
+          Array.from({ length: 100 }, (_unused, k) => [`a${k}`, `${i % 10}`]),
+        ),
+      },
+    })),
+  })
+
+  it("holds at most 4 MiB of the units of 400 files of dense plans, with every unit counted", async () => {
+    const files = Array.from(
+      { length: 400 },
+      (_, i) => [`u${String(i).padStart(4, "0")}/tfplan.json`, dense.length] as const,
+    )
+    const fs: FileSystemShape = {
+      ...testFileSystem(),
+      walk: () => walkOf(files),
+      readFileUpTo: () => Effect.succeed({ text: dense, truncated: false }),
+    }
+    const summary = await readSome(fs)
+    // Kept whole, they are 20 million attributes and 1.4 GB of JSON.
+    const attributes = summary.units
+      .flatMap((u) => u.resources)
+      .reduce((sum, r) => sum + r.attributes.length, 0)
+    expect(attributes).toBeLessThan(100_000)
+    expect(JSON.stringify(summary).length).toBeLessThanOrEqual(4_194_304)
+    // Counted whole: what is left out is counted, and its changes are in the totals.
+    expect(summary.units.length + (summary.omittedUnits ?? 0)).toBe(400)
+    expect(summary.totals.add).toBe(200_000)
+    expect(summary.units.every((u) => u.counts.add === 500)).toBe(true)
+  }, 120_000)
+})
+
 describe("readPlanDir's bounds on what a file holds", () => {
   /**
    * A plan whose JSON is `depth` levels deep: the file's object, its
