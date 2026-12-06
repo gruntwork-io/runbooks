@@ -1715,6 +1715,38 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual(folded)
   })
 
+  it("drops the line it said of a refused request once the block starts over, and keeps it while the block stays idle", async () => {
+    const user = userEvent.setup()
+    const refusal = "It didn't reset: the block was running."
+    const live = makeLiveStore()
+    const set = (status: Record<string, unknown>, actions: string[]) =>
+      inReact(() => live.set({ blocks: new Map([["setup", view("setup", status, { actions })]]) }))
+    set({ _tag: "Done", outcome: "warning" }, ["reset"])
+    render(
+      <FollowingContext value={{ ...followingViews(), live, act: () => Effect.succeed(refusal) }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "setup" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const said = () => globalThis.document.querySelector(".block-said")?.textContent
+    await user.click(screen.getByRole("button", { name: "Reset" }))
+    expect(said()).toBe(refusal)
+    // A reload starts the block over: what it said of the run before is no longer so.
+    set({ _tag: "Idle" }, ["run"])
+    expect(said()).toBeUndefined()
+    // A refusal said while the block is idle stays while it does.
+    await user.click(screen.getByRole("button", { name: "Run" }))
+    expect(said()).toBe(refusal)
+    set({ _tag: "Idle" }, ["run"])
+    expect(said()).toBe(refusal)
+  })
+
   it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first, and announces each", async () => {
     const notices = [
       {
