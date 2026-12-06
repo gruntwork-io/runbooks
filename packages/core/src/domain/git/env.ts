@@ -122,7 +122,8 @@ const withSshOptions = (command: string) => {
  * stage and commit in the other repository.
  *
  * Left alone: GIT_CEILING_DIRECTORIES and GIT_DISCOVERY_ACROSS_FILESYSTEM
- * only limit where git looks for a repository above its folder.
+ * only limit where git looks for a repository above its folder. The empty
+ * folder's gits get the first from gitCliClient's emptyFolder.
  */
 const REPOSITORY_VARIABLES = [
   "GIT_DIR",

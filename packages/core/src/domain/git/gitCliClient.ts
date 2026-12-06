@@ -374,24 +374,56 @@ function repoEnv(deps: Deps, cwd: string) {
 }
 
 /**
+ * `inherited`, the environment a git inherits, for a git that runs in
+ * `folder`, an empty folder of Runbooks' own made in the temporary folder:
+ * with git told not to look for a repository above it.
+ *
+ * git looks for a repository in the folder it runs in, then in each folder
+ * above it, so a temporary folder in a checkout (TMPDIR set to a folder in
+ * one, or to a checkout's own folder) puts that checkout's config in reach:
+ * its credential helper runs, its `url.<base>.insteadOf` rewrites a remote's
+ * URL, and its `http.extraHeader` comes back as the user's value.
+ * GIT_CEILING_DIRECTORIES names folders git does not go up into: the
+ * folder's parent is one, so git stops there, before it reads it. It
+ * replaces the app's own value, which git's stop at the parent leaves
+ * nothing to add to. gitSpawnEnv keeps it. git splits the value at `:` and
+ * has no escape for it, so a parent whose path holds one is not bound.
+ *
+ * Only for a git that runs in no repository. A git that runs in a checkout,
+ * or in a folder inside one, must find its repository above its folder.
+ */
+const withNoRepositoryAbove = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  folder: string,
+): Record<string, string | undefined> => ({
+  ...inherited,
+  GIT_CEILING_DIRECTORIES: path.dirname(folder),
+})
+
+/**
  * An empty folder of Runbooks' own, made in the scope it runs in and removed
- * as the scope closes: where a git that runs in no repository of Runbooks'
- * runs (the ls-remote of a URL, a read of the user's config). In the
- * process's own folder, which is the shell's when `runbooks open` is run in
- * a checkout, git would read that checkout's config, and run the credential
- * helper it names. So would a repository the process's environment names
- * (GIT_DIR, which git sets for a hook): gitSpawnEnv leaves those out. Fails
- * with a SpawnError when the folder can't be made, since git can't start
- * without one.
+ * as the scope closes, and the environment git inherits there: where a git
+ * that runs in no repository of Runbooks' runs (the ls-remote of a URL, a
+ * read of the user's config). In the process's own folder, which is the
+ * shell's when `runbooks open` is run in a checkout, git would read that
+ * checkout's config, and run the credential helper it names. So would a
+ * repository the process's environment names (GIT_DIR, which git sets for a
+ * hook): gitSpawnEnv leaves those out. So would one the temporary folder is
+ * in, which git finds looking up from the empty folder: the environment
+ * stops it there (withNoRepositoryAbove). Fails with a SpawnError when the
+ * folder can't be made, since git can't start without one.
  */
 const emptyFolder = (deps: Deps) =>
-  Effect.acquireRelease(
-    Effect.mapError(
-      deps.files.mkdtemp("runbooks-git-"),
-      (cause) => new SpawnError({ command: "git", cause }),
-    ),
-    (made) => Effect.ignore(deps.files.rm(made, { recursive: true, force: true })),
-  )
+  Effect.gen(function* () {
+    const folder = yield* Effect.acquireRelease(
+      Effect.mapError(
+        deps.files.mkdtemp("runbooks-git-"),
+        (cause) => new SpawnError({ command: "git", cause }),
+      ),
+      (made) => Effect.ignore(deps.files.rm(made, { recursive: true, force: true })),
+    )
+    return { folder, inherited: withNoRepositoryAbove(yield* deps.environment.getAll(), folder) }
+  })
 
 /** What runGit holds a git to. */
 interface GitLimits {
@@ -866,11 +898,12 @@ function makeGitClient(deps: Deps): GitClientShape {
       Effect.gen(function* () {
         // In no repository of Runbooks': config as git reads it for the
         // user, in a folder no checkout's config comes with.
+        const { folder, inherited } = yield* emptyFolder(deps)
         const { exitCode, stdout, stderr } = yield* readGit(
-          yield* deps.environment.getAll(),
+          inherited,
           ["config", "--get", key],
           "git config --get",
-          yield* emptyFolder(deps),
+          folder,
         )
         // `git config --get` exits 1 for a key that isn't set.
         if (exitCode === 1) return undefined
@@ -885,8 +918,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         // config comes with it. The user's core.sshCommand as git reads it
         // there, and ssh kept non-interactive, so an unknown ssh host fails
         // fast instead of waiting on its host-key prompt.
-        const folder = yield* emptyFolder(deps)
-        const inherited = yield* deps.environment.getAll()
+        const { folder, inherited } = yield* emptyFolder(deps)
         const sshCommand = yield* resolveSshCommand(inherited, folder).pipe(
           Effect.provideService(ProcessSpawner, deps.spawner),
         )
