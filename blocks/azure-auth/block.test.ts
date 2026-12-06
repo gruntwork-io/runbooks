@@ -2958,6 +2958,17 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
       },
     })
   })
+
+  it("fills each tab's Tenant ID with that tenant's id, where the person signs in to it", async () => {
+    const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
+      ARM_CLIENT_SECRET: MFA,
+    })
+    expect(view.credential?._tag === "SignedOut" && view.credential.methods).toMatchObject([
+      { name: "cli", defaults: { tenantId: FABRIKAM } },
+      { name: "device_code", defaults: { tenantId: FABRIKAM } },
+      { name: "service_principal", defaults: { tenantId: FABRIKAM } },
+    ])
+  })
 })
 
 describe("AzureAuth's picker, when the tenant it chose wants the person", () => {

@@ -678,6 +678,8 @@ const cloudLogin = defineCredential({
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
+    /** By level name, the sign-in field that takes the id of a target at the level. */
+    levelFields: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     note: Schema.optionalKey(Schema.String),
     /** Draws its methods with `CLOUD_LOOKS`. */
     looks: Schema.optionalKey(Schema.Boolean),
@@ -726,6 +728,7 @@ const cloudLogin = defineCredential({
         : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
+    ...(p.levelFields === undefined ? {} : { levelFields: p.levelFields }),
     ...(p.pickerSize === undefined
       ? p.looks === true
         ? { methodLooks: CLOUD_LOOKS }

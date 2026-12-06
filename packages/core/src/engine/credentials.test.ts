@@ -1568,6 +1568,79 @@ describe("confirming a found login", () => {
     }
   })
 
+  describe("a detection that fails with a target the person must sign in to", () => {
+    /** A provider whose detection fails with interactionRequired for the account `name`. */
+    const wantingAccount = (name: string) =>
+      cloud({
+        detect: () =>
+          Effect.fail(
+            credentialError("interactionRequired", "It wants multi-factor authentication.", {
+              interaction: { level: "account", id: "222222222222", name },
+            }),
+          ),
+      })
+
+    it("fills the field the block names for the level with the target's id, in each method that has it, in place of the block's default", async () => {
+      await withCloud(
+        '<CloudLogin id="cloud" levelFields={{ account: "startUrl" }} defaults={{ sso: { startUrl: "https://start.example/" } }} />',
+        { cloud: wantingAccount("Staging") },
+        (rb) =>
+          Effect.gen(function* () {
+            const state = yield* rb.until("cloud", "SignedOut")
+            expect(state).toMatchObject({
+              lastError: {
+                kind: "interactionRequired",
+                interaction: { level: "account", id: "222222222222", name: "Staging" },
+              },
+            })
+            expect(
+              state._tag === "SignedOut" &&
+                state.methods.map(({ name, defaults }) => [name, defaults]),
+            ).toEqual([
+              ["sso", { startUrl: "222222222222" }],
+              ["keys", {}],
+            ])
+          }),
+      )
+    })
+
+    it("fills nothing for a level the block names no field for, or a secret field", async () => {
+      for (const attributes of [
+        "",
+        ' levelFields={{ role: "startUrl" }}',
+        ' levelFields={{ account: "secretKey" }}',
+      ]) {
+        await withCloud(
+          `<CloudLogin id="cloud"${attributes} />`,
+          { cloud: wantingAccount("Staging") },
+          (rb) =>
+            Effect.gen(function* () {
+              const state = yield* rb.until("cloud", "SignedOut")
+              expect(
+                state._tag === "SignedOut" && state.methods.map(({ defaults }) => defaults),
+              ).toEqual([{}, {}])
+            }),
+        )
+      }
+    })
+
+    it("marks each invisible character in the target's name, and cuts it to 200 characters", async () => {
+      for (const [given, shown] of [
+        ["Stag\u202eing", "Stag[U+202E]ing"],
+        ["n".repeat(400_000), `${"n".repeat(199)}…`],
+      ] as const)
+        await withCloud(
+          '<CloudLogin id="cloud" levelFields={{ account: "startUrl" }} />',
+          { cloud: wantingAccount(given) },
+          (rb) =>
+            Effect.gen(function* () {
+              const state = yield* rb.until("cloud", "SignedOut")
+              expect(state._tag === "SignedOut" && state.lastError?.interaction?.name).toBe(shown)
+            }),
+        )
+    })
+  })
+
   it("drops the end of a check that ignored the Cancel, which came after it started", async () => {
     let checks = 0
     await withCloud(

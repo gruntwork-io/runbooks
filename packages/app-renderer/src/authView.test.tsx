@@ -967,6 +967,24 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["CheckAgain"])
   })
 
+  it("names the target a failed detection wants the person to sign in to, each invisible character in its name marked", () => {
+    const wanting = (name: string) => ({
+      _tag: "SignedOut",
+      methods: METHODS,
+      lastError: {
+        _tag: "CredentialError",
+        kind: "interactionRequired",
+        message: "It wants multi-factor authentication.",
+        interaction: { level: "tenant", id: "T-2", name },
+      },
+    })
+    drawn(wanting("Fake Fabrikam"))
+    expect(screen.getByText("Sign in to Fake Fabrikam below.")).toBeDefined()
+    cleanup()
+    drawn(wanting("Fake\u202eFabrikam"))
+    expect(screen.getByText("Sign in to Fake[U+202E]Fabrikam below.")).toBeDefined()
+  })
+
   it("shows a sign-in's page and code while it waits, and offers Cancel", async () => {
     const sent = drawn({
       _tag: "SigningIn",
