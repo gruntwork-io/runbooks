@@ -861,6 +861,37 @@ tests:
     expect((await runTest(["rb"])).stderr).toBe("")
   })
 
+  it("writes a test case's line breaks as code points in --verbose's input header and the report, so a name can't start a line of its own", async () => {
+    runbook(
+      '<Form id="config">\n```yaml\n- name: region\n  type: string\n```\n</Form>',
+      `version: 1
+tests:
+  - name: "forge\\n--- Test Inputs: other ---\\nFAKELINE   config.Token = fake-value"
+    inputs:
+      config.region: us-west-2
+  - name: "back\\rover"
+    inputs:
+      config.region: us-west-2
+`,
+    )
+    const { stderr, stdout } = await runTest(["rb", "--verbose"])
+    const lines = stderr.split("\n")
+    expect(lines.filter((line) => line.includes("--- Test Inputs:"))).toEqual([
+      "rb/runbook.mdx --- Test Inputs: forge[U+000A]--- Test Inputs: other ---[U+000A]FAKELINE   config.Token = fake-value ---",
+      "rb/runbook.mdx --- Test Inputs: back[U+000D]over ---",
+    ])
+    expect(lines.some((line) => line.startsWith("FAKELINE"))).toBe(false)
+    expect(
+      stdout.split("\n").filter((line) => line.includes("forge") || line.includes("back")),
+    ).toEqual([
+      expect.stringContaining(
+        "forge[U+000A]--- Test Inputs: other ---[U+000A]FAKELINE   config.Token = fake-value (",
+      ),
+      expect.stringContaining("back[U+000D]over ("),
+    ])
+    expect(`${stderr}${stdout}`).not.toMatch(/[\r]/)
+  })
+
   it("writes each hidden character and each escape sequence but a color's in a log line as code points with --verbose, as the report does", async () => {
     const said = ["a\u202Eb\u200Bc\u{E0041}d", "\u001b]0;title\u0007e", "\u001b[31mred\u001b[0m"]
     runbook(`# Hostile\n\n<Script id="said" say={${JSON.stringify(said)}} />`, DEPLOY_TEST)
