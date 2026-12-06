@@ -108,6 +108,47 @@ describe("readPlanDir", () => {
     expect(broken.resources).toEqual([])
   })
 
+  it("reads a run report that is a list, as it reads one that is an object's", async () => {
+    const report = [
+      { Name: "live/a", Result: "failed", Reason: "why" },
+      { Name: "live/b", Result: "succeeded" },
+    ]
+    const summary = await readSome(
+      testFileSystem({
+        [`${DIR}/report.json`]: JSON.stringify(report),
+        [`${DIR}/live/a/tfplan.json`]: PLAN,
+      }),
+    )
+    expect(summary.units.map((u) => [u.name, u.planned, u.result, u.reason])).toEqual([
+      ["live/a", true, "failed", "why"],
+      ["live/b", false, "succeeded", undefined],
+    ])
+  })
+
+  it("shows a list that isn't JSON as a unit with an error, whether its brackets or one of its items are wrong", async () => {
+    const summary = await readSome(
+      testFileSystem({
+        [`${DIR}/open.json`]: '[{"Name":"a","Result":"failed"},',
+        [`${DIR}/item.json`]: '[{"Name":"a","Result":"failed"},{"Name":}]',
+        [`${DIR}/comma.json`]: '[{"Name":"a","Result":"failed"},]',
+      }),
+    )
+    expect(summary.units.map((u) => [u.name, u.planned, u.error])).toEqual([
+      ["comma", false, "The file isn't valid JSON."],
+      ["item", false, "The file isn't valid JSON."],
+      ["open", false, "The file isn't valid JSON."],
+    ])
+  })
+
+  it("leaves out a list that isn't a run report, however long", async () => {
+    const files = {
+      [`${DIR}/numbers.json`]: `[${"0,".repeat(100_000)}0]`,
+      [`${DIR}/mixed.json`]: '[{"Name":"a","Result":"failed"},1]',
+      [`${DIR}/empty.json`]: "[]",
+    }
+    expect(Option.isNone(await read(testFileSystem(files)))).toBe(true)
+  })
+
   it("doesn't read a file over the size limit, and says how many bytes it is, and the limit in bytes", async () => {
     const { fs, reads } = sized([
       ["live/huge/tfplan.json", 65 * MiB],

@@ -793,15 +793,19 @@ const entryOf = ({ Name, Result, Reason, Cause }: ReportItem): ReportEntry => ({
 
 /**
  * The entries of a Terragrunt run report in JSON (schema run/report), made
- * one at a time as they are read, or null when `value` isn't one: each item
+ * one at a time as they are read, or null when `items` aren't one: each
  * is checked before the first is made, and none is kept.
  */
-function reportEntries(value: unknown): Iterable<ReportEntry> | null {
-  if (!Array.isArray(value) || value.length === 0) return null
-  if (!value.every(isReportItem)) return null
+function reportEntries(items: () => Iterable<unknown>): Iterable<ReportEntry> | null {
+  let any = false
+  for (const item of items()) {
+    if (!isReportItem(item)) return null
+    any = true
+  }
+  if (!any) return null
   return {
     *[Symbol.iterator]() {
-      for (const item of value) yield entryOf(item)
+      for (const item of items()) if (isReportItem(item)) yield entryOf(item)
     },
   }
 }
@@ -811,7 +815,7 @@ function reportEntries(value: unknown): Iterable<ReportEntry> | null {
  * when `value` isn't one.
  */
 export function parseRunReport(value: unknown): ReportEntry[] | null {
-  const entries = reportEntries(value)
+  const entries = Array.isArray(value) ? reportEntries(() => value) : null
   return entries === null ? null : [...entries]
 }
 
@@ -823,9 +827,18 @@ export function parseRunReport(value: unknown): ReportEntry[] | null {
 export interface PlanDirFile {
   /** Its path relative to the plan folder, with `/` separators */
   readonly relativePath: string
-  /** Its parsed JSON, or why it couldn't be read */
-  readonly content: { readonly json: unknown } | { readonly error: string }
+  /**
+   * Its parsed JSON; its items, for a JSON list too long to parse whole
+   * (jsonList.ts), which a run report is; or why it couldn't be read
+   */
+  readonly content:
+    | { readonly json: unknown }
+    | { readonly items: () => Iterable<unknown> }
+    | { readonly error: string }
 }
+
+/** Why a file that is not JSON couldn't be read. */
+export const NOT_JSON = "The file isn't valid JSON."
 
 /**
  * The name a plan file stands for: the folder it's in, as Terragrunt's
@@ -851,10 +864,20 @@ export type FileSummary =
 /** What `file` gives (`FileSummary`). */
 export function summarizeFile(file: PlanDirFile): FileSummary {
   const name = unitNameOf(file.relativePath)
-  if ("error" in file.content) return { _tag: "Unit", unit: unreadUnit(name, file.content.error) }
-  const { json } = file.content
+  const { content } = file
+  if ("error" in content) return { _tag: "Unit", unit: unreadUnit(name, content.error) }
+  if ("items" in content) {
+    try {
+      const entries = reportEntries(content.items)
+      return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
+    } catch {
+      // A chunk of the list that isn't JSON: the list's text is checked here, not before.
+      return { _tag: "Unit", unit: unreadUnit(name, NOT_JSON) }
+    }
+  }
+  const { json } = content
   if (isPlanJson(json)) return { _tag: "Unit", unit: summarizePlan(name, json) }
-  const entries = reportEntries(json)
+  const entries = Array.isArray(json) ? reportEntries(() => json) : null
   return entries === null ? { _tag: "Neither" } : { _tag: "Report", entries }
 }
 

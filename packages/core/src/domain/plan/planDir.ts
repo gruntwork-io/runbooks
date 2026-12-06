@@ -7,11 +7,13 @@
  */
 import { Effect, Option, Stream } from "effect"
 import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services/FileSystem.ts"
+import { jsonListOf } from "./jsonList.ts"
 import { unreadablePlanText } from "./jsonLimits.ts"
 import {
   emptyCounts,
   HELD_PLAN_CHARS,
   mergingFileSummaries,
+  NOT_JSON,
   type PlanDirFile,
   type PlanSummary,
   summarizeFile,
@@ -43,11 +45,14 @@ const isJsonFile = (entry: WalkEntry): boolean =>
 /** `text`'s JSON, or why it isn't read: too large to parse (jsonLimits.ts), or not JSON. */
 const parsed = (text: string): Effect.Effect<PlanDirFile["content"]> => {
   const unreadable = unreadablePlanText(text)
-  return unreadable !== undefined
-    ? Effect.succeed({ error: unreadable })
-    : Effect.try(() => ({ json: JSON.parse(text) as unknown })).pipe(
-        Effect.orElseSucceed(() => ({ error: "The file isn't valid JSON." })),
-      )
+  if (unreadable !== undefined) return Effect.succeed({ error: unreadable })
+  // A list is a run report or nothing a plan is, and may be millions of items: it is parsed a chunk at a time.
+  const list = jsonListOf(text)
+  if (list !== undefined)
+    return Effect.succeed(list._tag === "Items" ? { items: list.items } : { error: NOT_JSON })
+  return Effect.try(() => ({ json: JSON.parse(text) as unknown })).pipe(
+    Effect.orElseSucceed(() => ({ error: NOT_JSON })),
+  )
 }
 
 /** A plan file's JSON, or why it couldn't be read: no more of it than the walk saw. */
