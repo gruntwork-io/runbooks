@@ -1615,6 +1615,86 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     expect(outcome.killed).toBe(true)
   })
 
+  it("stops a git that lists, such as status, still running at 60 seconds, and not before", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.status(os.tmpdir()),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE - 1)
+          const before = run.pollUnsafe()
+          yield* TestClock.adjust(1)
+          return {
+            args: running.args.slice(0, 1),
+            before,
+            after: yield* endOfRun(run),
+            killed: running.killed(),
+          }
+        }),
+    )
+    expect(outcome.args).toEqual(["status"])
+    expect(outcome.before).toBeUndefined()
+    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
+    expect(outcome.killed).toBe(true)
+  })
+
+  it("stops the git that shows a file's committed text still running at 60 seconds, and gives the file no committed text", async () => {
+    const SHA = "a".repeat(40)
+    const spawner = makeControlledSpawner()
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const diffing = yield* Effect.forkChild(Effect.result((yield* GitClient).diff(os.tmpdir())))
+        // Each git that runs in the repository follows git's config read and its index read.
+        const answerNext = (command: string, lines: OutputLine[] = []) =>
+          Effect.gen(function* () {
+            yield* waitFor(() => spawner.processes.length > answered)
+            const process = spawner.processes[answered]!
+            expect(process.args[0]).toBe(command)
+            process.finish(0, lines)
+            answered += 1
+          })
+        let answered = 0
+        const inRepository = (command: string, lines: OutputLine[] = []) =>
+          Effect.gen(function* () {
+            yield* answerNext("config")
+            yield* answerNext("ls-files")
+            yield* answerNext(command, lines)
+          })
+        yield* inRepository("rev-parse", [{ line: SHA, source: "stdout" }])
+        yield* answerNext("config")
+        yield* answerNext("ls-files")
+        yield* answerNext("diff", [
+          {
+            line: `:100644 100644 ${SHA} ${SHA} M\0a.txt\0` + "1\t1\ta.txt\0",
+            source: "stdout",
+          },
+        ])
+        yield* waitFor(() => spawner.processes.length === answered + 1)
+        const showing = spawner.processes[answered]!
+        yield* TestClock.adjust(60_000 - 1)
+        const before = diffing.pollUnsafe()
+        yield* TestClock.adjust(1)
+        yield* waitFor(() => diffing.pollUnsafe() !== undefined)
+        return {
+          args: showing.args.slice(0, 1),
+          before,
+          after: yield* Fiber.join(diffing),
+          killed: showing.killed(),
+        }
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+    expect(outcome.args).toEqual(["show"])
+    expect(outcome.before).toBeUndefined()
+    expect(outcome.killed).toBe(true)
+    expect(Result.isSuccess(outcome.after)).toBe(true)
+    if (Result.isSuccess(outcome.after))
+      expect(
+        outcome.after.success.map(({ path: at, originalContent }) => [at, originalContent]),
+      ).toEqual([["a.txt", undefined]])
+  })
+
   it("stops a git that writes, such as commit, at 10 minutes, and keeps it running past a minute", async () => {
     const outcome = await whileGitRuns(
       (client) => client.commit(os.tmpdir(), "a message"),
