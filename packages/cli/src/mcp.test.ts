@@ -75,6 +75,12 @@ const LINKS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/dir-pic
 /** GitAuth's testdata whose `github` looks only in the APP_ variables, so no CLI runs. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
 
+/** AzureAuth's testdata whose service principal can't reach its billing tenant, and whose `billing_step` needs it. */
+const PRINCIPAL_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/azure-auth/testdata/service-principal-tenants",
+)
+
 /** The fixture's sensitive default, the value an agent types into it, and the fake AWS provider's secret key. */
 const SECRET_DEFAULT = "s3cr3t-default-never-shown"
 const SECRET_FIELD = "s3cr3t-typed-never-shown"
@@ -405,6 +411,47 @@ describe("runbooks mcp, GitAuth", () => {
     const { credential, requests } = await detected(plugins)
     expect(requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
     expect(credential).toMatchObject({ _tag: "SignedOut", lastError: { kind: "network" } })
+  }, 60_000)
+})
+
+describe("runbooks mcp, AzureAuth", () => {
+  it("runs a step for a tenant a service principal can't reach, as runbooks test does and the app does not", async () => {
+    cpSync(PRINCIPAL_FIXTURE, path.join(folder.path, "principal"), { recursive: true })
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "principal"],
+      env: { ...ENV(), ARM_CLIENT_SECRET: "fake-azure-secret-0001" },
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    const call = async (name: string, args: Record<string, unknown>) =>
+      ((await mcp.callTool({ name, arguments: args })).structuredContent as { result: any }).result
+    try {
+      const [listed] = await call("list_sessions", {})
+      const session: string = listed.session
+      let credential: any
+      for (let waited = 0; credential?._tag !== "Ready" && waited < 500; waited++) {
+        await Bun.sleep(20)
+        credential = (await call("get_block", { session, block: "azure" })).credential
+      }
+      // The billing tenant is one the sign-in has no access to, and says so.
+      expect(credential?._tag).toBe("Ready")
+      expect(credential.reach.map((row: any) => [row.role, row.status])).toEqual([
+        ["landing zone", "reachable"],
+        ["billing", "noAccess"],
+      ])
+      expect((await call("run_block", { session, block: "billing_step" }))._tag).toBe("Started")
+      const waited = await call("wait_for_block", {
+        session,
+        block: "billing_step",
+        timeoutMillis: 30_000,
+      })
+      expect(waited.block.status).toEqual({ _tag: "Done", outcome: "success" })
+    } finally {
+      await mcp.close()
+    }
   }, 60_000)
 })
 

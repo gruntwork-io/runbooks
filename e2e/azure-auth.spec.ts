@@ -400,6 +400,34 @@ test.describe("AzureAuth in the window", () => {
     await expect(billing).toHaveAttribute("data-status", "Done")
   })
 
+  test("tenants: a service principal's rows say what it can't reach and offer no sign-in, and a step that needs that tenant waits, which runbooks test and runbooks mcp don't make it do", async ({
+    launch,
+  }) => {
+    const { page } = await launch({
+      args: [testdata("service-principal-tenants")],
+      env: { ...DEV_MODE, ARM_CLIENT_SECRET: SECRET },
+    })
+    await trust(page)
+    const azure = blockOf(page, "azure")
+    const rows = azure
+      .getByRole("list", { name: "Tenants this runbook uses" })
+      .getByRole("listitem")
+    const billing = blockOf(page, "billing_step")
+
+    await expect(azure.getByText("Signed in.")).toBeVisible()
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText("Ready")
+    await expect(rows.nth(1)).toContainText("No access")
+    // It has no user to sign in again: no button for it, and the block says why.
+    await expect(azure.getByRole("button", { name: /^Sign in to / })).toHaveCount(0)
+    await expect(
+      azure.getByText("A service principal can't sign in to another tenant here."),
+    ).toBeVisible()
+    // The step that needs the tenant waits for it, as it does for any sign-in that can't reach it.
+    await expect(billing.getByRole("button", { name: "Run" })).toBeDisabled()
+    await expect(billing.getByText("to reach the billing tenant")).toBeVisible()
+  })
+
   test("detect: a login found in the az login waits to be confirmed, unless the block pins its tenant and subscription; one without a required role is gone past; a block source is waited for", async ({
     launch,
   }) => {

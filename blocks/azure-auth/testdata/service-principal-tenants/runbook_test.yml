@@ -3,11 +3,9 @@ settings:
   use_temp_working_dir: true
   timeout: 1m
 tests:
-  - name: a service principal's tenants are not checked
+  - name: a service principal signs in, with a tenant it can't reach listed
     env:
       ARM_CLIENT_SECRET: fake-azure-secret-0001
     steps:
       - block: azure
-        expect: success
-      - block: billing_step
         expect: success

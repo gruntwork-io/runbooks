@@ -96,7 +96,20 @@ describe("runbooks test, on a runbook whose sign-in is a service principal", () 
   it("runs a step for a tenant the service principal can't reach, which a user's login would be blocked for", () => {
     const { code, out } = runbooksTest("service-principal", {
       "runbook.mdx": fixture("runbook.mdx"),
-      "runbook_test.yml": fixture("runbook_test.yml"),
+      "runbook_test.yml": `version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: a service principal's tenants are not checked
+    env:
+      ARM_CLIENT_SECRET: fake-azure-secret-0001
+    steps:
+      - block: azure
+        expect: success
+      - block: billing_step
+        expect: success
+`,
     })
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
