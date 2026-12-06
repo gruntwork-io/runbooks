@@ -263,6 +263,34 @@ describe("the common auth view", () => {
     expect(request.action.fields).toEqual({ clientFile: Redacted.make("/home/me/client.json") })
   })
 
+  it("draws a field's choices as the provider gives them: each label as the text of an option, with its value", () => {
+    const CHOICES = [
+      { value: "other", label: String.raw`other (active, another account: "ana@example.com")` },
+      { value: "", label: "No configuration" },
+      { value: "dev", label: "dev" },
+    ]
+    const gcloud = {
+      name: "gcloud",
+      label: "gcloud Config",
+      fields: [
+        {
+          name: "configuration",
+          label: "gcloud configuration",
+          required: false,
+          secret: false,
+          choices: CHOICES,
+        },
+      ],
+      defaults: {},
+    }
+    drawn({ _tag: "SignedOut", methods: [gcloud], defaultMethod: "gcloud" })
+    const options = Array.from(
+      screen.getByLabelText(/^gcloud configuration/).querySelectorAll("option"),
+      (option) => [option.value, option.textContent],
+    )
+    expect(options).toEqual(CHOICES.map(({ value, label }) => [value, label]))
+  })
+
   it("sends what the person typed, the secret as a Redacted, and keeps no secret in the page", async () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()

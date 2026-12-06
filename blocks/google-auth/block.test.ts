@@ -7,7 +7,11 @@ import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { fakeCredentialPlugin, fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import {
+  type FakeScript,
+  fakeCredentialPlugin,
+  fakeCredentialProviders,
+} from "@runbooks/core/credential/fake"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
@@ -25,7 +29,7 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { type GoogleAuthProps, googleAuth, instruction, request } from "./block.ts"
-import { ADMIN_SCOPE, GOOGLE_FAKE } from "./fake.ts"
+import { ADMIN_SCOPE, GOOGLE_FAKE, type GcloudMachine, googleFake } from "./fake.ts"
 
 // GoogleAuth's request and instruction from its props, and the props the
 // parser refuses; then the block through the engine against the fake
@@ -744,6 +748,7 @@ const trusted = <A>(
   runbook: string,
   use: (s: Opened) => Effect.Effect<A, unknown>,
   environment: Record<string, string> = {},
+  script: FakeScript = GOOGLE_FAKE,
 ): Promise<A> => {
   const calls: Array<Call> = []
   const started: Array<{ readonly [name: string]: string }> = []
@@ -752,7 +757,7 @@ const trusted = <A>(
       memoryPluginProcess("runbooks/fake", {
         "credential/google": (env) => {
           started.push(env)
-          return Effect.map(fakeCredentialPlugin(() => GOOGLE_FAKE)(env), (fake) => ({
+          return Effect.map(fakeCredentialPlugin(() => script)(env), (fake) => ({
             answer: (method, params, notify) => {
               calls.push({ method, params: params as Call["params"] })
               return fake.answer(method, params, notify)
@@ -1881,6 +1886,99 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
       expect(identity?.principal).toBe("fake-gcloud@example.com")
       expect(identity?.warnings ?? []).toEqual([])
     }
+  })
+})
+
+describe("gcloud Config's list of configurations", () => {
+  const BLOCK =
+    '<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} />'
+  const ME = "fake-gcloud@example.com"
+  /** The machine of these tests: the credentials' account holds `default`, `other` is ana's, and `dev` has no account. */
+  const machine = (more: Partial<GcloudMachine> = {}): GcloudMachine => ({
+    configurations: [
+      { name: "default", account: ME },
+      { name: "other", account: "ana@example.com" },
+      { name: "dev" },
+    ],
+    adc: { kind: "user", account: ME },
+    ...more,
+  })
+  /** The choices of the gcloud tab's configuration field, as the window gets them, on `on` with `environment`. */
+  const choicesOn = (on: GcloudMachine, environment: Record<string, string> = {}) =>
+    trusted(BLOCK, (s) => once(s, "google", "SignedOut"), environment, googleFake(on)).then(
+      (view) =>
+        offeredMethods(view)
+          .find((method) => method.name === "gcloud")
+          ?.fields.find((field) => field.name === "configuration")
+          ?.choices?.map((choice) => [choice.value, choice.label]),
+    )
+  const ANA = String.raw`(another account: "ana@example.com")`
+
+  it("lists the active configuration first, then No configuration, then the rest, marking one set up for another account", async () => {
+    expect(await choicesOn(machine())).toEqual([
+      ["default", "default (active)"],
+      ["", "No configuration"],
+      ["other", `other ${ANA}`],
+      ["dev", "dev"],
+    ])
+  })
+
+  it("marks the active configuration too, when it is set up for another account", async () => {
+    expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "other" })).toEqual([
+      ["other", String.raw`other (active, another account: "ana@example.com")`],
+      ["", "No configuration"],
+      ["default", "default"],
+      ["dev", "dev"],
+    ])
+  })
+
+  it("lists No configuration first when the active configuration is gone, and marks none active", async () => {
+    expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })).toEqual([
+      ["", "No configuration"],
+      ["default", "default"],
+      ["other", `other ${ANA}`],
+      ["dev", "dev"],
+    ])
+  })
+
+  it("reads an account of the same address in another case as the same account", async () => {
+    const same = machine({
+      configurations: [
+        { name: "default", account: "FAKE-Gcloud@Example.COM" },
+        { name: "dev", account: "ana@example.com" },
+      ],
+    })
+    expect(await choicesOn(same)).toEqual([
+      ["default", "default (active)"],
+      ["", "No configuration"],
+      ["dev", String.raw`dev (another account: "ana@example.com")`],
+    ])
+  })
+
+  it("marks none when the credentials are a service account's, or tokeninfo can't say whose they are", async () => {
+    for (const adc of [{ kind: "serviceAccount" }, { kind: "tokeninfoFails" }] as const)
+      expect(await choicesOn(machine({ adc }))).toEqual([
+        ["default", "default (active)"],
+        ["", "No configuration"],
+        ["other", "other"],
+        ["dev", "dev"],
+      ])
+  })
+
+  it("writes the account as the refusal does: quoted, escaped as Rust's escape_debug does, cut to 256 characters", async () => {
+    const odd = machine({
+      configurations: [
+        { name: "default", account: ME },
+        { name: "q", account: 'a"b\u202e@example.com' },
+        { name: "long", account: `${"n".repeat(300)}@example.com` },
+      ],
+    })
+    expect(await choicesOn(odd)).toEqual([
+      ["default", "default (active)"],
+      ["", "No configuration"],
+      ["q", String.raw`q (another account: "a\"b\u{202e}@example.com")`],
+      ["long", `long (another account: "${"n".repeat(256)}…")`],
+    ])
   })
 })
 
