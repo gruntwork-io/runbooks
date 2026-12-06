@@ -17,4 +17,10 @@ describe("the earlier run badge", () => {
     )
     expect(badge.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
   })
+
+  it("adds the classes it is given to its own, so a caller can keep it on one line", () => {
+    render(<EarlierRunBadge className="whitespace-nowrap" />)
+    const badge = screen.getByText("From an earlier run: run again to refresh")
+    expect(Array.from(badge.classList)).toEqual(["earlier-run-badge", "whitespace-nowrap"])
+  })
 })

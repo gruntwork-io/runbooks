@@ -3507,7 +3507,7 @@ describe("ViewPlan from an earlier run", () => {
     expect(header().contains(badge)).toBe(true)
     expect(textOf(header())).toMatch(new RegExp(`7 units\\s*${BADGE}$`))
     // On one line, whatever width the header has.
-    expect(classesOf(badge)).toContain("whitespace-nowrap")
+    expect(classesOf(within(badge).getByText(BADGE))).toContain("whitespace-nowrap")
   })
 
   // Today's words (EarlierRunBadge.tsx), which a hover says in full.
@@ -3516,7 +3516,7 @@ describe("ViewPlan from an earlier run", () => {
 
     const badge = screen.getByTestId("plan-earlier-run")
     expect(textOf(badge)).toBe(BADGE)
-    expect(badge.getAttribute("title")).toBe(
+    expect(within(badge).getByText(BADGE).getAttribute("title")).toBe(
       "This was restored from an earlier run. What it describes may have changed since.",
     )
   })

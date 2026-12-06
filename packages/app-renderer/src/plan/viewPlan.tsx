@@ -1,4 +1,4 @@
-import { ChevronRight, FileDiff, History } from "lucide-react"
+import { ChevronRight, FileDiff } from "lucide-react"
 import { Fragment, useId, useRef, useState, type ReactElement } from "react"
 import {
   markedOneLine,
@@ -8,6 +8,7 @@ import {
   type PlanView,
 } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
+import { EarlierRunBadge } from "../earlierRunBadge.tsx"
 import { ScriptText } from "../scriptText.tsx"
 import { NoneMark, ResultIcon, SegmentFill } from "./actionMarks.tsx"
 import {
@@ -369,7 +370,11 @@ export function ViewPlan({
             Some units may be missing: the plan folder held more than Runbooks reads.
           </span>
         )}
-        {fromEarlierRun && <EarlierRunBadge />}
+        {fromEarlierRun && (
+          <span data-testid="plan-earlier-run" className="flex">
+            <EarlierRunBadge className="whitespace-nowrap" />
+          </span>
+        )}
       </button>
 
       {open && (
@@ -487,24 +492,5 @@ function BarTip({
     >
       {children}
     </Tip>
-  )
-}
-
-/**
- * Marks a plan restored from an earlier run, which may describe the
- * infrastructure as it no longer is: today's EarlierRunBadge
- * (web/src/components/mdx/_shared/components/EarlierRunBadge.tsx), in the
- * plan's folder. Its words have a colon where today's have a dash.
- */
-function EarlierRunBadge() {
-  return (
-    <span
-      data-testid="plan-earlier-run"
-      title="This was restored from an earlier run. What it describes may have changed since."
-      className="inline-flex items-center gap-1 rounded-sm border border-warning/30 bg-warning-muted px-1.5 py-0.5 text-xs whitespace-nowrap text-warning-foreground"
-    >
-      <History className="size-3" aria-hidden="true" />
-      From an earlier run: run again to refresh
-    </span>
   )
 }
