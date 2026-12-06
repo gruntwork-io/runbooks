@@ -3055,8 +3055,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       needsSignIn: {
         id: FABRIKAM,
         name: "Fake Fabrikam",
-        message:
-          "Fake Fabrikam has no account in this sign-in: sign in to it to list its subscriptions.",
+        message: "Sign in to Fake Fabrikam to use it: this sign-in holds no account there.",
       },
     })
     // Not Ready, so nothing that needs the login runs on a tenant it was not given.

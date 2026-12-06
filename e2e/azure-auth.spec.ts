@@ -297,6 +297,9 @@ test.describe("AzureAuth in the window", () => {
     await tenants.getByRole("button", { name: named("Fake Fabrikam", FABRIKAM) }).click()
     // The user's az login has no account in Fabrikam until they sign in to it: the list says so, with no empty list of subscriptions.
     await expect(cli.getByText("Fake Fabrikam needs you to sign in again.")).toBeVisible()
+    await expect(
+      cli.getByText("Sign in to Fake Fabrikam to use it: this sign-in holds no account there."),
+    ).toBeVisible()
     await expect(cli.getByRole("group", { name: "Choose the Subscription" })).toHaveCount(0)
     await expect(cardOf(page, "cli")).toHaveText(signedIn)
     await cli.getByRole("button", { name: "Sign in to Fake Fabrikam" }).click()
