@@ -120,9 +120,10 @@ export interface FakeMethod {
   /**
    * A setting the machine's environment holds that names what the machine
    * lacks, as gcloud's active configuration can: when the environment's
-   * `variable` names a value `exists` does not list, and the sign-in names
-   * none itself in `field`, the sign-in goes on without it, as `signsInAs`,
-   * and the identity warns with `warning`, naming the value.
+   * `variable`, trimmed as a plugin trims it (`trimLikeRust`), names a value
+   * `exists` does not list, and the sign-in names none itself in `field`, the
+   * sign-in goes on without it, as `signsInAs`, and the identity warns with
+   * `warning`, naming the value.
    */
   readonly staleSetting?: {
     readonly variable: string
@@ -1007,6 +1008,21 @@ export const fakeCredentialPlugin =
       }
     })
 
+const WHITE_SPACE = /\p{White_Space}/u
+
+/**
+ * `text` without the characters at its ends that Rust's `str::trim` removes,
+ * as a plugin trims a value: those with the Unicode White_Space property,
+ * which holds U+0085 and not U+FEFF. JavaScript's `trim` does the reverse.
+ */
+export const trimLikeRust = (text: string): string => {
+  let start = 0
+  let end = text.length
+  while (start < end && WHITE_SPACE.test(text.charAt(start))) start += 1
+  while (end > start && WHITE_SPACE.test(text.charAt(end - 1))) end -= 1
+  return text.slice(start, end)
+}
+
 /**
  * What a setting the machine holds that names what it lacks gives the
  * sign-in (`FakeMethod.staleSetting`): the login it signs in as instead, and
@@ -1019,7 +1035,7 @@ const staleOf = (
   environment: { readonly [name: string]: string },
 ): { readonly signsInAs: string; readonly warning: string } | undefined => {
   const stale = method.staleSetting
-  const named = stale === undefined ? undefined : (environment[stale.variable] ?? "").trim()
+  const named = stale === undefined ? undefined : trimLikeRust(environment[stale.variable] ?? "")
   return stale === undefined ||
     named === undefined ||
     named === "" ||

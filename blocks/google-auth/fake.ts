@@ -56,7 +56,7 @@
  *
  * Unlike the plugin, it reads no key file or client file.
  */
-import type { FakeScript } from "@runbooks/core/credential/fake"
+import { type FakeScript, trimLikeRust } from "@runbooks/core/credential/fake"
 
 /** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
 const DEFAULT_SCOPES = [
@@ -235,7 +235,7 @@ const configurationChoices = (
   machine: GcloudMachine,
   environment: { readonly [name: string]: string },
 ) => {
-  const named = (environment["CLOUDSDK_ACTIVE_CONFIG_NAME"] ?? "").trim()
+  const named = trimLikeRust(environment["CLOUDSDK_ACTIVE_CONFIG_NAME"] ?? "")
   const active = named === "" ? "default" : named
   const held = machine.configurations.some(({ name }) => name === active) ? active : undefined
   const user = machine.adc.kind === "user" ? machine.adc.account.toLowerCase() : undefined
