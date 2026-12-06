@@ -829,7 +829,7 @@ tests:
   it("prints each input of a test case with --verbose, in order, cut at 80 characters, a sensitive field's value hidden", async () => {
     runbook(
       [
-        '<Form id="config">\n```yaml\n- name: region\n  type: string\n- name: token\n  type: string\n  sensitive: true\n- name: note\n  type: string\n- name: port\n  type: int\n- name: odd\n  type: string\n```\n</Form>',
+        '<Form id="config">\n```yaml\n- name: region\n  type: string\n- name: token\n  type: string\n  sensitive: true\n- name: note\n  type: string\n- name: exact\n  type: string\n- name: port\n  type: int\n- name: odd\n  type: string\n```\n</Form>',
         '<Script id="show" say={["hi"]} inputsId="config" />',
       ].join("\n\n"),
       `version: 1
@@ -839,6 +839,7 @@ tests:
       config.region: us-west-2
       config.token: s3cret-value
       config.note: ${"x".repeat(100)}
+      config.exact: ${"y".repeat(80)}
       config.port: 80
       config.odd: "a\\u202Eb\\nc"
 `,
@@ -850,6 +851,7 @@ tests:
     expect(at).toBeGreaterThanOrEqual(0)
     // Sorted by field, before the block's own log.
     expect(lines.slice(at + 1)).toEqual([
+      `rb/runbook.mdx   config.exact = ${"y".repeat(80)}`,
       `rb/runbook.mdx   config.note = ${"x".repeat(77)}...`,
       "rb/runbook.mdx   config.odd = a[U+202E]b[U+000A]c",
       "rb/runbook.mdx   config.port = 80",
