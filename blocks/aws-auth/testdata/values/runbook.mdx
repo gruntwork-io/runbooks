@@ -25,10 +25,10 @@ variables:
   ssoRoleName="Admin"
 />
 
-`deploy` gets `aws`'s keys through `envFrom`.
+`deploy` gets `aws`'s keys and the form's region through `envFrom`.
 
 <Command
   id="deploy"
   envFrom={["aws"]}
-  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-role-0001 || exit 7`}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-role-0001 && test "$AWS_REGION" = eu-west-1 || exit 7`}
 />

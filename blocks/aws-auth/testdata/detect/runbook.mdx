@@ -16,10 +16,10 @@ With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these bl
   ssoRoleName="Admin"
 />
 
-`deploy` gets `aws`'s keys through `envFrom`, and only through it.
+`deploy` gets `aws`'s keys through `envFrom`, and only through it. The block sets no region, so a login it found gets the plugin's `us-east-1`.
 
 <Command
   id="deploy"
   envFrom={["aws"]}
-  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-secret-0001 || exit 7`}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-secret-0001 && test "$AWS_REGION" = us-east-1 || exit 7`}
 />

@@ -5,7 +5,8 @@
  * secret key, so a run gets AWS_SECRET_ACCESS_KEY and no other key; a
  * detection source finds a login under that name. A run gets the Default
  * Region a sign-in held as AWS_REGION, as the plugin gives it, and the
- * block's own when the sign-in held none. It refuses what the plugin
+ * block's own, else us-east-1, when the sign-in held none or the login was
+ * found. It refuses what the plugin
  * refuses, in the plugin's words: a Default Region or SSO Region that is no
  * region name, a setting other than the block's Default Region, an env
  * source's prefix that is not upper-case letters, digits and underscores
@@ -133,6 +134,7 @@ export const AWS_FAKE: FakeScript = {
   prefix: "AWS",
   names: { token: "AWS_SECRET_ACCESS_KEY" },
   fieldNames: { defaultRegion: "AWS_REGION" },
+  fieldDefaults: { defaultRegion: { otherwise: "us-east-1" } },
   fieldChecks: { defaultRegion: regionCheck("defaultRegion"), ssoRegion: regionCheck("ssoRegion") },
   settingChecks,
   prefixCheck,
