@@ -279,8 +279,8 @@ describe("the actions of a template, where a scan from each `{{` found them", ()
     expect(readDifferently(allStrings(["{", "}", "'", '"', "\\", "\n"], 7))).toEqual([])
   })
 
-  it("are the same in each text of up to 10 characters of `{ } / *`", () => {
-    expect(readDifferently(allStrings(["{", "}", "/", "*"], 10))).toEqual([])
+  it('are the same in each text of up to 9 characters of `{ } / * "`', () => {
+    expect(readDifferently(allStrings(["{", "}", "/", "*", '"'], 9))).toEqual([])
   })
 
   it("are the same in 300,000 texts of up to 40 characters of all of them, the same each run", () => {
