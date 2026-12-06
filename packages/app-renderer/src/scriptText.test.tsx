@@ -353,6 +353,51 @@ describe("a text drawn in colours", () => {
     expect(box.textContent).toBe(coloured(text, undefined).textContent)
   })
 
+  // Parts of the text's own length, whose characters are not the text's, are
+  // not the text: drawn from them, a hidden character of the parts, where the
+  // text has none, would reach the page raw.
+  describe("draws the text, as it is drawn plain, for parts that are as long as it, and are not it", () => {
+    const expectPlain = (text: string, classed: ReadonlyArray<readonly [string, string]>) => {
+      const box = coloured(text, classed)
+      expect(box.innerHTML.match(INVISIBLE_EACH)).toBeNull()
+      expect(box.innerHTML).toBe(coloured(text, undefined).innerHTML)
+    }
+
+    it("with two runs swapped", () => {
+      expectPlain("ab\u200Bcd", [
+        ["x", "cd"],
+        ["y", "ab\u200B"],
+      ])
+    })
+
+    it("with a hidden character one place on", () => {
+      expectPlain("ab\u202Ecd", [
+        ["x", "a"],
+        ["y", "b"],
+        ["x", "c\u202E"],
+        ["", "d"],
+      ])
+    })
+
+    it("with a character that is there twice dropped, and another one twice", () => {
+      expectPlain("aa\u200Bb", [
+        ["x", "a"],
+        ["y", "\u200B"],
+        ["x", "b"],
+        ["", "b"],
+      ])
+    })
+
+    // A run of hidden characters, one of which the parts lose at its end, for a character
+    // of another part: the drawing must end, as the plain text's does.
+    it("with a part that loses the last character of a run, and another that gains one", () => {
+      expectPlain("ab\u200B\u200B\u200B", [
+        ["x", "ab\u200B\u200B"],
+        ["", "b"],
+      ])
+    })
+  })
+
   it("draws the text, in no classes, for parts that don't make it", () => {
     const box = coloured("ab\u200Bc", [["x", "ab"]])
     expect(box.querySelectorAll("span")).toHaveLength(0)
