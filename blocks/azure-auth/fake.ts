@@ -35,6 +35,8 @@
  * AZURE_AUTH_TYPE.
  */
 import type { FakeScript } from "@runbooks/core/credential/fake"
+import { debugQuoted } from "@runbooks/core/credential/rustDebug"
+import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
 /** The fake's tenants. */
 export const CONTOSO = "00000000-0000-0000-0000-0000000c0501"
@@ -53,6 +55,63 @@ export const SECRET = "fake-azure-secret-0001"
 export const CI_CLIENT_ID = "00000000-0000-0000-0000-0000000a9902"
 export const FEDERATED_TOKEN = "fake-azure-federated-0001"
 
+/** What the plugin expects of a tenant, in its words. */
+const TENANT_EXPECTED = "a tenant ID (a GUID) or a domain such as contoso.onmicrosoft.com"
+
+/** `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, in hex digits of either case. */
+const isGuid = (text: string): boolean =>
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(text)
+
+/** Two or more dot-separated labels of letters, digits and inner hyphens, 63 characters or fewer each. */
+const isDomain = (text: string): boolean => {
+  const labels = text.split(".")
+  return (
+    text.length <= 253 &&
+    labels.length >= 2 &&
+    labels.every((label) => /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label))
+  )
+}
+
+/** The plugin's check of a tenant as a person names it: its id, or one of its domains. */
+const isTenantRef = (text: string): boolean => isGuid(text) || isDomain(text)
+
+/**
+ * The plugin's check of a call's pins and requirements: every problem, led
+ * by the call. Pins by level: a tenant that is neither a GUID nor a domain
+ * (a blank pin is none), or a level it lacks; then each requirement of a
+ * kind but roles, and each role with no name.
+ */
+const constraintsCheck = (
+  call: "detect" | "signIn",
+  pins: { readonly [level: string]: string },
+  requirements: ReadonlyArray<{
+    readonly kind: string
+    readonly roles?: ReadonlyArray<{ readonly role: string }>
+  }>,
+): string | undefined => {
+  const problems = [
+    ...Object.keys(pins)
+      .sort()
+      .flatMap((level) => {
+        const value = trimLikeRust(pins[level] ?? "")
+        if (level === "subscription") return []
+        if (level !== "tenant")
+          return [`pins.${level} is not a level: the levels are tenant and subscription`]
+        return value === "" || isTenantRef(value)
+          ? []
+          : [`pins.tenant must be ${TENANT_EXPECTED}, not ${debugQuoted(value)}`]
+      }),
+    ...requirements.flatMap((requirement) =>
+      requirement.kind === "roles"
+        ? (requirement.roles ?? [])
+            .filter(({ role }) => trimLikeRust(role) === "")
+            .map(() => "a required role has no name")
+        : [`requirements of kind ${requirement.kind} are not supported: Azure checks roles`],
+    ),
+  ]
+  return problems.length === 0 ? undefined : `${call}: ${problems.join("; ")}`
+}
+
 const TENANT_ID = { name: "tenantId", label: "Tenant ID", required: false, secret: false }
 
 export const AZURE_FAKE: FakeScript = {
@@ -64,6 +123,7 @@ export const AZURE_FAKE: FakeScript = {
     cloud: "ARM_ENVIRONMENT",
   },
   settings: { cloud: ["public", "usgovernment"] },
+  constraintsCheck,
   methods: [
     {
       name: "cli",
