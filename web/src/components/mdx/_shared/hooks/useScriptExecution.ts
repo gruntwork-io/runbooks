@@ -350,6 +350,11 @@ interface UseScriptExecutionReturn {
   checkingAzureTenants: boolean
 
   // Rendering
+  /**
+   * From the moment the script's values change until its render ends: the
+   * debounce before the render starts as well as the render itself. (The
+   * hook's own `isRendering` state covers only a render in flight.)
+   */
   isRendering: boolean
   renderError: AppError | null
 
@@ -787,6 +792,10 @@ export function useScriptExecution({
   const [renderedEnv, setRenderedEnv] = useState<Record<string, string> | null>(null)
   const [renderError, setRenderError] = useState<AppError | null>(null)
   const [isRendering, setIsRendering] = useState(false)
+  // The key of the last render that ended, rendered or failed. A pending render
+  // whose key differs is still to come, so the block counts as rendering from
+  // the moment its values change, not only once the debounced render starts.
+  const [settledRenderKey, setSettledRenderKey] = useState<string | null>(null)
 
   // A referenced block that hasn't produced its outputs yet puts the script in
   // 'awaiting-outputs'. Rendering then would fail on the missing
@@ -943,6 +952,7 @@ export function useScriptExecution({
   const renderScript = useCallback(
     async (
       renderInputs: TemplateValue[],
+      key: string,
       errorDetails = "Failed to render script with variables",
     ) => {
       // Supersede any pending render request
@@ -985,6 +995,7 @@ export function useScriptExecution({
             ),
           )
           setIsRendering(false)
+          setSettledRenderKey(key)
           return
         }
 
@@ -998,6 +1009,7 @@ export function useScriptExecution({
           ),
         )
         setIsRendering(false)
+        setSettledRenderKey(key)
       } catch (err) {
         // Check if component is still mounted and this is still the latest render
         if (!isMountedRef.current || seq !== renderSeqRef.current) return
@@ -1005,6 +1017,7 @@ export function useScriptExecution({
         const errorMessage = err instanceof Error ? err.message : "Unknown error"
         setRenderError(createAppError(errorMessage, errorDetails))
         setIsRendering(false)
+        setSettledRenderKey(key)
       }
     },
     [api, rawScriptContent, envTemplates],
@@ -1056,6 +1069,7 @@ export function useScriptExecution({
       setRenderedScript(null)
       setRenderedEnv(null)
       setPrevRenderKey(null)
+      setSettledRenderKey(null)
       if (renderMode === "awaiting-outputs") {
         setRenderError(null)
       }
@@ -1093,7 +1107,7 @@ export function useScriptExecution({
     const { payload, key, errorDetails } = pendingRender
     autoUpdateTimerRef.current = setTimeout(() => {
       lastRenderedVariablesRef.current = key
-      void renderScript(payload, errorDetails)
+      void renderScript(payload, key, errorDetails)
     }, 300)
 
     // Cleanup: clear timer when effect re-runs or on unmount
@@ -1274,7 +1288,7 @@ export function useScriptExecution({
     checkingAzureTenants,
 
     // Rendering
-    isRendering,
+    isRendering: isRendering || (pendingRender !== null && pendingRender.key !== settledRenderKey),
     renderError,
 
     // Execution
