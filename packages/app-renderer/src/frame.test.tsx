@@ -3238,6 +3238,10 @@ describe("a task's default view", () => {
       expect(toneOf(status)).toBe("none")
   })
 
+  it("gives every link to a block, a Waiting-for chip as an earlier run's, the chip's background over the prose's", () => {
+    expect(appliedBy(".block a.block-link")).toContain(" bg-warning-muted")
+  })
+
   it("draws a task's buttons under a rule, as today's script blocks do", () => {
     expect(appliedBy('.block[data-class="task"] > .block-body > .block-actions')).toContain(
       " border-t ",
