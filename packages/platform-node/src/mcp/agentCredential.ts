@@ -1,10 +1,12 @@
 /**
  * What an agent's tools give of the text a sign-in block's provider sends:
  * the principal, the names of targets and of what a field lists, and an
- * identity's warnings. It comes from the account and the machine the
- * provider reads, so it may hold anything, and a window draws it as text it
- * did not write (app-renderer's `ScriptText`). An agent is given it as
- * the window shows it:
+ * identity's warnings; and of what the agent's own action asks to act on,
+ * which holds its text and the provider's (`ApprovalTarget`). The
+ * provider's comes from the account and the machine it reads, so it may
+ * hold anything, and a window draws it as text it did not write
+ * (app-renderer's `ScriptText`). An agent is given it as the window shows
+ * it:
  *
  * - A name, the principal's too, is one line of at most `MAX_ROW_NAME`
  *   characters, each invisible character, tab and line break written as
@@ -16,7 +18,13 @@
  *   (`providerWords`), as the engine cuts every other message, then marked
  *   as one line, as the window draws it.
  *
- * A target's id, which an action sends back, is left as it is: every tool
+ * What an action asks to act on (`approvalForAgent`) is given as a name
+ * is, each of its level, role, id and name, so that it stays within the
+ * 200 characters its schema allows once marked: a tool's pass over its
+ * result writes marks, which make a text longer, and a result a schema
+ * refuses is no result at all.
+ *
+ * The id of a target in a state, which an action sends back, is left as it is: every tool
  * writes its invisible characters as marks (`markedJson`), and an argument
  * that holds a mark is refused, saying to send the character itself
  * (`markedInput.ts`). A message the engine already cut (`providerWords`) and
@@ -33,6 +41,7 @@ import {
 import type { Identity, Target } from "@runbooks/core/credential/provider"
 import { markedOneLine } from "@runbooks/core/document/invisible"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
+import type { Approval, ApprovalTarget, CredentialApproval } from "@runbooks/core/protocol"
 
 /** `target`, its name a line (`shownTargetName`). */
 const targetForAgent = (target: Target): Target => ({
@@ -154,3 +163,25 @@ export function stateForAgent(state: CredentialState): CredentialState {
     }
   }
 }
+
+/** `target`, each of its texts a line (`shownTargetName`): the agent's own and the provider's. */
+const approvalTargetForAgent = (target: ApprovalTarget): ApprovalTarget => ({
+  ...(target.level === undefined ? {} : { level: shownTargetName(target.level) }),
+  ...(target.role === undefined ? {} : { role: shownTargetName(target.role) }),
+  ...(target.id === undefined
+    ? {}
+    : { id: target.id === null ? null : shownTargetName(target.id) }),
+  ...(target.name === undefined ? {} : { name: shownTargetName(target.name) }),
+})
+
+/** `approval` with what it asks to act on given as a name is. */
+export const credentialApprovalForAgent = (
+  approval: typeof CredentialApproval.Type,
+): typeof CredentialApproval.Type =>
+  approval.target === undefined
+    ? approval
+    : { ...approval, target: approvalTargetForAgent(approval.target) }
+
+/** `approval` as a credential action's is given (`credentialApprovalForAgent`), and a run's as it is: it names no text from outside. */
+export const approvalForAgent = (approval: Approval): Approval =>
+  approval.action === "run" ? approval : credentialApprovalForAgent(approval)

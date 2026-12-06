@@ -24,12 +24,15 @@
  *   values are a script's text, and marks make it longer.
  * - get_block, wait_for_block and read_events (`CredentialChanged`) give a
  *   sign-in block's state with its provider's names as lines of a bounded
- *   length, and its warnings cut (`stateForAgent`).
+ *   length, and its warnings cut (`stateForAgent`). Every tool that gives a
+ *   sign-in block's approval, and read_events' `ApprovalRequested`, gives
+ *   what it asks to act on the same way (`approvalForAgent`).
  */
 import { Schema } from "effect"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { fitPlan } from "@runbooks/core/domain/plan/summary"
 import {
+  type BlockSummary,
   type BlockView,
   EngineEvent,
   EventEnvelope,
@@ -44,7 +47,7 @@ import {
   ViewDataRead,
   ViewDataView,
 } from "@runbooks/core/protocol"
-import { stateForAgent } from "./agentCredential.ts"
+import { approvalForAgent, credentialApprovalForAgent, stateForAgent } from "./agentCredential.ts"
 import type { AgentCommand } from "./contract.ts"
 
 /** `ViewDataView` as a session's view and its events give it to an agent: a `Read` says only that it read. */
@@ -140,9 +143,13 @@ const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
 const blockForAgent = (block: BlockView): BlockView => {
   switch (block.class) {
     case "credential":
-      return block.credential === undefined
-        ? block
-        : { ...block, credential: stateForAgent(block.credential) }
+      return {
+        ...block,
+        ...(block.credential === undefined ? {} : { credential: stateForAgent(block.credential) }),
+        ...(block.approval === undefined
+          ? {}
+          : { approval: credentialApprovalForAgent(block.approval) }),
+      }
     case "display":
     case "form":
       return block.viewData === undefined
@@ -157,9 +164,32 @@ const blockForAgent = (block: BlockView): BlockView => {
   }
 }
 
-/** `event` with a credential block's state in it given as an agent reads it (`stateForAgent`). */
+/** `summary` with a sign-in block's approval given as an agent reads it (`credentialApprovalForAgent`). */
+const summaryForAgent = (summary: BlockSummary): BlockSummary =>
+  summary.class === "credential" && summary.approval !== undefined
+    ? { ...summary, approval: credentialApprovalForAgent(summary.approval) }
+    : summary
+
+/** `session` with each block's approval given as an agent reads it (`summaryForAgent`). */
+const sessionForAgent = (session: SessionView): SessionView => ({
+  ...session,
+  blocks: session.blocks.map(summaryForAgent),
+})
+
+/** `result` with an opened session's blocks given as `sessionForAgent` gives them. */
+const openResultForAgent = (result: OpenResult): OpenResult =>
+  result._tag === "Opened" ? { ...result, session: sessionForAgent(result.session) } : result
+
+/**
+ * `event` with a credential block's state, and what an approval asks to act
+ * on, given as an agent reads them (`stateForAgent`, `approvalForAgent`).
+ */
 const eventForAgent = (event: EngineEvent): EngineEvent =>
-  event._tag === "CredentialChanged" ? { ...event, state: stateForAgent(event.state) } : event
+  event._tag === "CredentialChanged"
+    ? { ...event, state: stateForAgent(event.state) }
+    : event._tag === "ApprovalRequested"
+      ? { ...event, approval: approvalForAgent(event.approval) }
+      : event
 
 /** `page` with each event as `eventForAgent` gives it. */
 const eventPageForAgent = (page: EventPage): EventPage => ({
@@ -190,8 +220,8 @@ const projected = <A>(project: (success: A) => unknown): AgentResult => ({
 
 /** Each tool whose result differs from its command's success, as the module's comment says. */
 export const AGENT_RESULTS: Partial<Record<AgentCommand, AgentResult>> = {
-  OpenSession: encodedAs(AgentOpenResult),
-  GetSession: encodedAs(AgentSessionView),
+  OpenSession: { ...encodedAs(AgentOpenResult), ...projected(openResultForAgent) },
+  GetSession: { ...encodedAs(AgentSessionView), ...projected(sessionForAgent) },
   ReadEvents: { ...encodedAs(AgentEventPage), ...projected(eventPageForAgent) },
   GetBlock: projected(blockForAgent),
   WaitForBlock: projected((waited: { readonly block: BlockView; readonly timedOut: boolean }) => ({
