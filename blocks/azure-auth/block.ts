@@ -69,6 +69,7 @@ import {
   openingMethod,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
+import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
 /**
  * Every name the provider may set for a run: every one is stripped from
@@ -206,9 +207,12 @@ const RequiredRole = Schema.Struct({
   scope: Schema.optionalKey(Schema.String),
 })
 
-/** Text with something in it, trimmed, or undefined for none: a blank prop sets nothing, as today. */
+/**
+ * Text with something in it, trimmed as the plugin trims it (Rust's trim, not
+ * JavaScript's), or undefined for none: a blank prop sets nothing, as today.
+ */
 const given = (text: string | undefined): string | undefined => {
-  const trimmed = text?.trim()
+  const trimmed = text === undefined ? undefined : trimLikeRust(text)
   return trimmed === undefined || trimmed === "" ? undefined : trimmed
 }
 

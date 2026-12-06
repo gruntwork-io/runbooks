@@ -69,7 +69,8 @@
  *
  * Unlike the plugin, it reads no key file or client file.
  */
-import { type FakeScript, shownName, trimLikeRust } from "@runbooks/core/credential/fake"
+import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
 /** gcloud's default scopes, which Google Sign-In asks for when a block requires none. */
 const DEFAULT_SCOPES = [

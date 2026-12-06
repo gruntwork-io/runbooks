@@ -70,6 +70,7 @@ import {
   openingMethod,
   requestMethods,
 } from "@runbooks/core/credential/methodTab"
+import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { GOOGLE_REGIONS } from "./regions.ts"
 
@@ -218,9 +219,12 @@ const Source = Schema.Union([
   Schema.Struct({ block: BlockId }),
 ])
 
-/** Text with something in it, trimmed, or undefined for none: a blank prop sets nothing, as today. */
+/**
+ * Text with something in it, trimmed as the plugin trims it (Rust's trim, not
+ * JavaScript's), or undefined for none: a blank prop sets nothing, as today.
+ */
 const given = (text: string | undefined): string | undefined => {
-  const trimmed = text?.trim()
+  const trimmed = text === undefined ? undefined : trimLikeRust(text)
   return trimmed === undefined || trimmed === "" ? undefined : trimmed
 }
 
