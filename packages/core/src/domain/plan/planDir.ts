@@ -7,6 +7,7 @@
  */
 import { Effect, Option, Stream } from "effect"
 import { FileSystem, type FileSystemShape, type WalkEntry } from "../../services/FileSystem.ts"
+import { unreadablePlanText } from "./jsonLimits.ts"
 import {
   emptyCounts,
   type FileSummary,
@@ -37,15 +38,21 @@ const READ_LIMITS = {
 const isJsonFile = (entry: WalkEntry): boolean =>
   entry.isFile && entry.relativePath.toLowerCase().endsWith(".json")
 
+/** `text`'s JSON, or why it isn't read: too large to parse (jsonLimits.ts), or not JSON. */
+const parsed = (text: string): Effect.Effect<PlanDirFile["content"]> => {
+  const unreadable = unreadablePlanText(text)
+  return unreadable !== undefined
+    ? Effect.succeed({ error: unreadable })
+    : Effect.try(() => ({ json: JSON.parse(text) as unknown })).pipe(
+        Effect.orElseSucceed(() => ({ error: "The file isn't valid JSON." })),
+      )
+}
+
 /** A plan file's JSON, or why it couldn't be read: no more of it than the walk saw. */
 const readJson = (fs: FileSystemShape, entry: WalkEntry): Effect.Effect<PlanDirFile["content"]> =>
   fs.readFileUpTo(entry.path, entry.size).pipe(
     Effect.flatMap(({ text, truncated }) =>
-      truncated
-        ? Effect.succeed({ error: "The file grew while Runbooks read it." })
-        : Effect.try(() => ({ json: JSON.parse(text) as unknown })).pipe(
-            Effect.orElseSucceed(() => ({ error: "The file isn't valid JSON." })),
-          ),
+      truncated ? Effect.succeed({ error: "The file grew while Runbooks read it." }) : parsed(text),
     ),
     Effect.orElseSucceed(() => ({ error: "The file couldn't be read." })),
   )

@@ -319,9 +319,13 @@ describe("readPlanDir's bounds on what a file holds", () => {
     const summary = await readFiles(
       Object.fromEntries([0, 1, 2, 3].map((i) => [`u${i}/tfplan.json`, holding(4_000_001)])),
     )
-    expect(summary.units.map((u) => [u.name, u.planned, u.error?.slice(0, 40)])).toEqual(
-      [0, 1, 2, 3].map((i) => [`u${i}`, false, "The plan file holds more than 4,000,000"]),
-    )
+    expect(
+      summary.units.map((u) => [
+        u.name,
+        u.planned,
+        u.error?.includes("more than 4,000,000 objects"),
+      ]),
+    ).toEqual([0, 1, 2, 3].map((i) => [`u${i}`, false, true]))
   })
 
   it("shows a file that opens a million lists and never closes them as too deep, not as invalid JSON", async () => {
