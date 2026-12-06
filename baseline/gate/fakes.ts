@@ -543,6 +543,15 @@ export const proofHolds = (proof: Proof, textOf: (file: string) => string): bool
 const SKIPS =
   /(?<![\w$.])(?:test|it|describe|testInfo)(?:\s*\.\s*(?:describe|serial|parallel))*\s*\.\s*(?:skip|fixme|fail)\s*\(/gu
 
+/**
+ * A call that focuses a test: `test.only(`, `it.only(`, `describe.only(`,
+ * `test.describe.serial.only(`. It runs alone, and every other test in the
+ * run is left unrun, so it counts against each case in the file, not only
+ * the one it is on.
+ */
+const FOCUSES =
+  /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*(?:describe|serial|parallel))*\s*\.\s*only\s*\(/gu
+
 /** A test or describe declared with its title: `test("…"`, `it.skip("…"`, `test.describe.serial("…"`. */
 const DECLARED = /(?<![\w$.])(?:test|it|describe)(?:\s*\.\s*\w+)*\s*\(\s*["'`]/gu
 
@@ -651,8 +660,37 @@ export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
           if (chars[at - scope.start] !== "\n") chars[at - scope.start] = " "
     for (const { index } of chars.join("").matchAll(SKIPS)) found.add(scope.start + index)
   }
+  return linesAtIndexes(code, found)
+}
+
+/** Each focused test or describe in the file, comments blanked, as its line (`FOCUSES`): it leaves every other test in the file unrun. */
+const focusesOf = (code: Code): ReadonlyArray<string> =>
+  linesAtIndexes(
+    code,
+    Array.from(code.code.matchAll(FOCUSES), ({ index }) => index),
+  )
+
+/**
+ * Why the test case at `span` is left unrun, or undefined while nothing
+ * leaves it: it is skipped or marked to fail (`skipsOf`), or a test in the
+ * file is focused (`focusesOf`), each said as what it is.
+ */
+export function unrunOf(code: Code, span: Span): string | undefined {
+  const skips = skipsOf(code, span)
+  const focused = focusesOf(code)
+  const reasons = [
+    ...(skips.length > 0 ? [`is skipped, or marked to fail: ${skips.join("; ")}`] : []),
+    ...(focused.length > 0
+      ? [`is left unrun by a test focused with only: ${focused.join("; ")}`]
+      : []),
+  ]
+  return reasons.length > 0 ? reasons.join(", and ") : undefined
+}
+
+/** Each of `indexes`, places in `code`'s code, as its line, in order: `line 3: test.fixme()`. */
+function linesAtIndexes(code: Code, indexes: Iterable<number>): ReadonlyArray<string> {
   const lines = code.text.split("\n")
-  return [...found]
+  return [...indexes]
     .sort((a, b) => a - b)
     .map((at) => {
       const line = code.code.slice(0, at).split("\n").length
@@ -694,12 +732,13 @@ export const assertionCallOf = (statement: string): string | undefined =>
 
 /**
  * Why the test case at `span` of `code` can't be counted on to run and
- * assert, or undefined while it can: it is skipped or marked to fail
- * (`skipsOf`), or its body calls no assertion outside a comment or string.
+ * assert, or undefined while it can: it is skipped, marked to fail or left
+ * unrun by a focused test (`unrunOf`), or its body calls no assertion
+ * outside a comment or string.
  */
 function spanFaultOf(code: Code, span: Span): string | undefined {
-  const skips = skipsOf(code, span)
-  if (skips.length > 0) return `is skipped, or marked to fail: ${skips.join("; ")}`
+  const unrun = unrunOf(code, span)
+  if (unrun !== undefined) return unrun
   if (!ASSERTS.test(spanOf(code, span).code))
     return "asserts nothing: it calls no expect( outside a comment or a string"
   return undefined
@@ -710,8 +749,9 @@ function spanFaultOf(code: Code, span: Span): string | undefined {
  * assert, or undefined while it can: the source can't be read as code
  * (`faultsOf`); no `it(` or `test(` call in code has the title (`caseIn`),
  * so a describe, a skipped, todo or focused test, and a title in a comment,
- * a string or a template are none; the case is skipped or marked to fail
- * (`skipsOf`); or its body calls no assertion outside a comment or string.
+ * a string or a template are none; the case is skipped, marked to fail or
+ * left unrun by a focused test (`unrunOf`); or its body calls no assertion
+ * outside a comment or string.
  */
 export function caseFaultOf(source: string, name: string, file?: string): string | undefined {
   const faults = faultsOf(source, file)
@@ -794,8 +834,8 @@ function constsNaming(code: Code, value: string): ReadonlyArray<string> {
  * can't be read as code (`faultsOf`); no `it(` or `test(` call in code holds
  * the string, or uses a top-level `const` that does (`constsNaming`), so a
  * comment, a string inside a string, and other code outside a test are
- * none; or each test that does is skipped, or marked to fail, or asserts
- * nothing (`caseFaultOf`'s rules, by case).
+ * none; or each test that does is skipped, marked to fail or left unrun by a
+ * focused test, or asserts nothing (`caseFaultOf`'s rules, by case).
  */
 export function caseNamingFaultOf(
   source: string,

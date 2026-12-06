@@ -605,6 +605,20 @@
   .block .block-log-part {
     @apply m-0 text-sm text-muted-foreground;
   }
+  /*
+   * What a task's Update would write (nextFilesView.tsx): each file a card
+   * of the Files panel's (.files-card, .files-diff), above its buttons.
+   */
+  .block .next-files {
+    @apply mb-3;
+  }
+  .block .next-files > .files-card {
+    @apply mb-2;
+  }
+  .block .next-files-summary,
+  .block .next-files-note {
+    @apply mb-2 text-sm text-muted-foreground;
+  }
 
   /* A run's log, as today's ViewLogs.tsx draws it: light text on a dark box, whatever the theme, stderr as stdout. */
   .block .block-log {
@@ -881,6 +895,16 @@
   }
   .block .block-approval p {
     @apply m-0;
+  }
+  /* What a credential action acts on: the role, the level and the target, each on a line of its own. */
+  .block .block-approval-target {
+    @apply m-0 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5;
+  }
+  .block .block-approval-target dt {
+    @apply font-medium;
+  }
+  .block .block-approval-target dd {
+    @apply m-0 break-all;
   }
   .block-approval-actions {
     @apply flex flex-wrap items-center gap-2;
@@ -1236,6 +1260,13 @@
   .auth-targets {
     @apply space-y-2;
   }
+  /* The target the block has, among those it can change to. */
+  .auth-targets button[aria-current="true"] {
+    @apply border-info bg-info-muted;
+  }
+  .auth-targets .auth-current {
+    @apply text-xs font-normal text-muted-foreground;
+  }
   /* Today's sign-in blocks title themselves in the text colour, not the muted one. */
   .block[data-class="credential"] > .block-header > .block-title {
     @apply text-foreground;
@@ -1264,6 +1295,29 @@
   }
   .block .auth-identity dd {
     @apply m-0 p-0 font-mono text-xs break-all text-foreground;
+  }
+  /* The roles a signed-in block lists: one row each, as today's tenant rows were. */
+  .block .auth-tenants {
+    @apply my-3 grid list-none gap-2 p-0;
+  }
+  .block .auth-tenants > li {
+    @apply m-0 flex items-start gap-2 rounded border border-border bg-background/60 p-2 text-sm;
+  }
+  .block .auth-tenant-icon {
+    @apply mt-0.5 size-4 shrink-0;
+  }
+  .block .auth-tenant-line {
+    @apply m-0 flex flex-wrap items-baseline gap-x-2 text-sm break-words;
+  }
+  .block .auth-tenant-role {
+    @apply font-medium text-foreground;
+  }
+  .block .auth-tenant-status {
+    @apply text-xs;
+  }
+  .block .auth-tenant-when,
+  .block .auth-tenant-message {
+    @apply m-0 mt-0.5 text-xs break-words text-muted-foreground;
   }
   .block[data-status="Done"] .auth-identity {
     @apply border-transparent bg-success-muted/50;
@@ -1329,6 +1383,9 @@
   }
   .block .form-error {
     @apply m-0 text-sm text-destructive;
+  }
+  .block .form-value-note {
+    @apply m-0 text-sm break-words text-muted-foreground;
   }
   /* A field whose options or default read outputs from an earlier run says so, as today's does (earlierRun.tsx). */
   .block .form-earlier-run {

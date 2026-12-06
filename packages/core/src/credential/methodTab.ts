@@ -7,6 +7,7 @@
  * block. `methods` is checked as written: its ids read no value.
  */
 import { Array as Arr, Option, Schema } from "effect"
+import { said } from "../domain/boilerplate/said.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 
 /** Each method's id with the name its tab shows: `"a" (A), "b" (B) or "c" (C)`. */
@@ -44,7 +45,7 @@ export const methodList = (methods: Readonly<Record<string, string>>) => {
         const unknown = [...new Set(listed.filter((id) => !Object.hasOwn(methods, id)))]
         return unknown.length === 0
           ? undefined
-          : `it names ${unknown.map((id) => `"${id}"`).join(", ")}, which the block has no method for: its methods are ${choices}`
+          : `it names ${unknown.map((id) => `"${said(id)}"`).join(", ")}, which the block has no method for: its methods are ${choices}`
       }),
     )
     .annotate({

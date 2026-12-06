@@ -4,6 +4,7 @@ import { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
@@ -43,6 +44,8 @@ const viewOf = (
         readonly action: string
         readonly answer?: { readonly choice: string; readonly does: string }
         readonly nextRunVersion?: string
+        readonly target?: Record<string, string | null>
+        readonly nextFilesVersion?: string
       }
     | undefined,
   rest: Record<string, unknown> = {},
@@ -99,6 +102,7 @@ function page(
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -161,10 +165,67 @@ describe("an agent's request in its block's frame", () => {
     expect(request()?.textContent).not.toContain("already there")
   })
 
+  it("names the tenant an agent's sign-in to another is for, by its name and ID and the role, each invisible character in them marked", () => {
+    page(
+      viewOf(
+        {
+          approval: "a-1",
+          action: "SignInTo",
+          target: {
+            role: "bill\u202eing",
+            id: "00000000-0000-0000-0000-0000000fab01",
+            name: "Fake Fabrikam",
+          },
+        },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    const text = request()?.textContent ?? ""
+    expect(text).toContain("Fake Fabrikam")
+    expect(text).toContain("00000000-0000-0000-0000-0000000fab01")
+    expect(text).toContain("billU+202Eing")
+    expect(
+      Array.from(request()?.querySelectorAll("mark") ?? [], (mark) => mark.textContent),
+    ).toEqual(["U+202E"])
+  })
+
+  it("names the level and the target an agent's ChooseTarget asks for, and None for no target", () => {
+    page(
+      viewOf(
+        { approval: "a-1", action: "ChooseTarget", target: { level: "subscription", id: "sub-1" } },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    expect(request()?.textContent).toContain("subscription")
+    expect(request()?.textContent).toContain("sub-1")
+    cleanup()
+    page(
+      viewOf(
+        { approval: "a-1", action: "ChooseTarget", target: { level: "subscription", id: null } },
+        { class: "credential" },
+      ),
+      { block: placed("credential") },
+    )
+    expect(request()?.textContent).toContain("None")
+  })
+
+  it("says an agent's Update writes the changes the block shows, and nothing once a file there changes", () => {
+    page(viewOf({ ...RUN, nextFilesVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }))
+    expect(request()?.textContent).toContain(
+      "It writes the changes Update shows below. If a file there changes before you approve, it writes nothing, and the block shows the change.",
+    )
+    cleanup()
+    page(viewOf(RUN))
+    expect(request()?.textContent).not.toContain("Update shows")
+  })
+
   it.each([
     ["Confirm", "An AI agent asks to use the login found here."],
     ["SignIn", "An AI agent asks to sign in here."],
     ["ChooseTarget", "An AI agent asks to choose what this login works on"],
+    ["ChangeTarget", "An AI agent asks to change what this login works on, such as a tenant"],
     ["SignOut", "An AI agent asks to sign out of this login."],
   ])("says what a credential block's %s an agent asked for does", (action, said) => {
     page(viewOf({ approval: "a-1", action }, { class: "credential" }), {

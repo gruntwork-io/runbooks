@@ -127,6 +127,7 @@ describe("readCustomCa", () => {
           isDirectory: false,
           mtime: new Date(),
           mode: Option.none(),
+          identity: Option.none(),
         }),
       readFileBuffer: () => Effect.die("a FIFO's read waits for a writer"),
     }

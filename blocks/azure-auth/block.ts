@@ -57,6 +57,8 @@ import {
   type DetectSource,
   type MethodLook,
   type InstructionStep,
+  ReachRole,
+  reachRoleIssues,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
@@ -125,6 +127,32 @@ const IDENTITY_OUTPUTS = [
   "AZURE_PRINCIPAL_TYPE",
   "AZURE_AUTH_TYPE",
 ] as const satisfies ReadonlyArray<(typeof AZURE_NAMES)[number]>
+
+/** What each tenant role's variable starts with: `AZURE_TENANT_LANDING_ZONE`. */
+const TENANT_ENV = "AZURE_TENANT_"
+
+/** The keys the block's own `AZURE_TENANT_ID` and `AZURE_TENANT_NAME` take, which no role may. */
+const OWN_TENANT_KEYS = ["ID", "NAME"]
+
+/** The provider's level whose targets the tenant roles name. */
+const TENANT_LEVEL = "tenant"
+
+/** A tenant ID: a GUID. */
+const TENANT_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+
+/** A label of a domain name: letters, digits and hyphens, not starting or ending with one. */
+const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/iu
+
+/**
+ * Why `id` is neither a tenant ID nor a domain name (`contoso.onmicrosoft.com`),
+ * which Azure takes for a tenant, as a phrase for after a role's name; none
+ * for either.
+ */
+export const tenantIdProblem = (id: string): string | undefined =>
+  TENANT_GUID.test(id) ||
+  (id.includes(".") && id.split(".").every((label) => DOMAIN_LABEL.test(label)))
+    ? undefined
+    : "is not a tenant ID or a domain name"
 
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
@@ -258,6 +286,12 @@ const AzureAuthProps = Schema.Struct({
         'Roles the signed-in principal must hold, each at a scope: an ARM scope such as `/`, or `"subscription"`, the chosen subscription, which is the scope of a role that names none. The block refuses a sign-in that lacks one.',
     }),
   ),
+  tenants: Schema.optionalKey(
+    Schema.Array(ReachRole).annotate({
+      description:
+        "The tenants the runbook acts in, each by what it is for: `{ role, id?, label?, optional?, when? }`. A `Command` or `Check` names the roles it needs in `azureTenants`, and gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, the role in capitals with `_` between its words, such as `AZURE_TENANT_LANDING_ZONE`. A role with no `id` is the tenant the block signed in at. An `id` may read a value, `{{ .outputs.pick.BillingTenantId }}`. `optional` makes an empty `id` mean the runbook does not need the tenant, and `when` says in words when it does. The block shows each, checks the sign-in can get a token there, and offers a sign-in to one that needs it. Nothing waits for what `tenants` reads, and a change to it does not start the sign-in over; a step that needs a role waits for what that role's `id` reads. `id` and `name` are the block's own, so no role is named either.",
+    }),
+  ),
   defaultTab: Schema.optionalKey(methodTab(LABELS).annotate({ default: DEFAULT_TAB })),
   methods: Schema.optionalKey(methodList(LABELS)),
   detectCredentials: Schema.optionalKey(
@@ -281,6 +315,11 @@ const AzureAuthProps = Schema.Struct({
         ]
       : []),
     ...methodsIssues(p, LABELS, TIES),
+    ...reachRoleIssues(p.tenants ?? [], {
+      env: TENANT_ENV,
+      reserved: OWN_TENANT_KEYS,
+      at: ["tenants"],
+    }),
   ]),
 )
 export type AzureAuthProps = typeof AzureAuthProps.Type
@@ -328,6 +367,11 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
     methodLooks: LOOKS,
+    // Today's app offers Change tenant with neither the tenant nor the subscription pinned. A
+    // pinned subscription with a free tenant would pick a pair that may not exist.
+    offersChange: subscription === undefined || tenant !== undefined,
+    // A service principal is in the one tenant it signed in to.
+    changeFixedFor: { tenant: ["servicePrincipal"] },
   }
 }
 
@@ -398,4 +442,11 @@ export const azureAuth = defineCredential({
   request,
   instruction,
   cosmetic: ["title"],
+  reach: {
+    prop: "tenants",
+    level: TENANT_LEVEL,
+    env: TENANT_ENV,
+    roles: (p) => p.tenants ?? [],
+    idProblem: tenantIdProblem,
+  },
 })

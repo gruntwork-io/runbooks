@@ -43,7 +43,7 @@ import {
   Tabs,
 } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
-import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
+import { CredentialAction, CredentialState, MAX_ROW_NAME } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
 import { CliInstallError, PickPathError, RemoteSourceError } from "../errors/index.ts"
 import { ContentHash } from "../document/contentHash.ts"
@@ -138,7 +138,7 @@ export { providerWords } from "../credential/lifecycle.ts"
  * block's state, and the most it keeps: the window cuts each name it
  * draws the same way.
  */
-export { MAX_UNMET_NAME, unmetName } from "../credential/lifecycle.ts"
+export { MAX_UNMET_NAME, signInFixes, unmetName, whyUnreached } from "../credential/lifecycle.ts"
 
 /**
  * The characters a window marks in a script it draws, by their code points,
@@ -430,6 +430,55 @@ export const LIMITS = {
    * was opened.
    */
   maxRepositoryEntries: 1000,
+  /**
+   * The files the engine takes from a render of a task's output
+   * (`TaskBlock.renderOutput` in the block contract), as many as a run's
+   * view lists (`maxRunFiles`): a render that gives more fails, its run
+   * and its diff, naming the limit.
+   */
+  maxRenderedFiles: 10_000,
+  /**
+   * The bytes of all the files a render of a task's output gives
+   * (`TaskBlock.renderOutput`), 64 MiB: eight times the most a template's
+   * folder may hold (`RUNBOOK_FILE_LIMITS.folderBytes`). A render that
+   * gives more is stopped, and fails its run and its diff, naming this
+   * limit and the size it reached, so a template that repeats its text
+   * fills neither the render's folder nor the output's.
+   */
+  maxRenderedBytes: 67_108_864,
+  /**
+   * The changed files a task's next files list (`NextFiles.files`), in path
+   * order, as the Files panel lists a repository's first 500.
+   */
+  maxNextFiles: 500,
+  /**
+   * The bytes of a file, the one on disk or the one a render gives, whose
+   * lines a task's next files diff: as a generated file's.
+   */
+  maxNextFileBytes: 524_288,
+  /**
+   * The lines of one file's diff `GetNextFiles` gives (`NextFileDiff`'s
+   * `Lines`): the file's first; `more` counts the rest. A diff lists every
+   * line of the file, so a file of empty lines would otherwise give as many
+   * lines as `maxNextFileBytes` has bytes. A line is about 30 bytes of JSON
+   * and a row of the window's table, so the first 5,000 are a page a person
+   * reads.
+   */
+  maxNextFileLines: 5_000,
+  /**
+   * The lines of diffs one `GetNextFiles` gives, every file's together,
+   * 20,000: about a megabyte of JSON for lines of a typical length. Each
+   * file after the lines reach it comes without them (`NextFileDiff`'s
+   * `Skipped`), as for `maxNextFilesChars`.
+   */
+  maxNextFilesLines: 20_000,
+  /**
+   * The characters of diff lines one `GetNextFiles` gives, every file's
+   * together, 1 MiB: each line's text and its ending, so the text a reply
+   * holds is bounded as its lines are. Each file after the lines reach it
+   * comes without them (`NextFileDiff`'s `Skipped`).
+   */
+  maxNextFilesChars: 1_048_576,
   /** The saved sessions `ListSavedSessions` gives at most: those used last. */
   maxSavedSessions: 200,
   /**
@@ -490,6 +539,19 @@ export const NextRunVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32
   Schema.brand("NextRunVersion"),
 )
 export type NextRunVersion = typeof NextRunVersion.Type
+
+/**
+ * Which of a task's next files a client showed (`NextFiles.version`), which
+ * a person's Update sends back (`RunBlock`'s `nextFilesVersion`). Drawn as
+ * a next run's version is (`NextRunVersion`), from 128 random bits, once
+ * for each render and each read of its output folder that differs from the
+ * one before: so it tells when the engine rendered or read again, never
+ * what a file holds.
+ */
+export const NextFilesVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{32}$/)).pipe(
+  Schema.brand("NextFilesVersion"),
+)
+export type NextFilesVersion = typeof NextFilesVersion.Type
 
 const LogLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
@@ -665,7 +727,7 @@ const fieldViewFields = {
    * holds it as written: `resolvedValue` is what it comes to.
    */
   value: Schema.optionalKey(FieldValueView),
-  /** The runbook's default. Left out for a sensitive field. */
+  /** The runbook's default. Left out for a sensitive field, and an `inherited` one. */
   default: Schema.optionalKey(FieldValue),
   /**
    * `default` uses other values, with `{{ }}`: while the field holds it as
@@ -676,11 +738,12 @@ const fieldViewFields = {
   /**
    * Why the form takes no value typed in it, when it takes none. `locked`:
    * nobody may change it, as the runbook locks it (`x-locked`), or hides it
-   * (`x-hidden`) and it shows only for its error. `inherited`: its value
-   * comes from a form its block reads (`inputsId`), which shows the field's
-   * error; no block in the registry inherits a field yet, so the engine
-   * never sends it. `view`: the block's own view sets it, in the window
-   * (`Field.setBy`), and an agent's `SetValues` on it is rejected. Absent
+   * (`x-hidden`) and it shows only for its error. `inherited`: a task's own
+   * field that a form its block reads (`inputsId`) has too, where the task
+   * inherits them (`TaskBlock.inheritsFields`, Template's): `value` is that
+   * form's, which shows the field's error, and the field has no `default`
+   * of its own: the other block's value wins, read-only. `view`: the block's own view sets it, in the
+   * window (`Field.setBy`), and an agent's `SetValues` on it is rejected. Absent
    * when a person may change it, and an agent too unless `setBy` says
    * otherwise.
    */
@@ -706,7 +769,10 @@ const fieldViewFields = {
    */
   error: Schema.optionalKey(Schema.String),
   validations: Schema.Array(ValidationView),
-  /** An agent set or confirmed it. A default nobody looked at is unreviewed. */
+  /**
+   * An agent set or confirmed it, or it is `inherited`, reviewed in the
+   * form it comes from. A default nobody looked at is unreviewed.
+   */
   reviewed: Schema.Boolean,
   /**
    * What a field that holds a template comes to now, as the form's readers
@@ -828,7 +894,8 @@ export type LogPage = typeof LogPage.Type
 
 /**
  * The credential actions that wait, when an agent takes them, for approval:
- * those that use or forget a login. ChooseTarget waits only while the block
+ * those that use or forget a login. ChangeTarget takes the block out of
+ * Ready to list a level's targets with it. ChooseTarget waits only while the block
  * holds an identity (a target chosen after sign-in): before sign-in, as
  * GitAuth's provider and host, it chooses where to sign in and uses nothing.
  * An agent chooses only a target the level lists at a level that takes a
@@ -839,14 +906,19 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
   "Confirm",
   "SignIn",
   "ChooseTarget",
+  "ChangeTarget",
+  "SignInTo",
   "SignOut",
 ] as const satisfies ReadonlyArray<CredentialAction["_tag"]>
 
 /**
  * The other credential actions, which never wait: they start nothing on
- * the machine and use no login. None is in APPROVED_CREDENTIAL_ACTIONS. An
- * action in neither waits, and session.ts's approvedAction does not compile
- * until it is in one.
+ * the machine and take no login into use or leave one. Decline and Cancel
+ * give up what was offered. CheckAgain looks for a login again, in the
+ * block's sources, or on a Ready block reads the login it already has, as a
+ * run would, and changes neither it nor its target. None is in
+ * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
+ * approvedAction does not compile until it is in one.
  */
 export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
   "Decline",
@@ -860,8 +932,8 @@ export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
  * What an agent asked for that waits for the person to approve it in the
  * window, while `Settings.confirmAgentRuns` is on: a task's run, or one of
  * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and
- * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and use
- * no login, so none waits. A block has at most one: the same request again gives the same
+ * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and
+ * choose no login to use or leave, so none waits. A block has at most one: the same request again gives the same
  * approval, and another credential action replaces it. While a run waits,
  * its block's actions hold `cancel`.
  *
@@ -897,13 +969,47 @@ export const RunApproval = Schema.Struct({
    * nothing.
    */
   answer: Schema.optionalKey(Schema.Struct({ choice: Schema.String, does: Schema.String })),
+  /**
+   * For an Update, a run of a task that renders its output once it ran
+   * (`ShownView.nextFiles`): the version of the next files the person
+   * approves, which a window draws with the approval, and the run writes.
+   * A change to them withdraws the approval, as a change to the next run
+   * does. Approving reads the output folder again first: a file there that
+   * changed since they were rendered withdraws the approval, and nothing
+   * is written; the next files then show the change, at a new version, and
+   * the agent asks again. Absent for any other approval.
+   */
+  nextFilesVersion: Schema.optionalKey(NextFilesVersion),
 })
+
+/** A text of an approval's target: a page's line at most (`MAX_ROW_NAME`). */
+const TargetText = Schema.String.check(Schema.isMaxLength(MAX_ROW_NAME))
+
+/**
+ * What a credential action asks to act on, as the agent named it, so the
+ * person approves one thing and not just "sign in to another tenant":
+ * SignInTo names the role, and the tenant it goes to as the block's row
+ * has it; ChooseTarget the level and the id (null: none), and the
+ * target's name when the picker lists it; ChangeTarget the level. Each
+ * text is cut to `MAX_ROW_NAME`; a window draws it as text it did not
+ * write, each invisible character marked.
+ */
+export const ApprovalTarget = Schema.Struct({
+  level: Schema.optionalKey(TargetText),
+  role: Schema.optionalKey(TargetText),
+  id: Schema.optionalKey(Schema.NullOr(TargetText)),
+  name: Schema.optionalKey(TargetText),
+})
+
+export type ApprovalTarget = typeof ApprovalTarget.Type
 
 /** A credential block's action that waits for the person (`Approval`). */
 export const CredentialApproval = Schema.Struct({
   approval: ApprovalId,
   block: BlockId,
   action: Schema.Literals(APPROVED_CREDENTIAL_ACTIONS),
+  /** What the action acts on, for the actions that name something (`ApprovalTarget`). */
+  target: Schema.optionalKey(ApprovalTarget),
 })
 
 export const Approval = Schema.Union([RunApproval, CredentialApproval])
@@ -1804,6 +1910,25 @@ export const NextRun = Schema.Struct({
 export type NextRun = typeof NextRun.Type
 
 /**
+ * Where the engine is with what a task's next run would write into its
+ * output folder (`TaskBlock.renderOutput` in the block contract): the
+ * files it would add, change and remove there, which `GetNextFiles` gives
+ * the person. It says nothing of what they hold, nor whether they differ
+ * from what is there: a run writes its values in clear, so an agent that
+ * set a guess into a sensitive field would learn from either whether the
+ * guess was the value.
+ */
+export const NextFilesState = Schema.Union([
+  /** Rendering, since a run of it ended or something it reads changed. */
+  Schema.TaggedStruct("Rendering", {}),
+  /** Rendered and diffed against its output folder: `GetNextFiles` gives the diff at `version`. */
+  Schema.TaggedStruct("Rendered", { version: NextFilesVersion }),
+  /** The render failed, as a run would now: the run's message, which holds no value it reads. */
+  Schema.TaggedStruct("Failed", { message: Schema.String }),
+])
+export type NextFilesState = typeof NextFilesState.Type
+
+/**
  * What a block shows, its text filled from what it reads now, as the
  * block contract's Filling says (blocks/core/contract.ts): references,
  * `{{ if }}` with `eq` and `ne`, and a sensitive value as `<redacted>`.
@@ -1821,7 +1946,8 @@ export type NextRun = typeof NextRun.Type
  * forms' values (`values`), or one that has a show condition or is
  * written inside a block that has one (`hidden`), or, in a trusted
  * session, one whose view data the engine reads (`viewData`), or a task
- * that runs a script (`nextRun`). Any other block shows them as `DocumentBlock` has
+ * that runs a script (`nextRun`), or, in a trusted session, a task that
+ * renders its output once a run of it ended, a reset after it too (`nextFiles`). Any other block shows them as `DocumentBlock` has
  * them, which never changes while the document doesn't.
  */
 export const ShownView = Schema.Struct({
@@ -1877,6 +2003,16 @@ export const ShownView = Schema.Struct({
    * `Hidden`, never `<redacted>` text.
    */
   nextRun: Schema.optionalKey(NextRun),
+  /**
+   * Where the engine is with what the task's next run would write
+   * (`NextFilesState`), for a task that renders its output, in a trusted
+   * session, once a run of it has ended, while none runs and nothing
+   * keeps it from running: a field it reads empty or invalid, a block it
+   * waits for not done. A reset after such a run keeps them: the files the
+   * run wrote are still in the output folder, so the block's next run is
+   * an Update of them.
+   */
+  nextFiles: Schema.optionalKey(NextFilesState),
 }).check(
   Schema.makeFilter((shown: { readonly props?: unknown; readonly markdown?: unknown }) =>
     shown.markdown === undefined || shown.props !== undefined
@@ -2520,6 +2656,32 @@ export const Refusal = Schema.Union([
    * Nothing started, and the block's question, if it has one, stays.
    */
   Schema.TaggedStruct("NotOffered", { offered: Schema.Array(Schema.String) }),
+  /**
+   * The run sent a `nextFilesVersion` that is not the version of the
+   * block's next files now (`NextFiles.version`): something it reads
+   * changed since, or the files in its output folder did, which the engine
+   * reads again first, or the block has no next files. Nothing was written.
+   * Its `nextFiles` shows the next files as they are now, a file a person
+   * changed among them, as what the run would write over. Checked as
+   * `NextRunChanged` is. An agent's Update that sends no version is
+   * checked against the version shown, and refused so while the block
+   * shows none rendered (`Rendering`, `Failed`): `WaitForBlock` waits out a
+   * render.
+   */
+  Schema.TaggedStruct("NextFilesChanged", {}),
+  /**
+   * An agent's Update, a run of a task that renders its output once it
+   * ran, while `Settings.confirmAgentRuns` is off: a file it would write
+   * over or remove in its output folder is not as the block's last run
+   * wrote it. A person changed it since, or that run didn't write it, or
+   * Runbooks can't tell, as after a run that was stopped. Nothing was
+   * written: only a person writes over a change, once their window shows
+   * it among the block's next files, and they can Update there. It names
+   * no file and holds nothing of one. With `confirmAgentRuns` on, the
+   * person approves the next files they see instead
+   * (`Approval.nextFilesVersion`).
+   */
+  Schema.TaggedStruct("OutputChanged", {}),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -2582,21 +2744,42 @@ export const ActResult = Schema.Union([
    * takes a typed target, which it lists to check the id.
    */
   Schema.TaggedStruct("NotOffered", {
-    field: Schema.Literals(["method", "level", "id"]),
+    field: Schema.Literals(["method", "level", "id", "role"]),
     /**
-     * What the action named in `field`. Null for an `id` typed at a level
-     * that takes one, which `message` is set for: the text is not echoed,
-     * as it may be a token pasted by mistake.
+     * What the action named in `field`: its first 1,024 characters, each
+     * invisible one marked, and "…" if there was more. Null for an `id`
+     * typed at a level that takes one, which `message` is set for: the text
+     * is not echoed, as it may be a token pasted by mistake.
      */
     value: Schema.NullOr(Schema.String),
     offered: Schema.Array(Schema.String),
     /**
      * Why an `id` typed at a level that takes one (`typed`) is not offered:
-     * the provider's own words, or what the text breaks. Absent for any
-     * other refusal.
+     * the provider's own words, or what the text breaks; or why a level's
+     * targets could not be listed for a ChangeTarget, in the provider's
+     * words. Absent for any other refusal.
      */
     message: Schema.optionalKey(Schema.String),
   }),
+  /**
+   * A ChangeTarget, or a ChooseTarget on a Ready block, that could not list
+   * the targets at `level`: the provider failed, or did not answer. The
+   * block stays as it was. `message` is the provider's words, redacted of
+   * secrets, cut to a page and with each invisible character marked, as
+   * any of its words in a state.
+   */
+  Schema.TaggedStruct("ListingFailed", { level: Schema.String, message: Schema.String }),
+  /**
+   * A ChangeTarget, a ChooseTarget on a Ready block, or a SignInTo, while a
+   * run that uses the block's login is running (`by`, the runs in the
+   * runbook's order): the target the login selects is not moved under a
+   * run. A first choice, before the block is Ready, is not refused so. Asked
+   * once the block's state takes the action and offers what it names,
+   * before an approval, and again once the provider has answered a call the
+   * action waited for, for a run that started meanwhile. Nothing changed;
+   * take it again once they end.
+   */
+  Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
   /**
    * An agent's SignIn or Confirm while a form the block's `inputsId` names
    * is not yet Submitted: its request was made from the form's starting
@@ -3859,6 +4042,126 @@ export class GetRepositoryChanges extends Rpc.make("GetRepositoryChanges", {
   error: Schema.Union([UnknownSession, Forbidden, NoRepository, RepositoryUnreadable]),
 }) {}
 
+/** A file's path in a task's output folder, its parts joined with `/` on every system. */
+export const OutputPath = Schema.NonEmptyString.check(
+  Schema.isPattern(new RegExp(`^${PATH_PART}(?:/${PATH_PART})*$`), {
+    expected: "a path inside the output folder, its parts joined with /",
+  }),
+)
+
+/** What `GetNextFiles` gives of a file's lines, as a repository's changed file's (`RepositoryDiff`). */
+export const NextFileDiff = Schema.Union([
+  /**
+   * Every line of the file on disk and of the one the run would write, in
+   * order, each without its line ending: `context` in both, `deletion`
+   * only on disk, `addition` only in what the run writes. Every line is
+   * `context` when only line endings or a final newline differ.
+   */
+  Schema.TaggedStruct("Lines", {
+    lines: Schema.Array(DiffLine).check(Schema.isMaxLength(LIMITS.maxNextFileLines)),
+    /**
+     * How many lines of the file's diff come after those listed, for a
+     * diff of more than `LIMITS.maxNextFileLines` lines: absent when it
+     * lists them all. The file's `additions` and `deletions` count them.
+     */
+    more: Schema.optionalKey(LineCount),
+  }),
+  /**
+   * A NUL character in either, or bytes that are not UTF-8: compared by its
+   * hash, it differs, and Update writes it byte for byte.
+   */
+  Schema.TaggedStruct("Binary", {}),
+  /** Either is over `LIMITS.maxNextFileBytes`: compared by its hash, it differs. */
+  Schema.TaggedStruct("TooLarge", {}),
+  /** Its lines would take the answer's past `LIMITS.maxNextFilesLines` or `LIMITS.maxNextFilesChars`. */
+  Schema.TaggedStruct("Skipped", {}),
+  /** The file on disk could not be read: `reason` says why. */
+  Schema.TaggedStruct("Unreadable", { reason: Schema.String }),
+])
+export type NextFileDiff = typeof NextFileDiff.Type
+
+/**
+ * A file the task's next run would add (`created`), change (`modified`)
+ * or remove (`deleted`) in its output folder, against what is there now.
+ * A file it removes is one its run before wrote, that the render no
+ * longer gives.
+ */
+export const NextFile = Schema.Struct({
+  path: OutputPath,
+  change: FileChange.fields.change,
+  /** The lines added and deleted: its `Lines` diff's, else 0. */
+  additions: LineCount,
+  deletions: LineCount,
+  diff: NextFileDiff,
+})
+export type NextFile = typeof NextFile.Type
+
+/** What `LIMITS.maxNextFilesChars` counts. */
+const nextFilesChars = (files: ReadonlyArray<NextFile>): number =>
+  files.reduce(
+    (total, { diff }) =>
+      diff._tag === "Lines"
+        ? diff.lines.reduce((chars, line) => chars + line.text.length + 1, total)
+        : total,
+    0,
+  )
+
+/** What `LIMITS.maxNextFilesLines` counts. */
+const nextFilesLines = (files: ReadonlyArray<NextFile>): number =>
+  files.reduce((total, { diff }) => (diff._tag === "Lines" ? total + diff.lines.length : total), 0)
+
+/**
+ * What a task's next run would write into its output folder, and remove
+ * there, against what the engine last read there: the person reads it
+ * before Update writes it, and names it by `version` (`RunBlock`'s
+ * `nextFilesVersion`).
+ */
+export const NextFiles = Schema.Struct({
+  version: NextFilesVersion,
+  /** The output folder, absolute. */
+  folder: AbsolutePath,
+  /**
+   * Each file the run would add, change or remove, in path order: the
+   * first `LIMITS.maxNextFiles`. Empty when it would change nothing: every
+   * file it writes is there as it would write it, and it removes none.
+   */
+  files: Schema.Array(NextFile).check(Schema.isMaxLength(LIMITS.maxNextFiles)),
+  /** How many files it would change: more than `files` lists past the limit. */
+  total: LineCount,
+}).check(
+  Schema.makeFilter((next: { readonly files: ReadonlyArray<NextFile>; readonly total: number }) =>
+    next.total < next.files.length
+      ? `Expected a total of at least the ${next.files.length} files listed.`
+      : nextFilesLines(next.files) > LIMITS.maxNextFilesLines
+        ? `Expected at most ${LIMITS.maxNextFilesLines} diff lines.`
+        : nextFilesChars(next.files) > LIMITS.maxNextFilesChars
+          ? `Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines.`
+          : undefined,
+  ),
+)
+export type NextFiles = typeof NextFiles.Type
+
+/**
+ * The block shows no next files to give (`ShownView.nextFiles` is not
+ * `Rendered`): it renders no output, has not run yet, runs, can't run now,
+ * or is rendering, or its render failed.
+ */
+export class NoNextFiles extends Schema.TaggedError<NoNextFiles>()("NoNextFiles", {
+  block: BlockId,
+}) {}
+
+/**
+ * Person only, as `GetGeneratedFiles`: what a run writes may hold a value
+ * in clear, which no protocol read redacts. A task's next files
+ * (`NextFiles`), as the engine last rendered and diffed them
+ * (`ShownView.nextFiles`).
+ */
+export class GetNextFiles extends Rpc.make("GetNextFiles", {
+  payload: block,
+  success: NextFiles,
+  error: Schema.Union([UnknownSession, UnknownBlock, Forbidden, NoNextFiles]),
+}) {}
+
 /** What the Files panel says of a repository's checkout, as today's metadata bar. */
 export const RepositoryInfo = Schema.Struct({
   /** The repository's top folder, absolute. */
@@ -4118,7 +4421,19 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
  * form it reads, or its own, has a field the renderer still renders, it
  * waits for that to end, `LIMITS.maxRenderWaitMillis` at most. Past it, a
  * task is refused as `Blocked` by a form it reads that still renders, and
- * a form is submitted as it is: the blocks that read it wait for it.
+ * a form is submitted as it is: the blocks that read it wait for it. With
+ * `nextFilesVersion`, the run starts only if the block's next files are
+ * still the ones the client showed (`NextFiles.version`), its output
+ * folder read again and found as they have it, and then writes the render
+ * they were diffed from; it is refused `NextFilesChanged` if not. Without
+ * it, a person's run writes what the block renders as it starts.
+ *
+ * An agent's Update, a run of a task that renders its output once it ran,
+ * writes only next files a person could see. Without `nextFilesVersion`,
+ * it names the version shown. While `Settings.confirmAgentRuns` is on, the
+ * person approves them (`Approval.nextFilesVersion`). While it is off, it
+ * is refused `OutputChanged` unless every file it would write over or
+ * remove is as the block's last run wrote it.
  */
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: {
@@ -4145,6 +4460,7 @@ export class RunBlock extends Rpc.make("RunBlock", {
           "An answer to the question the block asks before its run (get_block's question): a reply naming its subject, or one sent ahead.",
       }),
     ),
+    nextFilesVersion: Schema.optionalKey(NextFilesVersion),
   },
   success: RunResult,
   error: StartError,
@@ -4212,8 +4528,9 @@ export class ReloadFiles extends Rpc.make("ReloadFiles", {
 }) {}
 
 /**
- * Returns once the block is not running, awaiting approval or waiting for
- * the person to answer its question (`BlockSummary.question`), or after
+ * Returns once the block is not running, awaiting approval, waiting for
+ * the person to answer its question (`BlockSummary.question`) or
+ * rendering its next files (`ShownView.nextFiles`), or after
  * `timeoutMillis`.
  */
 export class WaitForBlock extends Rpc.make("WaitForBlock", {
@@ -4250,7 +4567,10 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
  * started then; denying starts nothing. Either way the session logs
  * `ApprovalResolved` and the block's `approval` goes. An approval the
  * session does not hold pending, resolved or never asked, is
- * `UnknownApproval`.
+ * `UnknownApproval`. Approving an Update (`Approval.nextFilesVersion`)
+ * whose output folder changed since its next files were rendered starts
+ * nothing: the approval is withdrawn, `ApprovalResolved { approved: false
+ * }`, as when anything else it was asked against changes.
  */
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
   payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },
@@ -4651,6 +4971,7 @@ export const EngineProtocol = RpcGroup.make(
   GetRepositoryInfo,
   GetRepositoryFolder,
   GetRepositoryFile,
+  GetNextFiles,
   Lookup,
   SetValues,
   ConfirmValues,
@@ -4700,7 +5021,7 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  * `runbooks` command, picking a path in the OS's dialog, asking a task
  * what its block lists for the person to choose from (`Lookup`), reading
  * the custom CA file's certificates, whether main reads PATH again, taking
- * why the app's own launch did not open, and the Files panel's: the generated files and a
+ * why the app's own launch did not open, a task's next files, and the Files panel's: the generated files and a
  * repository's files, folders and changes, which no read redacts, the
  * repositories it lists, what each has checked out, and which generated
  * files the person reviewed.
@@ -4723,6 +5044,7 @@ export const PERSON_ONLY = [
   "GetRepositoryInfo",
   "GetRepositoryFolder",
   "GetRepositoryFile",
+  "GetNextFiles",
   "Lookup",
   "ResolveApproval",
   "ChangeSettings",

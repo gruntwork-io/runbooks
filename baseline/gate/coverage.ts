@@ -461,7 +461,8 @@ const namesBlock = (code: string, tag: string, folder: string): boolean =>
 /**
  * What is wrong with `ledger`, one line each: a file that isn't there, a
  * test that is no test that runs and asserts (`caseFaultOf`: a describe,
- * a skipped or todo test, a title in a comment or string, a body that
+ * a skipped or todo test, one left unrun by a focused `only`, a title in
+ * a comment or string, a body that
  * asserts nothing), an e2e file Playwright doesn't run, a tag the registry
  * doesn't have, and a test that isn't its block's. A block's test is in
  * its folder, or is an e2e test that names the block, as a spec drives
@@ -510,7 +511,8 @@ export function ledgerProblems(
  * each: a spec that isn't there, one in e2e/ that Playwright doesn't run,
  * and a fixture that no test of its spec that runs and asserts names
  * (`caseNamingFaultOf`, by the rules `ledgerProblems` holds a ledger's test
- * to: a name in a comment or outside a test, a skipped test, a body that
+ * to: a name in a comment or outside a test, a skipped test or one left
+ * unrun by a focused `only`, a body that
  * asserts nothing). A fixture of an entry's `opens` is the entry's `spec`'s,
  * and one of its `openedBy` is the spec it gives.
  */

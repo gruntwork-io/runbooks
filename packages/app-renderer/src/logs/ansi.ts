@@ -7,6 +7,8 @@
  * same way).
  */
 
+import { markedInvisible } from "@runbooks/core/protocol"
+
 const ESC = "\u001b"
 const BEL = "\u0007"
 /** OSC's other end: ESC \. */
@@ -141,15 +143,50 @@ const CSI_BODY = /^[!\x3c-\x3f]*[\d;]*[\x20-\x2c]*[\x40-\x7e]/
 export const hasCsi = (cleaned: string) => cleaned.includes(`${ESC}[`)
 
 /**
+ * `text` with each invisible character written as its code point
+ * (`markedInvisible`), but in a CSI sequence, which the log draws as
+ * colour or drops. An ESC that starts anything else is marked, so no
+ * escape sequence a terminal would act on is in a line, and a line that
+ * hides text with a right-to-left override or a tag character shows it.
+ */
+function markedOutsideCsi(text: string): string {
+  let marked = ""
+  let from = 0
+  for (let esc = text.indexOf(ESC); esc >= 0; esc = text.indexOf(ESC, from)) {
+    const end = text[esc + 1] === "[" ? sequenceEnd(text, esc) : -1
+    if (end < 0) {
+      marked += markedInvisible(text.slice(from, esc + 1))
+      from = esc + 1
+    } else {
+      marked += markedInvisible(text.slice(from, esc)) + text.slice(esc, end)
+      from = end
+    }
+  }
+  return marked + markedInvisible(text.slice(from))
+}
+
+/**
+ * The line TerminalText draws, before ansi-to-react: without the sequences
+ * it can't draw, a coloured line's backspaces and carriage returns applied,
+ * as it applies them, and each invisible character a code point.
+ */
+export function drawnText(text: string): string {
+  const cleaned = stripNonColorAnsi(text)
+  return hasCsi(cleaned)
+    ? markedOutsideCsi(applyCarriageReturns(applyBackspaces(cleaned)))
+    : markedInvisible(stripAnsi(cleaned))
+}
+
+/**
  * The text TerminalText draws for a line of output (`terminalText.tsx`), so
  * a search matches what is on screen, as today's shownText. A line with
- * colour goes through ansi-to-react, which applies its backspaces and
- * carriage returns and drops its CSI sequences; any other line shows
- * without its escape sequences. terminalText.test.tsx checks the two agree.
+ * colour goes through ansi-to-react, which drops its CSI sequences; any
+ * other line shows without its escape sequences. terminalText.test.tsx
+ * checks the two agree.
  */
 export function shownText(text: string): string {
-  const cleaned = stripNonColorAnsi(text)
-  if (!hasCsi(cleaned)) return stripAnsi(cleaned)
-  const [first = "", ...chunks] = applyCarriageReturns(applyBackspaces(cleaned)).split(`${ESC}[`)
+  const drawn = drawnText(text)
+  if (!hasCsi(drawn)) return stripAnsi(drawn)
+  const [first = "", ...chunks] = drawn.split(`${ESC}[`)
   return first + chunks.map((chunk) => chunk.replace(CSI_BODY, "")).join("")
 }

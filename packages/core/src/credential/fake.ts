@@ -21,7 +21,8 @@
  * secret rules on purpose, for the client's tests.
  */
 import path from "node:path"
-import { Clock, Effect, Layer, Option, Schema } from "effect"
+import { Clock, Effect, Layer, Option, Schema, Stream } from "effect"
+import { CredentialError } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -33,7 +34,14 @@ import { PROTOCOL_VERSION } from "../plugin/transport.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { EXPIRY_WARNING_MILLIS } from "./lifecycle.ts"
 import { pluginCredentialProviders } from "./plugin.ts"
-import type { CredentialProviders } from "./provider.ts"
+import {
+  type CredentialProvider,
+  CredentialProviders,
+  type Identity,
+  type Reached,
+  type ReachStatus,
+  type SignInEvent,
+} from "./provider.ts"
 
 /** A login the fake knows, by the token that signs in as it. */
 export interface FakeLogin {
@@ -158,6 +166,20 @@ export interface FakeScript {
   readonly logins: ReadonlyArray<FakeLogin>
   /** Whether `env` names a credentials file it writes in the state directory, owner-only. */
   readonly file?: boolean
+  /**
+   * A level whose targets the provider checks one by one and signs in to
+   * (`CredentialProvider.reach` and `signInTo`), in the fake provider only:
+   * the credential protocol has neither yet. `refused` holds the targets a
+   * check answers with a status other than reachable, until `signInTo`
+   * signs in to them. A check reads it as it is then, so a test may refuse
+   * a target later, as a login elsewhere can.
+   */
+  readonly reach?: {
+    readonly level: string
+    readonly refused: { readonly [id: string]: Exclude<ReachStatus, "reachable"> }
+    /** `signInTo` shows its prompts, then waits for the person until it is stopped, as a browser sign-in nobody finishes does. */
+    readonly waits?: true
+  }
   /** Errors to answer instead of a result, by method name: any kind, one the app does not know included. */
   readonly refuse?: { readonly [method: string]: PluginRefusal }
   readonly faults?: ReadonlyArray<FakeFault>
@@ -777,6 +799,145 @@ const targetOf = (script: FakeScript, level: string, id: string): Wire.Target | 
 const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: string) =>
   targetOf(script, level, id) !== undefined && (login.access?.[level]?.includes(id) ?? true)
 
+/** What a check says of a target that is not reachable, by status, in the words a provider gives. */
+const REFUSED_WORDS: { readonly [status in Exclude<ReachStatus, "reachable">]: string } = {
+  needsMfa: "The tenant wants multi-factor authentication: sign in to it.",
+  needsSignIn: "The sign-in has no token for the tenant: sign in to it.",
+  noAccess: "The sign-in has no access to it.",
+  unknown: "The fake could not tell.",
+}
+
+/** The prompts a method shows the person, as a sign-in's events. */
+const promptsOf = (method: FakeMethod | undefined): ReadonlyArray<SignInEvent> =>
+  (method?.prompts ?? []).map((kind): SignInEvent => {
+    switch (kind) {
+      case "openUrl":
+        return {
+          _tag: "OpenUrl",
+          url: "https://fake.invalid/device",
+          code: Option.some("FAKE-CODE"),
+        }
+      case "showCode":
+        return { _tag: "ShowCode", code: "FAKE-CODE" }
+      case "waiting":
+        return { _tag: "Waiting" }
+    }
+  })
+
+/**
+ * `opened`, the fake provider, with the checks a script's `reach` asks
+ * for. The credential protocol has no `reach` or `signInTo` yet, so they
+ * are answered here, from the identity the provider last gave, not by the
+ * fake plugin. A script with no `reach` leaves it as it was.
+ *
+ * Each target a check lists at the level is `reachable` unless the login
+ * cannot reach it at all (`noAccess`) or the script refuses it, which
+ * `signInTo` ends, once it has run its method's prompts. A sign-in that is
+ * stopped before it ends changes nothing.
+ */
+export const withFakeReach = (
+  script: FakeScript,
+  opened: CredentialProvider,
+): CredentialProvider => {
+  const { reach } = script
+  if (reach === undefined) return opened
+  /** The targets a sign-in to them cleared: the script's refusal of one no longer holds. */
+  const signedInTo = new Set<string>()
+  let identity: Identity | undefined
+  const known = (given: Identity): Identity => {
+    identity = given
+    return given
+  }
+  const signedIn = Effect.suspend(() =>
+    identity === undefined
+      ? Effect.fail(new CredentialError({ kind: "notSignedIn", message: "Sign in first." }))
+      : Effect.succeed(identity),
+  )
+  const atLevel = (level: string) =>
+    level === reach.level
+      ? Effect.void
+      : Effect.fail(
+          new CredentialError({
+            kind: "invalidParams",
+            message: `The fake checks only the ${reach.level} level, not ${level}.`,
+          }),
+        )
+  return {
+    ...opened,
+    describe: Effect.map(opened.describe, (info) => ({
+      ...info,
+      levels: info.levels.map((level) =>
+        level.name === reach.level ? { ...level, reach: true } : level,
+      ),
+    })),
+    detect: (sources, constraints) =>
+      Effect.map(opened.detect(sources, constraints), (found) => {
+        if (Option.isSome(found)) known(found.value.identity)
+        return found
+      }),
+    signIn: (method, fields, constraints) =>
+      opened
+        .signIn(method, fields, constraints)
+        .pipe(
+          Stream.tap((event) =>
+            event._tag === "SignedIn" ? Effect.sync(() => known(event.identity)) : Effect.void,
+          ),
+        ),
+    select: (targets) => Effect.map(opened.select(targets), known),
+    signOut: Effect.tap(opened.signOut, () =>
+      Effect.sync(() => {
+        identity = undefined
+      }),
+    ),
+    reach: (level, ids) =>
+      Effect.gen(function* () {
+        const who = yield* signedIn
+        yield* atLevel(level)
+        const login = script.logins.find((candidate) => candidate.principal === who.principal)
+        return ids.map((id): Reached => {
+          const target = script.targets[level]?.find((candidate) => candidate.id === id)
+          if (target === undefined || login === undefined || !mayReach(script, login, level, id))
+            return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
+          const status = signedInTo.has(id) ? undefined : reach.refused[id]
+          return status === undefined
+            ? { id, status: "reachable", name: target.name }
+            : { id, status, name: target.name, message: REFUSED_WORDS[status] }
+        })
+      }),
+    signInTo: (level, id) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const who = yield* signedIn
+          yield* atLevel(level)
+          if (script.targets[level]?.some((candidate) => candidate.id === id) !== true)
+            return yield* new CredentialError({
+              kind: "invalidParams",
+              message: `The fake has no ${level} ${id} to sign in to.`,
+            })
+          if (who.kind === "servicePrincipal")
+            return yield* new CredentialError({
+              kind: "invalidParams",
+              message:
+                "A service principal signs in to one tenant, and has no person to sign in again.",
+            })
+          const method = script.methods.find((candidate) => candidate.name === who.method)
+          const prompts = Stream.fromIterable(promptsOf(method))
+          if (reach.waits === true) return Stream.concat(prompts, Stream.never)
+          return prompts.pipe(
+            Stream.concat(
+              Stream.fromEffect(
+                Effect.sync((): SignInEvent => {
+                  signedInTo.add(id)
+                  return { _tag: "SignedIn", identity: who }
+                }),
+              ),
+            ),
+          )
+        }),
+      ),
+  }
+}
+
 /**
  * `CredentialProviders` whose providers are the fake, run in memory behind
  * the credential client: each provider name in `scripts` answers from its
@@ -786,15 +947,32 @@ const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: strin
 export const fakeCredentialProviders = (scripts: {
   readonly [provider: string]: FakeScript
 }): Layer.Layer<CredentialProviders, never, FileSystem> =>
-  pluginCredentialProviders.pipe(
+  Layer.effect(
+    CredentialProviders,
+    Effect.gen(function* () {
+      const plugins = yield* CredentialProviders
+      return CredentialProviders.of({
+        open: (provider, config) =>
+          Effect.map(plugins.open(provider, config), (opened) =>
+            Object.hasOwn(scripts, provider) && scripts[provider] !== undefined
+              ? withFakeReach(scripts[provider], opened)
+              : opened,
+          ),
+      })
+    }),
+  ).pipe(
     Layer.provide(
-      memoryPluginProcess(
-        "runbooks/fake",
-        Object.fromEntries(
-          Object.entries(scripts).map(([name, script]) => [
-            `credential/${name}`,
-            fakeCredentialPlugin(() => script),
-          ]),
+      pluginCredentialProviders.pipe(
+        Layer.provide(
+          memoryPluginProcess(
+            "runbooks/fake",
+            Object.fromEntries(
+              Object.entries(scripts).map(([name, script]) => [
+                `credential/${name}`,
+                fakeCredentialPlugin(() => script),
+              ]),
+            ),
+          ),
         ),
       ),
     ),

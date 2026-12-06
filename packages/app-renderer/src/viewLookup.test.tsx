@@ -6,6 +6,7 @@ import { BlockView, DocumentBlock, Settings } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeNotKeptStore } from "./hidden.ts"
 import { makeLiveStore } from "./live.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
@@ -97,6 +98,7 @@ function drawn(Own: View<Schema.Json, Schema.Json, Schema.Json>, written: Docume
     scriptFiles: NO_SCRIPT_FILES,
     notKept: makeNotKeptStore(),
     sessionFolder: NO_SESSION_FOLDER,
+    nextFiles: NO_NEXT_FILES,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),

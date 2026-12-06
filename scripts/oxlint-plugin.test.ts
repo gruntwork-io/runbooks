@@ -35,6 +35,8 @@ const RULES = [
   "no-import-meta-in-core-or-blocks",
   "no-test-import-in-core-or-blocks",
   "die-outside-bug-in-runbooks",
+  "no-focused-tests",
+  "clipboard-outside-owner",
 ]
 
 interface Finding {
@@ -892,6 +894,19 @@ describe("die-outside-bug-in-runbooks", () => {
       // A key held in a variable is past what a lint rule can read.
       'const key = "die"',
       "export const l = Effect[key]",
+      // A promise that rejects ends the Effect with a defect, whatever it was rejected with.
+      "export const m = Effect.promise(() => Promise.resolve(1))",
+      'export const n = Effect["promise"](() => Promise.resolve(1))',
+      'import { promise as lift } from "effect/Effect"',
+      "export const { promise } = Effect",
+      // Failing with a typed error is the way, and `promise` is a member of other things.
+      "export const o = Effect.tryPromise(() => Promise.resolve(1))",
+      "export const p = Promise.withResolvers<number>().promise",
+      "export const q = (job: { promise: Promise<number> }) => job.promise",
+      // A `promise` that is not Effect's: a key of another object, an import from another module.
+      "export const { promise: settled } = Promise.withResolvers<number>()",
+      'import { promise as made } from "x"',
+      "export const r = [settled, made]",
     ].join("\n")
     const found = lint({
       "packages/core/src/engine/a.ts": code,
@@ -905,7 +920,7 @@ describe("die-outside-bug-in-runbooks", () => {
     }).filter((f) => f.rule === "die-outside-bug-in-runbooks")
     expect(brief(found)).toEqual(
       ["packages/core/src/engine/a.ts", "packages/platform-node/src/layers/a.ts"].flatMap((file) =>
-        [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14].map(
+        [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20].map(
           (line) => `die-outside-bug-in-runbooks ${file}:${line}`,
         ),
       ),
@@ -913,6 +928,48 @@ describe("die-outside-bug-in-runbooks", () => {
     expect(found[0]?.message).toContain(
       "die through bugInRunbooks (packages/core/src/errors/bug.ts), whose message says so",
     )
+    // What to do instead of a promise that may reject, and for one that cannot.
+    const promised = found.find(({ line }) => line === 17)?.message ?? ""
+    expect(promised).toContain("Effect.tryPromise")
+    expect(promised).toContain("neverRejects (packages/core/src/errors/bug.ts)")
+  })
+})
+
+describe("no-focused-tests", () => {
+  // A `test.only` left in a spec ran that one test and reported the rest as
+  // not run, in a green run. Oxlint's own rule reads only the names a
+  // test framework's module exports, and misses `it` from "bun:test".
+  it("reports a test or describe focused with only, in bun's, Playwright's and Jest's forms, and not a comment, a string or another receiver", () => {
+    const code = [
+      'import { describe, it } from "bun:test"',
+      'import { test } from "@playwright/test"',
+      'it.only("a", () => {})',
+      'test.only("b", () => {})',
+      'describe.only("c", () => {})',
+      'test.describe.only("d", () => {})',
+      'test.describe.serial.only("e", () => {})',
+      'test["only"]("f", () => {})',
+      "export const g = it.only",
+      "export const h = test.describe.parallel.only",
+      '// it.only("i", () => {})',
+      'export const j = "it.only(\\"j\\")"',
+      "export const k = [1].only",
+      "export const l = (suite: { only: () => void }) => suite.only()",
+      'it("m", () => {})',
+      'it.skip("n", () => {})',
+      'test.describe("o", () => {})',
+    ].join("\n")
+    const found = lint({
+      "packages/core/src/a.test.ts": code,
+      "e2e/a.spec.ts": code,
+      "baseline/gate/helper.ts": code,
+    }).filter((f) => f.rule === "no-focused-tests")
+    expect(brief(found)).toEqual(
+      ["baseline/gate/helper.ts", "e2e/a.spec.ts", "packages/core/src/a.test.ts"].flatMap((file) =>
+        [3, 4, 5, 6, 7, 8, 9, 10].map((line) => `no-focused-tests ${file}:${line}`),
+      ),
+    )
+    expect(found[0]?.message).toContain("Remove `only`")
   })
 })
 
@@ -1141,6 +1198,14 @@ describe(".oxlintrc.json", () => {
       "export const c = (text: string) => navigator?.clipboard?.writeText(text)",
       "export const d = () => { const { clipboard } = navigator; return clipboard }",
       "export const e = (text: string) => window.navigator.clipboard.writeText(text)",
+      // A member read as a call takes no `.clipboard`, which no-restricted-properties reads.
+      'export const f = (text: string) => Reflect.get(navigator, "clipboard").writeText(text)',
+      "export const g = () => Reflect.get(window.navigator, `clipboard`)",
+      'export const h = () => Reflect.getOwnPropertyDescriptor(navigator, "clipboard")',
+      'export const i = () => Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard")',
+      // Not the clipboard, and not a name held in a variable, which a rule can't read.
+      'export const j = () => Reflect.get(navigator, "userAgent")',
+      "export const k = (name: string) => Reflect.get(navigator, name)",
     ].join("\n")
     const files = {
       "packages/app-renderer/src/copy.tsx": code,
@@ -1149,17 +1214,27 @@ describe(".oxlintrc.json", () => {
       "packages/ui/src/menu.tsx": code,
       "packages/ui/src/clipboard.ts": code,
     }
-    const found = reported("eslint(no-restricted-properties)", files)
-    expect(brief(found)).toEqual(
-      [
-        "blocks/command/View.tsx",
-        "packages/app-renderer/src/copy.tsx",
-        "packages/ui/src/menu.tsx",
-      ].flatMap((file) =>
+    const sources = [
+      "blocks/command/View.tsx",
+      "packages/app-renderer/src/copy.tsx",
+      "packages/ui/src/menu.tsx",
+    ]
+    // The members, by the repo's config.
+    const members = reported("eslint(no-restricted-properties)", files)
+    expect(brief(members)).toEqual(
+      sources.flatMap((file) =>
         [1, 2, 3, 4, 5].map((line) => `eslint(no-restricted-properties) ${file}:${line}`),
       ),
     )
-    expect(found.find(({ line }) => line === 1)?.message).toContain("'clipboard' is restricted")
+    expect(members.find(({ line }) => line === 1)?.message).toContain("'clipboard' is restricted")
+    // The members read by a call, by the plugin, whose rules lint holds to a root of their own.
+    const calls = lint(files).filter((f) => f.rule === "clipboard-outside-owner")
+    expect(brief(calls)).toEqual(
+      sources.flatMap((file) =>
+        [6, 7, 8, 9].map((line) => `clipboard-outside-owner ${file}:${line}`),
+      ),
+    )
+    expect(calls[0]?.message).toContain("useCopyToClipboard")
   })
 
   it("keeps the core and the blocks from importing process, module or bun, and not their tests", () => {
