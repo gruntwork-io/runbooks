@@ -698,6 +698,7 @@ export function BlockFrame({
                   blockersAtActions={block.class === "task"}
                   onPage={onPage}
                   running={runWords(task).running}
+                  done={runWords(task).done}
                   message={messageOf(block, status, runbook, session)}
                   cancel={cancel}
                   kept={task?.keptOutputs === true}
@@ -849,12 +850,16 @@ function iconOf(
 }
 
 /**
- * What a done block says without words of its own: a warning its script's
- * exit code gave says what that code means here, where the state shows,
- * as the log holds only what the script printed.
+ * What a done block says without words of its own: its block's word for a
+ * pass (`TaskLabels.done`) or "Done"; a warning its script's exit code gave
+ * says what that code means here, where the state shows, as the log holds
+ * only what the script printed.
  */
-function doneWords(status: Extract<BlockStatus, { readonly _tag: "Done" }>): string {
-  if (status.outcome === "success") return "Done"
+function doneWords(
+  status: Extract<BlockStatus, { readonly _tag: "Done" }>,
+  done: string | undefined,
+): string {
+  if (status.outcome === "success") return done ?? "Done"
   return status.exitCode === undefined
     ? "Done, with warnings"
     : `Done, with warnings: exit code ${status.exitCode} keeps the outputs, and the blocks after it can run.`
@@ -924,6 +929,7 @@ function Status({
   blockersAtActions,
   onPage,
   running,
+  done,
   message,
   cancel,
   kept,
@@ -934,6 +940,8 @@ function Status({
   readonly onPage: ReadonlySet<string>
   /** What it says while the block runs (`runWords`). */
   readonly running: string
+  /** What it says once a run is done with a pass, in place of "Done": the block's own, if it has one. */
+  readonly done: string | undefined
   /** The block's own words for its status, drawn: none says the frame's. */
   readonly message: ReactNode | undefined
   /** Cancels a block it waits for (`Blockers`). */
@@ -952,7 +960,7 @@ function Status({
     case "Running":
       return <p className="block-status">{message ?? `${running}...`}</p>
     case "Done":
-      return <p className="block-status">{message ?? doneWords(status)}</p>
+      return <p className="block-status">{message ?? doneWords(status, done)}</p>
     case "Failed":
       return <p className="block-status">{message ?? failure(status.error, kept, onPage)}</p>
     case "Misconfigured":

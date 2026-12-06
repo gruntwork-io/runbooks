@@ -42,12 +42,15 @@ export type MachineEffect = typeof MachineEffect.Type
  * Check's "Check". The frame draws `run` on its run button and `running` as
  * its status while a run goes, in place of its own "Run" and "Running".
  * Once a run has ended, done or failed, its run button says `again`, as
- * Prerequisites' "Check again", or `run` when it has none.
+ * Prerequisites' "Check again", or `run` when it has none. A run done with
+ * a pass says `done` in place of "Done", as Template's "Up to date"; one
+ * done with a warning says the frame's own words.
  */
 export const TaskLabels = Schema.Struct({
   run: Schema.String,
   running: Schema.String,
   again: Schema.optionalKey(Schema.String),
+  done: Schema.optionalKey(Schema.String),
 })
 export type TaskLabels = typeof TaskLabels.Type
 
