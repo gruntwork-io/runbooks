@@ -315,3 +315,30 @@ describe("the AWS fake's expiry from a source", () => {
       })
   })
 })
+
+describe("the AWS fake's detection across sources", () => {
+  const environment = {
+    A_AWS_ACCESS_KEY_ID: "AKIAUSER",
+    A_AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
+    B_AWS_ACCESS_KEY_ID: "ASIAROLE",
+    B_AWS_SECRET_ACCESS_KEY: "fake-aws-role-0001",
+  }
+  const pins = { account: "111111111111", role: "Admin" }
+  const prefixed = (prefix: string) => ({ kind: "env", prefix })
+
+  it("goes on to the next source when a source's login is not the one the block pins, and answers the first refusal when none is", async () => {
+    const { session } = await openFake(AWS_FAKE, { environment })
+    expect(await session.detect([prefixed("A_"), prefixed("B_")], { pins })).toMatchObject({
+      result: {
+        found: true,
+        identity: { principal: expect.stringContaining("assumed-role/Admin") },
+      },
+    })
+    const none = await refused(session.detect([prefixed("A_")], { pins }))
+    expect(none).toMatchObject({ kind: "pinMismatch" })
+    const second = await refused(
+      session.detect([prefixed("A_"), prefixed("B_")], { pins: { role: "ReadOnly" } }),
+    )
+    expect(second).toEqual(none)
+  })
+})
