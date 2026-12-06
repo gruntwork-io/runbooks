@@ -305,5 +305,8 @@ describe("a word of a command a person pastes", () => {
     expect(namedWord("a\u0600b\u06DDc\uFFF9d", 40)).toBe("a<U+0600>b<U+06DD>c<U+FFF9>d")
     expect(namedWord("a\u2028b\u2029c\u2800d", 40)).toBe("a<U+2028>b<U+2029>c<U+2800>d")
     expect(namedWord("x".repeat(41), 40)).toBe(`${"x".repeat(40)}…`)
+    // A lone surrogate is half a character, which no UTF-8 holds: named, as a whole emoji is not.
+    expect(namedWord("a\uD800b\uDC00c", 40)).toBe("a<U+D800>b<U+DC00>c")
+    expect(namedWord("\u{1F600}", 40)).toBe("\u{1F600}")
   })
 })

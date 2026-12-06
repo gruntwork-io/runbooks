@@ -96,6 +96,14 @@ describe("a text's invisible characters marked for a reader with no window", () 
     )
   })
 
+  it("writes a lone surrogate, half of a character, as a mark, a run of one as one, and leaves a whole character", () => {
+    // A high surrogate no low one follows, and a low one no high one precedes.
+    expect(markedInvisible("a\uD800b\uDC00c")).toBe("a[U+D800]b[U+DC00]c")
+    expect(markedOneLine("a\uD800\uD800b\n")).toBe("a[U+D800 ×2]b[U+000A]")
+    // An emoji is two units and one character: written whole, or as the pair it is.
+    expect(markedInvisible("\u{1F600} 😀")).toBe("\u{1F600} \u{1F600}")
+  })
+
   it("has a pattern, compiled with no flags, that finds each mark either writes, and no text in a name a reader sees", () => {
     const marks = new RegExp(MARK_PATTERN, "g")
     const marked = markedOneLine(`a\u202eb${"\u200b".repeat(1200)}c\td\u{e0041}e\x00`)
