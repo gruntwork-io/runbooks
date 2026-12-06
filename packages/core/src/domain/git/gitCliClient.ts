@@ -34,7 +34,7 @@ import {
 } from "../../services/ProcessSpawner.ts"
 import { Environment, type EnvironmentShape } from "../../services/Environment.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
-import { GitError, type OutputTooLarge, type SpawnError } from "../../errors/index.ts"
+import { GitError, type OutputTooLarge, SpawnError } from "../../errors/index.ts"
 import { sameHttpOrigin, stripUrlCredentials, withGitConfig, withGitHttpAuth } from "./url.ts"
 import {
   CONFIG_READ_TIMEOUT_MS,
@@ -67,17 +67,16 @@ import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } fro
 // ---------------------------------------------------------------------------
 
 /**
- * git with `args` in `cwd` (or the process's own cwd), run with `env`
- * and read by `read`. A SpawnError when git can't start there,
- * a GitError when `read` runs past its deadline or past a bound. `command`
- * names it in the error. git is stopped as the scope `read` runs in
- * closes.
+ * git with `args` in `cwd`, run with `env` and read by `read`. A
+ * SpawnError when git can't start there, a GitError when `read` runs past
+ * its deadline or past a bound. `command` names it in the error. git is
+ * stopped as the scope `read` runs in closes.
  */
 const withGit = <A>(
   env: Record<string, string | undefined>,
   args: ReadonlyArray<string>,
   command: string,
-  cwd: string | undefined,
+  cwd: string,
   read: (proc: SpawnedProcess) => Effect.Effect<A, GitError | Cause.TimeoutError | OutputTooLarge>,
 ): Effect.Effect<A, GitError | SpawnError, ProcessSpawner> =>
   Effect.gen(function* () {
@@ -99,16 +98,16 @@ const withGit = <A>(
   )
 
 /**
- * The exit code and output of git with `args` in `cwd` (or the process's
- * own cwd), as withGit runs it with gitSpawnEnv: its stdout, within COLLECTED_OUTPUT_BOUNDS,
- * and its stderr as a failure quotes it (collectOutput). Fails as withGit
- * does, past CONFIG_READ_TIMEOUT_MS.
+ * The exit code and output of git with `args` in `cwd`, as withGit runs it
+ * with gitSpawnEnv: its stdout, within COLLECTED_OUTPUT_BOUNDS, and its
+ * stderr as a failure quotes it (collectOutput). Fails as withGit does,
+ * past CONFIG_READ_TIMEOUT_MS.
  */
 const readGit = (
   inherited: Readonly<Record<string, string | undefined>>,
   args: ReadonlyArray<string>,
   command: string,
-  cwd?: string,
+  cwd: string,
 ) =>
   withGit(gitSpawnEnv(inherited), args, command, cwd, (proc) =>
     Effect.map(collectOutput(proc, CONFIG_READ_TIMEOUT_MS), ({ exitCode, stdout, stderr }) => ({
@@ -148,7 +147,7 @@ const gitStdout = (
   inherited: Readonly<Record<string, string | undefined>>,
   args: ReadonlyArray<string>,
   command: string,
-  cwd?: string,
+  cwd: string,
 ) =>
   Effect.flatMap(readGit(inherited, args, command, cwd), ({ exitCode, stdout, stderr }) =>
     exitCode === 0
@@ -156,8 +155,8 @@ const gitStdout = (
       : Effect.fail(new GitError({ command, stderr, exitCode })),
   )
 
-/** Every config entry git reads in `cwd` (or the process's own cwd), with its scope. Fails as gitStdout does. */
-const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd?: string) =>
+/** Every config entry git reads in `cwd`, with its scope. Fails as gitStdout does. */
+const readConfig = (inherited: Readonly<Record<string, string | undefined>>, cwd: string) =>
   Effect.map(gitStdout(inherited, LIST_CONFIG, "git config --list", cwd), parseConfigList)
 
 /**
@@ -281,15 +280,15 @@ const readSubmoduleConfig = (
  * The user's core.sshCommand as git resolves it in `cwd`, includeIf rules
  * included, from every scope but the repository's own: a checkout's config
  * can't choose the command Runbooks starts ssh with. Undefined when it is
- * unset or cannot be read. Without `cwd` the lookup runs in the process's own
- * cwd, like a git spawned without one.
+ * unset or cannot be read.
  *
  * For a git that runs in a repository, gitSpawnEnvIn reads it. A caller with
- * no repository (ls-remote of a URL) passes this to gitSpawnEnv.
+ * no repository (ls-remote of a URL) passes this to gitSpawnEnv, with the
+ * folder that git runs in (`emptyFolder`).
  */
 export const resolveSshCommand = (
   inherited: Readonly<Record<string, string | undefined>>,
-  cwd?: string,
+  cwd: string,
 ) =>
   readConfig(inherited, cwd).pipe(
     Effect.map((entries) => userValue(entries, "core.sshcommand")),
@@ -364,6 +363,24 @@ function repoEnv(deps: Deps, cwd: string) {
     ),
   )
 }
+
+/**
+ * An empty folder of Runbooks' own, made in the scope it runs in and removed
+ * as the scope closes: where a git that runs in no repository of Runbooks'
+ * runs (the ls-remote of a URL, a read of the user's config). In the
+ * process's own folder, which is the shell's when `runbooks open` is run in
+ * a checkout, git would read that checkout's config, and run the credential
+ * helper it names. Fails with a SpawnError when the folder can't be made,
+ * since git can't start without one.
+ */
+const emptyFolder = (deps: Deps) =>
+  Effect.acquireRelease(
+    Effect.mapError(
+      deps.files.mkdtemp("runbooks-git-"),
+      (cause) => new SpawnError({ command: "git", cause }),
+    ),
+    (made) => Effect.ignore(deps.files.rm(made, { recursive: true, force: true })),
+  )
 
 /**
  * Run a git command, collect all output, and return stdout lines.
@@ -733,27 +750,30 @@ function makeGitClient(deps: Deps): GitClientShape {
 
     configValue: (key: string) =>
       Effect.gen(function* () {
-        // In no repository of Runbooks': config as git reads it where
-        // Runbooks runs.
+        // In no repository of Runbooks': config as git reads it for the
+        // user, in a folder no checkout's config comes with.
         const { exitCode, stdout, stderr } = yield* readGit(
           yield* deps.environment.getAll(),
           ["config", "--get", key],
           "git config --get",
+          yield* emptyFolder(deps),
         )
         // `git config --get` exits 1 for a key that isn't set.
         if (exitCode === 1) return undefined
         if (exitCode !== 0)
           return yield* new GitError({ command: "git config --get", stderr, exitCode })
         return stdout
-      }).pipe(Effect.provideService(ProcessSpawner, deps.spawner)),
+      }).pipe(Effect.scoped, Effect.provideService(ProcessSpawner, deps.spawner)),
 
     listRemoteRefs: (url: string, auth?: RemoteAuth) =>
       Effect.gen(function* () {
-        // No repository: the user's core.sshCommand as git reads it where it
-        // runs, and ssh kept non-interactive, so an unknown ssh host fails
+        // No repository: git runs in a folder of its own, so no checkout's
+        // config comes with it. The user's core.sshCommand as git reads it
+        // there, and ssh kept non-interactive, so an unknown ssh host fails
         // fast instead of waiting on its host-key prompt.
+        const folder = yield* emptyFolder(deps)
         const inherited = yield* deps.environment.getAll()
-        const sshCommand = yield* resolveSshCommand(inherited).pipe(
+        const sshCommand = yield* resolveSshCommand(inherited, folder).pipe(
           Effect.provideService(ProcessSpawner, deps.spawner),
         )
         const env = withGitHttpAuth(
@@ -770,7 +790,7 @@ function makeGitClient(deps: Deps): GitClientShape {
             const proc = yield* deps.spawner.spawn(
               "git",
               ["ls-remote", "--refs", "--heads", "--tags", "--", url],
-              { env },
+              { cwd: folder, env },
             )
             let listed = 0
             const bounded = Stream.mapEffect(proc.output, (piece) => {
@@ -802,7 +822,8 @@ function makeGitClient(deps: Deps): GitClientShape {
         })
       }).pipe(
         // The ssh command's read too, as push's deadline covers its config's. Ending
-        // the run stops git.
+        // the run stops git, then removes its folder.
+        Effect.scoped,
         Effect.timeoutOrElse({
           duration: REF_LIST_DEADLINE_MS,
           orElse: () =>

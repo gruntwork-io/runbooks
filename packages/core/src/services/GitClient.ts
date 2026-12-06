@@ -168,11 +168,11 @@ export interface GitClientShape {
     options?: CloneOptions,
   ) => Effect.Effect<void, GitError | SpawnError>
   /**
-   * The value git reads for `key` where Runbooks runs (`git config --get`),
-   * in no repository of its own; undefined when the key isn't set. Fails
-   * with a GitError when git fails, and with a GitError Runbooks stopped
-   * (`stoppedByRunbooks`) past COLLECTED_OUTPUT_BOUNDS or
-   * CONFIG_READ_TIMEOUT_MS.
+   * The value git reads for `key` for the user (`git config --get`), in a
+   * folder of Runbooks' own, so no checkout's config answers; undefined when
+   * the key isn't set. Fails with a GitError when git fails, and with a
+   * GitError Runbooks stopped (`stoppedByRunbooks`) past
+   * COLLECTED_OUTPUT_BOUNDS or CONFIG_READ_TIMEOUT_MS.
    */
   readonly configValue: (key: string) => Effect.Effect<string | undefined, GitError | SpawnError>
   /**

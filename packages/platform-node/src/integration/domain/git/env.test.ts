@@ -338,7 +338,7 @@ describe("resolveSshCommand (real git)", () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   })
 
-  const run = (cwd?: string) =>
+  const run = (cwd: string) =>
     Effect.runPromise(
       resolveSshCommand(process.env, cwd).pipe(Effect.provide(ChildProcessSpawnerLive)),
     )
