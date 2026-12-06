@@ -5,6 +5,8 @@ import { PACKAGES, packageOf, type PackageName } from "./packages.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const BASE = "tsconfig.packages.json"
+/** A cold `bun check` of the renderer's references took 4,318 ms on CI and 5,058 ms in a later run, against bun test's 5,000 ms default. */
+const COLD_CHECK_TIMEOUT_MS = 60_000
 
 interface TsConfig {
   readonly extends?: string
@@ -86,40 +88,46 @@ describe("app-renderer's imports", () => {
     },
   ]
 
-  it("compile for the protocol, the views, the kit, effect and React, and for no other package export", async () => {
-    const renderer = path.join(ROOT, PACKAGES["app-renderer"].dir)
-    const { references = [] } = await read(path.join(PACKAGES["app-renderer"].dir, "tsconfig.json"))
-    mkdirSync(path.join(ROOT, "node_modules", ".tmp"), { recursive: true })
-    const dir = mkdtempSync(path.join(ROOT, "node_modules", ".tmp", "app-renderer-imports-"))
-    try {
-      const probe = path.join(dir, "probe.ts")
-      writeFileSync(probe, IMPORTS.map(({ line }) => `${line}\n`).join(""))
-      const config = {
-        extends: path.join(renderer, "tsconfig.json"),
-        compilerOptions: { rootDir: "." },
-        references: references.map((ref) => ({ path: path.resolve(renderer, ref.path) })),
-        include: ["probe.ts"],
-      }
-      writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify(config))
-      const run = Bun.spawnSync([process.execPath, "check", "-p", dir, "--no-pretty"], {
-        cwd: ROOT,
-      })
-      const errors = run.stdout
-        .toString()
-        .split("\n")
-        .flatMap((output) => {
-          const found = /^(.+)\((\d+),\d+\): error (TS\d+):/.exec(output)
-          if (found === null) return []
-          const [, file = "", line, code] = found
-          return path.resolve(ROOT, file) === probe ? [`${line} ${code}`] : []
-        })
-      expect(errors).toEqual(
-        IMPORTS.flatMap(({ allowed }, index) => (allowed ? [] : [`${index + 1} TS2307`])),
+  it(
+    "compile for the protocol, the views, the kit, effect and React, and for no other package export",
+    async () => {
+      const renderer = path.join(ROOT, PACKAGES["app-renderer"].dir)
+      const { references = [] } = await read(
+        path.join(PACKAGES["app-renderer"].dir, "tsconfig.json"),
       )
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  }, 60_000)
+      mkdirSync(path.join(ROOT, "node_modules", ".tmp"), { recursive: true })
+      const dir = mkdtempSync(path.join(ROOT, "node_modules", ".tmp", "app-renderer-imports-"))
+      try {
+        const probe = path.join(dir, "probe.ts")
+        writeFileSync(probe, IMPORTS.map(({ line }) => `${line}\n`).join(""))
+        const config = {
+          extends: path.join(renderer, "tsconfig.json"),
+          compilerOptions: { rootDir: "." },
+          references: references.map((ref) => ({ path: path.resolve(renderer, ref.path) })),
+          include: ["probe.ts"],
+        }
+        writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify(config))
+        const run = Bun.spawnSync([process.execPath, "check", "-p", dir, "--no-pretty"], {
+          cwd: ROOT,
+        })
+        const errors = run.stdout
+          .toString()
+          .split("\n")
+          .flatMap((output) => {
+            const found = /^(.+)\((\d+),\d+\): error (TS\d+):/.exec(output)
+            if (found === null) return []
+            const [, file = "", line, code] = found
+            return path.resolve(ROOT, file) === probe ? [`${line} ${code}`] : []
+          })
+        expect(errors).toEqual(
+          IMPORTS.flatMap(({ allowed }, index) => (allowed ? [] : [`${index + 1} TS2307`])),
+        )
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    COLD_CHECK_TIMEOUT_MS,
+  )
 })
 
 /**
