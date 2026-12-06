@@ -97,13 +97,17 @@ export interface ActionSpan {
  * read. Every reader of a template's actions reads them here.
  */
 export function* actionSpans(text: string): Generator<ActionSpan | UnclosedAction> {
+  // An action ends at a `}}`, so none starts after the last one: each `{{`
+  // after it is left unclosed without a scan of the rest, which for a text
+  // of `{{` alone would read it once for each.
+  const lastClose = text.lastIndexOf("}}")
   let at = 0
   while (true) {
     const start = text.indexOf("{{", at)
     if (start < 0) return
     const trimBefore = text[start + 2] === "-" && isSpace(text[start + 3])
     const codeStart = start + (trimBefore ? 3 : 2)
-    const close = actionEnd(text, codeStart)
+    const close = codeStart > lastClose ? -1 : actionEnd(text, codeStart)
     if (close < 0) {
       yield { _tag: "Unclosed", start }
       at = start + 2
