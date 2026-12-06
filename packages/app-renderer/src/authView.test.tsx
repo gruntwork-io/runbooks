@@ -2345,6 +2345,83 @@ describe("names and words a provider gives, drawn in the card", () => {
     marked(7)
   })
 
+  /** The value of each attribute and the text of each text node on the page, which a reader or a screen reader takes in. */
+  const readable = () => {
+    const found: Array<string> = []
+    for (const element of document.body.querySelectorAll("*")) {
+      for (const name of element.getAttributeNames()) found.push(element.getAttribute(name) ?? "")
+      // Node type 3 is a text node.
+      for (const node of element.childNodes)
+        if (node.nodeType === 3) found.push(node.textContent ?? "")
+    }
+    return found
+  }
+
+  it("draws a provider whose principal, tenant, subscription and warning hold invisible characters marked in every state that shows them, with none raw in any text or attribute", () => {
+    const SUBSCRIPTION = IDENTITY_OF.targets.subscription
+    const SUBSCRIPTIONS = { name: "subscription", label: "Subscription", chosen: "afterSignIn" }
+    const TENANTS = { ...SUBSCRIPTIONS, name: "tenant", label: "Tenant", reach: true }
+    // Each state that draws the identity, with how many texts of the hostile four, the card's,
+    // and of the targets it lists and the sign-in it offers, it draws of each character.
+    const states: ReadonlyArray<readonly [string, Record<string, unknown>, number]> = [
+      ["Found", { _tag: "Found", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Confirming", { _tag: "Confirming", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Ready", { _tag: "Ready", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Expired", { _tag: "Expired", identity: IDENTITY_OF, source: "env" }, 4],
+      [
+        "RequirementNotMet",
+        {
+          _tag: "RequirementNotMet",
+          identity: IDENTITY_OF,
+          unmet: [{ kind: "scopes", scopes: ["repo"] }],
+        },
+        4,
+      ],
+      [
+        "ChoosingTarget, at the subscription",
+        {
+          _tag: "ChoosingTarget",
+          level: SUBSCRIPTIONS,
+          options: [SUBSCRIPTION],
+          chosen: { tenant: TENANT },
+          identity: IDENTITY_OF,
+        },
+        5,
+      ],
+      [
+        "ChoosingTarget, at a tenant that wants a sign-in",
+        {
+          _tag: "ChoosingTarget",
+          level: TENANTS,
+          options: [TENANT],
+          chosen: {},
+          identity: IDENTITY_OF,
+          needsSignIn: { ...TENANT, message: "It wants you." },
+        },
+        7,
+      ],
+    ]
+    /** Each of the three characters, with the code point its mark names. */
+    const RAW = Array.from(HOSTILE, (character, at) => [character, MARKS[at]] as const)
+    const problems: Array<string> = []
+    for (const [which, json, count] of states) {
+      drawn(json)
+      for (const text of readable())
+        for (const [character, name] of RAW)
+          if (text.includes(character)) {
+            // Said by code point: the failure's own text holds no raw character.
+            const shown = RAW.reduce((cut, [raw]) => cut.replaceAll(raw, "?"), text.slice(0, 40))
+            problems.push(`${which}: ${name} raw in "${shown}"`)
+          }
+      const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
+      for (const name of MARKS)
+        if (marks.filter((mark) => mark === name).length !== count)
+          problems.push(`${which}: not ${count} of ${name}`)
+      cleanup()
+    }
+    expect(problems).toEqual([])
+  })
+
   it.each([
     ["a role's tenant", { _tag: "Role", role: "billing" }],
     ["the tenant a choice waits on", { _tag: "Choice", level: "tenant", target: TENANT }],
