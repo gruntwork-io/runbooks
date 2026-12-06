@@ -5,6 +5,7 @@
  * commands to override, and the bounds of that reading. Nothing here starts
  * git.
  */
+import * as path from "node:path"
 import { Effect, Result, Stream } from "effect"
 import { GitError, OutputTooLarge } from "../../errors/index.ts"
 import { MAX_WHOLE_LINE_CHARS, type OutputLine } from "../../services/ProcessSpawner.ts"
@@ -122,7 +123,8 @@ const withSshOptions = (command: string) => {
  * stage and commit in the other repository.
  *
  * Left alone: GIT_CEILING_DIRECTORIES and GIT_DISCOVERY_ACROSS_FILESYSTEM
- * only limit where git looks for a repository above its folder.
+ * only limit where git looks for a repository above its folder. The empty
+ * folder's gits get the first from withNoRepositoryAbove.
  */
 const REPOSITORY_VARIABLES = [
   "GIT_DIR",
@@ -226,6 +228,33 @@ export const gitSpawnEnv = (
   withEnglishMessages(env)
   return withGitConfig(env, UNTRUSTED_REPO_CONFIG)
 }
+
+/**
+ * `inherited`, the environment a git inherits, for a git that runs in
+ * `folder`, an empty folder of Runbooks' own made in the temporary folder:
+ * with git told not to look for a repository above it.
+ *
+ * git looks for a repository in the folder it runs in, then in each folder
+ * above it, so a temporary folder in a checkout (TMPDIR set to a folder in
+ * one, or to a checkout's own folder) puts that checkout's config in reach:
+ * its credential helper runs, its `url.<base>.insteadOf` rewrites a remote's
+ * URL, and its `http.extraHeader` comes back as the user's value.
+ * GIT_CEILING_DIRECTORIES names folders git does not go up into: the
+ * folder's parent is one, so git stops there, before it reads it. It
+ * replaces the app's own value, which git's stop at the parent leaves
+ * nothing to add to. gitSpawnEnv keeps it. git splits the value at `:` and
+ * has no escape for it, so a parent whose path holds one is not bound.
+ *
+ * Only for a git that runs in no repository. A git that runs in a checkout,
+ * or in a folder inside one, must find its repository above its folder.
+ */
+export const withNoRepositoryAbove = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  folder: string,
+): Record<string, string | undefined> => ({
+  ...inherited,
+  GIT_CEILING_DIRECTORIES: path.dirname(folder),
+})
 
 /** The locale categories other than LC_MESSAGES that LC_ALL sets. */
 const OTHER_CATEGORIES = ["LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "LC_MONETARY"]

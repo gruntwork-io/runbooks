@@ -825,6 +825,17 @@ describe("a checkout's own git config and hooks (real git)", () => {
     })
   }
 
+  // Only the empty folder's gits stop above their folder's parent: a git that
+  // runs in a folder inside a checkout finds the checkout, whatever the
+  // temporary folder is.
+  it("finds the checkout a folder is in, though the temporary folder is the checkout's own folder", async () => {
+    const inside = path.join(repo, "src", "deep")
+    fs.mkdirSync(inside, { recursive: true })
+    expect(
+      await withTemporaryFolder(repo, () => run((git) => git.getCurrentBranch(inside))),
+    ).toEqual(Result.succeed("main"))
+  })
+
   // Runbooks names the repository a git works in by the folder it runs it in.
   // A variable that names one makes every git work in that repository instead.
   describe("in the folder it is given, not in the repository the environment names", () => {
