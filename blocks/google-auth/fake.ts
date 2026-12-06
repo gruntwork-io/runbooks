@@ -440,7 +440,18 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
     configuration: CONFIGURATION_VARIABLE,
   },
   moreTokenVariables: ACCESS_TOKEN_NAMES,
-  parts: { configuration: { to: ["env"] } },
+  parts: { configuration: { to: ["env"] }, defaultZone: { settingWins: true } },
+  // The project variables the plugin reads, in its order: gcloud's own wins.
+  sourceTargets: {
+    project: ["CLOUDSDK_CORE_PROJECT", "GOOGLE_CLOUD_PROJECT", "GOOGLE_PROJECT", "GCLOUD_PROJECT"],
+  },
+  sourceRegion: {
+    field: "defaultRegion",
+    env: ["CLOUDSDK_COMPUTE_REGION", "GOOGLE_CLOUD_REGION"],
+    values: ["CLOUDSDK_COMPUTE_REGION", "GOOGLE_CLOUD_REGION"],
+    refusal: () => undefined,
+    settingWins: true,
+  },
   trimmedFields: true,
   fieldNames: { defaultRegion: REGION_NAMES },
   fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },

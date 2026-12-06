@@ -320,9 +320,14 @@ describe("the Google fake's project, region and zone from a source", () => {
       (await foundIn({ GOOGLE_CREDENTIALS: ADC, CLOUDSDK_CORE_PROJECT: "fake-project-dev" }))
         .project,
     ).toEqual({ id: "fake-project-dev", name: "Fake Development" })
-    expect((await foundIn(all, { pins: { project: "fake-project-dev" } })).project?.id).toBe(
-      "fake-project-dev",
-    )
+    expect(
+      (
+        await foundIn(
+          { ...all, GOOGLE_CREDENTIALS: ADC },
+          { pins: { project: "fake-project-dev" } },
+        )
+      ).project?.id,
+    ).toBe("fake-project-dev")
   })
 
   it("names the project's run values, and finds nothing in a project alone", async () => {

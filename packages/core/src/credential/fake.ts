@@ -120,6 +120,8 @@ export interface FakePart {
    * its own (`FakeLogin.values`).
    */
   readonly typedIn?: string
+  /** A setting of the part's own name, when the block gives one, is the part's value in place of what a source holds. */
+  readonly settingWins?: true
   /** A run whose credential has none of it gets it empty, to these only: an output the variable lacks. */
   readonly emptyTo?: ReadonlyArray<"env" | "output">
 }
@@ -139,6 +141,12 @@ export interface FakeSourceRegion {
    * no other source finds one.
    */
   readonly refusal: (variable: string, value: string) => string | undefined
+  /**
+   * The block's own region (the setting of the field's name) is used in place
+   * of the one a source holds, as the Google plugin does. Absent: the source's
+   * region is used, as the AWS plugin does.
+   */
+  readonly settingWins?: true
 }
 
 /** Why a path a sign-in names can't be read: no `~` to expand, not absolute, absent, no file, over its limit. */
@@ -353,6 +361,14 @@ export interface FakeScript {
    * lifetime.
    */
   readonly readsExpiry?: true
+  /**
+   * By level: the variables an `env` source holds a target's id in beside a
+   * login, under its prefix, and a `values` source under the same names: the
+   * first one set is read. The login found there comes with that target in
+   * place of its own, behind a pin; one the script doesn't list is used under
+   * its id as its name, as the Google plugin uses a project it can't read.
+   */
+  readonly sourceTargets?: { readonly [level: string]: ReadonlyArray<string> }
   /**
    * The region a source holds beside a login, which the login found there
    * gets as its sign-in field of `field`: its run gets it where a sign-in's
@@ -728,6 +744,8 @@ interface SignedIn {
     readonly expiresAt?: number
     /** The expiry as the plugin writes it: the source's own offset and fraction. */
     readonly expiresText?: string
+    /** The fields it held that the block's own setting is used in place of (`FakeSourceRegion.settingWins`). */
+    readonly yielding: ReadonlyMap<string, string>
   }
   /** What the sign-in method, or the named source the login was found in, chose: by part. */
   readonly chosen?: { readonly [part: string]: string }
@@ -933,6 +951,7 @@ export const fakeCredentialPlugin =
         login: FakeLogin,
         pins: Wire.Pins,
         requirements: ReadonlyArray<Wire.Requirement>,
+        held: { readonly [level: string]: string } = {},
       ) =>
         Effect.gen(function* () {
           if (login.expired === true)
@@ -978,12 +997,14 @@ export const fakeCredentialPlugin =
                 script.refusedRead.pinned({ principal: login.principal, level, id }),
               )
           const selected = new Map<string, Wire.Target | null>()
-          for (const [level, id] of Object.entries({ ...login.targets, ...ids })) {
+          for (const [level, id] of Object.entries({ ...login.targets, ...held, ...ids })) {
             if (id === null) {
               selected.set(level, null)
               continue
             }
-            const target = targetOf(script, level, id)
+            const target =
+              targetOf(script, level, id) ??
+              (held[level] === id && !Object.hasOwn(ids, level) ? { id, name: id } : undefined)
             if (target !== undefined) selected.set(level, target)
           }
           for (const [level, target] of selected)
@@ -1198,7 +1219,7 @@ export const fakeCredentialPlugin =
               continue
             }
             const accepted = yield* Effect.result(
-              accept(script, login, wire.pins, wire.requirements),
+              accept(script, login, wire.pins, wire.requirements, read.targets),
             )
             if (Result.isFailure(accepted)) {
               failures.push({ refusal: accepted.failure, variable: found.variable })
@@ -1213,6 +1234,7 @@ export const fakeCredentialPlugin =
               [],
               {
                 parts: read.parts,
+                yielding: read.yielding,
                 ...(read.expiresAt === undefined || read.expiresText === undefined
                   ? {}
                   : { expiresAt: read.expiresAt, expiresText: read.expiresText }),
@@ -1612,7 +1634,11 @@ export const fakeCredentialPlugin =
                   : state.read === undefined
                     ? state.login.values?.[part]
                     : undefined)
-              const given = value ?? (spec.emptyTo === undefined ? undefined : "")
+              const setting = Object.hasOwn(config.given, part) ? config.given[part] : undefined
+              const given =
+                spec.settingWins === true && setting !== undefined && setting.trim() !== ""
+                  ? undefined
+                  : (value ?? (spec.emptyTo === undefined ? undefined : ""))
               if (given !== undefined)
                 for (const name of fakeName(script, part))
                   values.push({
@@ -1757,9 +1783,14 @@ const readSource = (
       readonly expiresAt?: number
       readonly expiresText?: string
       readonly unreadable?: string
+      /** The targets it holds by level, as ids. */
+      readonly targets: { readonly [level: string]: string }
+      /** The fields it holds that the block's own setting is used in place of. */
+      readonly yielding: ReadonlyMap<string, string>
     }
   | undefined => {
-  if (source.kind === "named") return { parts: new Map(), fields: new Map() }
+  if (source.kind === "named")
+    return { parts: new Map(), fields: new Map(), targets: {}, yielding: new Map() }
   const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
   const holds = (name: string): string | undefined => {
     const held = source.kind === "env" ? environment[`${prefix}${name}`] : source.values[name]
@@ -1776,21 +1807,31 @@ const readSource = (
   const dated =
     script.readsExpiry === true ? holds(fakeName(script, "expiresAt")[0] ?? "") : undefined
   const expiry = dated === undefined ? undefined : parseRfc3339(dated)
+  const targets = Object.fromEntries(
+    Object.entries(script.sourceTargets ?? {}).flatMap(([level, names]) => {
+      const held = names.map(holds).find((value) => value !== undefined)
+      return held === undefined ? [] : [[level, held] as const]
+    }),
+  )
   const read = {
     parts,
+    targets,
     ...(expiry === undefined ? {} : { expiresAt: expiry.millis, expiresText: expiry.text }),
   }
   const region = script.sourceRegion
-  if (region === undefined) return { ...read, fields: new Map() }
+  if (region === undefined) return { ...read, fields: new Map(), yielding: new Map() }
   const variable = (source.kind === "env" ? region.env : region.values).find(
     (name) => holds(name) !== undefined,
   )
   const value = variable === undefined ? undefined : holds(variable)
-  if (variable === undefined || value === undefined) return { ...read, fields: new Map() }
+  if (variable === undefined || value === undefined)
+    return { ...read, fields: new Map(), yielding: new Map() }
   const unreadable = region.refusal(`${prefix}${variable}`, value)
+  const held = new Map([[region.field, value]])
   return {
     ...read,
-    fields: new Map([[region.field, value]]),
+    fields: region.settingWins === true ? new Map() : held,
+    yielding: region.settingWins === true ? held : new Map(),
     ...(unreadable === undefined ? {} : { unreadable }),
   }
 }
@@ -1871,7 +1912,9 @@ const fieldValueOf = (config: Configured, state: SignedIn, field: string): strin
   const given = Object.hasOwn(config.given, field) ? config.given[field] : undefined
   const setting =
     given === undefined || config.script.trimmedFields !== true ? given : trimLikeRust(given)
-  return setting === undefined || setting === "" ? fallback.otherwise : setting
+  return setting === undefined || setting === ""
+    ? (state.read?.yielding.get(field) ?? fallback.otherwise)
+    : setting
 }
 
 /**
