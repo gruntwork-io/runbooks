@@ -22,12 +22,16 @@ import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { installDom } from "@runbooks/ui/test-dom"
 import { blocksIn, type HostileDocument, hostileDocuments, INVISIBLE, RUNBOOK } from "./hostile.ts"
+import { hostileProviders, PROVIDER_LABELS } from "./hostileProvider.ts"
 
 // Every block of the registry, opened in the window with a runbook that
 // hides characters in each text the block takes (hostile.ts), through the
 // real engine and the real window. A text that reaches the page with a
 // character a reader doesn't see as it is, in a text, an attribute or a
 // field's value, fails the block that drew it, by the text's label.
+//
+// A sign-in block is opened again with a provider whose text hides them
+// (hostileProvider.ts), signed in as the fake logins are, and the login used.
 
 const uninstall = installDom()
 afterAll(uninstall)
@@ -91,6 +95,17 @@ function leavePlan(files: ReturnType<typeof testFileSystem>, dir: string | undef
       .mkdir(unit, { recursive: true })
       .pipe(Effect.andThen(files.writeFile(`${unit}/tfplan.json`, PLAN_JSON)), Effect.orDie),
   )
+}
+
+/**
+ * The environment AwsAuth finds a login in: its fake provider's first login
+ * (`blocks/aws-auth/fake.ts`), the access key and the secret key. The Azure
+ * and Google fakes always find a login, in the Azure CLI's and Google's
+ * Application Default Credentials.
+ */
+const LOGIN_ENVIRONMENT = {
+  AWS_ACCESS_KEY_ID: "AKIAFAKE0001",
+  AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
 }
 
 /** How long the page may take to settle, and how long it must hold still to have. */
@@ -171,6 +186,7 @@ function shownIn(box: Element): string {
 function drawn(
   document: HostileDocument,
   instructionMode: boolean,
+  providerText = false,
 ): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   // Each task runs twice, a failure and then an end that writes its outputs: `exit` is what the next spawn does.
@@ -194,7 +210,7 @@ function drawn(
     appVersion: "0.31.0",
     workingFolders: "/rb",
     stateFolders: "/state",
-    processEnvironment: {},
+    processEnvironment: providerText ? LOGIN_ENVIRONMENT : {},
   }).pipe(
     Layer.provideMerge(testSettingsStore({ agentAccess: false, instructionMode })),
     Layer.provideMerge(makeTestBoilerplate()),
@@ -202,7 +218,11 @@ function drawn(
     Layer.provideMerge(makeTestGitHubClient()),
     Layer.provideMerge(makeTestGitLabClient()),
     Layer.provideMerge(Layer.succeed(ProcessSpawner, scripts.spawner)),
-    Layer.provide(fakeCredentialProviders(fakeScripts)),
+    Layer.provide(
+      providerText
+        ? hostileProviders(fakeCredentialProviders(fakeScripts))
+        : fakeCredentialProviders(fakeScripts),
+    ),
     Layer.provide(testSessionStore({ database: memorySessionDatabase() })),
     Layer.provide(Layer.succeed(FileSystem, files)),
   )
@@ -234,7 +254,13 @@ function drawn(
       const raw = new Set<string>()
       const shown: string[] = []
       /** What the window draws now, a page and its portals, and its title, under `phase`. */
-      const labels = [...document.labels, ...RUN_LABELS, OUTPUT_LABEL, ...PLAN_LABELS]
+      const labels = [
+        ...document.labels,
+        ...RUN_LABELS,
+        OUTPUT_LABEL,
+        ...PLAN_LABELS,
+        ...(providerText ? PROVIDER_LABELS : []),
+      ]
       const scan = (phase: string) => {
         for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
         const found = new Set<string>()
@@ -250,6 +276,23 @@ function drawn(
         )
       yield* settle
       scan("the page")
+      if (providerText) {
+        // A sign-in block that found a login asks to use it: the card it shows after draws the same identity again.
+        for (const use of buttons(/^Use this login$/u)) {
+          yield* Effect.promise(() => user.click(use))
+          yield* settle
+          scan("a login used")
+        }
+        // Each sign-in method's tab draws its own fields, a select of the machine's choices among them.
+        const tabs = [...body.querySelectorAll<HTMLElement>("[role='tab']")]
+        for (const tab of new Set(tabs.map((each) => each.textContent))) {
+          const [first] = tabs.filter((each) => each.textContent === tab)
+          if (first === undefined) continue
+          yield* Effect.promise(() => user.click(first))
+          yield* settle
+          scan(`the method ${tab}`)
+        }
+      }
       // A run of each task, to its end: its log, its failure and, on a second run, what it says of the outputs it wrote.
       const { blocks } = yield* client.GetSession({ session: session.session.session })
       const tasks = blocks.filter(
@@ -324,9 +367,9 @@ function drawn(
 }
 
 /** What the window draws of `document` in each mode: the page, and instruction mode, which says each block's condition and shows its script. */
-async function drawnInBothModes(document: HostileDocument) {
-  const page = await drawn(document, false)
-  const instructions = await drawn(document, true)
+async function drawnInBothModes(document: HostileDocument, providerText = false) {
+  const page = await drawn(document, false, providerText)
+  const instructions = await drawn(document, true, providerText)
   return {
     raw: [
       ...page.raw.map((place) => `the page: ${place}`),
@@ -378,6 +421,7 @@ describe("a runbook that hides characters in its own prose", () => {
       block: registry.Command,
       fixture: "prose",
       files: { [RUNBOOK]: PROSE },
+      plain: { [RUNBOOK]: PROSE },
       folders: [],
       labels: PROSE_LABELS,
       ownLabels: PROSE_LABELS.length,
@@ -424,6 +468,51 @@ describe("a runbook that hides characters in every text a block takes", () => {
     },
     60_000,
   )
+})
+
+/** The blocks whose fixture the guard opened with a provider whose text hides characters, and the labels of that text it saw drawn. */
+const drewProviderText = new Map<string, ReadonlyArray<string>>()
+
+describe("a sign-in block whose provider's text hides characters", () => {
+  // GitAuth's provider is in process, not a plugin: the providers here are the fake plugins'.
+  const signIns = documents.filter(
+    ({ block }) => block.class === "credential" && block.name !== "GitAuth",
+  )
+
+  it("has a sign-in block to open", () => {
+    expect(signIns.map(({ block }) => block.name)).toEqual(
+      expect.arrayContaining(["AwsAuth", "AzureAuth", "GoogleAuth"]),
+    )
+  })
+
+  it.each(signIns.map((document) => ({ ...document, name: document.block.name })))(
+    "draws none of $name's provider's principal, targets, warnings, choices or rows with a character a reader doesn't see as it is",
+    async (document) => {
+      // The runbook as its author wrote it: a block whose props hold hidden characters may not be one that signs in.
+      const { raw, shown } = await drawnInBothModes({ ...document, files: document.plain }, true)
+      drewProviderText.set(
+        document.block.name,
+        PROVIDER_LABELS.filter((label) => shown.includes(label)),
+      )
+      expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
+        block: document.block.name,
+        fixture: document.fixture,
+        raw: [],
+      })
+    },
+    120_000,
+  )
+
+  it("drew the principal, a target and a warning of each sign-in block's login, or looked at nothing", () => {
+    expect(Object.fromEntries(drewProviderText)).toEqual(
+      Object.fromEntries(
+        signIns.map(({ block }) => [
+          block.name,
+          expect.arrayContaining(["provider.principal", "provider.target", "provider.warning"]),
+        ]),
+      ),
+    )
+  })
 })
 
 describe("the guard", () => {

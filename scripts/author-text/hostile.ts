@@ -52,6 +52,8 @@ export interface HostileDocument {
   /** The folder of the block's testdata the runbook is from. */
   readonly fixture: string
   readonly files: Readonly<Record<string, string>>
+  /** The fixture's files as they are written, its runbook with no hostile text: what a block opens with when a provider's text is the hostile one. */
+  readonly plain: Readonly<Record<string, string>>
   readonly folders: ReadonlyArray<string>
   readonly labels: ReadonlyArray<string>
   /** How many of the labels are the block's own. */
@@ -361,6 +363,7 @@ export async function hostileDocuments(registry: Registry): Promise<HostileDocum
           block,
           fixture,
           files: { ...files, [RUNBOOK]: applied(source, kept) },
+          plain: files,
           folders,
           labels,
           ownLabels,
