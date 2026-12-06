@@ -501,7 +501,7 @@ const refusingProvider = (): ScriptedProvider => ({
 })
 
 /** A runbook whose two blocks are signed in as a login whose names hold characters a reader can't see. */
-const HOSTILE_RUNBOOK = "/rb/hostile.mdx"
+const HOSTILE_RUNBOOK = "/rb/hostile-signin.mdx"
 
 /** A U+202E, a zero-width space and a BEL: what reorders, hides and rings in a name. */
 const INVISIBLE = "\u202e\u200b\u0007"
