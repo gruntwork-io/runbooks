@@ -447,7 +447,7 @@ describe("a template's render, in a worker thread of its own", () => {
     20_000,
   )
 
-  it("fails a render, and ends its worker, when the worker has not started in 30 seconds", async () => {
+  it("fails a render, and ends its worker, when the worker has not started in 30 seconds, and says how to render with a new one", async () => {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-wasm-start-"))
     // A worker that runs and never says it loaded the WASM.
     const never = path.join(folder, "never-starts.js")
@@ -455,7 +455,7 @@ describe("a template's render, in a worker thread of its own", () => {
     const runtime = runtimeOver(never)
     try {
       const before = workers.length
-      const result = await runtime.runPromise(
+      const { result, afterNext } = await runtime.runPromise(
         Effect.gen(function* () {
           const wasm = yield* WasmRuntime
           const render = yield* Effect.forkChild(Effect.result(wasm.renderTemplate("x", "{}")))
@@ -464,16 +464,28 @@ describe("a template's render, in a worker thread of its own", () => {
           expect(render.pollUnsafe()).toBeUndefined()
           yield* TestClock.adjust(1)
           yield* Effect.yieldNow
-          // Not joined: a render that never ends would hang the test.
-          return render.pollUnsafe() === undefined ? "still waiting" : yield* Fiber.join(render)
+          // Not joined while it waits: a render that never ends would hang the test.
+          const failed = render.pollUnsafe() === undefined ? undefined : yield* Fiber.join(render)
+          yield* Effect.forkChild(Effect.result(wasm.renderTemplate("y", "{}")))
+          yield* Effect.yieldNow
+          return {
+            result: failed,
+            afterNext: {
+              workers: workers.length - before,
+              newestEnded: workers.at(-1)?.terminated,
+            },
+          }
         }).pipe(Effect.provide(TestClock.layer())),
       )
-      expect(result).not.toBe("still waiting")
-      if (result === "still waiting") return
+      expect(result).toBeDefined()
+      if (result === undefined) return
       expect(Result.isFailure(result) ? result.failure.kind : "rendered").toBe("load")
       if (Result.isFailure(result)) expect(result.failure.message).toContain("30 seconds")
-      expect(workers).toHaveLength(before + 1)
-      expect(workers.at(-1)?.terminated).toBe(true)
+      expect(workers[before]?.terminated).toBe(true)
+      // The next render waits on a worker of its own: what the message tells a person to do.
+      expect(afterNext).toEqual({ workers: 2, newestEnded: false })
+      if (Result.isFailure(result))
+        expect(result.failure.message).toContain("open the runbook again")
     } finally {
       await runtime.dispose()
       fs.rmSync(folder, { recursive: true, force: true })
