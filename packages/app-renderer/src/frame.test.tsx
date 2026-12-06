@@ -3601,6 +3601,68 @@ describe("a task's default view", () => {
     expect(head?.hidden).toBe(true)
   })
 
+  it("lists what a block's own view set in a footer of outputs, as today's Iframe does, in place of its read-only fields and Submit", () => {
+    const set = (name: string, value?: Record<string, unknown>) => ({
+      ...REGION,
+      name,
+      readOnly: "view",
+      ...(value === undefined ? {} : { value }),
+    })
+    const drawn = (status: Record<string, unknown>, fields: unknown[]) => {
+      cleanup()
+      render(
+        <FollowingContext
+          value={followingViews(
+            view("pick", status, { class: "form", actions: ["setValues"], fields }),
+          )}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "pick", class: "form" })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      return {
+        outputs: screen.queryByRole("button", { name: /^View Outputs/ })?.textContent,
+        submit: screen.queryByRole("button", { name: "Submit" }) !== null,
+        boxes: screen.queryAllByRole("textbox").length,
+        text: globalThis.document.body.textContent,
+      }
+    }
+    const some = [
+      set("region", { _tag: "Shown", value: "eu-west-1" }),
+      set("token", { _tag: "Hidden" }),
+      set("zone"),
+    ]
+    const needs = { _tag: "NeedsInput", fields: ["zone"] }
+    const waiting = drawn(needs, some)
+    expect([waiting.outputs, waiting.submit, waiting.boxes]).toEqual(["View Outputs (2)", false, 0])
+    expect(waiting.text).toContain("eu-west-1")
+    // Until the page sets one, nothing shows, and no empty field in its place.
+    expect(drawn(needs, [set("region")])).toMatchObject({
+      outputs: undefined,
+      submit: false,
+      boxes: 0,
+    })
+    // After a reload the block keeps its values but withdraws its outputs: the page set none of them since.
+    expect(drawn({ _tag: "Idle" }, some)).toMatchObject({
+      outputs: undefined,
+      submit: false,
+      boxes: 0,
+    })
+    expect(drawn({ _tag: "Done", outcome: "success" }, some).outputs).toBe("View Outputs (2)")
+    // A form with a field a person types keeps its fields and its Submit.
+    const typed = drawn(needs, [
+      set("region", { _tag: "Shown", value: "eu" }),
+      { ...REGION, name: "zone" },
+    ])
+    expect([typed.outputs, typed.submit]).toEqual([undefined, true])
+  })
+
   it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
     const done = view(
       "setup",
