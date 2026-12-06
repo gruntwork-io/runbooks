@@ -224,20 +224,24 @@ const noSlot = (): ReactNode => null
 const oneLine = (text: string) => <ScriptText text={text} oneLine />
 
 /**
- * The block as it shows now: its title and description, and a display
- * block's props and the trees of its markdown props, as the engine filled
- * them (`shown`), or as written.
+ * The block as it shows now: its title and description, with its tree, and
+ * a display block's props and the trees of its markdown props, as the
+ * engine filled them (`shown`), or as written.
  */
 function filled(block: DocumentBlock, shown: ShownView | undefined): DocumentBlock {
   if (shown === undefined) return block
+  // A description the engine filled brings its own tree, or none: then its text is drawn, never the written tree.
+  const { descriptionTree: written, ...unfilled } = block
+  const tree = shown.description === undefined ? written : shown.descriptionTree
   const text = {
     ...(shown.title === undefined ? {} : { title: shown.title }),
     ...(shown.description === undefined ? {} : { description: shown.description }),
+    ...(tree === undefined ? {} : { descriptionTree: tree }),
   }
-  if (block._tag !== "Configured" || shown.props === undefined) return { ...block, ...text }
+  if (unfilled._tag !== "Configured" || shown.props === undefined) return { ...unfilled, ...text }
   // The trees the engine sent are of the props it sent: a prop it sent none for draws as text.
   const shownProps = { ...text, props: shown.props, markdown: shown.markdown ?? {} }
-  return { ...block, ...shownProps }
+  return { ...unfilled, ...shownProps }
 }
 
 /** Each of `block`'s markdown props that has a tree, drawn, for its own view (`ViewProps.markdown`). */
@@ -593,6 +597,13 @@ export function BlockFrame({
     setWasDone(done)
     setOpened(false)
   }
+  // What it said of an answer is of the run before once the block starts over.
+  const idle = status?._tag === "Idle"
+  const [wasIdle, setWasIdle] = useState(idle)
+  if (wasIdle !== idle) {
+    setWasIdle(idle)
+    if (idle) setSaid(undefined)
+  }
   // An agent's Update waits for the person to approve the changes the block shows: they stay in sight.
   const folded =
     folds &&
@@ -662,7 +673,11 @@ export function BlockFrame({
         <>
           {bare || block.description === undefined ? null : (
             <p className="block-description">
-              <ScriptText text={block.description} />
+              {block.descriptionTree === undefined ? (
+                <ScriptText text={block.description} />
+              ) : (
+                <InlineMarkdown tree={block.descriptionTree} runbook={runbook} session={session} />
+              )}
             </p>
           )}
           {view?.filesOnDisk === undefined ? null : (
@@ -691,6 +706,7 @@ export function BlockFrame({
                   blockersAtActions={block.class === "task"}
                   onPage={onPage}
                   running={runWords(task).running}
+                  done={runWords(task).done}
                   message={messageOf(block, status, runbook, session)}
                   cancel={cancel}
                   kept={task?.keptOutputs === true}
@@ -842,12 +858,16 @@ function iconOf(
 }
 
 /**
- * What a done block says without words of its own: a warning its script's
- * exit code gave says what that code means here, where the state shows,
- * as the log holds only what the script printed.
+ * What a done block says without words of its own: its block's word for a
+ * pass (`TaskLabels.done`) or "Done"; a warning its script's exit code gave
+ * says what that code means here, where the state shows, as the log holds
+ * only what the script printed.
  */
-function doneWords(status: Extract<BlockStatus, { readonly _tag: "Done" }>): string {
-  if (status.outcome === "success") return "Done"
+function doneWords(
+  status: Extract<BlockStatus, { readonly _tag: "Done" }>,
+  done: string | undefined,
+): string {
+  if (status.outcome === "success") return done ?? "Done"
   return status.exitCode === undefined
     ? "Done, with warnings"
     : `Done, with warnings: exit code ${status.exitCode} keeps the outputs, and the blocks after it can run.`
@@ -917,6 +937,7 @@ function Status({
   blockersAtActions,
   onPage,
   running,
+  done,
   message,
   cancel,
   kept,
@@ -927,6 +948,8 @@ function Status({
   readonly onPage: ReadonlySet<string>
   /** What it says while the block runs (`runWords`). */
   readonly running: string
+  /** What it says once a run is done with a pass, in place of "Done": the block's own, if it has one. */
+  readonly done: string | undefined
   /** The block's own words for its status, drawn: none says the frame's. */
   readonly message: ReactNode | undefined
   /** Cancels a block it waits for (`Blockers`). */
@@ -945,7 +968,7 @@ function Status({
     case "Running":
       return <p className="block-status">{message ?? `${running}...`}</p>
     case "Done":
-      return <p className="block-status">{message ?? doneWords(status)}</p>
+      return <p className="block-status">{message ?? doneWords(status, done)}</p>
     case "Failed":
       return <p className="block-status">{message ?? failure(status.error, kept, onPage)}</p>
     case "Misconfigured":
@@ -1315,6 +1338,8 @@ function Foot({
     task !== undefined &&
     (block.effects.includes("process") || (task.log?.total ?? 0) > 0)
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
+  // Its own view shows what a run found, so its foot stays as it was through the run.
+  const quiet = block.class === "task" && block.folds?.includes("log") === true
   return (
     <div className="block-foot" data-panel-tone={toneOf(task?.status)}>
       {log && task?.plan !== undefined ? (
@@ -1328,12 +1353,14 @@ function Foot({
           page={task.log}
           status={task.status}
           runbook={runbook}
+          stayClosed={quiet}
         />
       ) : null}
       {task === undefined ? null : (
         <Outputs
           outputs={task.outputs}
           startsFolded={block.class === "task" && block.folds?.includes("outputs") === true}
+          holdsRoom={quiet}
           fromEarlierRun={task.fromEarlierRun === true}
         />
       )}
@@ -1546,14 +1573,18 @@ function Body({
     // views.ts requires a view for every display block: this is one the document sent no props for.
     case "display":
       return <div className="block-body">{children}</div>
-    case "form":
+    case "form": {
+      const setByView = form === undefined ? undefined : outputsSetByView(form)
       return (
         <FieldSlots>
           <div className="block-body">
             {own}
-            {fields}
-            {/* A task's own form has no Submit: the task's run uses its values. */}
-            {instructionMode || form === undefined || "nestedIn" in block ? null : (
+            {setByView === undefined ? fields : <Outputs outputs={setByView} />}
+            {/* A task's own form has no Submit: the task's run uses its values. A view's own form takes none: its view submits. */}
+            {instructionMode ||
+            form === undefined ||
+            "nestedIn" in block ||
+            setByView !== undefined ? null : (
               <>
                 <Actions buttons={buttonsFor(form, { _tag: "form" }, LABELS.form)} act={act} />
                 {held}
@@ -1562,6 +1593,7 @@ function Body({
           </div>
         </FieldSlots>
       )
+    }
     case "credential": {
       const credential = view?.class === "credential" ? view : undefined
       return (
@@ -1583,6 +1615,28 @@ function Body({
       throw new Error(`The frame has no body for ${JSON.stringify(unhandled)}.`)
     }
   }
+}
+
+/**
+ * The values of a form whose every field its own view sets
+ * (`FieldView.readOnly` `view`), as a block's outputs are drawn: today's
+ * Iframe lists what its page set so, in a footer, and has no fields and no
+ * Submit. A field its view has not set is not listed, and a form that was
+ * reset lists none: it keeps its values, but its page set none of them
+ * since. Undefined for any other form.
+ */
+function outputsSetByView(form: ViewOf<"form">): Readonly<Record<string, OutputView>> | undefined {
+  const { fields } = form
+  if (fields === undefined || fields.length === 0 || fields.some((one) => one.readOnly !== "view"))
+    return undefined
+  if (form.status._tag === "Idle") return {}
+  return Object.fromEntries(
+    fields.flatMap(({ name, value }): Array<[string, OutputView]> => {
+      if (value === undefined) return []
+      if (value._tag === "Hidden") return [[name, value]]
+      return typeof value.value === "string" ? [[name, { _tag: "Shown", value: value.value }]] : []
+    }),
+  )
 }
 
 /**
@@ -2033,11 +2087,14 @@ function copiedValue(output: OutputView): string {
 function Outputs({
   outputs,
   startsFolded = false,
+  holdsRoom = false,
   fromEarlierRun = false,
 }: {
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
   /** Folded until the person opens them (`DocumentBlock.folds`). */
   readonly startsFolded?: boolean
+  /** With none, the bar's room is held, unseen, so the block doesn't grow when they come (`TaskFold` "log"). */
+  readonly holdsRoom?: boolean
   readonly fromEarlierRun?: boolean
 }) {
   const [open, setOpen] = useState(!startsFolded)
@@ -2045,7 +2102,16 @@ function Outputs({
   // Whose button was clicked last: an output's name, or Copy JSON's. It shows the check mark while the copy is Copied.
   const [last, setLast] = useState<string | typeof ALL>()
   const named = Object.entries(outputs)
-  if (named.length === 0) return null
+  if (named.length === 0)
+    return holdsRoom ? (
+      <div className="block-outputs-box" aria-hidden="true" style={{ visibility: "hidden" }}>
+        <div className="block-outputs-bar">
+          <button type="button" tabIndex={-1}>
+            View Outputs (0)
+          </button>
+        </div>
+      </div>
+    ) : null
   const copy = (what: string | typeof ALL, text: string) => {
     setLast(what)
     return copyText(text)

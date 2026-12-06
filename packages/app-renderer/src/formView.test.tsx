@@ -1624,7 +1624,7 @@ describe("FormView's labels", () => {
     expect([
       chip.querySelector('[data-state="failed"]')?.textContent,
       inside(chip).getByRole("button", {
-        name: `${said("Project")}: It can't be worked out: the field's error says why.`,
+        name: `${said("Project")}: It has no value: the field's error says why.`,
       }).title,
       // Its block isn't on the page, so it is text, not a link.
       chip.querySelector('[data-state="waiting"] [title]')?.getAttribute("title"),
@@ -1640,7 +1640,7 @@ describe("FormView's labels", () => {
       within("zone").querySelector('[data-state="linked"]')?.getAttribute("title"),
     ]).toEqual([
       drawn("Project"),
-      `${said("Project")}: It can't be worked out: the field's error says why. Click to enter a value.`,
+      `${said("Project")}: It has no value: the field's error says why. Click to enter a value.`,
       `${said("make_id.account")}: Waiting for make_id to run. Its block is hidden.`,
       `Enter a value in place of ${said("make_id.account")}`,
       said("Owner"),

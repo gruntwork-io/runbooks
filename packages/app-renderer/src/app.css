@@ -578,8 +578,9 @@
   .block-link {
     @apply rounded bg-warning-muted px-1 font-mono text-xs;
   }
+  /* The runbook's prose gives a link no background (github-markdown.css), as today's chip has one. */
   .block a.block-link {
-    @apply cursor-pointer text-warning-foreground underline underline-offset-2;
+    @apply cursor-pointer bg-warning-muted text-warning-foreground underline underline-offset-2;
   }
   /* A frame a link to its block focuses (blockLink.tsx): the theme's ring, for the keyboard's move alone. */
   .block:focus,
@@ -594,11 +595,12 @@
     @apply rounded bg-warning-muted px-1 text-xs;
   }
 
-  /* The buttons are today's (frame.tsx's Actions); a form's sit under a rule, as today's Submit. */
+  /* The buttons are today's (frame.tsx's Actions); a form's and a task's sit under a rule, as today's Submit and script blocks. */
   .block-actions {
     @apply flex flex-wrap items-center gap-2;
   }
-  .block[data-class="form"] .block-actions {
+  .block[data-class="form"] .block-actions,
+  .block[data-class="task"] > .block-body > .block-actions {
     @apply mt-6 border-t border-border pt-4;
   }
   .block .block-said,
@@ -876,6 +878,20 @@
   }
   .block-output-hidden {
     @apply cursor-help;
+  }
+
+  /* Fenced code in the runbook's text (markdown.tsx): today's Copy code button, over its top right corner while the pointer is over the code. */
+  .code-block {
+    @apply relative;
+  }
+  .code-block-copy {
+    @apply absolute top-2 right-2 cursor-pointer rounded-md border border-border bg-muted p-1.5 text-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-accent hover:text-foreground focus:opacity-100 focus:ring-1 focus:ring-ring focus:outline-none;
+  }
+  .code-block:hover .code-block-copy {
+    @apply opacity-100;
+  }
+  .code-block-copy svg {
+    @apply size-4;
   }
 
   /* Instruction mode's steps (frame.tsx's InstructionBody): each command as today's code box. */
@@ -1393,10 +1409,6 @@
   }
   .form-earlier-run > svg {
     @apply mr-1 inline size-3 align-[-2px];
-  }
-  /* The runbook's prose gives a link no background (github-markdown.css), as today's chip has one. */
-  .block .form-earlier-run a.block-link {
-    @apply bg-warning-muted;
   }
   /* A provider's message under the card's own sentence (authView.tsx), as plain text, its line breaks kept. */
   .block .auth-provider-words {

@@ -110,6 +110,19 @@ describe("launchArgument", () => {
       undefined,
     ],
     ["nothing with no arguments", ["Runbooks"], false, undefined],
+    // The installed `runbooks` passes its arguments on, `open` included.
+    ["the argument after open", ["Runbooks", "open", "./rb"], false, "./rb"],
+    ["the argument after open and a flag", ["Runbooks", "open", "--watch", "./rb"], false, "./rb"],
+    ["the argument after a flag and open", ["Runbooks", "--watch", "open", "./rb"], false, "./rb"],
+    [
+      "the argument after an unpackaged run's entry and open",
+      ["electron", "app-out/main/index.js", "open", "./rb"],
+      true,
+      "./rb",
+    ],
+    ["nothing after open alone", ["Runbooks", "open"], false, undefined],
+    ["a folder named open, written ./open", ["Runbooks", "./open"], false, "./open"],
+    ["a folder named open, after open", ["Runbooks", "open", "open"], false, "open"],
   ]
   it.each(cases)("takes %s", (_name, argv, defaultApp, expected) => {
     expect(launchArgument(argv, defaultApp)).toBe(expected)

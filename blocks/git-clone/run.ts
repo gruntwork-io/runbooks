@@ -64,9 +64,10 @@ import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cl
 import { labelInside } from "@runbooks/core/relative-path"
 import { SAFE_BARE_REPOSITORY_GIT_VERSION } from "@runbooks/core/domain/git/env"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
-import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
+import { tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
+import { tokenHost } from "@runbooks/core/domain/git/token-host"
 import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
@@ -109,9 +110,6 @@ type OutputKey = keyof typeof OUTPUTS
 export type CloneEvent = TaskEvent<OutputKey, CloneFindings>
 type Event = CloneEvent
 type GitEnv = Record<string, string | undefined>
-
-/** The GitLab host a `GITLAB_TOKEN` is for when `GITLAB_HOST` doesn't say. */
-const DEFAULT_GITLAB_HOST = "gitlab.com"
 
 /** How long a short git query (a version, a root, a remote) may take. */
 const QUERY_TIMEOUT_MS = 30_000
@@ -381,9 +379,9 @@ type CloneInput = TaskInput<"clone", CloneAnswer, GitCloneReferenced>
 /**
  * The token the clone sends, and as whom, for an https `url`: the git
  * credential the block names, if it is for the URL's host; else a
- * `GITHUB_TOKEN` for `GITHUB_HOST` (github.com when unset) or a
- * `GITLAB_TOKEN` for `GITLAB_HOST` (gitlab.com when unset), from the run's
- * environment. The provider decides the user name, never the host.
+ * `GITHUB_TOKEN` for `GITHUB_HOST` (github.com when unset or empty) or a
+ * `GITLAB_TOKEN` for `GITLAB_HOST` (gitlab.com when unset or empty), from
+ * the run's environment. The provider decides the user name, never the host.
  */
 const tokenFor = (url: string, input: CloneInput) => {
   const remote = parseGitRemoteUrl(url)
@@ -400,17 +398,17 @@ const tokenFor = (url: string, input: CloneInput) => {
   }
   const env = input.env
   const github = env.GITHUB_TOKEN === undefined ? "" : Redacted.value(env.GITHUB_TOKEN)
-  const githubHost =
-    env.GITHUB_HOST === undefined
-      ? DEFAULT_GITHUB_HOST
-      : tryNormalizeGitHubHost(Redacted.value(env.GITHUB_HOST))
+  const githubHost = tokenHost(
+    "github",
+    env.GITHUB_HOST === undefined ? undefined : Redacted.value(env.GITHUB_HOST),
+  )
   if (github !== "" && githubHost === host)
     return { token: github, username: gitCredentialUsername("github") }
   const gitlab = env.GITLAB_TOKEN === undefined ? "" : Redacted.value(env.GITLAB_TOKEN)
-  const gitlabHost =
-    env.GITLAB_HOST === undefined
-      ? DEFAULT_GITLAB_HOST
-      : tryNormalizeGitLabHost(Redacted.value(env.GITLAB_HOST))
+  const gitlabHost = tokenHost(
+    "gitlab",
+    env.GITLAB_HOST === undefined ? undefined : Redacted.value(env.GITLAB_HOST),
+  )
   if (gitlab !== "" && gitlabHost === host)
     return { token: gitlab, username: gitCredentialUsername("gitlab") }
   return undefined

@@ -1812,6 +1812,7 @@ function documentViewOf(
     tree: document.tree,
     blocks: document.blocks.map((node): DocumentBlock => {
       const { title, description, autoCollapse } = node.shared
+      const descriptionTree = description === undefined ? undefined : markdownTree(description)
       const { block } = node
       const noun =
         block.class === "display" && topLevel.has(node.index) ? block.page?.noun : undefined
@@ -1827,6 +1828,7 @@ function documentViewOf(
         span: node.span,
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
+        ...(descriptionTree === undefined ? {} : { descriptionTree }),
         ...(autoCollapse === undefined ? {} : { autoCollapse }),
       }
       const page = noun === undefined ? {} : { page: { noun } }
@@ -4281,6 +4283,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...(nextFiles === undefined ? {} : { nextFiles }),
           }
     const sources = fillSourcesOf(node)
+    const descriptionTree =
+      description === undefined ? undefined : fillMarkdown(description, sources).value
     // Props their schema refuses filled show as written, their trees too.
     const filled = shows === undefined ? undefined : filledProps(shows, sources)
     const shownProps =
@@ -4300,6 +4304,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       index: node.index,
       ...(title === undefined ? {} : { title: fill(title, sources).value }),
       ...(description === undefined ? {} : { description: fill(description, sources).value }),
+      ...(descriptionTree === undefined ? {} : { descriptionTree }),
       ...(shownProps === undefined ? {} : { props: shownProps }),
       ...(markdown === undefined ? {} : { markdown }),
       ...(values === undefined ? {} : { values }),

@@ -17,6 +17,9 @@ import { gitRemoteWebHost } from "./remote-url.ts"
 /** The default GitLab instance when no self-hosted instance is specified. */
 export const DEFAULT_GITLAB_BASE_URL = "https://gitlab.com"
 
+/** The host of DEFAULT_GITLAB_BASE_URL. */
+export const DEFAULT_GITLAB_HOST = new URL(DEFAULT_GITLAB_BASE_URL).host
+
 /**
  * Normalize a user-supplied GitLab instance URL (or bare host) into a clean
  * origin like `https://gitlab.example.com`. Tolerates a missing scheme
