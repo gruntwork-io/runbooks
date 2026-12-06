@@ -31,6 +31,9 @@ export interface PlanDirFile {
 /** A plan of testdata/test-fixtures/terragrunt-plans, by its path there, as the recording names it. */
 export const fixturePlan = (path: string): unknown => ({ fixture: path })
 
+/** How much of a folder the error for one with no summary quotes: a folder can be 50 KB. */
+const NAMED_CHARS = 400
+
 /**
  * `summarizePlanDir`, from the recording (the file's JSON): the summary of
  * `files`, or null for a folder with no plan and no report. Throws for a
@@ -46,7 +49,7 @@ export function recordedSummaries(
     const entry = recorded.find((r) => JSON.stringify(r.files) === key)
     if (entry?.summary === undefined)
       throw new Error(
-        `No summary is recorded for the plan folder ${key}. Add {"files": ...} to testdata/test-fixtures/plan-view/summaries.json, then run WRITE_PLAN_SUMMARIES=1 bun test packages/core/src/domain/plan/recordedSummaries.test.ts.`,
+        `No summary is recorded for the plan folder ${key.length > NAMED_CHARS ? `${key.slice(0, NAMED_CHARS)}…` : key}. Add {"files": ...} to testdata/test-fixtures/plan-view/summaries.json, then run WRITE_PLAN_SUMMARIES=1 bun test packages/core/src/domain/plan/recordedSummaries.test.ts.`,
       )
     return entry.summary
   }
