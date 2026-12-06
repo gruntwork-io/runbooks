@@ -203,7 +203,19 @@ export const AWS_FAKE: FakeScript = {
   },
   settingChecks,
   sourcesCheck,
-  missingFields: (method, missing) => `the ${method} method needs ${missing.join(", ")}`,
+  fieldProblems: ({ method, unknown, known, missing }) => {
+    const parts = [
+      ...(missing.length === 0 ? [] : [`the ${method} method needs ${missing.join(", ")}`]),
+      ...(unknown.length === 0
+        ? []
+        : [
+            `the ${method} method has no field ${unknown.join(", ")}: its fields are ${known.join(", ")}`,
+          ]),
+    ]
+    return parts.length === 0 ? undefined : parts.join("; ")
+  },
+  notAChoice: ({ value, choices }) =>
+    `there is no AWS profile ${debugQuoted(value)} in ~/.aws/config or ~/.aws/credentials: ${choices.length === 0 ? "there are no profiles" : `the profiles are ${choices.join(", ")}`}`,
   constraintsCheck,
   methods: [
     {

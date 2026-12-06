@@ -336,12 +336,34 @@ export interface FakeScript {
     readonly [field: string]: (value: string) => string | undefined
   }
   /**
-   * The words of the plugin's refusal of a sign-in that leaves out, or gives
-   * empty, fields its method needs, which it names all at once, in the
-   * method's order, before it checks the value of any. Absent, the first
-   * field is refused by its label, as "<label> is required."
+   * The words of the plugin's refusal of a sign-in's fields that aren't about
+   * one field's value: names its method lacks, fields it needs and doesn't
+   * get, a choice among fields (`FakeMethod.oneOf`) it answers in its own
+   * words. Checked before the value of any field, with the fields as the
+   * plugin reads them (`trimmedFields`), the names its method lacks as the
+   * plugin shows them and sorted, and the method's field names in order.
+   * None for a sign-in it takes. Absent: a name the method lacks is refused
+   * by itself, and the first field it needs by its label.
    */
-  readonly missingFields?: (method: string, missing: ReadonlyArray<string>) => string
+  readonly fieldProblems?: (found: {
+    readonly method: string
+    readonly fields: { readonly [name: string]: string }
+    readonly unknown: ReadonlyArray<string>
+    readonly known: ReadonlyArray<string>
+    readonly missing: ReadonlyArray<string>
+  }) => string | undefined
+  /**
+   * The words of the plugin's refusal of a value in a field that lists
+   * choices and takes no other, which the person typed: `choices` are the
+   * values it lists. Checked after the value of every other field. Absent:
+   * "<label> is not one of its choices."
+   */
+  readonly notAChoice?: (found: {
+    readonly method: string
+    readonly field: string
+    readonly value: string
+    readonly choices: ReadonlyArray<string>
+  }) => string
   /**
    * What the real plugin checks of every setting `configure` gets, as the
    * words of its refusal: a setting it doesn't have, or a value that is no
@@ -952,27 +974,47 @@ export const fakeCredentialPlugin =
           yield* checkConstraints(script, "signIn", wire.pins, wire.requirements)
           if (method.unavailable !== undefined)
             return yield* refusal(method.unavailable.kind, method.unavailable.message)
-          for (const name of Object.keys(wire.fields))
-            if (!method.fields.some((field) => field.name === name))
-              return yield* invalid(`${method.name} has no field ${name}.`)
+          const known = method.fields.map((field) => field.name)
           const fields = script.trimmedFields === true ? trimmedFieldsOf(wire.fields) : wire.fields
+          const unknown = Object.keys(wire.fields)
+            .filter((name) => !known.includes(name))
+            .map(shownName)
+            .sort()
           const missing = method.fields
             .filter((field) => field.required && (fields[field.name] ?? "") === "")
             .map((field) => field.name)
-          if (missing.length > 0 && script.missingFields !== undefined)
-            return yield* invalid(script.missingFields(method.name, missing))
+          const problems = script.fieldProblems?.({
+            method: method.name,
+            fields,
+            unknown,
+            known,
+            missing,
+          })
+          if (problems !== undefined) return yield* invalid(problems)
+          const lacked = Object.keys(wire.fields).find((name) => !known.includes(name))
+          if (lacked !== undefined) return yield* invalid(`${method.name} has no field ${lacked}.`)
           for (const field of method.fields) {
             const value = fields[field.name]
             if (field.required && (value === undefined || value === ""))
               return yield* invalid(`${field.label} is required.`)
-            if (value !== undefined && field.choices !== undefined)
-              if (!field.choices.some((choice) => choice.value === value))
-                return yield* invalid(`${field.label} is not one of its choices.`)
             const check = Object.hasOwn(script.fieldChecks ?? {}, field.name)
               ? script.fieldChecks?.[field.name]
               : undefined
             const refused = value === undefined || value === "" ? undefined : check?.(value)
             if (refused !== undefined) return yield* invalid(refused)
+          }
+          for (const field of method.fields) {
+            const value = fields[field.name]
+            if (value !== undefined && field.choices !== undefined)
+              if (!field.choices.some((choice) => choice.value === value))
+                return yield* invalid(
+                  script.notAChoice?.({
+                    method: method.name,
+                    field: field.name,
+                    value,
+                    choices: field.choices.map((choice) => choice.value),
+                  }) ?? `${field.label} is not one of its choices.`,
+                )
           }
           for (const group of method.oneOf ?? [])
             if (group.filter((name) => (fields[name] ?? "") !== "").length !== 1)
