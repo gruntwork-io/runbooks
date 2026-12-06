@@ -22,19 +22,10 @@ import type {
 import { SpawnError } from "@runbooks/core/errors"
 import { neverRejects } from "@runbooks/core/errors/bug"
 import { lineSplitter } from "./lineSplitter.ts"
-import { residentBytes } from "./residentMemory.ts"
+import { watchMemory } from "./watchMemory.ts"
 
 /** How often the spawner checks a run's log channel files for new lines. */
 const LOG_CHANNEL_POLL_MS = 100
-
-/**
- * How often the spawner reads the memory of a process that has a limit
- * (`SpawnOptions.maxMemoryBytes`). A reading by `ps` takes 1 to 2 ms. The
- * boilerplate CLI grows by about 3.5 GB a second, and one with a limit of
- * 1 GiB peaked at 1.12 to 1.20 GiB before it was stopped: the limit, and
- * what it takes between two readings.
- */
-const MEMORY_POLL_MS = 20
 
 /**
  * Past this much of lines the reader has yet to take, each counted as its
@@ -289,28 +280,11 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       // past it is killed at once: one that grows that fast has no grace to
       // spend, and what it holds is not worth cleaning up.
       let overMemory = false
-      /** Whether a reading of its memory is under way: one at a time. */
-      let measuring = false
-      const maxMemory = options?.maxMemoryBytes
-      const memoryTimer =
-        maxMemory === undefined
-          ? undefined
-          : setInterval(() => {
-              const pid = proc.pid
-              if (measuring || pid === undefined || exited) return
-              measuring = true
-              void residentBytes(pid).then((bytes) => {
-                measuring = false
-                // The process may have ended while it was read, and its pid gone to
-                // another: only one that has not been reaped is stopped.
-                if (bytes === undefined || bytes <= maxMemory) return
-                if (proc.exitCode !== null || proc.signalCode !== null) return
-                overMemory = true
-                clearInterval(memoryTimer)
-                killGroup("SIGKILL")
-              })
-            }, MEMORY_POLL_MS)
-      memoryTimer?.unref?.()
+      if (options?.maxMemoryBytes !== undefined)
+        watchMemory(proc, options.maxMemoryBytes, () => {
+          overMemory = true
+          killGroup("SIGKILL")
+        })
 
       const pipes = [proc.stdout, proc.stderr].filter((pipe) => pipe !== null)
       let pending = 0
@@ -420,7 +394,6 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         if (closedWith !== undefined) return
         closedWith = code
         if (tailTimer) clearInterval(tailTimer)
-        clearInterval(memoryTimer)
         drain()
       }
       proc.on("close", (code, signal) => {
