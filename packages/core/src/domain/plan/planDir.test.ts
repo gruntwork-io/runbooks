@@ -345,7 +345,7 @@ describe("readPlanDir's memory", () => {
 })
 
 describe("readPlanDir's bounds on what the files hold together", () => {
-  /** A plan of 500 resources of 100 short attributes each: 0.6 MB, and some 3 MB of JSON as a summary. */
+  /** A plan of 500 resources of 100 short attributes each: 0.6 MB, and 1.6 MB of JSON as a unit. */
   const dense = JSON.stringify({
     format_version: "1.2",
     resource_changes: Array.from({ length: 500 }, (_, i) => ({
@@ -371,7 +371,7 @@ describe("readPlanDir's bounds on what the files hold together", () => {
       readFileUpTo: () => Effect.succeed({ text: dense, truncated: false }),
     }
     const summary = await readSome(fs)
-    // Kept whole, they are 20 million attributes and 1.4 GB of JSON.
+    // Kept whole, they are 20 million attributes and 630 MB of JSON.
     const attributes = summary.units
       .flatMap((u) => u.resources)
       .reduce((sum, r) => sum + r.attributes.length, 0)
