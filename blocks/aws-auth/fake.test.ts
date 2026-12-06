@@ -27,6 +27,7 @@ describe("the AWS fake's refusal of a call's pins and requirements", () => {
     )
   })
 
+  // The plugin reads its pins from a map, so the one it names first varies; the fake takes them by name.
   it("stops at the first pin it refuses, taking them by name", async () => {
     const { session } = await openFake(AWS_FAKE)
     expect(await refused(session.detect([], { pins: { account: "1", zone: "x" } }))).toEqual(

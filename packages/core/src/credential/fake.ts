@@ -350,11 +350,19 @@ export interface FakeScript {
    */
   readonly settingChecks?: (settings: { readonly [setting: string]: string }) => string | undefined
   /**
-   * By level name: what the real plugin checks of a pin's value, as the
-   * words of its refusal, none for one it takes. A detect or sign-in whose
-   * pin it refuses answers `invalidParams` with them.
+   * What the real plugin checks of a call's pins and requirements, as the
+   * words of its refusal: a pin on a level it lacks or with a value it
+   * refuses, a requirement of a kind it doesn't check. A `detect` or `signIn`
+   * that gives such answers `invalidParams` with them, before anything else
+   * it checks. Pins come in level order, as a plugin that reads a map has no
+   * order to give. Absent: a pin on a level the script lacks and a requirement
+   * of a kind it doesn't list are refused in the fake's own words.
    */
-  readonly pinChecks?: { readonly [level: string]: (id: string) => string | undefined }
+  readonly constraintsCheck?: (
+    call: "detect" | "signIn",
+    pins: Wire.Pins,
+    requirements: ReadonlyArray<Wire.Requirement>,
+  ) => string | undefined
   /**
    * What the real plugin checks of an `env` source's prefix, as the words
    * of its refusal, none for one it reads. A detect with a source it
@@ -657,22 +665,22 @@ export const fakeCredentialPlugin =
           } satisfies Wire.ConfigureResult
         })
 
-      /** Pins at levels it declares, and requirements of kinds it checks; `invalidParams` otherwise. */
+      /** What the plugin refuses of the pins and requirements: `invalidParams` with its words. */
       const checkConstraints = (
         script: FakeScript,
+        call: "detect" | "signIn",
         pins: Wire.Pins,
         requirements: ReadonlyArray<Wire.Requirement>,
       ) =>
         Effect.gen(function* () {
-          for (const [level, id] of Object.entries(pins)) {
+          if (script.constraintsCheck !== undefined) {
+            const refused = script.constraintsCheck(call, pins, requirements)
+            if (refused !== undefined) return yield* invalid(refused)
+            return
+          }
+          for (const level of Object.keys(pins))
             if (!script.levels.some((declared) => declared.name === level))
               return yield* invalid(`The fake has no level ${level}.`)
-            const check = Object.hasOwn(script.pinChecks ?? {}, level)
-              ? script.pinChecks?.[level]
-              : undefined
-            const refused = check?.(id)
-            if (refused !== undefined) return yield* invalid(refused)
-          }
           for (const requirement of requirements)
             if (!script.requirements.includes(requirement.kind))
               return yield* invalid(`The fake checks no ${requirement.kind}.`)
@@ -857,7 +865,7 @@ export const fakeCredentialPlugin =
       const detect = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.DetectParams, params, "detect")
-          yield* checkConstraints(script, wire.pins, wire.requirements)
+          yield* checkConstraints(script, "detect", wire.pins, wire.requirements)
           for (const source of wire.sources) {
             const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
             const refused = prefix === "" ? undefined : script.prefixCheck?.(prefix)
@@ -943,6 +951,7 @@ export const fakeCredentialPlugin =
           const wire = yield* decodeParams(Wire.SignInParams, params, "signIn")
           const method = script.methods.find((offered) => offered.name === wire.method)
           if (method === undefined) return yield* invalid(`The fake has no method ${wire.method}.`)
+          yield* checkConstraints(script, "signIn", wire.pins, wire.requirements)
           if (method.unavailable !== undefined)
             return yield* refusal(method.unavailable.kind, method.unavailable.message)
           for (const name of Object.keys(wire.fields))
@@ -975,7 +984,6 @@ export const fakeCredentialPlugin =
             environment,
           )
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
-          yield* checkConstraints(script, wire.pins, wire.requirements)
 
           const chosen = method.chooses?.(fields, environment)
           const gone = staleOf(method, fields, environment)

@@ -108,6 +108,33 @@ const accountPinCheck = (id: string): string | undefined =>
     ? undefined
     : `the account pin is invalid: ${debugQuoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
 
+/**
+ * The plugin's check of a call's pins and requirements: the first pin it
+ * refuses, in level order (it reads a map, so has none), then any requirement,
+ * which AWS has no kind of. A level it lacks is shown as the first 64
+ * characters of its name.
+ */
+const constraintsCheck = (
+  _call: "detect" | "signIn",
+  pins: { readonly [level: string]: string },
+  requirements: ReadonlyArray<unknown>,
+): string | undefined => {
+  for (const [level, value] of Object.entries(pins).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
+    if (level === "account") {
+      const refused = accountPinCheck(value)
+      if (refused !== undefined) return refused
+    } else if (level === "role") {
+      if (value === "") return "the role pin is empty"
+    } else
+      return `pins has level ${debugQuoted(Array.from(level).slice(0, 64).join(""))}, but AWS's levels are account and role`
+  }
+  return requirements.length === 0
+    ? undefined
+    : "AWS sign-in takes no requirements: remove them from the request"
+}
+
 /** The longest SSO Start URL the plugin takes, in bytes. */
 const MAX_START_URL_BYTES = 2048
 
@@ -160,10 +187,7 @@ export const AWS_FAKE: FakeScript = {
   settingChecks,
   prefixCheck,
   missingFields: (method, missing) => `the ${method} method needs ${missing.join(", ")}`,
-  pinChecks: {
-    account: accountPinCheck,
-    role: (name) => (name === "" ? "the role pin is empty" : undefined),
-  },
+  constraintsCheck,
   methods: [
     {
       name: "credentials",
