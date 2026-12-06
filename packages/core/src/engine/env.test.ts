@@ -567,6 +567,7 @@ describe("a run's environment", () => {
           RUNBOOK_OUTPUT: expect.stringMatching(/^runbooks-run-\w+\/output$/),
           RUNBOOK_ENV: expect.stringMatching(/^runbooks-run-\w+\/env$/),
           GENERATED_FILES: expect.stringMatching(/^runbooks-run-\w+\/files$/),
+          RUNBOOK_PLAN_DIR: expect.stringMatching(/^runbooks-run-\w+\/plans$/),
         })
       }),
     )
@@ -664,6 +665,7 @@ describe("a run's environment", () => {
               RUNBOOK_OUTPUT: expect.stringMatching(/\/output$/),
               RUNBOOK_ENV: expect.stringMatching(/\/env$/),
               GENERATED_FILES: expect.stringMatching(/\/files$/),
+              RUNBOOK_PLAN_DIR: expect.stringMatching(/\/plans$/),
             },
           ])
         }),

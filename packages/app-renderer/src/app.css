@@ -802,7 +802,7 @@
     @apply mb-3;
   }
 
-  /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
+  /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on the panel's tint. */
   /* A task's outputs (frame.tsx's Outputs), as today's View Outputs: a bordered box, a bar that folds them, then the table. */
   .block-outputs-box {
     @apply rounded-sm border border-border;
@@ -831,15 +831,15 @@
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
   /* The list under today's table head (ViewOutputs.tsx), Name and Value, scrolling as one with the
-     head on top. Folded, the box shows neither. */
+     head on top, on the panel's tint. Folded, the box shows neither. */
   .block .block-outputs-list {
-    @apply max-h-96 overflow-y-auto border-t border-border bg-muted px-3 pb-3;
+    @apply max-h-96 overflow-y-auto border-t border-border bg-panel px-3 pb-3;
   }
   .block .block-outputs-list:has(> .block-outputs[hidden]) {
     @apply hidden;
   }
   .block .block-outputs-head {
-    @apply sticky top-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-muted pt-3 text-sm font-medium text-muted-foreground;
+    @apply sticky top-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-panel pt-3 text-sm font-medium text-panel-muted-foreground;
   }
   .block-outputs-head > span {
     @apply border-b border-border px-2 py-1;
@@ -856,7 +856,7 @@
     @apply flex items-start justify-between gap-2;
   }
   .block-output-copy {
-    @apply shrink-0 cursor-pointer p-1 text-muted-foreground hover:text-foreground;
+    @apply shrink-0 cursor-pointer p-1 text-panel-muted-foreground hover:text-foreground;
   }
   .block-output-value {
     @apply line-clamp-3 min-w-0;
@@ -869,7 +869,7 @@
     @apply font-normal text-foreground not-italic;
   }
   .block .block-outputs dd {
-    @apply break-all whitespace-pre-wrap text-muted-foreground;
+    @apply break-all whitespace-pre-wrap text-panel-muted-foreground;
   }
   .block .block-outputs :is(dt, dd):nth-last-child(-n + 2) {
     @apply border-b-0;
@@ -974,7 +974,8 @@
 
   /*
    * A block's source view (sourceView.tsx), as today's ViewSourceCode.tsx:
-   * a bordered row that opens on the file's facts and text, on muted.
+   * a bordered row that opens on the file's facts and text, on the panel's
+   * tint.
    */
   .source-view {
     @apply mt-3 rounded-sm border border-border;
@@ -1011,7 +1012,7 @@
     @apply ml-2;
   }
   .block .source-view-code {
-    @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-muted p-3 font-mono text-xs whitespace-pre;
+    @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-panel p-3 font-mono text-xs whitespace-pre;
   }
   /* A next run's facts in the head, from the next run (nextRun.tsx), beside the path. */
   .block .source-view-head .source-view-facts {

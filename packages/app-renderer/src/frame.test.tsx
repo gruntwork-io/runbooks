@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -3048,6 +3049,168 @@ describe("a task's default view", () => {
     )
     await userEvent.setup().click(screen.getByRole("button", { name: "Maximize logs" }))
     expect(screen.getByRole("dialog", { name: "Logs \u2013 set-up" })).toBeDefined()
+  })
+
+  describe("its plan", () => {
+    const counts = (fields: Record<string, number>) => ({
+      add: 0,
+      change: 0,
+      destroy: 0,
+      replace: 0,
+      import: 0,
+      forget: 0,
+      move: 0,
+      ...fields,
+    })
+    /** A unit that creates one resource. */
+    const creates = (name: string) => ({
+      name,
+      planned: true,
+      counts: counts({ add: 1 }),
+      resources: [{ address: "terraform_data.this", action: "create", attributes: [] }],
+      outputs: [],
+    })
+    /** live/app's lines, one in color, then live/db's; live/web has none. */
+    const log = {
+      run: "run-1",
+      offset: 0,
+      total: 3,
+      lines: [
+        "13:01:39 STDOUT [live/app] tofu: Plan: 1 to add, 0 to change, 0 to destroy.",
+        "\u001b[32m13:01:39 STDOUT [live/app] tofu: Saved the plan to: tfplan\u001b[0m",
+        "13:01:39 STDOUT [live/db] tofu: Plan: 1 to add, 0 to change, 0 to destroy.",
+      ].map((written) => ({ stream: "stdout", text: written, at: LOGGED_AT })),
+    }
+    const plan = {
+      summary: {
+        units: [creates("live/app"), creates("live/web")],
+        totals: counts({ add: 2 }),
+      },
+    }
+    /** The task as its run left it, with what its view has of the run: its log, and its plan unless it wrote none. */
+    const drawnWith = (left: { readonly log: typeof log; readonly plan?: typeof plan }) => {
+      const live = makeLiveStore()
+      live.set({
+        blocks: new Map([["plan", view("plan", { _tag: "Done", outcome: "success" }, left)]]),
+      })
+      render(
+        <FollowingContext value={{ ...followingViews(), live }}>
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [placed({ id: "plan", effects: ["process"] })],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+    }
+    const drawn = () => drawnWith({ log, plan })
+
+    it("is first at its foot, above its log, once its run has written one", () => {
+      drawn()
+      const foot = document.querySelector(".block-foot")
+      expect(foot?.firstElementChild?.getAttribute("data-testid")).toBe("view-plan")
+      expect(foot?.querySelector(".block-logs")).not.toBeNull()
+    })
+
+    it("has no View Plan for a run that wrote no plan, and still draws its log", () => {
+      drawnWith({ log })
+      expect(document.querySelector(".block-logs")).not.toBeNull()
+      expect(screen.queryByTestId("view-plan")).toBeNull()
+      expect(screen.queryByText("View Plan")).toBeNull()
+    })
+
+    // app.css styles a mark for an invisible character inside the block's card
+    // (`.block .next-run-invisible`), so the plan's has to be drawn in it.
+    it("draws the marks of a unit's invisible characters inside the block's card", async () => {
+      const hostile = { ...creates("live/a\u202eb"), counts: counts({ add: 1 }) }
+      drawnWith({ log, plan: { summary: { units: [hostile], totals: counts({ add: 1 }) } } })
+      const marks = [...document.querySelectorAll("mark.next-run-invisible")]
+      expect(marks.map((mark) => mark.textContent)).toEqual(["U+202E"])
+      for (const mark of marks) expect(mark.closest(".block")).not.toBeNull()
+    })
+
+    // app.css's `.block` draws a block's card, so Tailwind's `block` utility
+    // on a bar's segment would draw it as one: padded, bordered, tinted.
+    it("draws no part of its plan with the frame's `block` class", async () => {
+      drawn()
+      await userEvent.setup().click(screen.getByRole("button", { name: /^live\/app: / }))
+      const panel = document.querySelector('[data-testid="view-plan"]')
+      expect(panel?.querySelectorAll("[role=img] *").length).toBeGreaterThan(0)
+      expect(
+        [...(panel?.querySelectorAll(".block") ?? [])].map((part) => part.getAttribute("class")),
+      ).toEqual([])
+    })
+
+    it("shows only a unit's lines in its log, colored ones too, from Show in logs", async () => {
+      drawn()
+      const user = userEvent.setup()
+      await user.click(screen.getByRole("button", { name: /^live\/app: / }))
+      await user.click(screen.getByRole("button", { name: "Show in logs" }))
+      expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Find in logs" }).value).toBe(
+        "[live/app]",
+      )
+      expect(screen.getByText("Showing 2 of 3 lines")).toBeDefined()
+    })
+
+    it("has no Show in logs for a unit its log doesn't tag", async () => {
+      drawn()
+      await userEvent.setup().click(screen.getByRole("button", { name: /^live\/web: / }))
+      expect(screen.queryByRole("button", { name: "Show in logs" })).toBeNull()
+    })
+  })
+
+  // Today's ScriptBlock sets `data-panel-tone` on its panels' wrapper, and
+  // View Plan, View Outputs and View Source Code read it (bg-panel).
+  it("tints its foot's panels by how its latest run ended, and not while it runs or before it has run", () => {
+    const toneOf = (status: Record<string, unknown>) => {
+      const markup = page(
+        followingViews(
+          view("setup", status, { outputs: { region: { _tag: "Shown", value: "x" } } }),
+        ),
+        placed({ id: "setup", effects: ["process"] }),
+      )
+      // The foot's tone, or "none": its class and no tone.
+      const foot = /class="block-foot"(?: data-panel-tone="([a-z]+)")?/.exec(markup)
+      return foot === null ? "no foot" : (foot[1] ?? "none")
+    }
+    expect(toneOf({ _tag: "Done", outcome: "success" })).toBe("success")
+    expect(toneOf({ _tag: "Done", outcome: "warning", exitCode: 2 })).toBe("warn")
+    expect(toneOf({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } })).toBe("fail")
+    for (const status of [{ _tag: "Idle" }, { _tag: "Running" }])
+      expect(toneOf(status)).toBe("none")
+  })
+
+  it("draws its outputs and its source's text on the panel's tint, in the panel's gray", () => {
+    const css = readFileSync(new URL("./app.css", import.meta.url), "utf8")
+    /** The utilities the rules for `selector` apply, each rule's body in turn. */
+    const applied = (selector: string) => {
+      const bodies = css
+        .split(`  ${selector} {`)
+        .slice(1)
+        .map((rest) => rest.slice(0, rest.indexOf("}")))
+      if (bodies.length === 0) throw new Error(`app.css has no rule for ${selector}`)
+      return bodies.join("")
+    }
+    // The outputs' list and its sticky head, which must match it, and the source's text.
+    for (const body of [
+      ".block .block-outputs-list",
+      ".block .block-outputs-head",
+      ".block .source-view-code",
+    ]) {
+      expect(applied(body)).toContain(" bg-panel ")
+      expect(applied(body)).not.toContain("bg-muted")
+    }
+    for (const words of [
+      ".block .block-outputs dd",
+      ".block-output-copy",
+      ".block .block-outputs-head",
+    ]) {
+      expect(applied(words)).toContain("text-panel-muted-foreground")
+      expect(applied(words)).not.toContain("text-muted-foreground ")
+    }
   })
 
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {

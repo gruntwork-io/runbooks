@@ -166,6 +166,7 @@ describe("a command", () => {
       "RUNBOOK_INFO_LOG",
       "RUNBOOK_LOG",
       "RUNBOOK_OUTPUT",
+      "RUNBOOK_PLAN_DIR",
       "RUNBOOK_WARN_LOG",
     ])
   })

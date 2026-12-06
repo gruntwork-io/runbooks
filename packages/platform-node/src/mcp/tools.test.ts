@@ -93,6 +93,44 @@ const SCRIPTS: Readonly<Record<string, Script>> = {
     ),
 }
 
+/** A plan that creates the resources `after` gives by address. */
+const planCreating = (resources: ReadonlyArray<readonly [address: string, after: object]>) =>
+  JSON.stringify({
+    format_version: "1.2",
+    resource_changes: resources.map(([address, after]) => ({
+      address,
+      change: { actions: ["create"], before: null, after },
+    })),
+  })
+
+/** An address, a value and a unit folder, each with a character a reader doesn't see, or four. */
+const HOSTILE_ADDRESS = "aws_instance.web\u202e[evil]\u0000"
+const HOSTILE_VALUE = "x\u200b\u200b\u200by"
+const HOSTILE_UNIT = "live\u202e"
+
+/**
+ * What `<Plan command=...>` writes to `$RUNBOOK_PLAN_DIR`, as each file's path and text: `hostile`, one
+ * unit of a resource with a hidden character in its address, its value and its unit's name; `marked`,
+ * 200 resources of a 2,000 character address of a hidden character between each pair, as many of
+ * its 1,000 marks as the marking allows, which is 1.8 MB with them and 0.4 MB without.
+ */
+const PLAN_FILES: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  hostile: [
+    [`${HOSTILE_UNIT}/tfplan.json`, planCreating([[HOSTILE_ADDRESS, { name: HOSTILE_VALUE }]])],
+  ],
+  marked: [
+    [
+      "marked/tfplan.json",
+      planCreating(
+        Array.from(
+          { length: 200 },
+          (_, i) => [`${i}.${"a\u200b".repeat(1_000)}`, { name: "n" }] as const,
+        ),
+      ),
+    ],
+  ],
+}
+
 /** The toy registry, with `<Run>` running the script its `command` names; an output named `secret…` is sensitive. */
 const REGISTRY = {
   ...TOY_REGISTRY,
@@ -113,6 +151,25 @@ const REGISTRY = {
   }),
   /** A toy `<Run>` whose clean success finishes the session (`TaskBlock.finishesSession`). */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
+  /** A toy `<Run>` that leaves in `$RUNBOOK_PLAN_DIR` the plan files `PLAN_FILES` has for its `command`. */
+  Plan: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Plan",
+    run: (p, input) =>
+      Stream.fromEffectDrain(
+        Effect.gen(function* () {
+          const folder = input.env["RUNBOOK_PLAN_DIR"]
+          if (folder === undefined)
+            return yield* new TaskFailed({ message: "The run has no RUNBOOK_PLAN_DIR." })
+          const fs = yield* FileSystem
+          for (const [path, text] of PLAN_FILES[p.command ?? ""] ?? []) {
+            const at = `${Redacted.value(folder)}/${path}`
+            yield* fs.mkdir(at.slice(0, at.lastIndexOf("/")), { recursive: true })
+            yield* fs.writeFile(at, text)
+          }
+        }).pipe(Effect.mapError(() => new TaskFailed({ message: "The plan was not written." }))),
+      ),
+  }),
   /**
    * A block that renders its output, as Template does: `region.txt`, holding
    * the region it reads, which its run writes as the engine rendered it.
@@ -335,6 +392,9 @@ const LINKED_TEXT = [
   ].join("\n"),
 ].join("\n\n")
 
+/** A runbook whose blocks leave plans in `$RUNBOOK_PLAN_DIR` (`PLAN_FILES`). */
+const PLANNING = "/rb/planning.mdx"
+
 /** A runbook whose one block signs in to a git host, which a person may type. */
 const SIGNIN = "/rb/signin.mdx"
 
@@ -490,6 +550,10 @@ const FILES = () =>
       [SIGNIN]: '<GitLogin id="git" />',
       [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
       [CHANGING]: '<CloudLogin id="swap" account="111" />',
+      [PLANNING]: [
+        '<Plan id="hostile" command="hostile" />',
+        '<Plan id="marked" command="marked" />',
+      ].join("\n\n"),
       [NOTES]: [RUNBOOK_TEXT.split("\n\n")[0], '<Notes id="notes" inputsId={["config"]} />'].join(
         "\n\n",
       ),
@@ -1395,6 +1459,61 @@ describe("the MCP tools", () => {
         { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
         { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(1_000) } },
       ])
+    })
+  })
+
+  describe("a run's plan, which a script writes", () => {
+    const runPlan = async (mcp: Client, session: string, block: string) => {
+      await call(mcp, "run_block", { session, block })
+      return call(mcp, "wait_for_block", { session, block, timeoutMillis: 10_000 })
+    }
+
+    it("has each invisible character in its text marked in get_block and wait_for_block, as a block's view data has, where a window gets it as the engine holds it", async () => {
+      await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, PLANNING))
+        const waited = await runPlan(mcp, session, "hostile")
+        const got = await call(mcp, "get_block", { session, block: "hostile" })
+        const expected = {
+          unit: "live[U+202E]",
+          address: "aws_instance.web[U+202E][evil][U+0000]",
+          after: '"x[U+200B ×3]y"',
+        }
+        for (const answer of [waited.structured?.result.block, got.structured?.result]) {
+          const [unit] = answer.plan.summary.units
+          expect([
+            unit.name,
+            unit.resources[0].address,
+            unit.resources[0].attributes[0].after,
+          ]).toEqual([expected.unit, expected.address, expected.after])
+        }
+        for (const { text } of [waited, got])
+          for (const hidden of ["\u202e", "\u0000", "\u200b", "\\u0000", "\\u202e"])
+            expect(text).not.toContain(hidden)
+        const { plan } = await person((client) =>
+          client.GetBlock({ session, block: blockId("hostile") }),
+        ).then((view) => view as { plan?: { summary: { units: Array<{ name: string }> } } })
+        expect(plan?.summary.units[0]?.name).toBe(HOSTILE_UNIT)
+      })
+    })
+
+    it("is cut to fit LIMITS.maxPlanChars again once its marks have made it longer, its totals whole", async () => {
+      await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, PLANNING))
+        await runPlan(mcp, session, "marked")
+        // As the engine holds it, a window's, it fits with room to spare.
+        const live = await person((client) =>
+          client.GetBlock({ session, block: blockId("marked") }),
+        )
+        expect(JSON.stringify((live as { plan?: unknown }).plan).length).toBeLessThan(600_000)
+        const got = await call(mcp, "get_block", { session, block: "marked" })
+        expect(got.isError).toBe(false)
+        const summary = got.structured?.result.plan.summary
+        expect(JSON.stringify(summary).length).toBeLessThanOrEqual(1_048_576)
+        expect(summary.totals.add).toBe(200)
+        expect([summary.units[0].resources.length, summary.units[0].omittedResources]).toEqual([
+          0, 200,
+        ])
+      })
     })
   })
 
