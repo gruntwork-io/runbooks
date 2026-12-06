@@ -1,6 +1,7 @@
 import { Fragment } from "react"
 import type { PlanResourceChange } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
+import { ScriptText } from "../scriptText.tsx"
 import { planLines, type TokenKind } from "./planNotation.ts"
 import { wrapParts } from "./planView.ts"
 
@@ -27,7 +28,8 @@ const WRAPS_INSIDE: ReadonlySet<TokenKind> = new Set(["string", "heading", "comm
 /**
  * Text that wraps only at its spaces, and after a / . - _ or : in a long
  * word. A browser would also wrap a short word at its hyphen, as in-place, so
- * a word with one is kept whole.
+ * a word with one is kept whole. Each invisible character, line break and tab
+ * in it is drawn as a mark, as the text is one line (`ScriptText`).
  */
 export function Breakable({ text }: { text: string }) {
   return wrapParts(text).map((part, i) => (
@@ -37,10 +39,10 @@ export function Breakable({ text }: { text: string }) {
       {part.split(/(\S*-\S*)/).map((piece, j) =>
         j % 2 === 1 ? (
           <span key={j} className="whitespace-nowrap">
-            {piece}
+            <ScriptText text={piece} oneLine />
           </span>
         ) : (
-          piece
+          <ScriptText key={j} text={piece} oneLine />
         ),
       )}
     </Fragment>
@@ -69,7 +71,11 @@ export function PlanCode({ resource }: { resource: PlanResourceChange }) {
         >
           {line.tokens.map((token, j) => (
             <span key={j} className={cn(TOKEN_CLASS[token.kind])}>
-              {WRAPS_INSIDE.has(token.kind) ? <Breakable text={token.text} /> : token.text}
+              {WRAPS_INSIDE.has(token.kind) ? (
+                <Breakable text={token.text} />
+              ) : (
+                <ScriptText text={token.text} oneLine />
+              )}
             </span>
           ))}
         </div>

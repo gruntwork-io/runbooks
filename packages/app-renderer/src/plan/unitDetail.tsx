@@ -8,8 +8,14 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react"
-import type { PlanAction, PlanResourceChange, PlanUnit } from "@runbooks/core/protocol"
+import {
+  markedOneLine,
+  type PlanAction,
+  type PlanResourceChange,
+  type PlanUnit,
+} from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
+import { ScriptText } from "../scriptText.tsx"
 import { ACTION_FILL, ActionLabel, KEEP_COLORS } from "./actionMarks.tsx"
 import { CopyButton } from "./copyButton.tsx"
 import { Breakable, PlanCode } from "./planCode.tsx"
@@ -180,7 +186,7 @@ export function UnitDetail({
 
   return (
     <section
-      aria-label={unit.name}
+      aria-label={markedOneLine(unit.name)}
       className="overflow-hidden rounded-sm border border-border bg-panel"
     >
       {/* One row at any width: the tabs scroll sideways, and the buttons stay on the right. */}
@@ -189,7 +195,7 @@ export function UnitDetail({
           <div
             ref={tablistRef}
             role="tablist"
-            aria-label={`Changes in ${unit.name}`}
+            aria-label={`Changes in ${markedOneLine(unit.name)}`}
             className="relative flex min-w-0 flex-1 gap-x-1 overflow-x-auto [scrollbar-width:none]"
           >
             {tabs.map(({ key, text }, index) => {
@@ -240,11 +246,7 @@ export function UnitDetail({
           )}
         >
           {onShowInLogs && <ShowInLogsButton onClick={onShowInLogs} />}
-          <CopyButton
-            value={unit.name}
-            label={`Copy unit path ${unit.name}`}
-            className={HOVER_ON_PANEL}
-          />
+          <CopyButton value={unit.name} what="unit path" className={HOVER_ON_PANEL} />
         </span>
       </div>
 
@@ -324,7 +326,23 @@ function IgnoreBlock({ cause }: { cause: string | undefined }) {
   if (!cause) return "an ignore block"
   return (
     <>
-      the <span className="font-mono">{cause}</span> ignore block
+      the{" "}
+      <span className="font-mono">
+        <ScriptText text={cause} oneLine />
+      </span>{" "}
+      ignore block
+    </>
+  )
+}
+
+/** Why, in parentheses after the words it explains: nothing where the report gave none. */
+function Because({ reason }: { reason: string | undefined }) {
+  if (!reason) return null
+  return (
+    <>
+      {" ("}
+      <ScriptText text={reason} oneLine />
+      {")"}
     </>
   )
 }
@@ -350,24 +368,35 @@ function UnitMessage({
                 onClick={() => onOpenUnit(failedFirst)}
                 className="cursor-pointer font-mono underline underline-offset-2"
               >
-                {failedFirst}
+                <ScriptText text={failedFirst} oneLine />
               </button>
             ) : (
-              <span className="font-mono">{failedFirst}</span>
+              <span className="font-mono">
+                <ScriptText text={failedFirst} oneLine />
+              </span>
             )}
-            , which failed first{unit.reason ? ` (${unit.reason})` : ""}.
+            , which failed first
+            <Because reason={unit.reason} />.
           </p>
         ) : (
-          <p>Not planned: the run stopped early{unit.reason ? ` (${unit.reason})` : ""}.</p>
+          <p>
+            Not planned: the run stopped early
+            <Because reason={unit.reason} />.
+          </p>
         )
       ) : unit.result === "excluded" ? (
-        <p>Not planned: an {unit.reason || "exclude"} leaves it out of this run.</p>
+        <p>
+          Not planned: an <ScriptText text={unit.reason || "exclude"} oneLine /> leaves it out of
+          this run.
+        </p>
       ) : errorIgnored(unit) ? (
         <p>
           The plan failed, and <IgnoreBlock cause={unit.cause} /> let the run go on past its error.
         </p>
       ) : unit.error ? (
-        <p>The plan file could not be read: {unit.error}</p>
+        <p>
+          The plan file could not be read: <ScriptText text={unit.error} oneLine />
+        </p>
       ) : !unit.planned ? (
         <p>No plan was written for this unit.</p>
       ) : unit.errored ? (
@@ -384,12 +413,12 @@ function PlanFailed({ unit }: { unit: PlanUnit }) {
   return (
     <>
       <p>
-        The plan failed{unit.reason ? ` (${unit.reason})` : ""}.
-        {unit.cause ? " Terragrunt reported:" : ""}
+        The plan failed
+        <Because reason={unit.reason} />.{unit.cause ? " Terragrunt reported:" : ""}
       </p>
       {unit.cause && (
         <pre className="m-0 rounded-sm bg-panel-selected px-3 py-2.5 font-mono text-xs leading-[18px] whitespace-pre-wrap [overflow-wrap:anywhere]">
-          {unit.cause}
+          <ScriptText text={unit.cause} />
         </pre>
       )}
     </>
@@ -418,7 +447,7 @@ function ResourceList({
     // view next to whichever resource is picked.
     <nav
       ref={ref}
-      aria-label={`Resources in ${unit.name}`}
+      aria-label={`Resources in ${markedOneLine(unit.name)}`}
       className="border-b border-border py-1.5 @2xl:max-h-[28rem] @2xl:overflow-y-auto @2xl:border-r @2xl:border-b-0"
     >
       {group.items.map((item, itemIndex) => {
@@ -571,7 +600,7 @@ function OutputList({ unit }: { unit: PlanUnit }) {
 /** The outputs the plan lists, each signed. */
 function OutputItems({ unit }: { unit: PlanUnit }) {
   return (
-    <ul aria-label={`Outputs of ${unit.name}`} className="py-1.5">
+    <ul aria-label={`Outputs of ${markedOneLine(unit.name)}`} className="py-1.5">
       {unit.outputs.map((output) => {
         const { sign, className } = outputSign(output.action)
         return (
@@ -618,11 +647,7 @@ function ResourcePane({
             <Breakable text={parts.key} />
           </span>
         </span>
-        <CopyButton
-          value={resource.address}
-          label={`Copy address ${resource.address}`}
-          className={HOVER_ON_PANEL}
-        />
+        <CopyButton value={resource.address} what="address" className={HOVER_ON_PANEL} />
       </div>
       <PlanCode resource={resource} />
     </div>
