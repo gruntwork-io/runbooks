@@ -104,7 +104,7 @@ const regionCheck = (value: string): string | undefined =>
     : `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${NAME_RULE}`
 
 const NO_CLIENT =
-  "Google sign-in needs a Desktop app OAuth client, and this build has none. Give the block's clientId and clientSecret, or clientFile, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file."
+  "Google sign-in is not set up: it needs a Desktop app OAuth client. The block can give one, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file, or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET."
 
 const MISSING_SECRET =
   "Google issues a client secret with every Desktop app client, and a credential signed in without it can't be refreshed."
