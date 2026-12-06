@@ -172,6 +172,38 @@ describe("fitPlan", () => {
     expect(() => fitPlan({ ...full, units: [broken] }, 5_000)).toThrow("a bug")
   })
 
+  it("keeps the same units whether the ones it is not given are counted in the summary or were in it", () => {
+    // Thirty units of no changes, and the same summary with all but the first ten left out already and counted.
+    const names = Array.from({ length: 30 }, (_, i) => `n${String(i).padStart(2, "0")}`)
+    const entries = names.map((name) => ({ name, result: "failed" as const }))
+    const whole = summarizePlanDir([
+      {
+        relativePath: "report.json",
+        content: { json: entries.map(({ name, result }) => ({ Name: name, Result: result })) },
+      },
+    ])
+    if (whole === null) throw new Error("no summary")
+    const counted: PlanSummary = {
+      ...whole,
+      units: whole.units.slice(0, 10),
+      omittedUnits: 20,
+    }
+    // Every size at which the first ten are all that could be kept.
+    let kept = 0
+    for (let max = 200; max <= sizeOf(counted); max++) {
+      const fromWhole = fitPlan(whole, max)
+      const fromCounted = fitPlan(counted, max)
+      const same = fromWhole.units.length === fromCounted.units.length
+      expect([max, fromWhole.units.length, fromWhole.omittedUnits ?? 0]).toEqual([
+        max,
+        fromCounted.units.length,
+        fromCounted.omittedUnits ?? 0,
+      ])
+      if (same && fromWhole.units.length > 0) kept++
+    }
+    expect(kept).toBeGreaterThan(100)
+  })
+
   it("leaves the totals when no unit fits", () => {
     const fit = fitPlan(full, 10)
     expect(fit.units).toEqual([])
