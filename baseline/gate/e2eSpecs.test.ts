@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { E2E_SPECS, STEP_0_E2E_SPECS } from "../baseline.ts"
 import {
-  ASSERTION_HELPERS,
   definesHelper,
   E2E_COUNTERPARTS,
   exitCodeOf,
@@ -15,6 +14,7 @@ import {
   statementsOf,
   verdictOf,
 } from "./e2eSpecs.ts"
+import { ASSERTION_HELPERS } from "./fakes.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const sorted = (items: Iterable<string>) => [...items].sort((a, b) => a.localeCompare(b))
@@ -203,6 +203,7 @@ describe("the e2e specs' verdict", () => {
   await expectRunbook(page, "Walk")
   await expect(a).toBe(1)
   await expect(b).toBe(2)
+  await expect(true).toBe(true)
 })
 `
     const credit = (asserts: string) => ({ file: "e2e/a.spec.ts", test: "waits", asserts })
@@ -217,6 +218,7 @@ describe("the e2e specs' verdict", () => {
       ".toBe(1)",
       'await expectRunbook(page, "Walk")',
       "await expect(a).toBe(1)\nawait expect(b).toBe(2)",
+      "await expect(true).toBe(true)",
     ]
     const map = { "a.spec.ts": { covers: [...holding, ...none].map(credit) } }
     expect(verdictOf(map, () => LONG).stale).toEqual(
@@ -374,10 +376,10 @@ test.describe("consoleErrors, unset", () => {
       test: "fails on an error the test doesn't name",
       asserts: 'await page.evaluate(() => console.error("logged"))',
     }
-    const failingExpect = { ...failing, asserts: "expect(true).toBe(true)" }
+    const failingExpect = { ...failing, asserts: "expect(shown).toBe(true)" }
     const withExpect = CONTRACT.replace(
       "    test.fail()\n",
-      "    test.fail()\n    expect(true).toBe(true)\n",
+      "    test.fail()\n    expect(shown).toBe(true)\n",
     )
     expect(verdictOf({ "a.spec.ts": { covers: [twin] } }, () => CONTRACT).stale).toEqual([])
     expect(verdictOf({ "a.spec.ts": { covers: [failingExpect] } }, () => withExpect).stale).toEqual(

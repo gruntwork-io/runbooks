@@ -3346,6 +3346,59 @@ describe("a task's default view", () => {
     expect(outputs?.hidden).toBe(false)
   })
 
+  describe("outputs from an earlier run (BlockView.fromEarlierRun)", () => {
+    const WORDS = "From an earlier run: run again to refresh"
+    // What hovering the badge says, as today's has it.
+    const TITLE = "This was restored from an earlier run. What it describes may have changed since."
+    const DONE = { _tag: "Done", outcome: "success" }
+    const OUTPUTS = { subscription: { _tag: "Shown", value: "sub-old" } }
+    const drawn = (fields: Record<string, unknown>) =>
+      page(
+        followingViews(view("setup", DONE, { outputs: OUTPUTS, ...fields })),
+        placed({ id: "setup" }),
+      )
+    const times = (html: string, part: string) => html.split(part).length - 1
+
+    it("says so under the block's status and on its outputs' bar, whatever else the block shows", () => {
+      const html = drawn({ fromEarlierRun: true })
+      expect(times(html, WORDS)).toBe(2)
+      expect(times(html, `title="${TITLE}"`)).toBe(2)
+      // Under the status line, in a place of its own.
+      expect(html).toMatch(
+        /<p class="block-status">Done<\/p><div class="block-earlier-run"><span class="earlier-run-badge"[^>]*>.*?From an earlier run/,
+      )
+      // On the bar that folds the outputs, beside their count.
+      expect(html).toMatch(/View Outputs \(1\) <span class="earlier-run-badge"/)
+    })
+
+    it("says nothing of outputs a run of this session made", () => {
+      expect(times(drawn({}), WORDS)).toBe(0)
+      expect(drawn({})).not.toContain("earlier-run")
+    })
+
+    it("keeps the badge on the outputs' bar when the bar folds them", async () => {
+      render(
+        <FollowingContext
+          value={followingViews(view("setup", DONE, { outputs: OUTPUTS, fromEarlierRun: true }))}
+        >
+          <Markdown
+            document={{
+              tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+              blocks: [{ ...placed({ id: "setup" }), index: 0 }],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>,
+      )
+      const user = userEvent.setup()
+      const bar = screen.getByRole("button", { name: `View Outputs (1) ${WORDS}` })
+      await user.click(bar)
+      expect(bar.getAttribute("aria-expanded")).toBe("false")
+      expect(bar.textContent).toContain(WORDS)
+    })
+  })
+
   it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {
     const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, status, children }) => (
       <div className="toy">

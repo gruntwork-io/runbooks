@@ -1755,6 +1755,20 @@ export interface TaskBlock<
     p: P,
     resumed: ResumedRun,
   ) => Effect.Effect<Option.Option<Notice>, never, R>
+  /**
+   * Whether what it gives later blocks, here the repository it made and
+   * its outputs, stands for something outside the session that changes
+   * between sessions: a GitClone's folder and branch. A script task
+   * (`scripts`) that reads it, with `repository`, `envFrom`, a
+   * `git-credential` prop or an `{{ .outputs }}` template, or reads a
+   * script task that does, in the same ways, wrote outputs that describe
+   * it as it was. A resumed session takes those outputs back, and the
+   * engine marks them as from an earlier run (the protocol's
+   * `BlockView.fromEarlierRun`) until the block runs again. The mark only
+   * informs: nothing waits for it, and the outputs are still read. Absent:
+   * what it gives is not marked.
+   */
+  readonly outsideState?: true
   readonly shown?: ShownProps<P, S>
   /** Which of the props it shows are its messages (`TaskMessages`). Absent: none, so the window says its own words. */
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>
@@ -2039,6 +2053,15 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,
   ) => Option.Option<Omit<GitCredentialRef, "block">>
+  /**
+   * Whether its login stands for something outside the session that
+   * changes between sessions: the tenants and subscriptions an Azure
+   * sign-in chose among, or the account a git host token belongs to. As a
+   * task's `outsideState`, a script task that reads it wrote outputs that
+   * describe that as it was, which a resumed session marks as from an
+   * earlier run. Absent: its login is not marked.
+   */
+  readonly outsideState?: true
 }
 
 // ---------------------------------------------------------------------------

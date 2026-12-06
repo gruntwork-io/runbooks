@@ -133,6 +133,13 @@ export const LEDGER: ReadonlyArray<LedgerEntry> = [
     "blocks/dir-picker/block.test.ts",
     "names what its read does, for the trust prompt: it lists the folders under its root",
   ),
+  // The window draws no dropdown before trust, only the caption saying why. The block's own
+  // View test says so too, but the gate can't read a .tsx test as code (JSX).
+  of(["DirPicker"])(
+    ["trust"],
+    "e2e/dir-picker.spec.ts",
+    "root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back",
+  ),
 
   // Iframe
   of(["Iframe"])(
