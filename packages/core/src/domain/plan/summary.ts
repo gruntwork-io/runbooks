@@ -167,8 +167,9 @@ const MAX_OUTPUTS = 500
  */
 const MAX_TEXT_CHARS = 4096
 
-/** `text`, cut to MAX_TEXT_CHARS. */
-const bounded = (text: string): string => cutText(text, MAX_TEXT_CHARS)
+/** `text`, cut to MAX_TEXT_CHARS with … in the last place, as a value is cut. */
+const bounded = (text: string): string =>
+  text.length <= MAX_TEXT_CHARS ? text : `${cutText(text, MAX_TEXT_CHARS - 1)}…`
 
 /** Counts are built up as a plan is read, then given as `PlanCounts`. */
 type Counting = { -readonly [K in keyof PlanCounts]: number }
