@@ -44,6 +44,8 @@ const opened: string[] = []
 const ran: string[] = []
 /** The blocks whose document the guard ran a task of, and saw an output the script wrote. */
 const drewOutput: string[] = []
+/** The blocks whose document the guard ran a task of, and saw a unit, an address and a value of the plan it left. */
+const drewPlan: string[] = []
 
 /**
  * What a run of any script says: a line on each stream, with characters a
@@ -56,6 +58,40 @@ const RUN_LABELS = ["run.stdout", "run.stderr"]
  * declares, through `$RUNBOOK_OUTPUT`, as a real one does.
  */
 const OUTPUT_LABEL = "run.output"
+
+/**
+ * What a script that leaves a plan in `$RUNBOOK_PLAN_DIR` writes: a unit's
+ * name, a resource's address and an attribute's value, each a label then a
+ * right-to-left override, a zero-width space, a NUL and a line break, as
+ * escapes. A plan is a script's text too, whatever it holds.
+ */
+const PLAN_LABELS = ["plan.unit", "plan.address", "plan.value"]
+const PLAN_HIDDEN = "\u202E\u200B\u0000\n"
+const PLAN_UNIT = `${PLAN_LABELS[0]}${PLAN_HIDDEN}`
+const PLAN_JSON = JSON.stringify({
+  format_version: "1.2",
+  resource_changes: [
+    {
+      address: `${PLAN_LABELS[1]}${PLAN_HIDDEN}`,
+      change: {
+        actions: ["create"],
+        before: null,
+        after: { name: `${PLAN_LABELS[2]}${PLAN_HIDDEN}` },
+      },
+    },
+  ],
+})
+
+/** Leaves the plan (`PLAN_JSON`) in `dir`, the folder a script's `$RUNBOOK_PLAN_DIR` names, as a script would. */
+function leavePlan(files: ReturnType<typeof testFileSystem>, dir: string | undefined): void {
+  if (dir === undefined) return
+  const unit = `${dir}/${PLAN_UNIT}`
+  Effect.runSync(
+    files
+      .mkdir(unit, { recursive: true })
+      .pipe(Effect.andThen(files.writeFile(`${unit}/tfplan.json`, PLAN_JSON)), Effect.orDie),
+  )
+}
 
 /** How long the page may take to settle, and how long it must hold still to have. */
 const SETTLE_MILLIS = 8_000
@@ -139,17 +175,20 @@ function drawn(
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   // Each task runs twice, a failure and then an end that writes its outputs: `exit` is what the next spawn does.
   const ending = { exit: 1 }
-  const scripts = testBash(files, () => ({
-    prints: [
-      { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
-      { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
-    ],
-    outputs:
-      ending.exit === 0
-        ? document.outputs.map((name) => `${name}=${OUTPUT_LABEL}${INVISIBLE}`)
-        : [],
-    exit: ending.exit,
-  }))
+  const scripts = testBash(files, (spawn) => {
+    leavePlan(files, spawn.env["RUNBOOK_PLAN_DIR"])
+    return {
+      prints: [
+        { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
+        { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
+      ],
+      outputs:
+        ending.exit === 0
+          ? document.outputs.map((name) => `${name}=${OUTPUT_LABEL}${INVISIBLE}`)
+          : [],
+      exit: ending.exit,
+    }
+  })
   const served = serveEngine({
     registry,
     appVersion: "0.31.0",
@@ -195,7 +234,7 @@ function drawn(
       const raw = new Set<string>()
       const shown: string[] = []
       /** What the window draws now, a page and its portals, and its title, under `phase`. */
-      const labels = [...document.labels, ...RUN_LABELS, OUTPUT_LABEL]
+      const labels = [...document.labels, ...RUN_LABELS, OUTPUT_LABEL, ...PLAN_LABELS]
       const scan = (phase: string) => {
         for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
         const found = new Set<string>()
@@ -229,6 +268,21 @@ function drawn(
             )
         yield* settle
         scan(exit === 0 ? "after a run that ended well" : "after a run")
+      }
+      // The plan the scripts left, opened as far as clicks go: its panel, each unit, and each resource's changes.
+      for (const [step, panel, selector] of [
+        ["its panel", /View Plan/u, "button[aria-expanded='false']"],
+        ["each unit", /./u, "section[aria-label='Units'] button[aria-expanded='false']"],
+        ["each resource", /./u, "[aria-label^='Resources in'] button"],
+      ] as const) {
+        const targets = [...body.querySelectorAll<HTMLButtonElement>(selector)].filter(
+          (button) => !button.disabled && panel.test(button.textContent ?? ""),
+        )
+        for (const target of targets) {
+          yield* Effect.promise(() => user.click(target))
+          yield* settle
+          scan(`the plan, ${step}`)
+        }
       }
       // What a click draws that the page doesn't: an Iframe's page, which the person asks for.
       for (const load of buttons(/^Load page$/u)) {
@@ -356,6 +410,7 @@ describe("a runbook that hides characters in every text a block takes", () => {
       const { raw, shown } = await drawnInBothModes(document)
       if (RUN_LABELS.every((label) => shown.includes(label))) ran.push(document.block.name)
       if (shown.includes(OUTPUT_LABEL)) drewOutput.push(document.block.name)
+      if (PLAN_LABELS.every((label) => shown.includes(label))) drewPlan.push(document.block.name)
       expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
         block: document.block.name,
         fixture: document.fixture,
@@ -378,6 +433,10 @@ describe("the guard", () => {
 
   it("ran the scripts of the blocks that declare an output, and drew what they wrote to it", () => {
     expect(drewOutput).toEqual(expect.arrayContaining(["Command", "Check"]))
+  })
+
+  it("ran the scripts of the blocks that run one, and drew the plan they left, to a resource's changes", () => {
+    expect(drewPlan).toEqual(expect.arrayContaining(["Command", "Check"]))
   })
 
   it("opened each block in the registry, by name, and only those", () => {
