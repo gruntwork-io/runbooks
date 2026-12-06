@@ -170,10 +170,18 @@ export interface FakeScript {
    * at the level names one target has no other to refuse. A check reads
    * `refused` as it is then, so a test may refuse a target later, as a
    * login elsewhere can. Ids are compared without regard to case, and
-   * answered as they were asked.
+   * answered as they were asked. A target may be asked by its `domain`; it
+   * has its name in the answer only when it was reachable, as the plugin
+   * has the tenant's only once az gave a token for it.
+   *
+   * What it answers for what is not listed or refused, as the plugin does:
+   * an id the level does not list is `noAccess` (az says it has never
+   * heard of the tenant), a domain no target has is `unknown`, and a
+   * service principal's refusal is `noAccess`, for it has no person to sign
+   * in again.
    *
    * Unlike the plugin, it answers at once: no concurrency limit, no
-   * overall deadline, and no `az` to ask.
+   * overall deadline, and no `az` to ask, so it sorts no text az gives.
    */
   readonly reach?: {
     readonly level: string
@@ -196,8 +204,9 @@ export interface FakeScript {
     readonly silent?: ReadonlyArray<string>
     /**
      * A regular expression, as source, that an id of the level matches: a
-     * tenant's GUID. `reach` answers `unknown` for an id that does not, and
-     * `signInTo` refuses it. Absent: any text is an id.
+     * tenant's GUID, or its domain. `reach` answers `unknown` for an id that
+     * does not, "neither an id nor a domain", and `signInTo` refuses it with
+     * `invalidParams`. Absent: any text is an id.
      */
     readonly idPattern?: string
   }
@@ -760,32 +769,36 @@ export const fakeCredentialPlugin =
           return {
             targets: wire.ids.map((id, at): Wire.ReachTarget => {
               if (pattern !== undefined && !pattern.test(id))
-                return { id, status: "unknown", message: `ids[${at}] is not a ${wire.level} id` }
-              const target = namedTarget(script, wire.level, id)
-              // A tenant the sign-in lists nothing of, which no refusal says more about.
-              if (target === undefined)
                 return {
                   id,
                   status: "unknown",
-                  message: id.includes(".")
-                    ? `no tenant in this sign-in has the domain ${id}`
-                    : "The fake could not get a token for it.",
+                  message: `ids[${at}] is neither a ${wire.level} id nor a domain`,
                 }
+              const target = namedTarget(script, wire.level, id)
+              // A domain no tenant of the sign-in has, which no refusal says more about.
+              if (target === undefined && id.includes("."))
+                return {
+                  id,
+                  status: "unknown",
+                  message: `no tenant in this sign-in has the domain ${id}`,
+                }
+              // An id az has never heard of, as AADSTS90002 says: the sign-in has no access to it.
+              if (target === undefined)
+                return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
+              // An id asked by its domain maps to a tenant, and so to a name, only once az gave a token.
+              const named = (reachable: boolean) =>
+                reachable || lowerCase(id) === lowerCase(target.id) ? { name: target.name } : {}
               if (!mayReach(script, state.login, wire.level, target.id))
                 return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
               if (
                 checks.silent?.some((silent) => lowerCase(silent) === lowerCase(target.id)) === true
               )
-                return {
-                  id,
-                  status: "unknown",
-                  name: target.name,
-                  message: "no answer within 30s",
-                }
+                return { id, status: "unknown", ...named(false), message: "no answer within 30s" }
               const status = refusalOf(script, state.login, wire.level, target.id)
-              return status === undefined
-                ? { id, status: "reachable", name: target.name }
-                : { id, status, name: target.name, message: REFUSED_WORDS[status] }
+              if (status === undefined) return { id, status: "reachable", ...named(true) }
+              // A service principal has no person to sign in again: what refuses it is no access.
+              const shown = state.login.kind === "servicePrincipal" ? "noAccess" : status
+              return { id, status: shown, ...named(false), message: REFUSED_WORDS[shown] }
             }),
           }
         })
@@ -799,7 +812,7 @@ export const fakeCredentialPlugin =
           const wire = yield* decodeParams(Wire.SignInToParams, params, "signInTo")
           const checks = yield* reachLevel(script, "signInTo", wire.level)
           if (checks.idPattern !== undefined && !new RegExp(checks.idPattern).test(wire.id))
-            return yield* invalid(`signInTo: id is not a ${wire.level} id.`)
+            return yield* invalid(`signInTo: id is neither a ${wire.level} id nor a domain.`)
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
           const target = namedTarget(script, wire.level, wire.id)
