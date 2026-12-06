@@ -430,13 +430,24 @@ const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyAr
     }
   })
 
-/** A sign-in's fields: the method's defaults as the view shows them, then what the client sent. */
-const signInFields = (method: MethodView, given: Fields): Fields => ({
-  ...Object.fromEntries(
-    Object.entries(method.defaults).map(([name, value]) => [name, Redacted.make(value)]),
-  ),
-  ...given,
-})
+/**
+ * A sign-in's fields: the block's defaults for the method's fields, those of
+ * a secret field too, which no view shows and only a sign-in carries, then
+ * what the client sent.
+ */
+const signInFields = (method: MethodView, request: CredentialRequest, given: Fields): Fields => {
+  const defaults = Object.hasOwn(request.methodDefaults, method.name)
+    ? request.methodDefaults[method.name]
+    : undefined
+  return {
+    ...Object.fromEntries(
+      Object.entries(defaults ?? {})
+        .filter(([name]) => method.fields.some((field) => field.name === name))
+        .map(([name, value]) => [name, Redacted.make(value)]),
+    ),
+    ...given,
+  }
+}
 
 /** The methods a sign-in may use: every one its provider does not mark unavailable. */
 const available = (methods: ReadonlyArray<MethodView>): ReadonlyArray<MethodView> =>
@@ -2271,7 +2282,7 @@ export function makeCredentials(
               credential,
               provider,
               method.name,
-              signInFields(method, action.fields),
+              signInFields(method, requestOf(credential), action.fields),
               picked.chosen,
             )
             return accepted

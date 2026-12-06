@@ -1700,7 +1700,10 @@ export interface CredentialRequest {
   readonly methods: Option.Option<Arr.NonEmptyReadonlyArray<string>>
   /** The method the view opens on, when the block offers it and it is available. */
   readonly defaultMethod: Option.Option<string>
-  /** Field defaults per sign-in method: sso: { startUrl, region }. */
+  /**
+   * Field defaults per sign-in method: sso: { startUrl, region }. A view
+   * shows none of a secret field's, and a sign-in sends it with the rest.
+   */
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
   /**
    * How the auth view draws each sign-in method, by method name: the
