@@ -1373,7 +1373,8 @@ describe("interactionRequired", () => {
       `${"n".repeat(199)}…`,
     )
     // A mark of 11 characters, 188 more and the ellipsis make 200, and the cut leaves the mark whole.
-    const cut = (await interactionOf({ ...needs, name: "\u202e".repeat(2) + "n".repeat(300) }))?.name
+    const cut = (await interactionOf({ ...needs, name: "\u202e".repeat(2) + "n".repeat(300) }))
+      ?.name
     expect(cut).toBe("[U+202E ×2]" + "n".repeat(188) + "…")
     expect(cut).toHaveLength(200)
   })

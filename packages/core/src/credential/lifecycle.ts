@@ -19,7 +19,7 @@ import {
 import { IconName } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { cutText } from "../cut-text.ts"
-import { markedInvisible } from "../document/invisible.ts"
+import { markedInvisible, markedOneLine, startMarkedWithin } from "../document/invisible.ts"
 import { TreeNode } from "../document/tree.ts"
 import { FieldChoices, Identity, Level, Method, ReachStatus, Target } from "./provider.ts"
 
@@ -85,6 +85,23 @@ export function unmetName(name: string): string {
  */
 export function targetText(text: string): string {
   return text.length <= MAX_ROW_NAME ? text : `${cutText(text, MAX_ROW_NAME - 1)}…`
+}
+
+/**
+ * A provider's name for a target, as every client gets it: one line, each
+ * invisible character, tab and line break written as a mark that names its
+ * code point (`markedOneLine`), cut to MAX_ROW_NAME with "…", never inside
+ * a mark or half a character. A window, a log and an agent alike read it
+ * without a character that reorders or hides the text around it.
+ */
+export function shownTargetName(text: string): string {
+  if (text.length <= MAX_ROW_NAME) {
+    const marked = markedOneLine(text)
+    if (marked.length <= MAX_ROW_NAME) return marked
+  }
+  // A start past MAX_ROW_NAME marks to more than that, so the rest of a long text is never read.
+  const start = cutText(text, MAX_ROW_NAME)
+  return `${markedOneLine(startMarkedWithin(start, MAX_ROW_NAME - 1, markedOneLine))}…`
 }
 
 /**

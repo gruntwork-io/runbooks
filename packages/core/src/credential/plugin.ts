@@ -32,7 +32,12 @@
  */
 import path from "node:path"
 import { Effect, Exit, Layer, Option, Redacted, Schema, Scope, Semaphore, Stream } from "effect"
-import { CredentialError, Requirement } from "@runbooks/blocks-core/contract"
+import {
+  CredentialError,
+  MAX_REACH_ID,
+  reachIdIssue,
+  Requirement,
+} from "@runbooks/blocks-core/contract"
 import { MIN_SECRET_LENGTH, redactSecrets } from "../domain/vcs/redact.ts"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
@@ -65,6 +70,8 @@ import {
   type SignInPrompt,
   type Target,
 } from "./provider.ts"
+import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
+import { shownTargetName } from "./lifecycle.ts"
 import { isOwnerOnly, modeText } from "./stateDir.ts"
 
 /**
@@ -269,10 +276,37 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
 
 const RequirementsData = Schema.Array(Requirement)
 const ToolData = Schema.Struct({ tool: Schema.String, installUrl: Schema.String })
-const InteractionData = Schema.Struct({ level: Schema.String, id: Schema.String })
+const InteractionData = Schema.Struct({
+  level: Schema.String,
+  id: Schema.String,
+  name: Schema.optionalKey(Schema.String),
+})
 const decodeIdentity = Schema.decodeUnknownEffect(Schema.toCodecJson(Identity))
 const decodeInfo = Schema.decodeUnknownEffect(Schema.toCodecJson(ProviderInfo))
 const decodeExpiry = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.DateTimeUtc))
+
+/**
+ * The target an `interactionRequired` names, as the app takes it: its id
+ * and level are what the provider is asked about, so one the app would not
+ * ask about (past `MAX_REACH_ID` characters, empty, or with a control or
+ * invisible character) names nothing, and the error is a refusal as any
+ * other. Its name, which a person reads, is marked and cut
+ * (`shownTargetName`). The provider's line may be a megabyte, and each
+ * client gets what is kept here.
+ */
+function interactionOf(data: unknown): NonNullable<CredentialError["interaction"]> | undefined {
+  const named = Option.getOrUndefined(Schema.decodeUnknownOption(InteractionData)(data))
+  if (named === undefined) return undefined
+  const { level, id, name } = named
+  if (
+    level.length > MAX_REACH_ID ||
+    id === "" ||
+    reachIdIssue(id) !== undefined ||
+    INVISIBLE_CHARACTER.test(id)
+  )
+    return undefined
+  return { level, id, ...(name === undefined ? {} : { name: shownTargetName(name) }) }
+}
 
 /**
  * Opens the provider of the credential block `config` serves, backed by
@@ -392,9 +426,7 @@ export const openPluginProvider = (
         Schema.decodeUnknownOption(RequirementsData)(error.data["unmet"]),
       )
       const tool = Option.getOrUndefined(Schema.decodeUnknownOption(ToolData)(error.data))
-      const interaction = Option.getOrUndefined(
-        Schema.decodeUnknownOption(InteractionData)(error.data),
-      )
+      const interaction = interactionOf(error.data)
       return new CredentialError({
         kind: error.kind,
         message,
@@ -403,7 +435,7 @@ export const openPluginProvider = (
           ? { tool: { name: tool.tool, installUrl: tool.installUrl } }
           : {}),
         ...(error.kind === "interactionRequired" && interaction !== undefined
-          ? { interaction: { level: interaction.level, id: interaction.id } }
+          ? { interaction }
           : {}),
       })
     }

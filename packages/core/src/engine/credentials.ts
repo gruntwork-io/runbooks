@@ -151,6 +151,7 @@ import {
   type MethodView,
   providerWords,
   type ReachRow,
+  shownTargetName,
   signInFixes,
   TRANSITIONS,
   unmetName,
@@ -1749,7 +1750,7 @@ export function makeCredentials(
         ...(current === undefined ? {} : { current }),
         needsSignIn: {
           id: interaction.id,
-          name: named?.name ?? interaction.id,
+          name: shownTargetName(named?.name ?? interaction.name ?? interaction.id),
           message: error.message,
         },
         toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },

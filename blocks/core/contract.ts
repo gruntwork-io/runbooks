@@ -1869,8 +1869,18 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   unmetMore: Schema.optionalKey(LeftOut),
   /** For `toolMissing`: the tool and where to get it. */
   tool: Schema.optionalKey(Schema.Struct({ name: Schema.String, installUrl: Schema.String })),
-  /** For `interactionRequired`: the target, at `level`, that the person must sign in to before this sign-in can use it. */
-  interaction: Schema.optionalKey(Schema.Struct({ level: Schema.String, id: Schema.String })),
+  /**
+   * For `interactionRequired`: the target, at `level`, that the person must
+   * sign in to before this sign-in can use it, with its `name` when the
+   * provider gives one (marked and cut as `shownTargetName` has it).
+   */
+  interaction: Schema.optionalKey(
+    Schema.Struct({
+      level: Schema.String,
+      id: Schema.String,
+      name: Schema.optionalKey(Schema.String),
+    }),
+  ),
   /**
    * For a detection that checks a login at several targets in turn, as
    * GitAuth's does at each git host: the targets whose login was refused,

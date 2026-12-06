@@ -468,6 +468,7 @@ export const fakeCredentialPlugin =
               kind: "interactionRequired",
               level,
               id: target.id,
+              name: target.name,
             })
           : Effect.void
       }
