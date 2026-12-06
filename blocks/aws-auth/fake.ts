@@ -32,38 +32,13 @@
  * - Local Profile `fake-dev`: as the static key's user.
  */
 import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
+import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 
 /** The longest region name the plugin takes, in bytes. */
 const MAX_REGION_LENGTH = 32
 
 /** The longest refused value the plugin shows: a longer one is more likely a key pasted into the wrong box. */
 const MAX_SHOWN_LENGTH = 20
-
-/** What Rust's `{:?}` writes for these characters in a string. */
-const ESCAPED: { readonly [char: string]: string } = {
-  "\n": "\\n",
-  "\r": "\\r",
-  "\t": "\\t",
-  "\0": "\\0",
-  '"': '\\"',
-  "\\": "\\\\",
-}
-
-/**
- * `text` in quotes as Rust's `{:?}` writes it, which the plugin's refusal
- * shows: a control, format or separator character, or a combining mark,
- * that has no name above is written `\u{code}`.
- */
-const quoted = (text: string): string =>
-  `"${Array.from(text)
-    .map((char) =>
-      Object.hasOwn(ESCAPED, char)
-        ? ESCAPED[char]
-        : /[\p{C}\p{Z}\p{Mn}\p{Me}]/u.test(char) && char !== " "
-          ? `\\u{${char.codePointAt(0)?.toString(16)}}`
-          : char,
-    )
-    .join("")}"`
 
 /**
  * Why the plugin refuses `value` as a region (`Region::parse`): lower-case
@@ -79,7 +54,7 @@ const notARegion = (value: string): string | undefined => {
   )
     return undefined
   const length = Array.from(value).length
-  const shown = length <= MAX_SHOWN_LENGTH ? quoted(value) : `a ${length}-character value`
+  const shown = length <= MAX_SHOWN_LENGTH ? debugQuoted(value) : `a ${length}-character value`
   return `${shown} is not an AWS region name like us-east-1`
 }
 
@@ -125,13 +100,13 @@ const settingChecks = (settings: { readonly [setting: string]: string }): string
 const prefixCheck = (prefix: string): string | undefined =>
   /^[A-Z][A-Z0-9_]*_$/.test(prefix)
     ? undefined
-    : `the env source's prefix ${quoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
+    : `the env source's prefix ${debugQuoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
 
 /** The plugin's check of an account pin: 12 digits. It shows the first 32 characters. */
 const accountPinCheck = (id: string): string | undefined =>
   /^[0-9]{12}$/.test(id)
     ? undefined
-    : `the account pin is invalid: ${quoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
+    : `the account pin is invalid: ${debugQuoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
 
 /** The longest SSO Start URL the plugin takes, in bytes. */
 const MAX_START_URL_BYTES = 2048
