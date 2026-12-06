@@ -6,6 +6,7 @@
  * however it is kept.
  */
 import { describe, expect, it } from "bun:test"
+import { PEAK_MIB_SOURCE } from "../../test-utils/peakMemory.ts"
 
 const DOMAIN = import.meta.dirname
 
@@ -16,6 +17,7 @@ const DOMAIN = import.meta.dirname
  */
 const CHILD = `
 import { Effect, Layer, Stream } from "effect"
+${PEAK_MIB_SOURCE}
 const { FileSystem } = await import("${DOMAIN}/../../services/FileSystem.ts")
 const { testFileSystem } = await import("${DOMAIN}/../../test-utils/TestFileSystem.ts")
 const { readPlanDir } = await import("${DOMAIN}/planDir.ts")
@@ -37,7 +39,7 @@ const text = (() => {
   bytes[at++] = 0x5d
   return bytes.toString("latin1", 0, at)
 })()
-const made = Math.round(process.resourceUsage().maxRSS / 1024)
+const made = peakMiB()
 const entries = Array.from({ length: files }, (_, k) => ({
   path: "/run/plans/u" + k + "/report.json",
   relativePath: "u" + k + "/report.json",
@@ -53,7 +55,7 @@ const fs = {
 const read = await Effect.runPromise(readPlanDir("/run/plans").pipe(Effect.provide(Layer.succeed(FileSystem, fs))))
 const summary = read._tag === "Some" ? read.value : undefined
 console.log(JSON.stringify({
-  peakMiB: Math.round(process.resourceUsage().maxRSS / 1024),
+  peakMiB: peakMiB(),
   madeMiB: made,
   units: summary?.units.length,
   omittedUnits: summary?.omittedUnits ?? 0,
