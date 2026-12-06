@@ -3480,7 +3480,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       approval: expect.any(String),
       block: blockId("azure"),
       action: "SignInTo",
-      target: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
+      target: { level: "tenant", id: FABRIKAM, name: FABRIKAM_NAME },
     })
   })
 
