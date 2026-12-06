@@ -1793,6 +1793,22 @@ function nestedMarkdownOf(
 /** What a read of `block`'s view data may do (`ViewData.does`), for a block that declares it. */
 const viewDataDoesOf = (block: AnyBlock): string | undefined => viewDataOf(block)?.does
 
+/**
+ * The tree of `node`'s description, `description` as written or filled
+ * (`tree`), where the window's frame draws a description. A configured
+ * display block's frame draws none: its view draws all of itself
+ * (`drawsItself`), and its own `description` prop's tree is in `markdown`.
+ * A misconfigured one shows a header, which draws it.
+ */
+const descriptionTreeOf = (
+  node: BlockNode,
+  description: string | undefined,
+  tree: (description: string) => TreeNode | undefined,
+): TreeNode | undefined =>
+  description === undefined || (node._tag === "Configured" && node.class === "display")
+    ? undefined
+    : tree(description)
+
 /** The session's document as a window renders it, each block's props as `readBlocks` encoded them. */
 function documentViewOf(
   document: RunbookDocument,
@@ -1812,7 +1828,7 @@ function documentViewOf(
     tree: document.tree,
     blocks: document.blocks.map((node): DocumentBlock => {
       const { title, description, autoCollapse } = node.shared
-      const descriptionTree = description === undefined ? undefined : blockMarkdownTree(description)
+      const descriptionTree = descriptionTreeOf(node, description, blockMarkdownTree)
       const { block } = node
       const noun =
         block.class === "display" && topLevel.has(node.index) ? block.page?.noun : undefined
@@ -4283,8 +4299,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...(nextFiles === undefined ? {} : { nextFiles }),
           }
     const sources = fillSourcesOf(node)
-    const descriptionTree =
-      description === undefined ? undefined : fillMarkdown(description, sources).value
+    const descriptionTree = descriptionTreeOf(
+      node,
+      description,
+      (text) => fillMarkdown(text, sources).value,
+    )
     // Props their schema refuses filled show as written, their trees too.
     const filled = shows === undefined ? undefined : filledProps(shows, sources)
     const shownProps =

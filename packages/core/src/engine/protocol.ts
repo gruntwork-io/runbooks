@@ -1978,7 +1978,8 @@ export const ShownView = Schema.Struct({
    * With `description`, its tree, filled (`DocumentBlock.descriptionTree`),
    * each value text in it, never markdown. Absent when it nests too deep
    * to draw, or is longer than `MAX_BLOCK_MARKDOWN_CHARS` as written, and
-   * then the window shows `description`, not the block's tree.
+   * then the window shows `description`, not the block's tree. Absent for
+   * a configured display block, whose view draws its own markdown props.
    */
   descriptionTree: Schema.optionalKey(TreeNode),
   /**
@@ -2351,6 +2352,8 @@ const placedBlock = {
    * window walks (`markdownTree`), as a field's description is: absent
    * with no description, and when it nests too deep to draw or is longer
    * than `MAX_BLOCK_MARKDOWN_CHARS`, which the window shows as its text.
+   * Absent for a configured display block, which draws no description
+   * under a header: its view draws its own markdown props (`markdown`).
    */
   descriptionTree: Schema.optionalKey(TreeNode),
   autoCollapse: Schema.optionalKey(Schema.Boolean),
