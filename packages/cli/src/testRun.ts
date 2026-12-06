@@ -1644,19 +1644,15 @@ const openInProcess =
       })
     })
 
-/**
- * One test case, in the session `open` gives it: its inputs entered, then
- * each step in order, then its assertions. However it ends, its report
- * says how; the session closes with the scope.
- */
-export const runCase = <R extends Registry, E, Q>(
+/** One test case, begun at `started`, as `runCase` runs it. */
+const runCaseFrom = <R extends Registry, E, Q>(
+  started: bigint,
   options: CaseOptions<R>,
   loaded: Loaded,
   test: TestCase,
   open: OpenCase<E, Q>,
-): Effect.Effect<TestCaseReport, never, FileSystem | Exclude<Q, Scope.Scope>> =>
+) =>
   Effect.gen(function* () {
-    const started = yield* Clock.monotonicTimeNanos
     const notBuilt = notBuiltForFile(loaded.testFile) ?? notBuiltForCase(test)
     if (notBuilt !== undefined) return yield* failedCase(test.name, started, notBuilt)
     // As today's runner: every input is drawn before anything runs.
@@ -1751,12 +1747,26 @@ export const runCase = <R extends Registry, E, Q>(
       steps: reports,
       assertions,
     } satisfies TestCaseReport
-  }).pipe(
-    Effect.scoped,
-    // Anything the engine or the file system refuses fails this test case, not the run.
-    Effect.catchCause((cause) =>
-      Effect.flatMap(Clock.monotonicTimeNanos, (now) =>
-        failedCase(test.name, now, `runbooks test could not run it: ${Cause.pretty(cause)}`),
+  })
+
+/**
+ * One test case, in the session `open` gives it: its inputs entered, then
+ * each step in order, then its assertions. However it ends, its report
+ * says how, with the time it ran from its start; the session closes with
+ * the scope.
+ */
+export const runCase = <R extends Registry, E, Q>(
+  options: CaseOptions<R>,
+  loaded: Loaded,
+  test: TestCase,
+  open: OpenCase<E, Q>,
+): Effect.Effect<TestCaseReport, never, FileSystem | Exclude<Q, Scope.Scope>> =>
+  Effect.flatMap(Clock.monotonicTimeNanos, (started) =>
+    runCaseFrom(started, options, loaded, test, open).pipe(
+      Effect.scoped,
+      // Anything the engine or the file system refuses fails this test case, not the run.
+      Effect.catchCause((cause) =>
+        failedCase(test.name, started, `runbooks test could not run it: ${Cause.pretty(cause)}`),
       ),
     ),
   )
