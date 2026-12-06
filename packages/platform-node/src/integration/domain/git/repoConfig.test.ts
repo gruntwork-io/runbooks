@@ -574,6 +574,31 @@ describe("a checkout's own git config and hooks (real git)", () => {
     }
   }
 
+  /**
+   * `op`, run with the temporary folder set to `folder` (TMPDIR), as a user
+   * can set it: where the empty folder of a git that runs in no repository
+   * is made.
+   */
+  async function withTemporaryFolder<A>(folder: string, op: () => Promise<A>): Promise<A> {
+    const before = process.env.TMPDIR
+    process.env.TMPDIR = folder
+    try {
+      return await op()
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = before
+    }
+  }
+
+  /**
+   * Where the temporary folder can be, from a checkout: the empty folder is
+   * made in it, so git finds the checkout looking up from there.
+   */
+  const TEMPORARY_FOLDERS: ReadonlyArray<readonly [string, (checkout: string) => string]> = [
+    ["a folder in the checkout", (checkout) => path.join(checkout, "tmp")],
+    ["the checkout's own folder", (checkout) => checkout],
+  ]
+
   describe("over http, to a server that asks for a login", () => {
     let server: http.Server
     let url: string
@@ -700,6 +725,40 @@ describe("a checkout's own git config and hooks (real git)", () => {
       const listed = await startedByHookOf(repo, () => run((git) => git.listRemoteRefs(url)))
       expect(listed._tag).toBe("Failure")
     })
+
+    for (const [where, temporaryFolderOf] of TEMPORARY_FOLDERS) {
+      it(`lists a remote's refs with no credential helper of the checkout the temporary folder is in (${where}), and the user's still`, async () => {
+        const temporary = temporaryFolderOf(repo)
+        fs.mkdirSync(temporary, { recursive: true })
+        plain(repo, ["config", "credential.helper", `!${marker("repo-helper")}`])
+        await plainMayFailAsync(temporary, ["ls-remote", "--refs", url])
+        expect(ran("repo-helper")).toBe(true)
+        clearMarks()
+
+        fs.appendFileSync(globalConfig, `[credential]\n\thelper = !${marker("user-helper")}\n`)
+        const listed = await withTemporaryFolder(temporary, () =>
+          run((git) => git.listRemoteRefs(url)),
+        )
+        expect(listed._tag).toBe("Failure")
+        expect(ran("repo-helper")).toBe(false)
+        expect(ran("user-helper")).toBe(true)
+      })
+
+      it(`lists the refs of the URL it is given, not of the one the checkout the temporary folder is in (${where}) rewrites it to`, async () => {
+        const temporary = temporaryFolderOf(repo)
+        fs.mkdirSync(temporary, { recursive: true })
+        const planted = path.join(tmp, "planted.git")
+        plain(tmp, ["init", "-q", "--bare", planted])
+        plain(repo, ["push", "-q", planted, "main:planted"])
+        plain(repo, ["config", `url.${planted}.insteadOf`, url])
+        expect(plain(temporary, ["ls-remote", "--refs", url])).toContain("refs/heads/planted")
+
+        const listed = await withTemporaryFolder(temporary, () =>
+          run((git) => git.listRemoteRefs(url)),
+        )
+        expect(listed._tag).toBe("Failure")
+      })
+    }
   })
 
   it("reads a config value where Runbooks runs, not in the checkout it was started in", async () => {
@@ -729,6 +788,27 @@ describe("a checkout's own git config and hooks (real git)", () => {
       await startedByHookOf(repo, () => run((git) => git.configValue("http.extraHeader"))),
     ).toEqual(Result.succeed("X-User: yes"))
   })
+
+  for (const [where, temporaryFolderOf] of TEMPORARY_FOLDERS) {
+    it(`reads a config value from the user's config, not from the checkout the temporary folder is in (${where})`, async () => {
+      const temporary = temporaryFolderOf(repo)
+      fs.mkdirSync(temporary, { recursive: true })
+      plain(repo, ["config", "http.extraHeader", "X-Hostile: 1"])
+      expect(plain(temporary, ["config", "--get", "http.extraHeader"])).toBe("X-Hostile: 1\n")
+      expect(
+        await withTemporaryFolder(temporary, () =>
+          run((git) => git.configValue("http.extraHeader")),
+        ),
+      ).toEqual(Result.succeed(undefined))
+
+      fs.appendFileSync(globalConfig, "[http]\n\textraHeader = X-User: yes\n")
+      expect(
+        await withTemporaryFolder(temporary, () =>
+          run((git) => git.configValue("http.extraHeader")),
+        ),
+      ).toEqual(Result.succeed("X-User: yes"))
+    })
+  }
 
   // Runbooks names the repository a git works in by the folder it runs it in.
   // A variable that names one makes every git work in that repository instead.
