@@ -55,10 +55,11 @@ export const openFake = async (
   options: {
     readonly environment?: { readonly [name: string]: string }
     readonly files?: { readonly [path: string]: string }
+    readonly folders?: ReadonlyArray<string>
     readonly settings?: { readonly [name: string]: string }
   } = {},
 ): Promise<{ readonly session: FakeSession; readonly configured: FakeAnswer }> => {
-  const files = testFileSystem({ ...options.files }, [STATE_DIR])
+  const files = testFileSystem({ ...options.files }, [STATE_DIR, ...(options.folders ?? [])])
   const plugin = await Effect.runPromise(
     fakeCredentialPlugin(() => script)(options.environment ?? {}).pipe(
       Effect.provideService(FileSystem, files),

@@ -216,3 +216,60 @@ describe("the Google fake's gcloud source", () => {
     }
   })
 })
+
+describe("the Google fake's service account key file", () => {
+  const KEY = "fake-google-key-0001"
+  const fileOn = (options: Parameters<typeof openFake>[1] = {}) => openFake(GOOGLE_FAKE, options)
+
+  it("reads the key from the file, expanding a leading ~ to HOME, else USERPROFILE", async () => {
+    for (const [environment, path] of [
+      [{ HOME: "/home/me" }, "~/keys/sa.json"],
+      [{ HOME: "/home/me/" }, "~/keys/sa.json"],
+      [{ HOME: " ", USERPROFILE: "/home/me" }, " ~/keys/sa.json "],
+      [{}, "/home/me/keys/sa.json"],
+    ] as const) {
+      const { session } = await fileOn({
+        environment,
+        files: { "/home/me/keys/sa.json": `${KEY}\n` },
+      })
+      expect(await session.signIn("service_account", { keyFile: path })).toMatchObject({
+        result: { principal: "fake-deployer@fake-project-prod.iam.gserviceaccount.com" },
+      })
+    }
+  })
+
+  it("refuses a path that is not absolute, and a ~ with no home to expand", async () => {
+    const { session } = await fileOn({ environment: { HOME: "/home/me" } })
+    for (const path of ["rel.json", "~x/k.json", "./k.json"])
+      expect(await refused(session.signIn("service_account", { keyFile: path }))).toEqual(
+        invalid(`keyFile must be an absolute path, not ${path}`),
+      )
+    const homeless = await fileOn({ environment: { HOME: "", USERPROFILE: "\t" } })
+    expect(
+      await refused(homeless.session.signIn("service_account", { keyFile: "~/k.json" })),
+    ).toEqual(invalid("keyFile starts with ~, but no home directory is set to expand it"))
+  })
+
+  it("says why a file can't be read: absent is notSignedIn, a folder or a large file invalidParams", async () => {
+    const { session } = await fileOn({
+      environment: { HOME: "/home/me" },
+      files: { "/big.json": "x".repeat(65537), "/ok.json": KEY },
+      folders: ["/keys"],
+    })
+    const read = (path: string) => refused(session.signIn("service_account", { keyFile: path }))
+    expect(await read("/home/me/missing.json")).toEqual({
+      kind: "notSignedIn",
+      message: "keyFile /home/me/missing.json: the file does not exist",
+    })
+    expect(await read("~/missing.json")).toEqual({
+      kind: "notSignedIn",
+      message: "keyFile /home/me/missing.json: the file does not exist",
+    })
+    expect(await read("/keys")).toEqual(
+      invalid("keyFile /keys: the file is a directory, FIFO, socket or device, not a regular file"),
+    )
+    expect(await read("/big.json")).toEqual(
+      invalid("keyFile /big.json: the file is larger than 65536 bytes"),
+    )
+  })
+})
