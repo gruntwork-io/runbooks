@@ -37,8 +37,12 @@
  * sign-in to Fake Fabrikam ends that and leaves the tenant it chose as it
  * was.
  *
- * Unlike the plugin, it runs no `az`, reads no certificate, takes no tenant
- * by its domain or subscription by its name, checks a role at any scope,
+ * It takes a pin of the tenant by its domain as well as its id, and a login
+ * whose tenant wants the person, pinned by the domain, is answered by the
+ * domain as written, with no name, as the plugin does.
+ *
+ * Unlike the plugin, it runs no `az`, reads no certificate, takes no
+ * subscription by its name, checks a role at any scope,
  * gives a run a federated token in ARM_CLIENT_SECRET (the plugin gives
  * ARM_USE_CLI and no token), gives ARM_ENVIRONMENT only for a block that
  * names a cloud (the plugin gives the cloud `az` is in), and gives a run

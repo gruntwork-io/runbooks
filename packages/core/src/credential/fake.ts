@@ -460,7 +460,9 @@ export const fakeCredentialPlugin =
 
       /**
        * `interactionRequired` for a target the person has to sign in to first,
-       * naming it by its display name, with `message` or the plugin's words for a commit.
+       * naming it by its display name, with `message` or the plugin's words for
+       * a commit. A pin that named the target by its domain, `written`, is
+       * answered by that domain as written, with no name, as the plugin does.
        */
       const needsInteraction = (
         script: FakeScript,
@@ -468,9 +470,16 @@ export const fakeCredentialPlugin =
         level: string,
         target: Wire.Target,
         message?: string,
+        written?: string,
       ) => {
         const status = refusalOf(script, login, level, target.id)
         if (status !== "needsMfa" && status !== "needsSignIn") return Effect.void
+        if (written !== undefined && written !== target.id)
+          return refusal("interactionRequired", message ?? `Sign in to ${written} to use it.`, {
+            kind: "interactionRequired",
+            level,
+            id: written,
+          })
         const name = namedTarget(script, level, target.id)?.name ?? target.name
         return refusal("interactionRequired", message ?? `Sign in to ${name} to use it.`, {
           kind: "interactionRequired",
@@ -505,10 +514,17 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           if (login.expired === true)
             return yield* refusal("expired", "The login has expired: sign in again.")
-          for (const [level, id] of Object.entries(pins))
+          // A pin may name a target by its domain, as written: the checks take its id.
+          const ids = Object.fromEntries(
+            Object.entries(pins).map(([level, id]) => [
+              level,
+              namedTarget(script, level, id)?.id ?? id,
+            ]),
+          )
+          for (const [level, id] of Object.entries(ids))
             if (!mayReach(script, login, level, id))
               return yield* refusal("pinMismatch", `The login cannot reach ${level} ${id}.`)
-          for (const [level, id] of Object.entries(pins))
+          for (const [level, id] of Object.entries(ids))
             if (login.targets?.[level] !== undefined && login.targets[level] !== id)
               return yield* refusal(
                 "pinMismatch",
@@ -527,12 +543,13 @@ export const fakeCredentialPlugin =
               unmet,
             })
           const selected = new Map<string, Wire.Target | null>()
-          for (const [level, id] of Object.entries({ ...login.targets, ...pins })) {
+          for (const [level, id] of Object.entries({ ...login.targets, ...ids })) {
             const target = targetOf(script, level, id)
             if (target !== undefined) selected.set(level, target)
           }
           for (const [level, target] of selected)
-            if (target !== null) yield* needsInteraction(script, login, level, target)
+            if (target !== null)
+              yield* needsInteraction(script, login, level, target, undefined, pins[level])
           return selected
         })
 
