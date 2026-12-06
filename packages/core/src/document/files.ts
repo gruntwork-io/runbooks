@@ -72,8 +72,9 @@ export type FileFact =
   | { readonly _tag: "Unreadable"; readonly path: string }
   /**
    * Over one of `RUNBOOK_FILE_LIMITS`, at `path`: the file or the folder too
-   * deep, or the folder named, for its file count or total bytes. Nothing
-   * of it is kept.
+   * deep, or the folder named, for its file count or total bytes, or the
+   * file where the files a block names pass the inputs it may read (`inputs`,
+   * which the parse finds). Nothing of it is kept.
    */
   | { readonly _tag: "OverLimit"; readonly limit: RunbookFileLimit; readonly path: string }
 
@@ -91,6 +92,15 @@ export const RUNBOOK_FILE_LIMITS = {
   entries: 2000,
   /** Folders inside the one named, one in another. */
   depth: 16,
+  /**
+   * Distinct inputs (`{{ .inputs.<name> }}`) the files a block names read
+   * between them, which the parse makes of the files, not the loader. A
+   * file holds tens of thousands, each its own, and a runbook any number
+   * of blocks. The most a template folder in testdata/ reads is 10, and the
+   * most variables a boilerplate.yml there declares is 52, so this is
+   * nearly 20 times the larger.
+   */
+  inputs: 1000,
 } as const
 
 export type RunbookFileLimit = keyof typeof RUNBOOK_FILE_LIMITS
