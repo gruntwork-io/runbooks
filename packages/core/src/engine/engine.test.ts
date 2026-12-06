@@ -5367,6 +5367,27 @@ describe("what a block shows, filled", () => {
     )
   })
 
+  it("keeps the tree of a description for a display block the frame draws a header for: one misconfigured, whose errors show in place of its view", async () => {
+    await withEngine(
+      '<Note id="bad" description="**Careful**" confirmationText="" />',
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const { blocks } = yield* rb.document
+        expect(blocks[0]?._tag).toBe("Misconfigured")
+        expect(blocks[0]?.descriptionTree).toEqual({
+          type: "root",
+          children: [
+            {
+              type: "paragraph",
+              children: [{ type: "strong", children: [{ type: "text", value: "Careful" }] }],
+            },
+          ],
+        })
+      }),
+    )
+  })
+
   it("fills a display block's props and every block's title from the forms it reads and the outputs given, and logs each change", async () => {
     const strong: TreeNode = { type: "strong", children: [{ type: "text", value: "Hi" }] }
     const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
@@ -5380,7 +5401,6 @@ describe("what a block shows, filled", () => {
         index: 2,
         title: `**Hi** ${name}`,
         description,
-        descriptionTree: paragraph({ type: "text", value: description }),
         props: { title: `**Hi** ${name}`, description, confirmationText: built },
         markdown: {
           title: paragraph(strong, { type: "text", value: ` ${name}` }),
@@ -5431,6 +5451,8 @@ describe("what a block shows, filled", () => {
           },
         })
         expect(blocks[3]).not.toHaveProperty("markdown")
+        // A display block's frame draws no description, its view the markdown prop: no tree of the shared one.
+        expect(blocks[2]).not.toHaveProperty("descriptionTree")
 
         // Until its first Submit, a form's readers get it as it starts.
         yield* rb.set("config", { name: "[Grace](https://evil)", token: "tok-FAKE-IN-77c" })

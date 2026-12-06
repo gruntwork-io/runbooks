@@ -250,6 +250,8 @@ describe("Admonition", () => {
       markdown: { title: deploy("{{ .inputs.env }}"), description: docs },
     })
     expect(block).not.toHaveProperty("markdown.confirmationText")
+    // Its frame draws none of it, so no tree of the shared description is sent beside its own prop's.
+    expect(block).not.toHaveProperty("descriptionTree")
     // The shared title and description are filled as text: the frame shows no header for it.
     const filledTitle = "**Deploy** to [prod](https://evil.example) <img src=x>"
     expect(shown).toEqual([
@@ -257,8 +259,6 @@ describe("Admonition", () => {
         index: 0,
         title: filledTitle,
         description: "See [the docs](https://example.com).",
-        // Its own description prop's tree, which the shared description's is as well.
-        descriptionTree: docs,
         props: {
           type: "warning",
           title: filledTitle,
