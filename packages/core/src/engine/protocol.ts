@@ -454,7 +454,8 @@ export const LIMITS = {
    * passes it is stopped, and fails its run and its diff, naming this
    * limit: a template that repeats its text takes 3.7 GB in under a second,
    * before the render's folder is measured (`maxRenderedBytes`) or its
-   * time is up (`previewTimeLimitMillis`).
+   * time is up (`previewTimeLimitMillis`). Not on Windows, where the
+   * spawner reads no process's memory.
    */
   maxRenderMemoryBytes: 1_073_741_824,
   /**

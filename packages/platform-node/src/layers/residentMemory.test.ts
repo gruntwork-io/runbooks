@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { procStatusBytes, psBytes, residentBytes, tasklistBytes } from "./residentMemory.ts"
+import { procStatusBytes, psBytes, residentBytes } from "./residentMemory.ts"
 
 describe("what each platform's tool says of a process's memory", () => {
   it("reads VmRSS from /proc/<pid>/status, in KiB", () => {
@@ -20,18 +20,6 @@ describe("what each platform's tool says of a process's memory", () => {
     expect(psBytes("")).toBeUndefined()
     expect(psBytes("  RSS\n  24576\n")).toBeUndefined()
     expect(psBytes("ps: no such process")).toBeUndefined()
-  })
-
-  it("reads the last field of tasklist's row, whatever separates its thousands", () => {
-    const row = (memory: string) => `"boilerplate.exe","1234","Console","1","${memory}"\r\n`
-    expect(tasklistBytes(row("123,456 K"))).toBe(123_456 * 1024)
-    expect(tasklistBytes(row("123.456 K"))).toBe(123_456 * 1024)
-    expect(tasklistBytes(row("123 456 Ko"))).toBe(123_456 * 1024)
-    expect(tasklistBytes(row("N/A"))).toBeUndefined()
-    expect(
-      tasklistBytes("INFO: No tasks are running which match the specified criteria.\r\n"),
-    ).toBe(undefined)
-    expect(tasklistBytes("")).toBeUndefined()
   })
 })
 
@@ -56,6 +44,10 @@ describe("residentBytes, on this platform", () => {
     } finally {
       child.kill()
     }
+  })
+
+  it("reads nothing on Windows, whatever the process", async () => {
+    expect(await residentBytes(process.pid, "win32")).toBeUndefined()
   })
 
   it("reads nothing of a process that has ended", async () => {

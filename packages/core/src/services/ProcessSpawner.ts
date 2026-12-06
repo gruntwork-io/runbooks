@@ -32,8 +32,9 @@ export interface SpawnOptions {
    * the processes it starts. The spawner reads it as the process runs, not
    * on every allocation: a process that passes the limit is stopped at the
    * next reading, with SIGKILL, so it may hold what it allocated since the
-   * reading before as well. Where a reading fails, the process is not
-   * stopped. The stop shows as `SpawnedProcess.overMemoryLimit`.
+   * reading before as well. Where a reading fails, and on Windows, where
+   * none is made, the process is not stopped. The stop shows as
+   * `SpawnedProcess.overMemoryLimit`.
    */
   readonly maxMemoryBytes?: number
 }
