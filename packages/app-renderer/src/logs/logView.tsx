@@ -36,6 +36,10 @@
  *   plain text, without its escape sequences (`copyButton.tsx`).
  * - Download Logs: the whole log as raw (`.log`) or structured (`.json`)
  *   lines, which Electron asks the person where to save (`download.ts`).
+ * - Show only a unit's lines, as View Plan's Show in logs asks through the
+ *   view's handle (`LogViewHandle.showLinesWith`), as today's: the log
+ *   opens on a search for the text as typed, matching case, with only the
+ *   matching lines shown. Closing that search gives back the reader's own.
  *
  * The log's lines stay text in the page (`terminalText.tsx`), so find in page
  * searches them as it searches the runbook; the view's own words (its
@@ -57,10 +61,12 @@ import {
 } from "lucide-react"
 import {
   type ReactNode,
+  type Ref,
   useContext,
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -108,6 +114,16 @@ interface LogFind {
   readonly invalid: boolean
   /** Where the current match is. Null starts the next search where the reader is. */
   readonly anchor: LogPosition | null
+  /**
+   * The reader's own query and options, and the pattern they last parsed
+   * to, while Show in logs has put its search in their place. Closing that
+   * search untouched brings them back. Editing its query or setting an
+   * option makes it the reader's, as it stands.
+   */
+  readonly own: Pick<
+    LogFind,
+    "query" | "matchCase" | "regex" | "onlyMatching" | "pattern" | "invalid"
+  > | null
 }
 
 const NO_SEARCH: LogFind = {
@@ -119,6 +135,16 @@ const NO_SEARCH: LogFind = {
   pattern: null,
   invalid: false,
   anchor: null,
+  own: null,
+}
+
+/** What a block asks of its log: View Plan's Show in logs. */
+export interface LogViewHandle {
+  /**
+   * Shows only the lines with `text` in them: opens the log and searches
+   * for it as typed, case and all, with only the matching lines shown.
+   */
+  readonly showLinesWith: (text: string) => void
 }
 
 /** The first and last lines on screen in the log body `el`, or null when none are. */
@@ -147,7 +173,10 @@ export function LogView({
   page,
   status,
   runbook,
+  ref,
 }: {
+  /** What the frame asks of the log: absent, nothing. */
+  readonly ref?: Ref<LogViewHandle> | undefined
   readonly block: BlockView["block"]
   /** The block's id as the author wrote it, which the maximized log's title names: absent, `block`. */
   readonly idAsWritten?: string | undefined
@@ -177,6 +206,7 @@ export function LogView({
       open={open}
       onOpen={setOpen}
       prompt={(lines, total) => llmPrompt({ block, runbook, status, lines, total })}
+      handle={ref}
     />
   )
 }
@@ -250,6 +280,7 @@ function RunLog({
   open,
   onOpen,
   prompt,
+  handle,
 }: {
   readonly block: BlockView["block"]
   /** The block's id as the author wrote it, which the maximized log's title names. */
@@ -260,6 +291,7 @@ function RunLog({
   readonly onOpen: (open: boolean) => void
   /** The prompt for an LLM for the log's lines, as plain text, of the `total` the run wrote. */
   readonly prompt: (lines: ReadonlyArray<string>, total: number) => string
+  readonly handle: Ref<LogViewHandle> | undefined
 }) {
   const runLogs = useContext(RunLogContext)
   const [find, setFind] = useState<LogFind>(NO_SEARCH)
@@ -343,10 +375,33 @@ function RunLog({
     setFocusRequest((n) => n + 1)
   }
 
-  /** Closes the search, keeping its query and options for next time. */
+  useImperativeHandle(handle, () => ({
+    showLinesWith: (text: string) => {
+      onOpen(true)
+      const { query, matchCase, regex, onlyMatching, pattern, invalid } = find
+      runSearch({
+        ...find,
+        open: true,
+        query: text,
+        matchCase: true,
+        regex: false,
+        onlyMatching: true,
+        anchor: null,
+        // The reader's search, kept from the first Show in logs over it.
+        own: find.own ?? { query, matchCase, regex, onlyMatching, pattern, invalid },
+      })
+      setFocusRequest((n) => n + 1)
+    },
+  }))
+
+  /**
+   * Closes the search, keeping its query and options for next time: the
+   * reader's own, where Show in logs had put its search in their place and
+   * they haven't touched it.
+   */
   const closeSearch = (returnFocus: boolean) => {
     if (!find.open) return
-    setFind({ ...find, open: false, anchor: null })
+    setFind({ ...find, ...find.own, open: false, anchor: null, own: null })
     if (returnFocus) activeBody()?.focus({ preventScroll: true })
   }
 
@@ -365,10 +420,11 @@ function RunLog({
   }
 
   const toggle = (option: SearchOption) => {
+    // An option the reader sets makes the search theirs.
     if (option === "onlyMatching") {
-      setFind({ ...find, onlyMatching: !find.onlyMatching })
+      setFind({ ...find, onlyMatching: !find.onlyMatching, own: null })
       setRevealRequest((n) => n + 1)
-    } else runSearch({ ...find, [option]: !find[option] })
+    } else runSearch({ ...find, [option]: !find[option], own: null })
   }
 
   const changeMaximized = (next: boolean) => {
@@ -461,7 +517,7 @@ function RunLog({
       found={found}
       current={current}
       inputRef={maximized ? maximizedInput : inlineInput}
-      onQuery={(query) => runSearch({ ...find, query })}
+      onQuery={(query) => runSearch({ ...find, query, own: null })}
       onToggle={toggle}
       onStep={step}
       onClose={() => closeSearch(true)}

@@ -28,13 +28,14 @@ import {
   LengthRule,
   MAX_VALUE_DEPTH,
   type Options,
-  regexRule,
   type Validation,
   ValidationKind,
 } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
+import { goRegexRule } from "./goRegex.ts"
 import { listedOptions, optionItemsOf, parseOptionsReference } from "./options.ts"
+import { parseRuleText } from "./ruleText.ts"
 import { said } from "./said.ts"
 import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
 
@@ -410,11 +411,13 @@ function optionsOf(
 /**
  * Each validation: a name (`- required`) or a map with a `type`, in any
  * case, its message its `description` or `message`, its arguments its
- * `args`, or else its `regex`, `min` and `max`. A name it doesn't know, a
- * name with arguments (`length(1,5)`) among them, is `custom`: never checked.
+ * `args`, or else its `regex`, `min` and `max`. A rule Boilerplate writes
+ * with arguments, `length(1, 64)` or `regex("^[a-z]+$")`, is read as it
+ * reads it, as a string or as the `type` (`parseRuleText`), its name in
+ * lowercase. Any other name it doesn't know is `custom`: never checked.
  * A length takes two finite numbers, its least and greatest, each a number
- * or the text of one; a regex takes the text of a pattern, compiled with no
- * flags. Arguments a rule can't be made from are a problem.
+ * or the text of one; a regex takes the text of a pattern, in Go's syntax
+ * (`goRegexRule`). Arguments a rule can't be made from are a problem.
  */
 function validationsOf(
   raw: unknown,
@@ -429,10 +432,9 @@ function validationsOf(
   }
   const validations = raw.flatMap((entry: unknown, index): Validation[] => {
     const written = typeof entry === "string" ? { type: entry } : isMap(entry) ? entry : undefined
-    const type =
-      written !== undefined && typeof written["type"] === "string"
-        ? written["type"].toLowerCase()
-        : ""
+    const typeText =
+      written !== undefined && typeof written["type"] === "string" ? written["type"] : ""
+    const type = typeText.toLowerCase()
     if (written === undefined || type === "") {
       report(
         [...at, index],
@@ -440,18 +442,35 @@ function validationsOf(
       )
       return []
     }
-    const kind = VALIDATION_KINDS.has(type) ? (type as ValidationKind) : "custom"
+    const called = parseRuleText(typeText)
+    const kind: ValidationKind =
+      called === undefined
+        ? VALIDATION_KINDS.has(type)
+          ? (type as ValidationKind)
+          : "custom"
+        : Result.isSuccess(called)
+          ? called.success.kind
+          : called.failure.kind
     const message = [written["description"], written["message"]].find(
       (text): text is string => typeof text === "string" && text !== "",
     )
     const withMessage = message === undefined ? {} : { message }
-    const args: ReadonlyArray<unknown> = Array.isArray(written["args"])
-      ? written["args"]
-      : [written["regex"], written["min"], written["max"]].filter((arg) => arg !== undefined)
+    const args: ReadonlyArray<unknown> =
+      called !== undefined && Result.isSuccess(called)
+        ? called.success.kind === "length"
+          ? [called.success.min, called.success.max]
+          : [called.success.pattern]
+        : Array.isArray(written["args"])
+          ? written["args"]
+          : [written["regex"], written["min"], written["max"]].filter((arg) => arg !== undefined)
     const refuse = (fix: string): Validation[] => {
       report([...at, index], `the ${kind} validation of the field "${shown}" ${fix}`)
       return []
     }
+    if (called !== undefined && Result.isFailure(called))
+      return refuse(
+        `has the rule \`${said(typeText.trim())}\`, which can't be read: ${called.failure.problem}`,
+      )
     switch (kind) {
       case "length": {
         const [min, max] = args.slice(0, 2).map(Number)
@@ -473,10 +492,11 @@ function validationsOf(
       case "regex": {
         if (args.length === 0)
           return refuse("needs a pattern, such as { type: regex, regex: ^[a-z]+$ }")
-        return Option.match(regexRule(String(args[0]), message), {
-          onNone: () => refuse("has a pattern that isn't a valid regular expression"),
-          onSome: (rule) => [rule],
-        })
+        const pattern = String(args[0])
+        const rule = goRegexRule(pattern, message)
+        return Result.isFailure(rule)
+          ? refuse(`has the pattern \`${said(pattern)}\`, which can't be checked: ${rule.failure}`)
+          : [rule.success]
       }
       case "required":
       case "url":

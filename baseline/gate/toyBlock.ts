@@ -88,6 +88,12 @@ export const UNIT_TESTS = [
 ] as const
 
 /**
+ * `bun test`'s arguments for `UNIT_TESTS`: each file in a global of its own,
+ * as `just test-unit` runs them, since more than one installs a page.
+ */
+export const UNIT_TEST_ARGS: ReadonlyArray<string> = ["test", "--isolate", ...UNIT_TESTS]
+
+/**
  * The most lines a block may add outside its folder: its line in
  * blocks/index.ts, and one more in blocks/views.ts if it has a view, or in
  * blocks/inProcess.ts if it has an in-process provider (`REGISTRY_FILES`).
@@ -964,7 +970,7 @@ async function run(window: boolean): Promise<number> {
     await check("lint", [bun, "run", "lint"])
     await check("format", [bun, "run", "fmt:check"])
     await check("knip", [bun, "run", "knip"])
-    await check("unit tests", [bun, "test", ...UNIT_TESTS])
+    await check("unit tests", [bun, ...UNIT_TEST_ARGS])
     await ran(
       "runbooks test",
       "check",

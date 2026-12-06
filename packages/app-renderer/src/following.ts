@@ -5,7 +5,8 @@
  * trust the session (`trust.ts`) or to reload a block's files
  * (`reload.ts`), the script files of each block whose source view is open
  * (`scriptFiles.ts`), the session's folder, which a value in it is shown
- * from (`sessionFolder.ts`), and a way to ask the engine to act on a block, enter a
+ * from (`sessionFolder.ts`), what each task whose view shows its next files would
+ * write on Update (`nextFiles.ts`), and a way to ask the engine to act on a block, enter a
  * form's values, answer what an agent asked of a block, trust the session,
  * reload a block's files, keep a key hidden in a runbook (`hidden.ts`),
  * keep the runbook's width, or show the OS's dialog for a form's Browse…
@@ -15,7 +16,7 @@
  * or setting is read, and nothing is asked.
  */
 import { Effect, type Schema, Semaphore } from "effect"
-import { createContext, useContext, useSyncExternalStore } from "react"
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react"
 import type { Hidden, LookedUp, ViewRequest } from "@runbooks/blocks/viewMap"
 import type {
   ActResult,
@@ -24,6 +25,7 @@ import type {
   CancelResult,
   DocumentView,
   EngineClient,
+  NextFilesState,
   NotSaved,
   Refusal,
   ReloadHeld,
@@ -37,8 +39,14 @@ import type {
 } from "@runbooks/core/protocol"
 import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
-import { askToHide, hiddenKeysIn } from "./hidden.ts"
+import { askToHide, hiddenKeysIn, makeNotKeptStore, type NotKeptStore } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
+import {
+  makeNextFilesStore,
+  NO_NEXT_FILES,
+  type NextFilesShown,
+  type NextFilesStore,
+} from "./nextFiles.ts"
 import { lookUp } from "./lookup.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
@@ -91,6 +99,10 @@ export interface Following {
   readonly reloading: ReloadingStore
   /** The script files of each block whose source view is open, which a view opens. */
   readonly scriptFiles: ScriptFilesStore
+  /** What each task whose view shows its next files would write on Update, which a view opens. */
+  readonly nextFiles: NextFilesStore
+  /** Why each key's hide was not kept, by key (`hidden.ts`). */
+  readonly notKept: NotKeptStore
   /** The session's folder, once the window has read it, which a value in it is shown from. */
   readonly sessionFolder: SessionFolderStore
   /**
@@ -144,11 +156,11 @@ export interface Following {
    */
   readonly reload: (block: BlockView["block"], hash: Reloading["hash"]) => Effect.Effect<void>
   /**
-   * Asks the engine to keep `key` hidden in `runbook` (`hidden.ts`), each
-   * ask once the one before was answered, so each starts from the settings
-   * the last one kept.
+   * Asks the engine to keep `key` hidden in the session's runbook
+   * (`hidden.ts`), each ask once the one before was answered, and keeps in
+   * `notKept` why the engine did not keep it.
    */
-  readonly hide: (runbook: string, key: string) => Effect.Effect<void>
+  readonly hide: (key: string) => Effect.Effect<void>
   /**
    * Asks the engine to keep `width` as the runbook's width (null: the
    * layout's own), each ask once the one before was answered, so the
@@ -176,6 +188,8 @@ export const FollowingContext = createContext<Following>({
   trusting: makeTrustingStore(),
   reloading: makeReloadingStore(),
   scriptFiles: NO_SCRIPT_FILES,
+  nextFiles: NO_NEXT_FILES,
+  notKept: makeNotKeptStore(),
   sessionFolder: NO_SESSION_FOLDER,
   act: () => Effect.succeed(undefined),
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -293,15 +307,17 @@ export function useReloading(block: BlockView["block"]): Reloading | undefined {
 
 /** What the person hid in `runbook`, as the settings now say, and a way to hide more there. */
 export function useHidden(runbook: string): Hidden {
-  const { settings, hide } = useContext(FollowingContext)
+  const { settings, hide, notKept } = useContext(FollowingContext)
   const select = () => settings.get()?.hiddenInRunbooks
   const hidden = useSyncExternalStore(settings.subscribe, select, select)
+  const why = useSyncExternalStore(notKept.subscribe, notKept.get, notKept.get)
   const keys = hiddenKeysIn(hidden ?? [], runbook)
   return {
     has: (key) => keys.includes(key),
     hide: (key) => {
-      Effect.runFork(hide(runbook, key))
+      Effect.runFork(hide(key))
     },
+    notKept: (key) => why.get(key),
   }
 }
 
@@ -316,6 +332,27 @@ export function useScriptFiles(block: BlockView["block"]): ScriptFilesShown | un
   const { scriptFiles } = useContext(FollowingContext)
   const select = () => scriptFiles.get(block)
   return useSyncExternalStore(scriptFiles.subscribe, select, select)
+}
+
+/**
+ * What Update would write in `block`, while its view shows it rendered at a
+ * version (`state`): the view is open for that version until it shows
+ * another, or none.
+ */
+export function useNextFiles(
+  block: BlockView["block"] | undefined,
+  state: NextFilesState | undefined,
+): NextFilesShown | undefined {
+  const { nextFiles } = useContext(FollowingContext)
+  const version = state?._tag === "Rendered" ? state.version : undefined
+  useEffect(
+    () =>
+      block === undefined || version === undefined ? undefined : nextFiles.open(block, version),
+    [block, version, nextFiles],
+  )
+  const select = () =>
+    block === undefined || version === undefined ? undefined : nextFiles.get(block, version)
+  return useSyncExternalStore(nextFiles.subscribe, select, select)
 }
 
 /**
@@ -334,6 +371,8 @@ export function followingOf(
   const trusting = makeTrustingStore()
   const reloading = makeReloadingStore()
   const scriptFiles = makeScriptFilesStore(engine, session, live)
+  const nextFiles = makeNextFilesStore(engine, session)
+  const notKept = makeNotKeptStore()
   const sessionFolder = makeSessionFolderStore()
   // A semaphore lets its waiters in in the order they came.
   const inTurn = Semaphore.makeUnsafe(1)
@@ -345,6 +384,8 @@ export function followingOf(
     trusting,
     reloading,
     scriptFiles,
+    nextFiles,
+    notKept,
     sessionFolder,
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
     enter: (block, values, parts) =>
@@ -379,7 +420,12 @@ export function followingOf(
           Effect.sync(() => reloading.set(block, { hash, drawn, answer })),
         )
       }),
-    hide: (runbook, key) => hidesInTurn.withPermit(askToHide(engine, settingsNow, runbook, key)),
+    hide: (key) =>
+      hidesInTurn.withPermit(
+        Effect.flatMap(askToHide(engine, settingsNow, session, key), (why) =>
+          Effect.sync(() => notKept.keep(key, why)),
+        ),
+      ),
     keepWidth: (width) =>
       widthsInTurn.withPermit(askToChange(engine, settingsNow, { runbookWidth: width })),
     pickPath: (browse) => pickPath(engine, session, browse),
@@ -402,6 +448,7 @@ export function followingOf(
       return () => {
         fiber.interruptUnsafe()
         stopReading()
+        nextFiles.stop()
       }
     },
   }
@@ -433,6 +480,10 @@ const ask = (
             ...(request.nextRunVersion === undefined
               ? {}
               : { nextRunVersion: request.nextRunVersion }),
+            // The next files' version an Update names, which the engine writes only while it is theirs.
+            ...(request.nextFilesVersion === undefined
+              ? {}
+              : { nextFilesVersion: request.nextFilesVersion }),
           }),
           (result) => ran(result, reply !== undefined),
         )
@@ -583,6 +634,11 @@ function refused(reason: Refusal): string {
     // The window sends only a choice the question it shows offers: the block changed since.
     case "NotOffered":
       return "It didn't run: its question doesn't offer that answer any more. Run it again."
+    case "NextFilesChanged":
+      return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them as they are now, then update again."
+    // Only an agent's Update is refused so, and the window is a person.
+    case "OutputChanged":
+      return "It didn't write anything: a file it writes changed since it last wrote it."
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
@@ -629,6 +685,11 @@ function acted(result: ActResult): string | undefined {
       return result.message !== undefined
         ? result.message
         : `It doesn't offer ${result.value ?? "no choice"} for its ${result.field}. It offers: ${result.offered.join(", ")}.`
+    // The provider's words, which the engine redacted, cut and marked.
+    case "ListingFailed":
+      return `It couldn't list the targets at the ${result.level} level: ${result.message}`
+    case "InUse":
+      return `It can't change this login while ${result.by.join(", ")} ${result.by.length === 1 ? "is" : "are"} running with it. Try again once ${result.by.length === 1 ? "it ends" : "they end"}.`
     // Only an agent's action is refused so, and the window is a person.
     case "Refused":
       return "It didn't go ahead: a form it reads is not Submitted yet."

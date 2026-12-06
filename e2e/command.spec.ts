@@ -7,6 +7,11 @@
  * status line in place of the window's. The stop runbook's test is
  * packages/cli/src/main.test.ts's: it stops the run, here with Stop.
  *
+ * terragrunt-plan's runs against its stand-in terragrunt (its test-stubs),
+ * which writes the plans OpenTofu wrote for its change where the script
+ * points it: View Plan shows them above the log, and Show in logs filters
+ * the log to a unit's lines.
+ *
  * The suite's command-preview runbook (e2e/runbooks) checks what a Command
  * shows of its next run before Run: its script, its env as a run would get
  * it, following the form it reads; Run runs what it shows; and a sensitive
@@ -216,5 +221,59 @@ test.describe("Command in the window", () => {
       // A failed test may leave the script's processes running.
       for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL")
     }
+  })
+
+  test("shows the plan a run writes to $RUNBOOK_PLAN_DIR above its log: a row for each unit that changes, the rest folded, and Show in logs shows a unit's lines", async ({
+    launch,
+  }) => {
+    const folder = fs.realpathSync(testdata("terragrunt-plan"))
+    // As its runbook_test.yml runs it: the stand-in terragrunt first on PATH.
+    const { page } = await launch({
+      args: [folder],
+      env: { PATH: `${path.join(folder, "test-stubs", "bin")}:/usr/bin:/bin` },
+    })
+    await expectCleanRunbook(page)
+    const apply = page.locator("#runbook-block-apply_baseline")
+    const plan = page.locator("#runbook-block-plan_change")
+    await trust(page)
+
+    await apply.getByRole("button", { name: "Run" }).click()
+    await expect(apply).toHaveAttribute("data-status", "Done")
+    await expect(apply.getByTestId("view-plan")).toHaveCount(0)
+    await plan.getByRole("button", { name: "Run" }).click()
+    await expect(plan).toHaveAttribute("data-status", "Done")
+
+    // First at the block's foot, open, with the stack's totals.
+    const viewPlan = plan.getByTestId("view-plan")
+    await expect(plan.locator(".block-foot > :first-child")).toHaveAttribute(
+      "data-testid",
+      "view-plan",
+    )
+    await expect(viewPlan.getByRole("button", { name: /^View Plan/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
+    await expect(
+      viewPlan.getByRole("img", { name: /^2 to destroy, 1 to replace, 3 to change\./ }),
+    ).toBeVisible()
+    // dev and staging change, in the stack's order; prod changes nothing, and folds.
+    const units = viewPlan.getByRole("region", { name: "Units" })
+    // Each row's crumb: the unit's parent, then its own name.
+    await expect(units.getByRole("button", { name: /^subscriptions\/(dev|staging): / })).toHaveText(
+      [/^subscriptions \/ dev/, /^subscriptions \/ staging/],
+    )
+    await expect(units.getByRole("button", { name: /^subscriptions\/prod: / })).toHaveCount(0)
+    await expect(units.getByText("1 unit has no changes")).toBeVisible()
+
+    await units.getByRole("button", { name: /^subscriptions\/dev: / }).click()
+    await viewPlan.getByRole("button", { name: "Show in logs" }).click()
+    await expect(plan.getByRole("textbox", { name: "Find in logs" })).toHaveValue(
+      "[subscriptions/dev]",
+    )
+    await expect(plan.getByText("Showing 1 of 3 lines")).toBeVisible()
+    await expect(plan.getByLabel("Log output", { exact: true })).toContainText(
+      "[subscriptions/dev] tofu: Plan: 0 to add, 1 to change, 1 to destroy.",
+    )
+    await expect(plan.getByLabel("Log output", { exact: true })).not.toContainText("staging")
   })
 })

@@ -67,7 +67,7 @@ Chapters only change what's on screen. A hidden chapter's blocks stay loaded, so
 - A block keeps its state while another chapter is on screen: a form keeps its values, and a command that's running keeps running.
 - Each block in a chapter is a [step](/authoring/blocks/#progress) of the runbook, as it would be outside one.
 
-A link to something in another chapter, such as the link a block shows to a block it's waiting for, goes to that chapter first. When an agent asks you to approve a block in another chapter, that chapter comes on screen, with the block in view.
+A link to something in another chapter goes to that chapter first, then scrolls to it. A link a block shows to a block, such as the link to a block it's waiting for, also puts the keyboard focus on the block when the block is in another chapter. On the chapter on screen it only scrolls to the block, except for the yellow chip an [Inputs](/authoring/blocks/inputs/) form shows for an output it waits for, which focuses the block there too. A link you write in the text to something in another chapter leaves the focus where it was. When an agent asks you to approve a block in another chapter, that chapter comes on screen, with the block in view.
 
 Find in page (**Cmd+F** on macOS, or **Ctrl+F** on Windows and Linux) searches the chapter on screen and the content outside the chapters.
 

@@ -15,6 +15,7 @@ Every run of a `<Command>`, `<Check>` or `<Finish>` script is a new process. Wha
 | Writes `key=value` to `$RUNBOOK_OUTPUT` | An output, once the script exits 0 or 2 |
 | Writes `NAME=value` to `$RUNBOOK_ENV` | A variable, in the blocks that name it in `envFrom`, once the script exits 0 or 2 |
 | Leaves files in `$GENERATED_FILES` | Files in the generated folder, once the script exits 0 or 2 |
+| Writes plans as JSON to `$RUNBOOK_PLAN_DIR` | Nothing. Its own block shows what they will change, once the script exits, whatever its exit code, or its time limit stops it |
 | Writes files anywhere else, such as in `$REPO_FILES` | The files on disk, whatever its exit code |
 
 Earlier versions of Runbooks kept a Bash script's exports, unsets and `cd` for every later block. See [Migrating](/authoring/migrating/), and [Environment variables](/authoring/inputs-and-outputs/#environment-variables) for `$RUNBOOK_ENV` and `envFrom`.
@@ -65,6 +66,7 @@ Runbooks sets these for every script, and keeps their names for itself: `env` ca
 | `RUNBOOK_ENV` | Path to a file where the script writes `NAME=value` lines, the [variables](/authoring/inputs-and-outputs/#environment-variables) the blocks that name it in `envFrom` get. |
 | `GENERATED_FILES` | Path to an empty folder of the run's own. What the script leaves there is copied to the generated folder when it exits 0 or 2. |
 | `REPO_FILES` | Path to the repository the block names with `repository`. Unset in a block that names none. |
+| `RUNBOOK_PLAN_DIR` | Path to an empty folder of the run's own, where the script writes OpenTofu plans as JSON, such as with Terragrunt's `--json-out-dir`. The block shows what they will change (see [Showing a plan](/authoring/blocks/command/#showing-a-plan)). |
 
 Each script also gets log files. The `log_info`, `log_warn`, `log_error` and `log_debug` functions append to `RUNBOOK_LOG`, and each of their lines names its level. `RUNBOOK_INFO_LOG`, `RUNBOOK_WARN_LOG`, `RUNBOOK_ERROR_LOG` and `RUNBOOK_DEBUG_LOG` take lines that don't name a level, which show up at the file's level. The files are deleted when the run ends. See [Log files](/authoring/blocks/command/#log-files).
 

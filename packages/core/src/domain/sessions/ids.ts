@@ -1,3 +1,5 @@
+import { bugInRunbooksError } from "../../errors/bug.ts"
+
 /**
  * A session's id: a version 7 UUID (RFC 9562), as today's app makes. Its
  * first 48 bits are when the session started, in milliseconds since the
@@ -6,7 +8,9 @@
  */
 export function sessionIdAt(millis: number, random: Uint8Array): string {
   if (random.length !== RANDOM_BYTES)
-    throw new RangeError(`A session id takes ${RANDOM_BYTES} random bytes, not ${random.length}.`)
+    throw bugInRunbooksError(
+      `a session id takes ${RANDOM_BYTES} random bytes, not ${random.length}`,
+    )
   const bytes = new Uint8Array(16)
   let time = Math.max(0, Math.floor(millis))
   for (let at = 5; at >= 0; at--) {

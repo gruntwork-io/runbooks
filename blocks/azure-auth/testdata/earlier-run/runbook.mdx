@@ -1,0 +1,39 @@
+# AzureAuth, read by a script a resumed session takes back
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source and the app's dev mode sign `azure` in against the fake Azure provider (`blocks/azure-auth/fake.ts`), which knows the client secret `fake-azure-secret-0001`. `azure` reads only the `CI_` variables and pins the tenant and subscription that secret reaches, so it needs no confirmation.
+
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  detectCredentials={[{ env: { prefix: "CI_" } }]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+/>
+
+`read_landing_zone` reads the tenant and subscription `azure` signed in to, and writes them as outputs. A session resumed after it ran says its outputs are from an earlier run, since Azure may have changed.
+
+<Command
+  id="read_landing_zone"
+  title="Read the landing zone"
+  envFrom="azure"
+  outputs={["tenant", "subscription"]}
+  command={`printf 'tenant=%s\nsubscription=%s\n' "$AZURE_TENANT_ID" "$AZURE_SUBSCRIPTION_ID" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+`plain` reads nothing outside the session, so a resumed session says nothing of its outputs.
+
+<Command id="plain" title="Write a note" outputs={["note"]} command={`echo "note=hello" >> "$RUNBOOK_OUTPUT"`} />
+
+`plan` has a field whose default reads `read_landing_zone`'s subscription, which a resumed session says is from an earlier run.
+
+<Inputs id="plan">
+```yaml
+variables:
+  - name: Subscription
+    type: string
+    default: "{{ .outputs.read_landing_zone.subscription }}"
+  - name: Region
+    type: string
+    default: westeurope
+```
+</Inputs>

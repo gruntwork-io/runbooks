@@ -60,6 +60,23 @@ const TINTED = [
   "info-muted",
 ] as const
 
+/**
+ * The surfaces of a task's panels: tinted by how its run ended
+ * (`data-panel-tone`), with a darker step for what is selected, and
+ * muted where no tone is set.
+ */
+const PANEL_SURFACES = [
+  "muted",
+  "surface-neutral-selected",
+  ...["success", "destructive", "warning"].flatMap((tone) => [
+    `surface-${tone}`,
+    `surface-${tone}-selected`,
+  ]),
+] as const
+
+/** The words on a task's panel: its gray, and its state colours. */
+const PANEL_TEXT = ["panel-muted-foreground", "panel-success", "panel-destructive", "panel-info"]
+
 /** Each text token on the surface the window draws it on, and where. */
 const PAIRS = [
   ["info-foreground", "info", "every sign-in block's sign-in and found-login buttons"],
@@ -72,6 +89,10 @@ const PAIRS = [
     ["info", surface, "info words"] as const,
     ["destructive", surface, "error words"] as const,
   ]),
+  // A task's panels (View Plan, outputs, source), tinted by how its run ended, and their selected rows.
+  ...PANEL_SURFACES.flatMap((surface) =>
+    PANEL_TEXT.map((text) => [text, surface, "a task's panel words"] as const),
+  ),
 ] as const
 
 describe("the theme's text colours", () => {

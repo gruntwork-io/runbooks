@@ -26,6 +26,13 @@
  * It takes the plugin's `cloud` setting, `public` or `usgovernment`, and
  * gives a run that cloud in ARM_ENVIRONMENT.
  *
+ * It checks tenants one by one (`reach`, which the credential protocol has
+ * no call for yet): a token for Fake Contoso is always there, one for Fake
+ * Fabrikam wants multi-factor authentication until the person signs in to
+ * it, and any other tenant is one the account cannot reach. A person's
+ * sign-in to Fake Fabrikam ends that and leaves the tenant it chose as it
+ * was.
+ *
  * Unlike the plugin, it runs no `az`, reads no certificate, takes no tenant
  * by its domain or subscription by its name, checks a role at any scope,
  * gives a run a federated token in ARM_CLIENT_SECRET (the plugin gives
@@ -114,6 +121,7 @@ export const AZURE_FAKE: FakeScript = {
     ],
   },
   named: { cli: "fake-azure-cli-0001" },
+  reach: { level: "tenant", refused: { [FABRIKAM]: "needsMfa" } },
   requirements: ["roles"],
   logins: [
     {

@@ -73,6 +73,37 @@ const markOf = (run: string, character: string): string => {
  */
 export const MARK_PATTERN = String.raw`\[U\+[0-9A-F]{4,6}(?: ×[0-9][0-9,]*)?\]`
 
+/** A mark in a text (`MARK_PATTERN`), as `marksIn` finds it. */
+export interface MarkIn {
+  /** The mark as written: `[U+200B ×3]`. */
+  readonly text: string
+  /** The character's code point, as `codePointName` writes it: `U+200B`. */
+  readonly name: string
+  /** How many of the character the mark stands for: 3 for `[U+200B ×3]`, 1 for `[U+202E]`. */
+  readonly count: number
+}
+
+/**
+ * The first `max` different marks in `text` (`MARK_PATTERN`), in the order
+ * they come: where a text that holds one was copied from what an agent was
+ * given, marks and all, and is not the characters they stand for. The one
+ * check a form's rule for a path (DirPicker) and an agent's arguments
+ * (`runbooks mcp`) share.
+ */
+export function marksIn(text: string, max: number): ReadonlyArray<MarkIn> {
+  const found = new Map<string, MarkIn>()
+  for (const [mark] of text.matchAll(new RegExp(MARK_PATTERN, "gu"))) {
+    if (found.size === max) break
+    const [name = "", times] = mark.slice(1, -1).split(" ×")
+    found.set(mark, {
+      text: mark,
+      name,
+      count: times === undefined ? 1 : Number(times.replaceAll(",", "")),
+    })
+  }
+  return [...found.values()]
+}
+
 /**
  * The marks one text gets, at most, written out or drawn (app-renderer's
  * `ScriptText`): past them the rest of the text is cut, and the text says
@@ -109,6 +140,28 @@ function marked(text: string, runs: RegExp): string {
  */
 export function markedInvisible(text: string): string {
   return marked(text, INVISIBLE_RUN)
+}
+
+const ESCAPE = "\u001b"
+
+/** A colour sequence: ESC, `[`, digits and semicolons, `m`. A terminal draws it in colour and does nothing else with it. */
+const COLOUR_SEQUENCE = new RegExp(`${ESCAPE}\\[[0-9;]*m`, "gu")
+
+/**
+ * `text` marked as `markedInvisible` marks it, but for each colour
+ * sequence (`ESC[31m`), which stays: for a script's output a terminal
+ * prints, where colour is wanted and any other escape sequence, such as
+ * one that moves the cursor or sets the title, is not. A mark names the
+ * ESC that starts one.
+ */
+export function markedKeepingColour(text: string): string {
+  let kept = ""
+  let from = 0
+  for (const found of text.matchAll(COLOUR_SEQUENCE)) {
+    kept += markedInvisible(text.slice(from, found.index)) + found[0]
+    from = found.index + found[0].length
+  }
+  return kept + markedInvisible(text.slice(from))
 }
 
 /**

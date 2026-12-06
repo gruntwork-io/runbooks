@@ -1,0 +1,29 @@
+# Inputs, length and regex rules
+
+A storage account's name is 3 to 24 lowercase letters and digits. `account` writes that as Boilerplate does, with `length(3, 24)` and `regex("^[a-z0-9]+$")`, and the form checks both. On a list, `length` counts the items.
+
+<Inputs id="account">
+```yaml
+variables:
+  - name: StorageAccount
+    type: string
+    validations:
+      - required
+      - length(3, 24)
+      - regex("^[a-z0-9]+$")
+  - name: Tags
+    type: list
+    validations:
+      - length(0, 3)
+```
+</Inputs>
+
+`show` gives the name it was given as its output.
+
+<Command
+  id="show"
+  inputsId="account"
+  env={{ NAME: "{{ .inputs.StorageAccount }}" }}
+  outputs={["name"]}
+  command={`echo "name=$NAME" >> "$RUNBOOK_OUTPUT"`}
+/>

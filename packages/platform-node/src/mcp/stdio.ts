@@ -7,6 +7,7 @@ import type { Readable, Writable } from "node:stream"
 import type { McpServer } from "@modelcontextprotocol/server"
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio"
 import { Effect } from "effect"
+import { errorMessage } from "@runbooks/core/errors/message"
 import type { EngineClient } from "@runbooks/core/protocol"
 import { MCP_LIMITS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
@@ -89,6 +90,9 @@ export const serveServerOnStdio = (
     return yield* Effect.callback<StdioEnd>((resume) => {
       const transport = new EndingTransport(streams, (end) => resume(Effect.succeed(end)))
       const served = serveStdio(server, { transport, onerror: report })
-      return Effect.promise(() => served.close())
+      // A server that fails to close leaves nothing a person can act on: it is logged.
+      return Effect.tryPromise({ try: () => served.close(), catch: errorMessage }).pipe(
+        Effect.catch((message) => Effect.logWarning(`MCP over stdio did not close: ${message}`)),
+      )
     })
   })

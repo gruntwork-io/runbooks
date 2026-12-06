@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import {
@@ -12,11 +13,13 @@ import {
 import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore, type Trusting } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // The window's modules load in a page, as in the app: some of what they
 // import decides as it loads whether there is one (testDom.ts).
@@ -151,6 +154,7 @@ const pageOf = (
     trusting: store,
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -159,6 +163,7 @@ const pageOf = (
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
@@ -390,24 +395,27 @@ describe("the trust prompt", () => {
     // jsdom lays nothing out: each row of the list is `rowHeight` tall, the box stops at 12rem, and
     // the boxes a ResizeObserver watches say so when `resize` is called, as a window's resize would.
     let rowHeight = 20
+    // What the rows' content is taller than their sum by, as a path's chip is taller than its line.
+    let taller = 0
     let observed: Array<() => void> = []
     const resize = () => act(() => observed.forEach((callback) => callback()))
     const rowsOf = (list: HTMLElement) => list.children.length * rowHeight
     let restore = () => {}
     beforeEach(() => {
       rowHeight = 20
+      taller = 0
       observed = []
       const proto = HTMLElement.prototype
       Object.defineProperty(proto, "scrollHeight", {
         configurable: true,
         get(this: HTMLElement) {
-          return this.matches(CHANGED) ? rowsOf(this) : 0
+          return this.matches(CHANGED) ? rowsOf(this) + taller : 0
         },
       })
       Object.defineProperty(proto, "clientHeight", {
         configurable: true,
         get(this: HTMLElement) {
-          return this.matches(CHANGED) ? Math.min(rowsOf(this), BOX) : 0
+          return this.matches(CHANGED) ? Math.min(rowsOf(this) + taller, BOX) : 0
         },
       })
       const before = Reflect.get(globalThis, "ResizeObserver")
@@ -448,6 +456,13 @@ describe("the trust prompt", () => {
     })
     const listOf = () => screen.getByRole("list", { name: "What changed since you trusted it" })
 
+    it("stops its box at 12rem and scrolls inside it, as the box these tests lay out does", () => {
+      const rule = /\.markdown-body \.trust \.trust-since ul \{\s*@apply ([^;]+);/.exec(
+        readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+      )?.[1]
+      expect(rule?.split(" ")).toEqual(expect.arrayContaining(["max-h-48", "overflow-y-auto"]))
+    })
+
     it("is none for a list that fits its box, which has nothing to scroll", () => {
       for (const count of [1, 3, 9]) {
         render(pageOf([COMMAND], changedOf(count)))
@@ -466,6 +481,19 @@ describe("the trust prompt", () => {
         expect(listOf().getAttribute("tabindex")).toBe("0")
         cleanup()
       }
+    })
+
+    // Chromium shows a box's scrollbar exactly when its scrollHeight, rounded to a pixel, is more than
+    // its clientHeight: a content as tall as the box scrolls nothing. A tab stop on a list that fits
+    // would be one for every list but a long one.
+    it("is none for a list as tall as its box, and one for a list a pixel taller", () => {
+      rowHeight = 24
+      render(pageOf([COMMAND], changedOf(8)))
+      expect(listOf().hasAttribute("tabindex")).toBe(false)
+      cleanup()
+      taller = 1
+      render(pageOf([COMMAND], changedOf(8)))
+      expect(listOf().getAttribute("tabindex")).toBe("0")
     })
 
     it("follows the window: one once its width wraps the paths past the box, none when they fit again", () => {

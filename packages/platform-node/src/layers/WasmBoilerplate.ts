@@ -36,6 +36,7 @@ import path from "node:path"
 import { Effect, Layer } from "effect"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { BoilerplateRendererShape } from "@runbooks/core/services/BoilerplateRenderer"
+import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { drainOutput, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { SpawnedProcess } from "@runbooks/core/services/ProcessSpawner"
@@ -128,6 +129,14 @@ export interface BoilerplateCli {
   readonly whenMissing: string
 }
 
+/** What to do about a render stopped for its memory: the CLI holds one file whole. */
+const LESS_MEMORY =
+  "Make the template render less, or split its largest file into several: the CLI holds a file whole while it renders it."
+
+/** A memory limit as a message names it: `1 GiB`, or `512 MiB`. */
+const memoryText = (bytes: number): string =>
+  bytes % 1024 ** 3 === 0 ? `${bytes / 1024 ** 3} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`
+
 /**
  * Run the vendored boilerplate CLI with `args` and collect its output.
  *
@@ -136,6 +145,11 @@ export interface BoilerplateCli {
  * configuration mistakes in templates readable in the UI rather than a bare
  * "exit code 1"). `label` names the command in that error. Nothing goes to
  * stdout, which `runbooks mcp` speaks JSON-RPC on.
+ *
+ * The CLI holds at most `LIMITS.maxRenderMemoryBytes` of memory: the spawner
+ * stops it past that, and the render fails saying so. A template that
+ * repeats its text takes the CLI to 3.7 GB before its folder is measured or
+ * its time is up.
  *
  * Every boilerplate subprocess goes through here, with the CLI the entry
  * point names.
@@ -156,6 +170,10 @@ function runBoilerplateCli(
         const { stdout, stderr } = yield* drainOutput(proc.output)
 
         const code = yield* proc.exitCode
+        if (yield* proc.overMemoryLimit)
+          return yield* new RenderError({
+            message: `${label} used more than ${memoryText(LIMITS.maxRenderMemoryBytes)} of memory, so Runbooks stopped it. ${LESS_MEMORY}`,
+          })
         if (code !== 0) {
           const stderrText = stderr.join("\n").trim()
           return yield* new RenderError({
@@ -171,17 +189,19 @@ function runBoilerplateCli(
     // An interrupted render (a newer one superseded it, or the bundle
     // producer dropped a build) closes the scope, which kills the
     // subprocess, so a stale boilerplate run stops using CPU and network.
-    return yield* spawner.spawn(cli.path, args).pipe(
-      Effect.mapError(
-        (err) =>
-          new RenderError({
-            message: `Runbooks could not run the boilerplate CLI at "${cli.path}": it is missing or not executable. ${cli.whenMissing}`,
-            cause: err,
-          }),
-      ),
-      Effect.flatMap((proc) => awaitExit(proc)),
-      Effect.scoped,
-    )
+    return yield* spawner
+      .spawn(cli.path, args, { maxMemoryBytes: LIMITS.maxRenderMemoryBytes })
+      .pipe(
+        Effect.mapError(
+          (err) =>
+            new RenderError({
+              message: `Runbooks could not run the boilerplate CLI at "${cli.path}": it is missing or not executable. ${cli.whenMissing}`,
+              cause: err,
+            }),
+        ),
+        Effect.flatMap((proc) => awaitExit(proc)),
+        Effect.scoped,
+      )
   })
 }
 

@@ -404,7 +404,7 @@ describe("what the compiler rejects", () => {
     // Instruction mode builds its input before trust, with no I/O: no
     // environment, no resolved paths, no repository, no credential.
     type Reads = Parameters<TaskBlock<object, never, never, "target">["instruction"]>[1]
-    expectTypeOf<keyof Reads>().toEqualTypeOf<"values" | "outputs" | "files">()
+    expectTypeOf<keyof Reads>().toEqualTypeOf<"values" | "outputs" | "files" | "fileBytes">()
     expectTypeOf<Reads>().toEqualTypeOf<TaskReads>()
     expectTypeOf<TaskInput<"target">>().toExtend<TaskReads>()
   })
@@ -936,7 +936,7 @@ describe("writtenTrue", () => {
 })
 
 describe("BEFORE_TRUST", () => {
-  it("lets the engine call every function a block declares before trust, but the five that get services: checkResumed, a question's ask, view data's read, a lookup's answer, and run", () => {
+  it("lets the engine call every function a block declares before trust, but the six that get services: checkResumed, a question's ask, view data's read, a lookup's answer, run and renderOutput", () => {
     const afterTrust = Object.entries(BEFORE_TRUST).filter(([, allowed]) => !allowed)
     expect(afterTrust.map(([name]) => name)).toEqual([
       "checkResumed",
@@ -944,6 +944,7 @@ describe("BEFORE_TRUST", () => {
       "read",
       "answer",
       "run",
+      "renderOutput",
     ])
   })
 })

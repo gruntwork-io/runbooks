@@ -13,7 +13,7 @@ Run [`runbooks validate`](/commands/cli-reference/#runbooks-validate) on your ru
 runbooks validate ./...
 ```
 
-A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and in a [runbook test](/authoring/testing/) the step of a block with an error ends in `config_error`.
+A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and in a [runbook test](/authoring/testing/) the step of a block with an error ends in `config_error`. A runbook lists its first 100 errors, in file order, and one more that counts the rest: fix those, then run `runbooks validate` again.
 
 `runbooks validate` reports most changes, but these change what a runbook does with no error and no warning:
 
@@ -263,7 +263,7 @@ To update, name the auth block in each block that needs its credentials:
 
 ## TemplateInline writes its file on Generate
 
-Earlier versions wrote a `<TemplateInline>` with `generateFile` to disk as the runbook opened, and again each time a value it read changed. Now the block has a **Generate** button, and writes its file only when the user clicks it. Opening the runbook, resuming its session or changing a value writes nothing.
+Earlier versions wrote a `<TemplateInline>` with `generateFile` to disk as the runbook opened, and again each time a value it read changed. Now the block has a **Generate** button, and writes its file only when the user clicks it. Opening the runbook, resuming its session or changing a value writes nothing. Once it has generated, the button reads **Update**: after a value changes, the block lists the file Update would add, change or remove, and writes it, or nothing over a file the user edited since, only on a click.
 
 To update, name the `<TemplateInline>` in the `dependsOn` of a block that needs its file, so that block waits for **Generate**. In a [runbook test](/authoring/testing/), run Generate as a step, and check the file in that step:
 
@@ -356,8 +356,7 @@ A `<Command>`, `<Check>` or `<Finish>` with a script shows, above its button, it
 
 - A script file shows its language and number of lines in each of the three blocks. Earlier versions showed them for a script file of a Command only.
 - A [sensitive](/authoring/blocks/command/#setting-variables-with-env) value shows by its name only. Earlier versions showed its value.
-- An invisible character shows as a mark that names its code point, such as `[U+202E]`, so it can't hide or reorder what a name says. In text meant as one line, such as a path, a label, a tooltip or a file name, a tab and a line break show as marks too; in a script and in prose they stay as they are. This holds for a script, and for the rest of the text a runbook's author writes: a block's title, description, status and failure messages, and configuration errors, with the file name an error gives; the runbook's text, code, links and images; a template's values and parts; and a generated file's name. A message from Runbooks that names a field or a path puts the name in quotes and writes these characters as `<U+202E>`. Earlier versions drew them as they were.
-- In [instruction mode](/intro/instruction-mode/#invisible-characters-in-a-command), a command's invisible characters show by their code point too, and copying the command copies the characters themselves.
+- An invisible character shows as a mark that names its code point, such as `[U+202E]`, so it can't hide or reorder what a name says. In text meant as one line, such as a path, a label, a tooltip or a file name, a tab and a line break show as marks too; in a script and in prose they stay as they are. This holds for a script, and for the rest of the text a runbook's author writes: a block's title, description, status and failure messages, and configuration errors, with the file name an error gives; the runbook's text, code, links and images; a template's values and parts; and a generated file's name and text. A message from Runbooks that names a field or a path puts the name in quotes and writes these characters as `<U+202E>`. An AI agent's tools write them as `[U+202E]` in every string they give, `runbooks validate` and `runbooks test` in what they print, and a block's log in each line it shows, colors kept: a backspace in a line with no color shows as `[U+0008]` where earlier versions drew nothing. A box can't draw a mark, so a field whose value holds one, from a block's prop such as a prefilled title or a default region, has a note under it that says it by its code points. In [instruction mode](/intro/instruction-mode/#invisible-characters-in-a-command), a command shows them the same way, and copying it copies the characters themselves. Earlier versions drew them as they were.
 - The variables a block named in `envFrom` gives aren't shown, so **Run** runs those as that block last set them.
 - An AI agent's request to run a block shows the run it asks for, and **Approve** runs exactly that.
 
@@ -387,6 +386,7 @@ See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/google
 - They need `title`, and their token reaches only the blocks that name them in `envFrom`, or a `<GitClone>`'s or pull request block's `gitAuthId`. A `<GitClone>` of a private repository needs one of those too: earlier versions used the session's token.
 - Another sign-in block is no longer a detection source. A `{ block }` source that names a GitAuth is a configuration error. Drop the second block, and name the first where the second was named.
 - The host list holds the public host, the environment's and gh's or glab's hosts, and **Other instance…**, for GitHub too. It no longer remembers hosts used before. **Other instance…** refuses a GitLab instance typed with `http://`: pin one with `instanceUrl` and set `allowPlainHttp`.
+- A token typed while one host shows is cleared when the host changes, and that includes an edit to **GitLab Instance URL** or to the host typed for **Other instance…**. Type the host first, then the token. Earlier versions kept the token and sent it to the host typed after it.
 - A `host` or `instanceUrl` the URL parser reads as another host, such as a number, or over DNS's length limits, is a configuration error.
 - A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`: the token goes to it unencrypted. Earlier versions sent it with nothing in the runbook saying so. `allowPlainHttp` where it would allow nothing is a configuration error too: on a block that pins no GitLab instance, such as `<GitHubAuth>`, or beside one written over `https://`.
 - A GitLab host variable over `http://` in the environment (`GITLAB_HOST`, `GITLAB_URI` or `GL_HOST`, or one under an `env` source's `prefix`) gives no token, whatever the block pins. Earlier versions checked the environment's token at `https://` on that host. A `GITLAB_HOST` over `http://` in a `{ block }` source's outputs gives none either, unless the block pins that instance with `instanceUrl` and `allowPlainHttp`.
@@ -421,9 +421,10 @@ See [GitPullRequest](/authoring/blocks/gitpullrequest/).
 
 ### Template and TemplateInline
 
-- `<Template>` renders only when its block runs, on **Generate**. Its hooks don't run: do that work in a Command after it.
+- `<Template>` writes only when its block runs: **Generate** the first time, then **Update**, which lists the files it would add, change and remove before it writes them. Update removes only a file its last run wrote, where earlier versions removed one silently, and writes nothing over a file the user edited since it listed them. A render past 2 seconds, one that gives more than 64 MiB, or, on macOS and Linux, one whose `boilerplate` CLI holds more than 1 GiB of memory, is stopped, and fails the block. Its hooks don't run: do that work in a Command after it.
 - A dependency outside the runbook's folder, as written or through a symbolic link, and an `output-folder` or a file name that leaves the output folder, fail the block.
 - Outputs are text: an output holding `{{ }}` isn't rendered as a template.
+- A variable that a form `inputsId` names has too is that form's, and read-only in the Template. A [runbook test](/authoring/testing/) that sets it on the Template, with `inputs: net.Env`, fails with ``"Env" is read-only``, where earlier versions took the form's value and ignored the one set. Set it on the form it comes from, `inputs: config.Env`.
 - `target="worktree"` needs `repository`.
 - `<Template>` waits for each value its files read under `.inputs`, such as `{{ .inputs.Owner }}`, to have one, as a Command waits for the values its `env` reads. An optional field with no `default` holds **Generate** while it's empty, where earlier versions rendered it empty.
 - `<TemplateInline>`: see [Generate](#templateinline-writes-its-file-on-generate) and [`generateFile="false"`](#generatefilefalse-writes-nothing) above. In instruction mode, it renders only in a session you trusted before.
@@ -498,7 +499,9 @@ See [Admonition](/authoring/blocks/admonition/).
 ## Limits
 
 - A runbook file over 256 KiB is refused. Move long scripts and templates into files its blocks name, or split the runbook.
-- A file a block names can hold at most 1 MiB. A folder a block names can hold at most 8 MiB, 2,000 files and folders, and 16 levels.
+- A file a block names can hold at most 1 MiB. A folder a block names can hold at most 8 MiB, 2,000 files and folders, and 16 levels, and the files a block names can read at most 1,000 distinct inputs between them.
 - A remote runbook's repository doesn't open when its clone takes over 10 minutes, or holds over 2 GiB, over 100,000 files and folders, or a path longer than the system opens. Earlier versions set no limit.
+- A run's plans are read from at most 10,000 entries of its plan folder, and 1,000 `.json` files of up to 64 MiB each and 256 MiB in all. A file that nests deeper than 100 levels or holds over 4,000,000 objects and lists, and a plan file over 64 MiB, show as a unit with an error. A unit lists at most 500 outputs, and a name or an address is cut to 4,096 characters, ending in …. The panel holds at most 1 MiB of a plan. Earlier versions set no limit on the folder, a unit's outputs or these texts, and only the 64 MiB on a file. See [Showing a plan](/authoring/blocks/command/#showing-a-plan).
 - A prop a block doesn't take shows a warning. Earlier versions ignored it without one.
 - Earlier versions let you enter by hand an output a block's environment variable waits for, in place of its chip, and reset it. This version doesn't yet.
+- Earlier versions showed **Copy code** over a fenced code block in a runbook's text when you pointed at it. This version doesn't: select the code and copy it.

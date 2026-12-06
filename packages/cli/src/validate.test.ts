@@ -10,6 +10,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { refusedName } from "./cli.ts"
+import { MAX_ERRORS } from "@runbooks/core/document/configError"
 import { EXIT, ValidateReport } from "./contract.ts"
 import { MAX_WALKED_ENTRIES } from "./runbookPaths.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
@@ -54,6 +55,23 @@ describe("runbooks validate", () => {
     expect(run.stdout).toMatch(/^bad\/runbook\.mdx:3:\d+: error badProp: .*`args`/m)
     expect(run.stdout).toMatch(/^ {4}received: text$/m)
     expect(run.stdout).not.toContain("--force")
+  })
+
+  it("lists a runbook's first 100 errors, and says in the report how many more there are", async () => {
+    const many = Array.from({ length: MAX_ERRORS + 30 }, (_, i) => `<Run id="b${i}" args="x" />`)
+    runbook("many", many.join("\n\n"))
+    const text = await validate(["many"])
+    expect(text.code).toBe(EXIT.failure)
+    expect(text.stdout.match(/ error badProp: /g)).toHaveLength(MAX_ERRORS + 1)
+    expect(text.stdout).toContain("And 30 more errors from here on, not listed one by one.")
+    expect(text.stdout).toContain(`${MAX_ERRORS + 1} errors`)
+    const json = await validate(["many", "--output", "json"])
+    const [report] = decodeReport(json.stdout).runbooks
+    expect(report?.errors).toHaveLength(MAX_ERRORS + 1)
+    expect(report?.errors.at(-1)?.message).toBe(
+      "And 30 more errors from here on, not listed one by one.",
+    )
+    expect(report?.errors.at(-1)?.location.span.start.line).toBe(1 + 2 * MAX_ERRORS)
   })
 
   it("prints no runbook text in a YAML error, as text or as JSON", async () => {
@@ -411,6 +429,28 @@ describe("the runbooks command line", () => {
       "",
       "",
     ])
+  })
+
+  // What a terminal prints must hold nothing it acts on or a reader can't see.
+  it("prints each hidden character in a runbook's words, or in the path to it, as its code point", async () => {
+    runbook("syntax", '<Run id="a" a\u202Eb="1" />')
+    runbook("env", '<Run id="a" env={{ "A\u202E": "x" }} />')
+    runbook("ev\u202Eil", GOOD)
+    const run = await validate(["syntax", "env", "ev\u202Eil"])
+    expect(run.stdout).toContain("Unexpected character `[U+202E]`")
+    expect(run.stdout).toContain("(at A<U+202E>)")
+    expect(run.stdout).toContain("ev[U+202E]il/runbook.mdx: valid")
+    const refused = await validate(["no\u202Ewhere"])
+    expect(refused.stderr).toContain("no[U+202E]where")
+    for (const output of [run.stdout, run.stderr, refused.stderr])
+      expect(output).not.toMatch(/\u202E/u)
+  })
+
+  it("keeps the hidden characters out of the JSON report too, where a message quotes the runbook's words", async () => {
+    runbook("syntax", '<Run id="a" a\u202Eb="1" />')
+    const run = await validate(["syntax", "--output", "json"])
+    expect(run.stdout).not.toMatch(/\u202E/u)
+    expect(run.stdout).toContain("[U+202E]")
   })
 
   it("prints help a person asks for on stdout", async () => {

@@ -20,6 +20,7 @@ const fakeProcess = (output: Stream.Stream<OutputLine>, exitCode: Effect.Effect<
   const proc: SpawnedProcess = {
     output,
     exitCode,
+    overMemoryLimit: Effect.succeed(false),
     kill: Effect.sync(() => {
       kills++
     }),

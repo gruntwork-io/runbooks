@@ -409,6 +409,43 @@ describe("the Sessions dialog", () => {
     expect(asked(main, "ResumeSession")).toEqual([])
   })
 
+  it("writes each character a reader doesn't see in a runbook's path and the words of why a session did not open as its code point", async () => {
+    const user = userEvent.setup()
+    const { open } = await sessionsOf({
+      ListSavedSessions: () => ({
+        ...LISTED,
+        sessions: [
+          ...LISTED.sessions,
+          saved(OTHER2, "steady-owl", "/work/ev\u200Bil/runbook.mdx", { usedAt: hoursAgo(9) }),
+        ],
+      }),
+      ResumeSession: () => ({
+        _tag: "Invalid",
+        errors: [
+          {
+            _tag: "ConfigError",
+            code: "syntax",
+            message: "Unexpected `\u202E`.",
+            location: {
+              file: "/work/ev\u200Bil/runbook.mdx",
+              span: { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } },
+            },
+          },
+        ],
+        warnings: [],
+      }),
+    })
+    await open()
+    expect(
+      within(dialog()).getByRole("region", { name: "/work/ev[U+200B]il/runbook.mdx" }),
+    ).toBeDefined()
+    await user.click(row("steady-owl"))
+    expect((await within(dialog()).findByRole("alert")).textContent).toContain(
+      "Unexpected `[U+202E]`.",
+    )
+    expect(dialog().innerHTML).not.toMatch(/[\u202E\u200B]/u)
+  })
+
   it("says in the dialog why a session did not open, and keeps the shown one", async () => {
     const user = userEvent.setup()
     const answers: Record<string, unknown> = {
@@ -545,6 +582,17 @@ describe("the Sessions dialog", () => {
     const none = await sessionsOf({ ListSavedSessions: () => ({ sessions: [], more: false }) })
     act(() => none.requests.switchSession())
     expect(await within(dialog()).findByText("No saved sessions yet.")).toBeDefined()
+  })
+
+  it("writes each character a reader doesn't see in why the saved sessions could not be read as its code point", async () => {
+    const first = await sessionsOf({
+      ListSavedSessions: () =>
+        fails({ _tag: "SessionsUnreadable", message: "The store \u202Eis broken\u200B" }),
+    })
+    act(() => first.requests.switchSession())
+    expect((await within(dialog()).findByRole("alert")).textContent).toBe(
+      "The saved sessions could not be read, so the sessions can't be listed: The store [U+202E]is broken[U+200B]",
+    )
   })
 
   it("says the saved sessions could not be read, and why, when the engine can't list them, open one or find one to delete, and keeps its row", async () => {
@@ -742,6 +790,21 @@ describe("Reset Session", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss" }))
     expect(screen.queryByRole("alert")).toBeNull()
     expect(opened).toEqual([])
+  })
+
+  it("writes each character a reader doesn't see in the runbook's path and why it could not be read as its code point", async () => {
+    const { requests } = await sessionsOf({
+      ResetSession: () =>
+        fails({
+          _tag: "RunbookUnreadable",
+          path: "/work/ev\u200Bil/runbook.mdx",
+          message: "It was \u202Edeleted.",
+        }),
+    })
+    act(() => requests.resetSession())
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The runbook /work/ev[U+200B]il/runbook.mdx could not be read, so the session was not reset: It was [U+202E]deleted.",
+    )
   })
 
   it("says the session is being opened or closed elsewhere when a reset finds it busy", async () => {

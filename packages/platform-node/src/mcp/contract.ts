@@ -9,6 +9,8 @@
  *   the payload's, as JSON Schema, refusing a key the payload does not have.
  *   A call whose arguments do not decode is refused before the engine sees
  *   it, with every problem at its path, and no value under `values` quoted.
+ *   So is one that holds a mark such as `[U+00AD]` (`refusedMarks`): the
+ *   text a tool gave in place of a character no reader sees.
  * - A result's `structuredContent` is `{ result }`, the command's success as
  *   the protocol encodes it, and its output schema is that, so a field or an
  *   event the protocol gains reaches the tools with no edit here. Its text
@@ -90,6 +92,14 @@ const RUNS: ToolHints = {
 const TYPED_TARGET =
   "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, in the window, and an agent's SignIn `typed` is NotOffered."
 
+/** What ChangeTarget does to a Ready block, and when it is refused. */
+const CHANGE_TARGET =
+  "ChangeTarget at a `level` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as `current`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with `InUse` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block."
+
+/** What a signed-in block's rows are, and the action that fixes one. */
+const TENANT_ROWS =
+  "A Ready block that lists roles (`reach`, as AzureAuth's `tenants`) has a row for each: its tenant, and whether the sign-in reaches it. SignInTo takes a role of a row that needs a sign-in or MFA, or that could not be checked: the block signs in to that tenant, the person finishes it in their browser, and every row is checked again. It is refused (InUse) while a run that uses the login is running."
+
 const RUNS_FOR_REAL =
   "It runs the block's scripts on the person's machine, with their environment and credentials: they can create, change or destroy real resources."
 
@@ -107,6 +117,15 @@ const QUESTION =
 const QUESTION_ANSWER =
   "An answer whose `subject` is not what the block asks about now is not taken: the block asks again, or the run is Refused QuestionGone. `ahead: true` in place of `subject` answers ahead, for whatever the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer to any question the block may ask. Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block doesn't offer is Refused NotOffered."
 
+/**
+ * What an Update, a run of a block that renders its files once it ran (a
+ * Template's), writes, and why one is refused, wherever the tools are
+ * served. The person sees the files in the window; an agent sees only
+ * where the engine is with them.
+ */
+const UPDATE =
+  "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering` or `Failed`, it is refused NextFilesChanged: run it again once `nextFiles` is `Rendered`, which a `Failed` one is only after something it reads changes. OutputChanged means nothing was written: a file it would write over or remove changed since the block last wrote it, or the block didn't write it."
+
 /** What the tools say of who answers what a call asks, where they are served. */
 const WORDS: {
   readonly [S in ToolsServed]: {
@@ -120,6 +139,8 @@ const WORDS: {
     readonly question: string
     /** What wait_for_block waits for of that question, after its own words: nothing more, or that no one answers. */
     readonly heldQuestion: string
+    /** Who writes over a change an Update was refused for (`OutputChanged`), after `UPDATE`. */
+    readonly overChange: string
   }
 } = {
   window: {
@@ -131,6 +152,8 @@ const WORDS: {
     question:
       "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
+    overChange:
+      "Only the person writes over a change, once they see it, and they can Update in the window.",
   },
   headless: {
     trust:
@@ -142,6 +165,8 @@ const WORDS: {
       "No window is open to answer, so you do: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or change the values that led to it, or withdraw the question with cancel_block.",
     heldQuestion:
       " No window is open to answer a block's question, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
+    overChange:
+      "No window is open for the person to Update in: put the files back as the block wrote them and run it again, or open the runbook in the app.",
   },
 }
 
@@ -190,7 +215,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_block",
       title: "Show a block",
       description:
-        "One block, with what its class has. A form, task or credential block has its status and its outputs, and a display block neither; a task or credential block, the approval its run or action awaits; a task, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them) and the files its run touched; a form, or a task with a form of its own, the fields with their values, defaults, validations and whether you reviewed them; and a credential block, its state. Present only while it holds: a task's `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and its `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset. Sensitive values are Hidden, except in the log: it is the script's output as printed, so it holds any secret the script printed. " +
+        "One block, with what its class has. A form, task or credential block has its status and its outputs, and a display block neither; a task or credential block, the approval its run or action awaits; a task, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them) and the files its run touched; a form, or a task with a form of its own, the fields with their values, defaults, validations and whether you reviewed them; and a credential block, its state. Present only while it holds: a task's `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and its `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset. A task's `fromEarlierRun` is true while its outputs are those of a run from an earlier session and the task read something that may have changed since, such as an Azure sign-in or a repository, so the outputs may describe it as it no longer is, until it runs again; a field whose options or default read such outputs lists their blocks in its own `fromEarlierRun`. Nothing waits for the mark: the outputs are still published and the blocks that read them still run. Sensitive values are Hidden, except in the log: it is the script's output as printed, so it holds any secret the script printed. " +
+        `A task whose script wrote OpenTofu or Terraform plans as JSON to \`$RUNBOOK_PLAN_DIR\` has its \`plan\` once the run ends, whatever its exit code: each unit's resources and outputs that change, most destructive first, with each resource's changed attributes, the unit's result from a Terragrunt run report, and the \`totals\`. Past ${LIMITS.maxPlanChars.toLocaleString("en-US")} characters as JSON it lists less from the last unit back, and counts what it left out (\`omittedAttributes\`, \`omittedResources\`, \`omittedOutputs\`, \`omittedUnits\`); \`unread\` says the folder held more than Runbooks reads. A value the plan marks sensitive, or one that holds such a value, is never in it: \`sensitive\` is true in its place. The plan's own \`fromEarlierRun\` marks one a resumed session took back, which describes the infrastructure as it was. Each character a reader doesn't see in a string of the plan, such as U+202E, is written as its code point, \`[U+202E]\`, as in \`data\` below, and the marks count toward that limit. ` +
         "A block that reads data for its view, such as the folders a form lists to pick from or a file a block shows rendered, has `viewData` once the session is trusted: its latest read's state, and once `Read`, the read's `data`, JSON whose shape is the block's own, given under View data on its page: " +
         `${DOCS_URL}authoring/blocks/ and the block's tag in lower case, such as ${DOCS_URL}authoring/blocks/templateinline/. ` +
         `Each character a reader doesn't see in a string of \`data\`, such as U+202E, is written as its code point, \`[U+202E]\`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as \`TooLarge\`, data that marks take past ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters as JSON; \`SessionFull\`, when the session's blocks already hold all the data it keeps; or \`ReadFailed\`, when the read failed.`,
@@ -207,7 +233,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "set_inputs",
       title: "Fill in a form",
       description:
-        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A field get_block shows with `setBy: \"person\"` is the person's to set, in the window: yours is not entered. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
+        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A value or name holding a mark such as `[U+00AD]` is refused: send U+00AD itself, not the text. A field get_block shows with `setBy: \"person\"` is the person's to set, in the window: yours is not entered. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
         LIMITS.maxRenderWaitMillis / 1000 +
         " seconds at most, with each field's error, the fields still rendering (`rendering`: get_block shows what they come to, and any error, once they end), the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
       hints: ENTER,
@@ -222,7 +248,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     RunBlock: {
       name: "run_block",
       title: "Run a block",
-      description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${words.awaitingApproval} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${RUNS_FOR_REAL}`,
+      description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${words.awaitingApproval} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${UPDATE} ${words.overChange} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     CancelBlock: {
@@ -236,27 +262,28 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "reset_block",
       title: "Reset a block",
       description:
-        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run.",
+        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run. A block that renders files keeps what it wrote there, so its next run is an Update: checked against those files, and refused OutputChanged over one a person changed.",
       hints: ENTER,
     },
     WaitForBlock: {
       name: "wait_for_block",
       title: "Wait for a block",
       description:
-        "Waits until a block is neither running, awaiting approval, nor waiting for an answer to its question, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have." +
+        "Waits until a block is neither running, awaiting approval, waiting for an answer to its question, nor rendering its next files, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have." +
         words.heldQuestion,
       hints: READ,
     },
     GetOutputs: {
       name: "get_outputs",
       title: "Show outputs",
-      description: "Every block's outputs so far, by block id. Sensitive outputs are Hidden.",
+      description:
+        "Every block's outputs so far, by block id. Sensitive outputs are Hidden. A resumed session's outputs may be from an earlier run: get_block's `fromEarlierRun` says which.",
       hints: READ,
     },
     ActOnCredential: {
       name: "act_on_block",
       title: "Act on a sign-in block",
-      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${TYPED_TARGET} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${CHANGE_TARGET} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     ReadEvents: {
@@ -270,7 +297,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_settings",
       title: "Show settings",
       description:
-        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing).",
+        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing). `hiddenInRunbooks` is always an empty list to you: its paths name the runbooks the person opened.",
       hints: READ,
     },
   }

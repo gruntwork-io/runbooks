@@ -190,6 +190,7 @@ describe("coldReadSystemPems", () => {
         Effect.succeed({
           output: Stream.fromIterable(pieces(), { chunkSize: 1 }),
           exitCode: Effect.never,
+          overMemoryLimit: Effect.succeed(false),
           kill: Effect.sync(() => {
             counted.killed = true
           }),

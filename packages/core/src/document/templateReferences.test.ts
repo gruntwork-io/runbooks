@@ -2,7 +2,12 @@ import { describe, expect, it } from "bun:test"
 import * as nodeFs from "node:fs"
 import * as nodePath from "node:path"
 import { bigOverSmall } from "../test-utils/linear.ts"
-import { outputsRead, type OutputReference, templateReferences } from "./templateReferences.ts"
+import {
+  distinctOutputs,
+  outputsRead,
+  type OutputReference,
+  templateReferences,
+} from "./templateReferences.ts"
 
 interface PatternCase {
   name: string
@@ -259,5 +264,40 @@ describe("outputsRead", () => {
         "{{ .outputs.clone_repo.org_id }}{{ end }}",
       ),
     ).toMatchObject([{ ...orgId, optional: false }])
+  })
+})
+
+describe("distinctOutputs", () => {
+  const read = (template: string) => distinctOutputs(templateReferences(template))
+  const guard = (body: string) => `{{ if hasKey .outputs.a "x" }}${body}{{ end }}`
+
+  it("gives each output once, in the order first read, at the place of its first read", () => {
+    const reads = read(
+      "{{ .outputs.a.x }}\n{{ .outputs.b.y }} {{ .inputs.region }}\n{{ .outputs.a.x }}",
+    )
+    expect(reads.map(({ block, key, span }) => [block, key, span.start.line])).toEqual([
+      ["a", "x", 1],
+      ["b", "y", 2],
+    ])
+  })
+
+  it("takes an output written with a hyphen and with an underscore as one", () => {
+    expect(read("{{ .outputs.my-run.x }} {{ .outputs.my_run.x }}")).toHaveLength(1)
+  })
+
+  it("guards an output only when every read of it is guarded", () => {
+    expect(read(`${guard("{{ .outputs.a.x }}")}${guard("{{ .outputs.a.x }}")}`)).toMatchObject([
+      { guarded: true },
+    ])
+    expect(read(`${guard("{{ .outputs.a.x }}")} {{ .outputs.a.x }}`)).toMatchObject([
+      { guarded: false },
+    ])
+    expect(read(`{{ .outputs.a.x }} ${guard("{{ .outputs.a.x }}")}`)).toMatchObject([
+      { guarded: false },
+    ])
+  })
+
+  it("reads no input", () => {
+    expect(read("{{ .inputs.a }}")).toEqual([])
   })
 })

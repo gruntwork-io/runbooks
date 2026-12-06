@@ -1,14 +1,16 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
 import { Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { RE2JS } from "re2js"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
-import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
+import { type FieldValue, MAX_PATTERN_CHARS, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
   type ConfigError,
   type ConfigWarning,
   MAX_WARNINGS,
 } from "@runbooks/core/document/configError"
+import { MAX_DOCUMENT_PROGRAM } from "@runbooks/core/domain/boilerplate/goRegex"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
@@ -105,6 +107,8 @@ interface Session {
   readonly status: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   /** Each field's name and value, as the form shows them. */
   readonly fields: (block: string) => Effect.Effect<ReadonlyArray<unknown>, unknown>
+  /** The error of each field that has one, by the field's name. */
+  readonly errors: (block: string) => Effect.Effect<Record<string, string>, unknown>
 }
 
 /** A trusted session of `runbook` and the files beside it, in `/rb`. */
@@ -163,6 +167,14 @@ const withSession = <A>(
           fields: (block) =>
             Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
               (fields ?? []).map((field) => [field.name, field.value ?? null]),
+            ),
+          errors: (block) =>
+            Effect.map(Effect.map(view(block), asForm), ({ fields }) =>
+              Object.fromEntries(
+                (fields ?? []).flatMap((field) =>
+                  field.error === undefined ? [] : [[field.name, field.error]],
+                ),
+              ),
             ),
         })
       }).pipe(
@@ -821,4 +833,395 @@ describe("Inputs", () => {
       }),
     )
   })
+})
+
+describe("Inputs length and regex rules", () => {
+  const RULES = fenced('<Inputs id="config">', [
+    "variables:",
+    "  - name: Account",
+    "    validations:",
+    "      - length(3, 24)",
+    '      - regex("^[a-z0-9]+$")',
+    "  - name: Vault",
+    "    validations:",
+    "      - type: regex(`^[a-zA-Z][a-zA-Z0-9-]{1,22}[a-zA-Z0-9]$`)",
+    "        message: Key Vault names are 3 to 24 letters, digits and dashes",
+    "  - name: Code",
+    "    validations:",
+    "      - length(3, 3)",
+    "      - length( 0 ,256 )",
+    "  - name: Note",
+    "    validations:",
+    "      - length(0, 256)",
+    "  - name: Tags",
+    "    type: list",
+    "    validations:",
+    "      - length(1, 2)",
+    '      - regex("^[a-z]+$")',
+    "  - name: Owners",
+    "    type: map",
+    "    validations:",
+    "      - length(1, 2)",
+  ])
+
+  /** The error `value` gets from the field `name` of `RULES`. */
+  const errorOf = (name: string, value: FieldValue) =>
+    withSession(RULES, (s) =>
+      Effect.gen(function* () {
+        yield* s.set("config", { [name]: value })
+        return (yield* s.errors("config"))[name]
+      }),
+    )
+
+  it("shows the rule a value breaks on its field, in Boilerplate's words, and the rule's own message when it has one", async () => {
+    expect(await errorOf("Account", "ab")).toBe("Must be 3 to 24 characters long")
+    expect(await errorOf("Account", "a".repeat(25))).toBe("Must be 3 to 24 characters long")
+    expect(await errorOf("Account", "My-Account")).toBe("Must match ^[a-z0-9]+$")
+    expect(await errorOf("Account", "myaccount01")).toBeUndefined()
+    expect(await errorOf("Vault", "-vault")).toBe(
+      "Key Vault names are 3 to 24 letters, digits and dashes",
+    )
+    expect(await errorOf("Vault", "my-vault")).toBeUndefined()
+    expect(await errorOf("Code", "ab")).toBe("Must be exactly 3 characters long")
+    expect(await errorOf("Note", "a".repeat(257))).toBe("Must be at most 256 characters long")
+    expect(await errorOf("Note", "a".repeat(256))).toBeUndefined()
+  })
+
+  it("holds the form until each value passes, and gives readers only the values that do", async () => {
+    const runbook = [RULES, '<Echo id="deploy" inputsId="config" />'].join("\n\n")
+    await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        yield* s.set("config", { Account: "ab" })
+        expect((yield* s.status("config"))?._tag).toBe("NeedsInput")
+        expect(yield* s.submit("config")).toMatchObject({ _tag: "Refused" })
+        yield* s.set("config", { Account: "myaccount01" })
+        expect(yield* s.submit("config")).toEqual({ _tag: "Submitted" })
+        yield* s.set("config", { Account: "My-Account" })
+        expect(yield* s.shown("deploy")).toContain("Account=")
+        expect(yield* s.shown("deploy")).not.toContain("My-Account")
+      }),
+    )
+  })
+
+  it("counts a length in UTF-8 bytes, as Boilerplate does, a list's items and a map's entries; and checks a regex only against text", async () => {
+    // "é" is two bytes, "😀" four.
+    expect(await errorOf("Code", "abé")).toBe("Must be exactly 3 characters long")
+    expect(await errorOf("Code", "abc")).toBeUndefined()
+    // Three bytes in two characters.
+    expect(await errorOf("Code", "éa")).toBeUndefined()
+    expect(await errorOf("Tags", ["a", "b", "c"])).toBe("Must have 1 to 2 items")
+    expect(await errorOf("Tags", ["A", "B"])).toBeUndefined()
+    expect(await errorOf("Owners", { a: "1", b: "2", c: "3" })).toBe("Must have 1 to 2 entries")
+    expect(await errorOf("Owners", { a: "1" })).toBeUndefined()
+  })
+
+  it("reads a pattern as Go does: its flags and classes, and a quote or backslash as Boilerplate unquotes it", async () => {
+    const yaml = (...rules: ReadonlyArray<string>) =>
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: X",
+        "    validations:",
+        ...rules.map((rule) => `      - ${rule}`),
+      ])
+    const check = (rule: string, value: string) =>
+      withSession(yaml(rule), (s) =>
+        Effect.gen(function* () {
+          yield* s.set("config", { X: value })
+          return (yield* s.errors("config"))["X"]
+        }),
+      )
+    expect(await check('regex("(?i)^abc$")', "ABC")).toBeUndefined()
+    expect(await check('regex("^[[:alpha:]_]+$")', "ab_C")).toBeUndefined()
+    expect(await check('regex("^[[:alpha:]_]+$")', "ab1")).toBeDefined()
+    expect(await check('regex("\\Aab\\z")', "ab")).toBeUndefined()
+    expect(
+      await check('regex("^\\d+ \\"q\\" \\\\\\\\ end$")', String.raw`12 "q" \ end`),
+    ).toBeUndefined()
+    expect(await check("'regex(`^\"raw\" \\d$`)'", '"raw" 7')).toBeUndefined()
+    expect(await check('regex("^\\pL+$")', "héllo")).toBeUndefined()
+  })
+
+  it("refuses a rule it can't read, or a pattern Go can't compile, at its own line, saying what is wrong", async () => {
+    const refused = (rule: string) =>
+      openErrors(
+        fenced('<Inputs id="config">', [
+          "variables:",
+          "  - name: Account",
+          "    validations:",
+          "      - required",
+          `      - ${rule}`,
+        ]),
+      )
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["'length(1)'", "expected length(min, max)"],
+      ["'length(1, 64'", "expected length(min, max)"],
+      ["'length(a, 64)'", `min "a" isn't an integer`],
+      ["'length(1, 2.5)'", `max "2.5" isn't an integer`],
+      ["'length(5, 1)'", "min is more than max"],
+      ["'regex(^[a-z]+$)'", "the pattern must be quoted"],
+      ['\'regex("a"b")\'', 'the pattern has an unescaped "'],
+      ["'regex(\"(?=a)\")'", "invalid or unsupported Perl syntax"],
+      ["'regex(\"(\\\\w)\\\\1\")'", "invalid escape sequence"],
+      ["'regex(\"[a-z\")'", "the pattern `[a-z`"],
+      ["{ type: regex, regex: '(?<!a)b' }", "invalid named capture"],
+      ["{ type: regex, regex: 'x{1001}' }", "invalid repeat count"],
+      [`{ type: regex, regex: '${"x{1000}".repeat(9)}' }`, "it is too large"],
+    ]
+    for (const [rule, why] of cases) {
+      expect(await refused(rule)).toEqual([
+        ["config", [["badChildren", 7, expect.stringContaining(why)]]],
+      ])
+    }
+  })
+
+  it(`refuses a pattern of more than ${MAX_PATTERN_CHARS} characters, naming the limit`, async () => {
+    const errors = await openErrors(
+      fenced('<Inputs id="config">', [
+        "variables:",
+        "  - name: Account",
+        "    validations:",
+        `      - regex("${"a".repeat(MAX_PATTERN_CHARS + 1)}")`,
+      ]),
+    )
+    expect(errors).toEqual([
+      ["config", [["badChildren", 6, expect.stringContaining(`${MAX_PATTERN_CHARS}`)]]],
+    ])
+  })
+
+  it("reads each rule of a boilerplate.yml's `path` file the same, and places a bad one at its line there", async () => {
+    const file = [
+      "variables:",
+      "  - name: Account",
+      "    validations:",
+      "      - length(3, 24)",
+      "      - length(9, 1)",
+    ].join("\n")
+    expect(
+      await openErrors('<Inputs id="config" path="vars.yml" />', { "vars.yml": file }),
+    ).toEqual([["config", [["badProp", 5, expect.stringContaining("min is more than max")]]]])
+  })
+})
+
+describe("Inputs regex rules on a value built to backtrack", () => {
+  // A backtracking engine takes time that grows with every character of
+  // these values (doubling, or by a power of the length); Go's RE2, which
+  // Boilerplate uses, takes time in proportion to the value. The engine
+  // counts no steps of a match, so time stands for work: 200 ms is about
+  // five times what opening a form takes, and each of these takes a
+  // backtracking engine seconds. A test's own timeout is long, so a slow
+  // engine fails on this bound and not on the runner's.
+  const LIMIT_MILLIS = 200
+  const HOSTILE: ReadonlyArray<{
+    readonly pattern: string
+    readonly value: string
+    /** Whether the pattern matches the value, somewhere in it. */
+    readonly matches: boolean
+  }> = [
+    { pattern: "^(a+)+$", value: `${"a".repeat(30)}!`, matches: false },
+    // The empty end of the value matches.
+    { pattern: "(a|a)*$", value: `${"a".repeat(30)}!`, matches: true },
+    { pattern: "(a|aa)+$", value: `${"a".repeat(5_000)}!`, matches: false },
+    { pattern: String.raw`^(\w+\s?)*$`, value: `${"a".repeat(10_000)}!`, matches: false },
+    // Nineteen a's, where it needs twenty.
+    { pattern: "(.*a){20}", value: `${"a".repeat(19)}${"b".repeat(400)}`, matches: false },
+  ]
+
+  const form = (pattern: string, withDefault?: string) =>
+    fenced('<Inputs id="config">', [
+      "variables:",
+      "  - name: X",
+      ...(withDefault === undefined ? [] : [`    default: "${withDefault}"`]),
+      "    validations:",
+      `      - regex(\`${pattern}\`)`,
+    ])
+
+  for (const { pattern, value, matches } of HOSTILE) {
+    const error = matches ? undefined : `Must match ${pattern}`
+    const which = `${pattern} against ${value.length} characters`
+
+    it(`opens a form whose default is built to backtrack, in time: ${which}`, async () => {
+      const start = performance.now()
+      const errors = await withSession(form(pattern, value), (s) => s.errors("config"))
+      expect(performance.now() - start).toBeLessThan(LIMIT_MILLIS)
+      expect(errors["X"]).toBe(error)
+    }, 60_000)
+
+    it(`checks a typed value built to backtrack, in time: ${which}`, async () => {
+      const { millis, found } = await withSession(form(pattern), (s) =>
+        Effect.gen(function* () {
+          const start = performance.now()
+          yield* s.set("config", { X: value })
+          const errors = yield* s.errors("config")
+          return { millis: performance.now() - start, found: errors["X"] }
+        }),
+      )
+      expect(millis).toBeLessThan(LIMIT_MILLIS)
+      expect(found).toBe(error)
+    }, 60_000)
+  }
+})
+
+describe("Inputs regex rules compile within the document's budget", () => {
+  /** The RE2 compiles `run` makes, counted. */
+  const compiling = async <A>(run: (compiles: () => number) => Promise<A>): Promise<A> => {
+    const compile = spyOn(RE2JS, "compile")
+    try {
+      return await run(() => compile.mock.calls.length)
+    } finally {
+      compile.mockRestore()
+    }
+  }
+
+  const field = (name: string, pattern: string) => [
+    `  - name: ${name}`,
+    "    validations:",
+    `      - regex(\`${pattern}\`)`,
+  ]
+
+  it("compiles each distinct pattern once as the document opens, whichever block reads it, and none as values are typed", async () => {
+    const runbook = [
+      fenced('<Inputs id="inline">', [
+        "variables:",
+        ...field("A", "^[a-z]+$"),
+        ...field("B", "^[0-9]+$"),
+        ...field("C", "^[a-z]+$"),
+      ]),
+      '<Inputs id="filed" path="vars.yml" />',
+    ].join("\n\n")
+    const file = ["variables:", ...field("D", "^[a-z]+$"), ...field("E", "^[A-Z]+$")].join("\n")
+    await compiling((compiles) =>
+      withSession(
+        runbook,
+        (s) =>
+          Effect.gen(function* () {
+            // ^[a-z]+$, ^[0-9]+$ and ^[A-Z]+$
+            expect(compiles()).toBe(3)
+            for (const value of ["a", "1", "b"]) {
+              yield* s.set("inline", { A: value })
+              yield* s.errors("inline")
+            }
+            expect(compiles()).toBe(3)
+          }),
+        { "vars.yml": file },
+      ),
+    )
+  })
+
+  it("charges a form written in the runbook before one in a file, whichever comes first in the document", async () => {
+    // Nine of about 8,000 instructions between them, one over the budget.
+    const patterns = Array.from({ length: 9 }, (_, i) =>
+      `${String.fromCharCode(97 + i)}{1000}`.repeat(8),
+    )
+    const runbook = [
+      '<Inputs id="filed" path="vars.yml" />',
+      fenced('<Inputs id="inline">', [
+        "variables:",
+        ...patterns.slice(0, 8).flatMap((pattern, i) => field(`I${i}`, pattern)),
+      ]),
+    ].join("\n\n")
+    const file = ["variables:", ...field("F", patterns[8]!)].join("\n")
+    const blocks = await withSession(runbook, (s) => Effect.succeed(s.blocks), { "vars.yml": file })
+    const messagesOf = (id: string) =>
+      blocks.flatMap((block) =>
+        block._tag === "Misconfigured" && block.id === id ? block.errors.map((e) => e.message) : [],
+      )
+    expect(messagesOf("inline")).toEqual([])
+    expect(messagesOf("filed")).toEqual([expect.stringContaining(`${MAX_DOCUMENT_PROGRAM}`)])
+  })
+
+  it("refuses a pattern that would take a document over its budget, naming the field and the budget, and compiles none after it", async () => {
+    // Each of these is about 8,000 instructions: eight fit in 65,536, the ninth doesn't.
+    const patterns = Array.from({ length: 11 }, (_, i) =>
+      `${String.fromCharCode(97 + i)}{1000}`.repeat(8),
+    )
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      ...patterns.flatMap((pattern, i) => field(`F${i}`, pattern)),
+    ])
+    const { found, compiled } = await compiling((compiles) =>
+      withSession(runbook, (s) =>
+        Effect.succeed({
+          found: s.blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
+          compiled: compiles(),
+        }),
+      ),
+    )
+    // The ninth is compiled to learn its size; the tenth and eleventh are not.
+    expect(compiled).toBe(9)
+    expect(found.map(({ code }) => code)).toEqual(["badChildren", "badChildren", "badChildren"])
+    found.forEach(({ message }, i) => {
+      expect(message).toContain(`the field "F${8 + i}"`)
+      expect(message).toContain(`${MAX_DOCUMENT_PROGRAM}`)
+    })
+  })
+})
+
+describe("Inputs regex rules match each value once, and within a budget of work", () => {
+  /** The values RE2 is asked to match while `run` goes on, counted. */
+  const matching = async <A>(run: (matched: () => number) => Promise<A>): Promise<A> => {
+    const test = spyOn(RE2JS.prototype, "test")
+    try {
+      return await run(() => test.mock.calls.length)
+    } finally {
+      test.mockRestore()
+    }
+  }
+
+  it("matches a default as the form opens, and a typed value as it is set, once each, and again for none however the form is read", async () => {
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      "  - name: X",
+      "    default: abc",
+      "    validations:",
+      "      - regex(`^[a-z]+$`)",
+    ])
+    await matching((matched) =>
+      withSession(runbook, (s) =>
+        Effect.gen(function* () {
+          yield* s.fields("config")
+          expect(matched()).toBe(1)
+          yield* s.set("config", { X: "abcd" })
+          expect(matched()).toBe(2)
+          yield* s.fields("config")
+          yield* s.errors("config")
+          yield* s.status("config")
+          expect(matched()).toBe(2)
+          // A value the rule has seen again is the same answer.
+          yield* s.set("config", { X: "abc" })
+          yield* s.set("config", { X: "abcd" })
+          expect(matched()).toBe(4)
+        }),
+      ),
+    )
+  })
+
+  it("refuses to match a value that is too long for the size of its pattern, saying so, where a match would take seconds", async () => {
+    // 7,999 instructions: the most a pattern may be, near enough, and a value of one letter takes
+    // RE2 time in proportion to the product, about 6 s for the 100,000 characters below.
+    const pattern = "[ab]{1,1000}".repeat(4) + "[bc]"
+    const runbook = fenced('<Inputs id="config">', [
+      "variables:",
+      "  - name: Account",
+      "    validations:",
+      `      - regex(\`${pattern}\`)`,
+    ])
+    await withSession(runbook, (s) =>
+      Effect.gen(function* () {
+        const errorOf = (value: string) =>
+          Effect.gen(function* () {
+            const start = performance.now()
+            yield* s.set("config", { Account: value })
+            const error = (yield* s.errors("config"))["Account"]
+            return { error, millis: performance.now() - start }
+          })
+        // A value the product allows is matched.
+        const short = yield* errorOf(`${"a".repeat(399)}b`)
+        expect(short.error).toBeUndefined()
+        // One too long for it is refused at once, not matched.
+        const long = yield* errorOf("a".repeat(100_000))
+        expect(long.error).toBe(`Account is too long to check against ${pattern}`)
+        expect(long.millis).toBeLessThan(200)
+      }),
+    )
+  }, 60_000)
 })

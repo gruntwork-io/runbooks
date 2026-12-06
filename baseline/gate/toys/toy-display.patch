@@ -9,12 +9,12 @@ index 23ef028354c977acf63f02c689895bfd5fac81ba..c2587c1ea40ad0604680539f37881c57
 +export { toyDisplay as ToyDisplay } from "./toy-display/block.ts"
 diff --git a/blocks/toy-display/View.tsx b/blocks/toy-display/View.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f8203c86dc7388e449d2a951719e7fa7c69791dd
+index 0000000000000000000000000000000000000000..43eb65643dcb2cc510b142b94e81d04b9eb32b0f
 --- /dev/null
 +++ b/blocks/toy-display/View.tsx
 @@ -0,0 +1,27 @@
 +/** ToyDisplay's view: its text, and under it how many files and folders the runbook's folder holds. */
-+import type { ViewDataDecoded } from "@runbooks/core/protocol"
++import { markedInvisible, type ViewDataDecoded } from "@runbooks/core/protocol"
 +import type { ToyDisplayCount, ToyDisplayProps } from "./block.ts"
 +
 +export function ToyDisplayView({
@@ -35,7 +35,7 @@ index 0000000000000000000000000000000000000000..f8203c86dc7388e449d2a951719e7fa7
 +        : "Counting the runbook's folder."
 +  return (
 +    <div className="toy-display">
-+      <p>{props.text}</p>
++      <p>{markedInvisible(props.text)}</p>
 +      <p className="toy-display-count">{counted}</p>
 +    </div>
 +  )
