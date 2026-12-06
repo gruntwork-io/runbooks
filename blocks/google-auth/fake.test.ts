@@ -273,3 +273,95 @@ describe("the Google fake's service account key file", () => {
     )
   })
 })
+
+describe("the Google fake's project, region and zone from a source", () => {
+  const ADC = "fake-google-adc-0001"
+  const KEY = "fake-google-key-0001"
+  type Detected = {
+    result: { found: boolean; identity?: { targets: { project?: { id: string; name: string } } } }
+  }
+  type Run = { result: { values: ReadonlyArray<{ name: string; value: string }> } }
+
+  /** What a detect finds in `environment`, and the run it gives. */
+  const foundIn = async (
+    environment: { readonly [name: string]: string },
+    options: {
+      readonly settings?: { readonly [name: string]: string }
+      readonly pins?: { readonly [level: string]: string }
+    } = {},
+  ) => {
+    const { session } = await openFake(GOOGLE_FAKE, {
+      environment,
+      ...(options.settings === undefined ? {} : { settings: options.settings }),
+    })
+    const detected = (await session.detect([{ kind: "env" }], {
+      pins: options.pins ?? {},
+    })) as Detected
+    const run = (await session.call("env", {})) as Run
+    const values = Object.fromEntries(run.result.values.map(({ name, value }) => [name, value]))
+    return { project: detected.result.identity?.targets.project, values }
+  }
+
+  it("uses the first project variable set, ahead of the credential's own project and behind the block's pin", async () => {
+    const all = {
+      GOOGLE_CREDENTIALS: KEY,
+      GCLOUD_PROJECT: "p-4",
+      GOOGLE_PROJECT: "p-3",
+      GOOGLE_CLOUD_PROJECT: "p-2",
+      CLOUDSDK_CORE_PROJECT: "p-1",
+    }
+    expect((await foundIn(all)).project).toEqual({ id: "p-1", name: "p-1" })
+    expect((await foundIn({ ...all, CLOUDSDK_CORE_PROJECT: " " })).project?.id).toBe("p-2")
+    expect((await foundIn({ GOOGLE_CREDENTIALS: KEY, GCLOUD_PROJECT: " p-4\n" })).project?.id).toBe(
+      "p-4",
+    )
+    expect((await foundIn({ GOOGLE_CREDENTIALS: KEY })).project?.id).toBe("fake-project-prod")
+    expect(
+      (await foundIn({ GOOGLE_CREDENTIALS: ADC, CLOUDSDK_CORE_PROJECT: "fake-project-dev" }))
+        .project,
+    ).toEqual({ id: "fake-project-dev", name: "Fake Development" })
+    expect((await foundIn(all, { pins: { project: "fake-project-dev" } })).project?.id).toBe(
+      "fake-project-dev",
+    )
+  })
+
+  it("names the project's run values, and finds nothing in a project alone", async () => {
+    const { values } = await foundIn({ GOOGLE_CREDENTIALS: ADC, GOOGLE_PROJECT: "p-1" })
+    expect([
+      values["GOOGLE_CLOUD_PROJECT"],
+      values["CLOUDSDK_CORE_PROJECT"],
+      values["GOOGLE_PROJECT"],
+    ]).toEqual(["p-1", "p-1", "p-1"])
+    const { session } = await openFake(GOOGLE_FAKE, { environment: { GOOGLE_PROJECT: "p-1" } })
+    expect(await session.detect([{ kind: "env" }])).toEqual({ result: { found: false } })
+  })
+
+  it("gives a run the first region variable set under its three names, behind the block's own region", async () => {
+    const held = {
+      GOOGLE_CREDENTIALS: ADC,
+      GOOGLE_CLOUD_REGION: "europe-west2",
+      CLOUDSDK_COMPUTE_REGION: "europe-west1",
+    }
+    const regions = (values: { readonly [name: string]: string }) =>
+      ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"].map(
+        (name) => values[name],
+      )
+    expect(regions((await foundIn(held)).values)).toEqual(Array(3).fill("europe-west1"))
+    expect(regions((await foundIn({ ...held, CLOUDSDK_COMPUTE_REGION: " " })).values)).toEqual(
+      Array(3).fill("europe-west2"),
+    )
+    expect(
+      regions((await foundIn(held, { settings: { defaultRegion: "us-central1" } })).values),
+    ).toEqual(Array(3).fill("us-central1"))
+  })
+
+  it("gives a run the zone variable set under its two names, behind the block's own zone", async () => {
+    const held = { GOOGLE_CREDENTIALS: ADC, CLOUDSDK_COMPUTE_ZONE: "europe-west1-b" }
+    const zones = (values: { readonly [name: string]: string }) =>
+      ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"].map((name) => values[name])
+    expect(zones((await foundIn(held)).values)).toEqual(Array(2).fill("europe-west1-b"))
+    expect(
+      zones((await foundIn(held, { settings: { defaultZone: "us-central1-a" } })).values),
+    ).toEqual(Array(2).fill("us-central1-a"))
+  })
+})
