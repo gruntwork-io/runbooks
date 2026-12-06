@@ -18,10 +18,13 @@
  * answers `timedOut` a second before its method's limit; and `signOut`
  * deletes the file it wrote. A script can make any method answer any
  * error kind, one the app does not know included, and `faults` break the
- * secret rules on purpose, for the client's tests.
+ * secret rules on purpose, for the client's tests. A script may also read
+ * what its machine holds from the environment (`machine`): the choices a
+ * field lists, and what a sign-in's fields are refused for.
  */
 import path from "node:path"
 import { Clock, Effect, Layer, Option, Schema } from "effect"
+import { MAX_REACH_ID } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -102,6 +105,29 @@ export interface FakeTarget {
   readonly domain?: string
 }
 
+/**
+ * What a plugin finds on the machine it runs on, which a script reads from
+ * the plugin's environment: as the Google plugin lists gcloud's
+ * configurations as the gcloud method's field's choices, and refuses a
+ * configuration the machine lacks.
+ */
+export interface FakeMachine {
+  /** By method, then field: the choices `configure` lists in place of the field's own. */
+  readonly choices?: {
+    readonly [method: string]: {
+      readonly [field: string]: NonNullable<Wire.Field["choices"]>
+    }
+  }
+  /**
+   * What a sign-in's fields are refused for, before the field's own
+   * checks: the machine's words, or none when it takes them.
+   */
+  readonly refuses?: (
+    method: string,
+    fields: { readonly [name: string]: string },
+  ) => PluginRefusal | undefined
+}
+
 /** A way to break the secret rules or the declared names, for the credential client's tests. */
 export type FakeFault =
   /** `env` returns a name `configure` did not list. */
@@ -154,6 +180,12 @@ export interface FakeScript {
   readonly fieldChecks?: {
     readonly [field: string]: (value: string) => string | undefined
   }
+  /**
+   * What the plugin finds on its machine, from its process's environment
+   * (`FakeMachine`). A script that has none lists its fields' own choices
+   * and refuses nothing for a value the machine lacks.
+   */
+  readonly machine?: (environment: { readonly [name: string]: string }) => FakeMachine
   readonly methods: ReadonlyArray<FakeMethod>
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
@@ -174,10 +206,19 @@ export interface FakeScript {
    * at the level names one target has no other to refuse. A check reads
    * `refused` as it is then, so a test may refuse a target later, as a
    * login elsewhere can. Ids are compared without regard to case, and
-   * answered as they were asked.
+   * answered as they were asked. A target may be asked by its `domain`; it
+   * has its name in the answer only when it was reachable, as the plugin
+   * has the tenant's only once az gave a token for it.
+   *
+   * What it answers for what is not listed or refused, as the plugin does:
+   * an id or a domain the level does not list is `noAccess` (az says it has
+   * never heard of the tenant), and a service principal's refusal is
+   * `noAccess`, for it has no person to sign in again. An id of more than
+   * `MAX_REACH_ID` characters, which the plugin's schema refuses, refuses
+   * the whole check with `invalidParams`.
    *
    * Unlike the plugin, it answers at once: no concurrency limit, no
-   * overall deadline, and no `az` to ask.
+   * overall deadline, and no `az` to ask, so it sorts no text az gives.
    */
   readonly reach?: {
     readonly level: string
@@ -195,13 +236,15 @@ export interface FakeScript {
     /**
      * Targets a check hears nothing of before its deadline, as the plugin's
      * 30 seconds run out: each is answered `unknown`, with the target's
-     * name when it has one, and "no answer within 30s".
+     * name when it has one, and "no answer within 30s", whoever signed in,
+     * a service principal included.
      */
     readonly silent?: ReadonlyArray<string>
     /**
      * A regular expression, as source, that an id of the level matches: a
-     * tenant's GUID. `reach` answers `unknown` for an id that does not, and
-     * `signInTo` refuses it. Absent: any text is an id.
+     * tenant's GUID, or its domain. `reach` answers `unknown` for an id that
+     * does not, "neither an id nor a domain", and `signInTo` refuses it with
+     * `invalidParams`. Absent: any text is an id.
      */
     readonly idPattern?: string
   }
@@ -349,6 +392,8 @@ interface Configured {
   readonly limits: { readonly [method: string]: number }
   /** Each setting the script lists that `configure` gave, with its value. */
   readonly settings: ReadonlyArray<readonly [setting: string, value: string]>
+  /** What the script found on its machine, as `configure` read it. */
+  readonly machine: FakeMachine | undefined
 }
 
 const refusal = (kind: Wire.ErrorKind, message: string, data?: PluginRefusal["data"]) =>
@@ -406,17 +451,19 @@ export const fakeCredentialPlugin =
             return yield* invalid(
               `settings.${refused[0]} is none of ${takes[refused[0]]?.join(", ")}.`,
             )
+          const machine = script.machine?.(environment)
           configured = {
             script,
             stateDir: wire.stateDir,
             limits: wire.callTimeoutsMillis,
             settings,
+            machine,
           }
           return {
             methods: script.methods.map((method) => ({
               name: method.name,
               label: method.label,
-              fields: method.fields,
+              fields: listedFields(method, machine),
               ...(method.oneOf === undefined ? {} : { oneOf: method.oneOf }),
               ...(method.unavailable === undefined ? {} : { unavailable: method.unavailable }),
             })),
@@ -460,28 +507,29 @@ export const fakeCredentialPlugin =
 
       /**
        * `interactionRequired` for a target the person has to sign in to first,
-       * naming it by its display name, with `message` or the plugin's words for
-       * a commit. A pin that named the target by its domain, `written`, is
-       * answered by that domain as written, with no name, as the plugin does.
+       * naming it by its display name in the plugin's words. A pin that named
+       * the target by its domain, `written`, is answered by that domain as
+       * written, with no name, as the plugin does.
        */
       const needsInteraction = (
         script: FakeScript,
         login: FakeLogin,
         level: string,
         target: Wire.Target,
-        message?: string,
         written?: string,
       ) => {
         const status = refusalOf(script, login, level, target.id)
         if (status !== "needsMfa" && status !== "needsSignIn") return Effect.void
+        const asked = (shown: string) =>
+          `Sign in to ${shown} to use it: this sign-in holds no account there.`
         if (written !== undefined && written !== target.id)
-          return refusal("interactionRequired", message ?? `Sign in to ${written} to use it.`, {
+          return refusal("interactionRequired", asked(`${level} ${written}`), {
             kind: "interactionRequired",
             level,
             id: written,
           })
         const name = namedTarget(script, level, target.id)?.name ?? target.name
-        return refusal("interactionRequired", message ?? `Sign in to ${name} to use it.`, {
+        return refusal("interactionRequired", asked(name), {
           kind: "interactionRequired",
           level,
           id: target.id,
@@ -549,7 +597,7 @@ export const fakeCredentialPlugin =
           }
           for (const [level, target] of selected)
             if (target !== null)
-              yield* needsInteraction(script, login, level, target, undefined, pins[level])
+              yield* needsInteraction(script, login, level, target, pins[level])
           return selected
         })
 
@@ -646,6 +694,7 @@ export const fakeCredentialPlugin =
       const signIn = (
         script: FakeScript,
         limits: Configured["limits"],
+        machine: FakeMachine | undefined,
         params: unknown,
         notify: Parameters<PluginHandler["answer"]>[2],
       ) =>
@@ -658,7 +707,9 @@ export const fakeCredentialPlugin =
           for (const name of Object.keys(wire.fields))
             if (!method.fields.some((field) => field.name === name))
               return yield* invalid(`${method.name} has no field ${name}.`)
-          for (const field of method.fields) {
+          const machineRefusal = machine?.refuses?.(method.name, wire.fields)
+          if (machineRefusal !== undefined) return yield* Effect.fail(machineRefusal)
+          for (const field of listedFields(method, machine)) {
             const value = wire.fields[field.name]
             if (field.required && (value === undefined || value === ""))
               return yield* invalid(`${field.label} is required.`)
@@ -724,13 +775,7 @@ export const fakeCredentialPlugin =
               ? undefined
               : script.targets[above.name]?.find((listed) => listed.id === wire.parent)
           if (login !== undefined && above !== undefined && parent !== undefined)
-            yield* needsInteraction(
-              script,
-              login,
-              above.name,
-              { id: parent.id, name: parent.name },
-              `${parent.name} has no account in this sign-in: sign in to it to list its ${level.label.toLowerCase()}s.`,
-            )
+            yield* needsInteraction(script, login, above.name, { id: parent.id, name: parent.name })
           return {
             targets: (script.targets[level.name] ?? [])
               .filter((target) => wire.parent === undefined || target.parent === wire.parent)
@@ -777,6 +822,12 @@ export const fakeCredentialPlugin =
       const reach = (script: FakeScript, params: unknown) =>
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.ReachParams, params, "reach")
+          // The plugin's schema caps an id, and refuses the whole call for one past it.
+          const tooLong = wire.ids.findIndex((id) => id.length > MAX_REACH_ID)
+          if (tooLong >= 0)
+            return yield* invalid(
+              `The params of reach do not match its schema: ids[${tooLong}] is longer than ${MAX_REACH_ID} characters.`,
+            )
           const checks = yield* reachLevel(script, "reach", wire.level)
           const pattern = checks.idPattern === undefined ? undefined : new RegExp(checks.idPattern)
           const state = signedIn
@@ -784,32 +835,30 @@ export const fakeCredentialPlugin =
           return {
             targets: wire.ids.map((id, at): Wire.ReachTarget => {
               if (pattern !== undefined && !pattern.test(id))
-                return { id, status: "unknown", message: `ids[${at}] is not a ${wire.level} id` }
-              const target = namedTarget(script, wire.level, id)
-              // A tenant the sign-in lists nothing of, which no refusal says more about.
-              if (target === undefined)
                 return {
                   id,
                   status: "unknown",
-                  message: id.includes(".")
-                    ? `no tenant in this sign-in has the domain ${id}`
-                    : "The fake could not get a token for it.",
+                  message: `ids[${at}] is neither a ${wire.level} id nor a domain`,
                 }
-              if (!mayReach(script, state.login, wire.level, target.id))
+              const target = namedTarget(script, wire.level, id)
+              // An id or a domain az has never heard of, as AADSTS90002 says: the sign-in has no access to it.
+              if (target === undefined)
                 return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
+              // An id asked by its domain maps to a tenant, and so to a name, only once az gave a token.
+              const named = (reachable: boolean) =>
+                reachable || lowerCase(id) === lowerCase(target.id) ? { name: target.name } : {}
+              // A token that never comes says nothing of access, whoever asked.
               if (
                 checks.silent?.some((silent) => lowerCase(silent) === lowerCase(target.id)) === true
               )
-                return {
-                  id,
-                  status: "unknown",
-                  name: target.name,
-                  message: "no answer within 30s",
-                }
+                return { id, status: "unknown", ...named(false), message: "no answer within 30s" }
+              if (!mayReach(script, state.login, wire.level, target.id))
+                return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
               const status = refusalOf(script, state.login, wire.level, target.id)
-              return status === undefined
-                ? { id, status: "reachable", name: target.name }
-                : { id, status, name: target.name, message: REFUSED_WORDS[status] }
+              if (status === undefined) return { id, status: "reachable", ...named(true) }
+              // A service principal has no person to sign in again: what refuses it is no access.
+              const shown = state.login.kind === "servicePrincipal" ? "noAccess" : status
+              return { id, status: shown, ...named(false), message: REFUSED_WORDS[shown] }
             }),
           }
         })
@@ -823,7 +872,7 @@ export const fakeCredentialPlugin =
           const wire = yield* decodeParams(Wire.SignInToParams, params, "signInTo")
           const checks = yield* reachLevel(script, "signInTo", wire.level)
           if (checks.idPattern !== undefined && !new RegExp(checks.idPattern).test(wire.id))
-            return yield* invalid(`signInTo: id is not a ${wire.level} id.`)
+            return yield* invalid(`signInTo: id is neither a ${wire.level} id nor a domain.`)
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", "Sign in first.")
           const target = namedTarget(script, wire.level, wire.id)
@@ -962,7 +1011,7 @@ export const fakeCredentialPlugin =
               case "detect":
                 return yield* detect(config.script, params)
               case "signIn":
-                return yield* signIn(config.script, config.limits, params, notify)
+                return yield* signIn(config.script, config.limits, config.machine, params, notify)
               case "targets":
                 return yield* targets(config.script, params)
               case "select":
@@ -981,6 +1030,22 @@ export const fakeCredentialPlugin =
           }),
       }
     })
+
+/** A method's fields, with the choices its machine lists in place of the script's. */
+const listedFields = (
+  method: FakeMethod,
+  machine: FakeMachine | undefined,
+): ReadonlyArray<Wire.Field> => {
+  const listed =
+    machine?.choices !== undefined && Object.hasOwn(machine.choices, method.name)
+      ? machine.choices[method.name]
+      : undefined
+  return method.fields.map((field) => {
+    const choices =
+      listed !== undefined && Object.hasOwn(listed, field.name) ? listed[field.name] : undefined
+    return choices === undefined ? field : { ...field, choices }
+  })
+}
 
 /**
  * The token a sign-in with `method` gives: the one its token field holds,

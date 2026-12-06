@@ -57,10 +57,12 @@ import { TOOLS } from "@runbooks/platform-node/mcp/contract"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { unwrittenSkipMessage, unwrittenSkips } from "../scripts/test-files/skips.ts"
 import { appVersion } from "@runbooks/cli/appVersion"
+import { notDrivenOpenProblems, repoTestFiles, type TestFiles } from "./gate/coverage.ts"
 import {
   AGENT_REFUSED,
   BLOCK_TESTDATA,
   LEFT_OUT,
+  type NotDriven,
   notDrivenProblems,
   STEP_3_FIXTURES,
 } from "./step3.ts"
@@ -68,6 +70,7 @@ import {
 const ROOT = path.resolve(import.meta.dir, "..")
 const MAIN = path.join(ROOT, "packages", "cli", "src", "main.ts")
 const RUNBOOKS = STEP_3_FIXTURES.map((fixture) => path.dirname(fixture))
+const repoFiles = await repoTestFiles()
 
 /** A folder of its own for one command, removed after it. */
 const freshFolder = () =>
@@ -102,7 +105,7 @@ describe("step 3's fixtures", () => {
     expect(BLOCK_TESTDATA).toEqual(folders.sort())
     expect(RUNBOOKS).toEqual([
       "testdata/feature-demos/admonition",
-      ...folders.filter((folder) => folder !== "blocks/command/testdata/stop"),
+      ...folders.filter((folder) => !Object.hasOwn(LEFT_OUT, folder)),
     ])
     for (const runbook of RUNBOOKS)
       expect({
@@ -137,7 +140,6 @@ describe("step 3's fixtures", () => {
         {
           chapter: {
             spec: "chapter.spec.ts",
-            // "chapters" is a string the spec holds, "a" is not.
             opens: ["a", "b"],
             how: "",
             unopened: { b: "why", gone: "why", c: " " },
@@ -149,8 +151,6 @@ describe("step 3's fixtures", () => {
     ).toEqual([
       "blocks/chapter/testdata/b is in both opens and unopened",
       "blocks/chapter/testdata/gone is named, and is no fixture step 3 runs",
-      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/a",
-      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/b",
       "blocks/chapter/testdata/c is unopened with no why",
       "blocks/ghost has no fixture step 3 runs",
     ])
@@ -164,7 +164,7 @@ describe("step 3's fixtures", () => {
         (name) => `blocks/chapter/testdata/${name} is in none of opens, openedBy and unopened`,
       ),
     )
-    // A fixture another spec opens: named there as a string, and in no other list.
+    // A fixture another spec opens: named, and in no other list.
     expect(
       notDrivenProblems(
         {
@@ -178,10 +178,24 @@ describe("step 3's fixtures", () => {
         },
         [...fixtures, "blocks/chapter/testdata/chapters/runbook_test.yml"],
       ),
+    ).toEqual(["blocks/chapter/testdata/b is in openedBy and in opens or unopened"])
+  })
+
+  it("name, for each fixture a spec opens, a spec that holds the fixture's name", () => {
+    expect(notDrivenOpenProblems(repoFiles)).toEqual([])
+    // "chapters" is a string chapter.spec.ts holds, "a" is not.
+    expect(
+      notDrivenOpenProblems(repoFiles, {
+        chapter: {
+          spec: "chapter.spec.ts",
+          opens: ["a", "chapters"],
+          openedBy: { b: "chapter.spec.ts" },
+          how: "",
+        },
+      }),
     ).toEqual([
-      "blocks/chapter/testdata/b is in openedBy and in opens or unopened",
-      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/a",
-      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/b",
+      expect.stringContaining("e2e/chapter.spec.ts does not open blocks/chapter/testdata/a"),
+      expect.stringContaining("e2e/chapter.spec.ts does not open blocks/chapter/testdata/b"),
     ])
   })
 
@@ -198,6 +212,155 @@ describe("step 3's fixtures", () => {
         cases: Object.keys(refused).filter((name) => !names.includes(name)),
       }).toEqual({ folder, cases: [] })
     }
+  })
+})
+
+describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads a test", () => {
+  const FIXTURE = "chapters"
+  const OPENED = `blocks/chapter/testdata/${FIXTURE}`
+  const OWN: Readonly<Record<string, NotDriven>> = {
+    chapter: { spec: "chapter.spec.ts", opens: [FIXTURE], how: "" },
+  }
+  const ELSEWHERE: Readonly<Record<string, NotDriven>> = {
+    chapter: {
+      spec: "chapter.spec.ts",
+      opens: [],
+      how: "",
+      openedBy: { [FIXTURE]: "check.spec.ts" },
+    },
+  }
+
+  /** The files `texts` gives by path: no other is there, and Playwright runs the e2e specs it truly does. */
+  const filesOf = (texts: Readonly<Record<string, string>>): TestFiles => ({
+    text: (file) => texts[file],
+    runs: repoFiles.runs,
+  })
+  /** A spec of `lines`, in a describe, after `top`'s lines at the top level. */
+  const spec = (lines: ReadonlyArray<string>, top: ReadonlyArray<string> = []) =>
+    [
+      'import { expect, test } from "./fixtures.ts"',
+      "",
+      ...top,
+      'test.describe("Chapters in the window", () => {',
+      ...lines,
+      "})",
+      "",
+    ].join("\n")
+  const opening = (open: string) =>
+    `  test("opens it", async ({ page }) => {\n    ${open}\n    await expect(page).toHaveTitle("x")\n  })`
+  const OPENS = opening(`await launch({ args: [testdata("${FIXTURE}")] })`)
+  /** A test that opens nothing, so a spec can hold the name without opening the fixture. */
+  const ELSE = opening('await launch({ args: [testdata("other")] })')
+  const CONSTANT = [`const CHAPTERS = path.join(import.meta.dirname, "..", "blocks", "${FIXTURE}")`]
+
+  const problemsOf = (source: string, notDriven = OWN, file = "e2e/chapter.spec.ts") =>
+    notDrivenOpenProblems(filesOf({ [file]: source }), notDriven)
+
+  it("finds none where a test that runs and asserts names the fixture, as a string or through a top-level constant", () => {
+    expect(problemsOf(spec([OPENS]))).toEqual([])
+    expect(problemsOf(spec([opening("await launch({ args: [CHAPTERS] })")], CONSTANT))).toEqual([])
+    // One test that runs and asserts is enough, beside one that doesn't.
+    expect(
+      problemsOf(spec([OPENS.replace("    await expect(page)", "    await page"), OPENS])),
+    ).toEqual([])
+    // Another spec opens it, by openedBy.
+    expect(
+      notDrivenOpenProblems(filesOf({ "e2e/check.spec.ts": spec([OPENS]) }), ELSEWHERE),
+    ).toEqual([])
+  })
+
+  const FORMS: ReadonlyArray<readonly [string, string]> = [
+    ["a skipped test", spec([OPENS.replace("test(", "test.skip(")])],
+    ["a test.fixme", spec([OPENS.replace("test(", "test.fixme(")])],
+    ["another test focused with only", spec([OPENS, '  test.only("other", async () => {})'])],
+    [
+      "a test that skips itself",
+      spec([OPENS.replace("{ page }) => {", "{ page }) => {\n    test.skip(true, 'later')")]),
+    ],
+    [
+      "a test in a skipped describe",
+      spec([OPENS]).replace("test.describe(", "test.describe.skip("),
+    ],
+    [
+      "a test that asserts nothing",
+      spec([OPENS.replace("    await expect(page)", "    await page")]),
+    ],
+    ["the name in a comment", spec([`  // testdata("${FIXTURE}")`, ELSE])],
+    [
+      "the name in a string of a test's own",
+      spec([
+        ELSE.replace("await launch", `const note = 'testdata("${FIXTURE}")'\n    await launch`),
+      ]),
+    ],
+    ["the name outside any test", spec([ELSE], [`launch(testdata("${FIXTURE}"))`])],
+    ["a top-level constant no test uses", spec([ELSE], CONSTANT)],
+    [
+      "a top-level constant only a skipped test uses",
+      spec(
+        [opening("await launch({ args: [CHAPTERS] })").replace("test(", "test.skip(")],
+        CONSTANT,
+      ),
+    ],
+    ["no test at all", spec([])],
+  ]
+
+  it.each(FORMS)("finds the fixture unopened for %s", (_form, source) => {
+    expect(problemsOf(source)).toEqual([
+      expect.stringContaining(`e2e/chapter.spec.ts does not open ${OPENED}`),
+    ])
+  })
+
+  it("finds the fixture unopened by a spec that is no code", () => {
+    expect(problemsOf(spec([OPENS]).replace("test(", 'test("unclosed('))).toEqual([
+      expect.stringContaining(`e2e/chapter.spec.ts does not open ${OPENED}`),
+    ])
+  })
+
+  it("says a spec isn't there, naming the entry and the fixtures it was to open, once for the spec", () => {
+    const named: Readonly<Record<string, NotDriven>> = {
+      chapter: { spec: "gone.spec.ts", opens: [FIXTURE, "other"], how: "" },
+    }
+    expect(problemsOf(spec([OPENS]), named)).toEqual([
+      expect.stringMatching(
+        /^e2e\/gone\.spec\.ts is not there, which NOT_DRIVEN's chapter entry names to open blocks\/chapter\/testdata\/chapters, blocks\/chapter\/testdata\/other$/u,
+      ),
+    ])
+    expect(notDrivenOpenProblems(filesOf({}), ELSEWHERE)).toEqual([
+      expect.stringMatching(
+        /^e2e\/check\.spec\.ts is not there, which NOT_DRIVEN's chapter entry names to open blocks\/chapter\/testdata\/chapters$/u,
+      ),
+    ])
+  })
+
+  it("says a file in e2e/ that Playwright doesn't run opens nothing, whatever its text holds", () => {
+    const text = spec([OPENS])
+    const notes: Readonly<Record<string, NotDriven>> = {
+      chapter: { spec: "chapter.txt", opens: [FIXTURE], how: "" },
+    }
+    expect(problemsOf(text, notes, "e2e/chapter.txt")).toEqual([
+      expect.stringContaining("e2e/chapter.txt is not a spec Playwright runs"),
+    ])
+    expect(
+      notDrivenOpenProblems(filesOf({ "e2e/check.txt": text }), {
+        chapter: { ...ELSEWHERE["chapter"]!, openedBy: { [FIXTURE]: "check.txt" } },
+      }),
+    ).toEqual([expect.stringContaining("e2e/check.txt is not a spec Playwright runs")])
+  })
+
+  it("holds the spec an openedBy names to the same rules", () => {
+    expect(
+      notDrivenOpenProblems(
+        filesOf({ "e2e/check.spec.ts": spec([OPENS.replace("test(", "test.skip(")]) }),
+        ELSEWHERE,
+      ),
+    ).toEqual([expect.stringContaining(`e2e/check.spec.ts does not open ${OPENED}`)])
+    // Not the entry's own spec: chapter.spec.ts opens it, and check.spec.ts is the one named.
+    expect(
+      notDrivenOpenProblems(
+        filesOf({ "e2e/chapter.spec.ts": spec([OPENS]), "e2e/check.spec.ts": spec([ELSE]) }),
+        ELSEWHERE,
+      ),
+    ).toEqual([expect.stringContaining(`e2e/check.spec.ts does not open ${OPENED}`)])
   })
 })
 

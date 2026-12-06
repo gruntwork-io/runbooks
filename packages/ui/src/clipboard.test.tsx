@@ -65,6 +65,16 @@ describe("a copy button's feedback", () => {
     expect(said()).toBe("")
   })
 
+  it("says it copied for two seconds when the button says no other time", async () => {
+    installClipboard()
+    render(<Button text="x" />)
+    await click("Copy")
+    wait(1_999)
+    expect(said()).toBe("Copied")
+    wait(1)
+    expect(said()).toBe("")
+  })
+
   it("says it copied for as long again after each copy", async () => {
     installClipboard()
     render(<Button text="x" copiedForMs={120} />)

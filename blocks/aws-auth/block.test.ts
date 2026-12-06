@@ -150,6 +150,16 @@ describe("AwsAuth's request", () => {
     expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
   })
 
+  // A method's name is the runbook's own text, quoted back to its author.
+  it("marks and cuts a method a runbook names that the block has no method for", () => {
+    expect(() => props({ methods: ["sso", "ke\u202Ey"] })).toThrow(
+      'it names "ke<U+202E>y", which the block has no method for',
+    )
+    expect(() => props({ methods: ["x".repeat(200_000)] })).toThrow(
+      new RegExp(`^[^]{0,2000}$`, "u"),
+    )
+  })
+
   it("offers the methods it lists, in its order, opening on its defaultTab or else the first", () => {
     expect(request(props({ methods: ["profile", "sso"] }))).toMatchObject({
       methods: Option.some(["profile", "sso"]),
@@ -535,6 +545,8 @@ describe("AwsAuth against the fake", () => {
       "us_east_1",
       "us-east-",
       "-us-1",
+      "us-east-1a",
+      "1us-east-1",
       `${"a".repeat(31)}-1`,
     ]
     for (const [method, field] of [
@@ -553,11 +565,14 @@ describe("AwsAuth against the fake", () => {
         if (value.length > 20) expect(error?.message).not.toContain(value.slice(0, 21))
         if (value.length === 10_000) expect(error?.message).toContain("a 10000-character value")
       }
-    // A short value is shown as the plugin shows it, in quotes, escaped as Rust writes a string.
+    // Up to 20 characters are shown as the plugin shows them, in quotes, escaped as Rust writes a string; a 21st makes it only counted.
     for (const [value, shown] of [
       ["us=east-1", '"us=east-1"'],
       ["us-east-1\u202e", '"us-east-1\\u{202e}"'],
       ["us-\u0000east-1", '"us-\\0east-1"'],
+      ["us east-1", '"us east-1"'],
+      ["x".repeat(20), `"${"x".repeat(20)}"`],
+      ["x".repeat(21), "a 21-character value"],
     ] as const) {
       const view = await signIn("credentials", "defaultRegion", value)
       const error = view.credential?._tag === "SignedOut" ? view.credential.lastError : undefined
@@ -565,7 +580,13 @@ describe("AwsAuth against the fake", () => {
         `the defaultRegion field is invalid: ${shown} is not an AWS region name like us-east-1`,
       )
     }
-    for (const value of ["us-east-1", "us-gov-west-1", "eusc-de-east-1", "il-central-1"]) {
+    for (const value of [
+      "us-east-1",
+      "us-gov-west-1",
+      "eusc-de-east-1",
+      "il-central-1",
+      `${"a".repeat(30)}-1`,
+    ]) {
       const view = await signIn("credentials", "defaultRegion", value)
       expect(view.outputs).toMatchObject({ AWS_REGION: { _tag: "Shown", value } })
     }
@@ -1085,5 +1106,11 @@ describe("AwsAuth's title", () => {
     expect(seen.before.credential?._tag).toBe("SignedOut")
     const filled = "Signed in to 111111111111"
     expect(seen.shown).toEqual([{ index: 0, title: filled }])
+  })
+})
+
+describe("AwsAuth and the outputs of a resumed script", () => {
+  it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
+    expect(awsAuth.outsideState).toBeUndefined()
   })
 })

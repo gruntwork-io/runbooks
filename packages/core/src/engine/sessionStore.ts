@@ -59,9 +59,12 @@ import {
 
 /**
  * The schema version of what this Runbooks saves. A later version adds to
- * the schemas and raises it; it reads what an older one saved as its own,
- * but a run or a submit (`resumeOf`). 2: each line of a run's log has the
- * time it was logged (`LogLine.at`).
+ * the schemas and raises it when an older one's reading would be wrong: it
+ * reads what an older one saved as its own, but a run or a submit
+ * (`resumeOf`). 2: each line of a run's log has the time it was logged
+ * (`LogLine.at`). An addition an old save reads the same without doesn't
+ * raise it: a form's `unedited` names, absent from one saved before, leave
+ * every value as saved, as a resumed session had them.
  */
 export const SAVED_SESSION_VERSION = 2
 /** The longest payload saved or read, in characters of JSON, as today's app allows. */
@@ -86,6 +89,12 @@ export const MAX_SAVED_REVIEWED_CHARS = 262_144
  * today's app saves them. Together they fit in a saved state.
  */
 export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
+/**
+ * A run's plan is saved cut to this many characters of JSON (`fitPlan`), so
+ * the plan, the log, the files the run touched and its findings leave a
+ * saved state (`MAX_SAVED_PAYLOAD_CHARS`) half its room for the outputs.
+ */
+export const MAX_SAVED_PLAN_CHARS = 262_144
 /**
  * The event sequences a session reserves when it opens. A later session of
  * its id starts where it ended, once its close is saved, and past the
@@ -125,6 +134,14 @@ export const SavedValues = Schema.Struct({
   parts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
   ),
+  /**
+   * The fields, by name, that nobody had edited when this was saved: each
+   * held the default it started with, and no value entered in place of a
+   * part of its template. A resumed session starts them from the runbook's
+   * default now, whatever it was then (`resumeValues`); a reload keeps every
+   * value as it is (`restoreValues`). Absent when none was.
+   */
+  unedited: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type SavedValues = typeof SavedValues.Type
 
@@ -242,11 +259,27 @@ export const SavedOutputs = Schema.Array(
 )
 export type SavedOutputs = typeof SavedOutputs.Type
 
+/**
+ * What a run of a task that renders its output wrote (`Written` in the
+ * session): its output folder, and a digest of the files it touched there,
+ * as it wrote them, which holds nothing of what they hold. A resumed
+ * session's agent's Update checks the output folder against it.
+ */
+const SavedWritten = Schema.Struct({ output: Schema.String, digest: Schema.String })
+
 export const SavedRun = Schema.Union([
   /** A form block, submitted. */
   Schema.TaggedStruct("Submitted", {}),
   /** A form block reset after a Submit: not submitted, but its readers get its values live. */
   Schema.TaggedStruct("ResetAfterSubmit", {}),
+  /**
+   * A task that renders its output, reset after a run: the run is gone, and
+   * the files it wrote there are kept, as it may be run again over them.
+   */
+  Schema.TaggedStruct("Reset", {
+    ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
+  }),
   /** A run the app stopped on before it ended. */
   Schema.TaggedStruct("Running", {}),
   Schema.TaggedStruct("Done", {
@@ -267,7 +300,14 @@ export const SavedRun = Schema.Union([
     log: SavedLog,
     /** What the run found (`BlockView.findings`), which a resumed session's view shows again. */
     findings: Schema.optionalKey(Schema.Json),
+    /**
+     * Its plan's summary (`BlockView.plan`), cut to `MAX_SAVED_PLAN_CHARS`.
+     * Read back with the summary's schema: one this Runbooks can't read is
+     * left out, and the run still comes back.
+     */
+    plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
@@ -275,7 +315,9 @@ export const SavedRun = Schema.Union([
     kept: Schema.optionalKey(SavedOutputs),
     log: SavedLog,
     findings: Schema.optionalKey(Schema.Json),
+    plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
   }),
 ])
 export type SavedRun = typeof SavedRun.Type

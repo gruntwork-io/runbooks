@@ -51,8 +51,17 @@
  * today's region picker (`Picker`), the method's questions follow its button
  * as disclosures (`SetupGuide`), and a field the method doesn't need
  * says "(optional)", as today's GoogleAuth and AwsAuth forms do, but not a
- * picker the method fills with a default, which can't be emptied, as
- * today's AwsAuth Default Region.
+ * picker the method fills with a default and that has no row to empty it,
+ * as today's AwsAuth Default Region: a picker with one, as GoogleAuth's
+ * has, is optional.
+ *
+ * A field its provider lists choices for is a select, which shows what the
+ * sign-in will use: the value the person picked or the block filled in (a
+ * row of its own when the provider does not list it), else its first row. An
+ * optional field's first row is what an absent field uses, so it is left out
+ * of the sign-in until the person picks a row, except a first row the
+ * provider lists for none (an empty value), which is sent present and empty
+ * as shown.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
@@ -85,6 +94,7 @@ import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   type BlockView,
   MAX_TYPED_TARGET,
+  markedOneLine,
   providerWords,
   signInFixes,
   unmetName,
@@ -103,6 +113,7 @@ import { BlockLink } from "./blockLink.tsx"
 import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
+import { ValueNote } from "./valueNote.tsx"
 
 /** A credential block's lifecycle state: only a credential block has one. */
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
@@ -565,7 +576,14 @@ function Targets({
       <p className="form-label">{`Choose the ${level.label}:`}</p>
       <Buttons
         buttons={[
-          ...state.options.map((target) => [targetName(target), choose(target.id)] as const),
+          ...state.options.map(
+            (target) =>
+              [
+                targetName(target),
+                choose(target.id),
+                <ScriptText key={target.id} text={targetName(target)} oneLine />,
+              ] as const,
+          ),
           ...(level.optional === true ? [["None", choose(null)] as const] : []),
         ]}
         send={send}
@@ -600,6 +618,10 @@ function Targets({
               [
                 `Sign in to ${state.needsSignIn.name}`,
                 { _tag: "SignInTo", level: level.name, id: state.needsSignIn.id },
+                <>
+                  {"Sign in to "}
+                  <ScriptText text={state.needsSignIn.name} oneLine />
+                </>,
               ],
             ]}
             send={send}
@@ -760,26 +782,44 @@ function MethodForm({
       ? undefined
       : (typed?.get(field.name) ??
         (Object.hasOwn(method.defaults, field.name) ? method.defaults[field.name] : undefined))
-  const holds = (field: Method["fields"][number] | undefined): boolean =>
-    field !== undefined && (field.secret ? secrets.has(field.name) : (shown(field) ?? "") !== "")
+  const holds = (field: Method["fields"][number] | undefined): boolean => {
+    if (field === undefined) return false
+    if (field.secret) return secrets.has(field.name)
+    const held = shown(field)
+    // A required field's select shows its first choice, which the sign-in uses until another is picked.
+    if (held === undefined) return field.required && (field.choices?.[0]?.value ?? "") !== ""
+    return held !== ""
+  }
   const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
   const ready =
     levels.ready &&
     method.fields.every((field) => !field.required || holds(field)) &&
     (method.oneOf ?? []).every((group) => group.some((name) => holds(fieldNamed(name))))
   /**
-   * Whether the person emptied the field with a choice of its own: a
-   * picker's row that empties it, or a provider's choice whose value is
-   * "". It signs in present and empty, which says "none", where a field
-   * left out says nothing and a blank text box is left out.
+   * Whether the person emptied the field with its picker's row that
+   * empties it. It signs in present and empty, which says "none", where a
+   * field left out says nothing and a blank text box is left out.
    */
   const emptied = (field: Method["fields"][number]): boolean =>
     !field.secret &&
     typed?.get(field.name) === "" &&
-    (field.choices?.some((choice) => choice.value === "") === true ||
-      (method.look !== undefined &&
-        Object.hasOwn(method.look.fields, field.name) &&
-        method.look.fields[field.name]?.picker !== undefined))
+    method.look !== undefined &&
+    Object.hasOwn(method.look.fields, field.name) &&
+    method.look.fields[field.name]?.picker !== undefined
+  /**
+   * Whether the field's control gives the sign-in a value. A select shows
+   * its first row until one is picked or the block fills one in, and what it
+   * shows is what the sign-in uses. A row the provider lists for none, which
+   * the select shows, signs in present and empty. Another row signs in once
+   * it is picked or filled in, or when the field needs one: an optional
+   * field's first row is what an absent field uses, and says it by being left
+   * out.
+   */
+  const gives = (field: Method["fields"][number], control: { readonly value: string }): boolean => {
+    if (field.choices === undefined || field.secret) return control.value !== "" || emptied(field)
+    if (control.value === "") return field.choices.some((choice) => choice.value === "")
+    return field.required || shown(field) !== undefined
+  }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     // Entries, not assignment: a provider may name a field `__proto__`.
@@ -787,8 +827,7 @@ function MethodForm({
     for (const field of method.fields) {
       const control = event.currentTarget.elements.namedItem(field.name)
       if (control === null || !("value" in control)) continue
-      if (control.value !== "" || emptied(field))
-        fields.push([field.name, Redacted.make(control.value)])
+      if (gives(field, control)) fields.push([field.name, Redacted.make(control.value)])
     }
     setSecrets(new Set())
     // The page keeps no secret once it is sent, and shows none typed after.
@@ -844,6 +883,7 @@ function MethodForm({
                 look.picker.none !== undefined)
             }
             value={shown(field)}
+            fallback={fallback}
             look={look}
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
@@ -885,11 +925,36 @@ function MethodForm({
   )
 }
 
+/**
+ * The rows of a field's select: a row for the block's value that its
+ * choices lack, which the provider answers for when the sign-in uses it; a
+ * None row where the field may be left out and no choice is empty; then its
+ * choices. The first is what the closed select shows until a row is picked.
+ */
+const selectRows = (
+  field: Method["fields"][number],
+  fallback: string | undefined,
+): ReadonlyArray<{ readonly value: string; readonly label: string }> => {
+  const choices = field.choices ?? []
+  const unlisted =
+    fallback !== undefined &&
+    fallback !== "" &&
+    !choices.some((choice) => choice.value === fallback)
+      ? [{ value: fallback, label: fallback }]
+      : []
+  const none =
+    field.required || choices.some((choice) => choice.value === "")
+      ? []
+      : [{ value: "", label: "None" }]
+  return [...unlisted, ...none, ...choices]
+}
+
 function Field({
   id,
   field,
   optional,
   value,
+  fallback,
   look,
   keep,
 }: {
@@ -898,6 +963,8 @@ function Field({
   /** Whether the method signs in without it: not required, and in no `oneOf` group. */
   readonly optional: boolean
   readonly value: string | undefined
+  /** What its block fills it in with, which a select keeps a row for though the provider doesn't list it. */
+  readonly fallback: string | undefined
   /** Its placeholder and the line of help under it, as its block gives them. */
   readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
   /** Keeps what the person typed or picked; of a secret field, the caller keeps only whether it holds a value. */
@@ -915,6 +982,7 @@ function Field({
       ) : null}
     </label>
   )
+  const rows = selectRows(field, fallback)
   const helpId = look?.help === undefined ? undefined : `${id}-help`
   const help =
     look?.help === undefined ? null : (
@@ -941,16 +1009,13 @@ function Field({
         <select
           id={id}
           name={field.name}
-          defaultValue={value ?? ""}
+          defaultValue={value ?? rows[0]?.value ?? ""}
           aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         >
-          {field.required || field.choices.some((choice) => choice.value === "") ? null : (
-            <option value="">None</option>
-          )}
-          {field.choices.map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
+          {rows.map((row) => (
+            <option key={row.value} value={row.value}>
+              {row.label}
             </option>
           ))}
         </select>
@@ -976,6 +1041,8 @@ function Field({
           onChange={(event) => keep(event.currentTarget.value)}
         />
       )}
+      {/* What the block was given to start the box with: a sign-in's own words, not typed here. */}
+      {field.choices === undefined ? <ValueNote value={value} /> : null}
       {help}
     </div>
   )
@@ -1046,8 +1113,14 @@ function Picker({
               <span className="auth-picker-empty">{placeholder}</span>
             ) : (
               <span className="auth-picker-picked">
-                <span className="auth-picker-value">{picked}</span>
-                {named === undefined ? null : <span>{named.label}</span>}
+                <span className="auth-picker-value">
+                  <ScriptText text={picked} oneLine />
+                </span>
+                {named === undefined ? null : (
+                  <span>
+                    <ScriptText text={named.label} oneLine />
+                  </span>
+                )}
               </span>
             )}
             <ChevronsUpDown aria-hidden="true" />
@@ -1082,13 +1155,17 @@ function Picker({
                     key={choice.value}
                     value={choice.value}
                     keywords={[choice.label]}
-                    aria-label={`${choice.value} ${choice.label}`}
+                    aria-label={markedOneLine(`${choice.value} ${choice.label}`)}
                     aria-checked={choice.value === picked}
                     onSelect={() => pick(choice.value)}
                   >
                     <CheckIcon aria-hidden="true" className="auth-picker-check" />
-                    <span className="auth-picker-value">{choice.value}</span>
-                    <span className="auth-picker-label">{choice.label}</span>
+                    <span className="auth-picker-value">
+                      <ScriptText text={choice.value} oneLine />
+                    </span>
+                    <span className="auth-picker-label">
+                      <ScriptText text={choice.label} oneLine />
+                    </span>
                   </CommandItem>
                 ))}
               </CommandList>
@@ -1290,11 +1367,13 @@ function IdentityCard({ identity }: { readonly identity: Identity }) {
     <>
       <dl className="auth-identity" aria-label="Signed in as">
         <dt>signed in as</dt>
-        <dd>{identity.principal}</dd>
+        <dd>
+          <ScriptText text={identity.principal} oneLine />
+        </dd>
         {Object.entries(identity.targets).map(([level, target]) => (
           <Fragment key={level}>
             <dt>{level}</dt>
-            <dd>{target === null ? "none" : targetName(target)}</dd>
+            <dd>{target === null ? "none" : <ScriptText text={targetName(target)} oneLine />}</dd>
           </Fragment>
         ))}
         {identity.expiresAt === undefined ? null : (
@@ -1307,7 +1386,9 @@ function IdentityCard({ identity }: { readonly identity: Identity }) {
       {(identity.warnings ?? []).map((warning) => (
         <p key={warning.message} className="auth-warning">
           <AlertTriangle aria-hidden="true" />
-          <span>{warning.message}</span>
+          <span>
+            <ScriptText text={warning.message} oneLine />
+          </span>
         </p>
       ))}
     </>

@@ -400,6 +400,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         return {
           output: silent === true ? Stream.never : Stream.fromIterable(lines),
           exitCode: hangs ? Deferred.await(stopped) : Effect.succeed(exitCode),
+          overMemoryLimit: Effect.succeed(false),
           kill: Effect.suspend(() => {
             killed.push(args)
             return Deferred.succeed(stopped, 143)
@@ -702,6 +703,7 @@ describe("GitClone's instruction", () => {
       values: new Map(),
       outputs: new Map(),
       files: new Map(),
+      fileBytes: new Map(),
     })
 
   it("gives the clone command, each value quoted, and the sparse checkout's folder", () => {
@@ -1878,6 +1880,7 @@ describe("a clone", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
       outputs: new Map(),
       files: new Map(),
+      fileBytes: new Map(),
       envSources: new Map(),
       answer: Option.none(),
     }
@@ -3516,6 +3519,7 @@ describe("the token a clone sends", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),
+      fileBytes: new Map(),
       envSources: new Map(),
       answer: Option.none(),
     }
@@ -3653,6 +3657,7 @@ describe("an SSH URL on the host of the git credential the block names", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),
+      fileBytes: new Map(),
       envSources: new Map(),
       answer: Option.none(),
     }
@@ -3919,5 +3924,11 @@ describe("a resumed GitClone's check (checkResumed)", () => {
     expect(top?.env.GITHUB_TOKEN).toBeUndefined()
     expect(top?.env.KEPT).toBe("kept")
     expect(lastValue(top?.env ?? {}, "core.fsmonitor")).toBe("false")
+  })
+})
+
+describe("GitClone and the outputs of a resumed script", () => {
+  it("declares that its repository stands for something outside the session, so a resumed script that works in it is marked as from an earlier run", () => {
+    expect(gitClone.outsideState).toBe(true)
   })
 })

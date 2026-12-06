@@ -5,11 +5,13 @@ import { DocumentView, SessionSummary, SessionView } from "@runbooks/core/protoc
 import { FollowingContext } from "./following.ts"
 import { type Live, makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // The window's modules load in a page, as in the app: some of what they
 // import decides as it loads whether there is one (testDom.ts).
@@ -91,6 +93,7 @@ const page = (
         trusting: makeTrustingStore(),
         reloading: makeReloadingStore(),
         scriptFiles: NO_SCRIPT_FILES,
+        nextFiles: NO_NEXT_FILES,
         sessionFolder: NO_SESSION_FOLDER,
         act: () => Effect.succeed(undefined),
         enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -99,6 +102,7 @@ const page = (
         forgetTrust: () => Effect.void,
         reload: () => Effect.void,
         hide: () => Effect.void,
+        notKept: makeNotKeptStore(),
         keepWidth: () => Effect.void,
         pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
         lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),

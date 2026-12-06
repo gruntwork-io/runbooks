@@ -54,6 +54,7 @@ import {
   GetRepositoryFolder,
   GetRepositoryInfo,
   GetScriptFiles,
+  GetNextFiles,
   type Instruction,
   Lookup,
   LookupRefused,
@@ -74,6 +75,10 @@ import {
   NextRun,
   NextRunScript,
   NextRunVersion,
+  NextFiles,
+  NextFilesState,
+  NextFilesVersion,
+  NoNextFiles,
   NoRepository,
   OpenFromUrl,
   PickPath,
@@ -202,6 +207,7 @@ const Handlers = EngineProtocol.toLayer({
     ),
   GetBlock: unused,
   GetScriptFiles: unused,
+  GetNextFiles: unused,
   GetGeneratedFiles: unused,
   ReviewGeneratedFiles: unused,
   GetRepositories: unused,
@@ -233,6 +239,7 @@ const Handlers = EngineProtocol.toLayer({
   ResolveApproval: unused,
   GetSettings: unused,
   ChangeSettings: unused,
+  HideInRunbook: unused,
   WatchSettings: () => Stream.die("not used in this test"),
   WatchAgentListener: () => Stream.die("not used in this test"),
   WatchLoginPath: () => Stream.die("not used in this test"),
@@ -1436,7 +1443,7 @@ describe("engine protocol", () => {
     type CredentialSummary = Extract<BlockSummary, { readonly class: "credential" }>
     expectTypeOf<NonNullable<TaskSummary["approval"]>["action"]>().toEqualTypeOf<"run">()
     expectTypeOf<"run">().not.toExtend<NonNullable<CredentialSummary["approval"]>["action"]>()
-    // A run's log, files, findings, labels and notices are a task's; a sign-in's state a credential block's.
+    // A run's log, files, findings, plan, labels and notices are a task's; a sign-in's state a credential block's.
     type Lifecycle = Head | "status" | "sequence" | "outputs" | "filesOnDisk"
     expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<
       Head | "sequence" | "filesOnDisk" | "viewData"
@@ -1453,11 +1460,13 @@ describe("engine protocol", () => {
       | "labels"
       | "log"
       | "keptOutputs"
+      | "fromEarlierRun"
       | "fields"
       | "sections"
       | "files"
       | "filesTruncated"
       | "findings"
+      | "plan"
       | "viewData"
       | "notices"
     >()
@@ -3495,6 +3504,245 @@ describe("a task's next run, which a window draws before Run", () => {
     expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...sent, action: "SignIn" })).toThrow(
       /Expected no excess property\n  at \["nextRunVersion"\]/,
     )
+  })
+})
+
+describe("a task's next files, which a window draws before Update", () => {
+  const drawn = "fedcba9876543210fedcba9876543210"
+  const version = Schema.decodeUnknownSync(NextFilesVersion)(drawn)
+  const decode = Schema.decodeUnknownSync(Schema.toCodecJson(NextFiles))
+  const line = (kind: string, text: string) => ({ kind, text })
+  const changed = {
+    path: "main.tf",
+    change: "modified",
+    additions: 1,
+    deletions: 1,
+    diff: {
+      _tag: "Lines",
+      lines: [line("context", "a"), line("deletion", "b"), line("addition", "c")],
+    },
+  }
+
+  it("says where the engine is with them, and never what a file holds, on the block's shown view and its event, through JSON", () => {
+    const view = Schema.toCodecJson(ShownView)
+    for (const nextFiles of [
+      { _tag: "Rendering" },
+      { _tag: "Rendered", version: drawn },
+      { _tag: "Failed", message: "The template couldn't be rendered." },
+    ] as const) {
+      const shown = { index: 4, nextFiles }
+      const sent = JSON.parse(
+        JSON.stringify(Schema.encodeSync(view)(Schema.decodeUnknownSync(view)(shown))),
+      )
+      expect(sent).toEqual(shown)
+    }
+    expect(() =>
+      Schema.decodeUnknownSync(Schema.toCodecJson(NextFilesState))({
+        _tag: "Rendered",
+        version: "v1",
+      }),
+    ).toThrow(/at \["version"\]/)
+    // A state holds no file, no line and no count of either.
+    expect(
+      Schema.decodeUnknownSync(Schema.toCodecJson(NextFilesState))({
+        _tag: "Rendered",
+        version: drawn,
+        files: [changed],
+      }),
+    ).toEqual({ _tag: "Rendered", version })
+  })
+
+  it("gives each file the run would add, change or remove, with its lines, by its path in the output folder, through JSON", () => {
+    const read = {
+      version: drawn,
+      folder: "/work/s1/generated",
+      files: [
+        {
+          path: "README.md",
+          change: "created",
+          additions: 1,
+          deletions: 0,
+          diff: { _tag: "Lines", lines: [line("addition", "# vpc")] },
+        },
+        changed,
+        {
+          path: "big.bin",
+          change: "modified",
+          additions: 0,
+          deletions: 0,
+          diff: { _tag: "Binary" },
+        },
+        {
+          path: "huge.log",
+          change: "modified",
+          additions: 0,
+          deletions: 0,
+          diff: { _tag: "TooLarge" },
+        },
+        {
+          path: "old/gone.tf",
+          change: "deleted",
+          additions: 0,
+          deletions: 2,
+          diff: { _tag: "Lines", lines: [line("deletion", "x"), line("deletion", "y")] },
+        },
+        {
+          path: "skipped.tf",
+          change: "created",
+          additions: 0,
+          deletions: 0,
+          diff: { _tag: "Skipped" },
+        },
+        {
+          path: "locked.tf",
+          change: "modified",
+          additions: 0,
+          deletions: 0,
+          diff: { _tag: "Unreadable", reason: "It can't be read." },
+        },
+      ],
+      total: 7,
+    }
+    const json = Schema.toCodecJson(NextFiles)
+    expect(JSON.parse(JSON.stringify(Schema.encodeSync(json)(decode(read))))).toEqual(read)
+    // Nothing to change: no file, a total of none.
+    expect(decode({ version: drawn, folder: "/o", files: [], total: 0 }).files).toEqual([])
+    expect(() => decode({ ...read, folder: "generated" })).toThrow(/Expected an absolute path/)
+    expect(() => decode({ ...read, version: drawn.toUpperCase() })).toThrow(/at \["version"\]/)
+    expect(() => decode({ ...read, files: [{ ...changed, change: "renamed" }] })).toThrow(
+      /at \["files"\]\[0\]\["change"\]/,
+    )
+    // A path stays inside the output folder.
+    for (const outside of ["", "/etc/passwd", "../up", "a/../b", "./a", "a//b", "a/"])
+      expect(() => decode({ ...read, files: [{ ...changed, path: outside }] }), outside).toThrow(
+        /at \["files"\]\[0\]\["path"\]/,
+      )
+  })
+
+  it("is bounded: the first `maxNextFiles` files, a total of at least those, `maxNextFileLines` of one file's lines, and `maxNextFilesLines` and `maxNextFilesChars` of all", () => {
+    const skipped = (i: number) => ({
+      path: `f${i}`,
+      change: "created",
+      additions: 0,
+      deletions: 0,
+      diff: { _tag: "Skipped" },
+    })
+    const many = Array.from({ length: LIMITS.maxNextFiles + 1 }, (_, i) => skipped(i))
+    expect(() => decode({ version: drawn, folder: "/o", files: many, total: many.length })).toThrow(
+      /at \["files"\]/,
+    )
+    const listed = decode({ version: drawn, folder: "/o", files: many.slice(1), total: 9000 })
+    expect([listed.files.length, listed.total]).toEqual([LIMITS.maxNextFiles, 9000])
+    expect(() => decode({ version: drawn, folder: "/o", files: [changed], total: 0 })).toThrow(
+      /a total of at least the 1 files listed/,
+    )
+    // Each line counts its text and its line ending.
+    const lines = (chars: number) => ({
+      ...changed,
+      diff: { _tag: "Lines", lines: [line("addition", "x".repeat(chars - 1))] },
+    })
+    expect(
+      decode({ version: drawn, folder: "/o", files: [lines(LIMITS.maxNextFilesChars)], total: 1 })
+        .files,
+    ).toHaveLength(1)
+    expect(() =>
+      decode({
+        version: drawn,
+        folder: "/o",
+        files: [lines(LIMITS.maxNextFilesChars + 1)],
+        total: 1,
+      }),
+    ).toThrow(new RegExp(`Expected at most ${LIMITS.maxNextFilesChars} characters of diff lines`))
+    // A file's lines, and all the files' together: empty lines cost a row each, never a character.
+    const empty = (count: number, more?: number) => ({
+      ...changed,
+      diff: {
+        _tag: "Lines",
+        lines: Array.from({ length: count }, () => line("context", "")),
+        ...(more === undefined ? {} : { more }),
+      },
+    })
+    const ofFile = decode({
+      version: drawn,
+      folder: "/o",
+      files: [empty(LIMITS.maxNextFileLines, 7)],
+      total: 1,
+    }).files[0]?.diff
+    expect(ofFile?._tag === "Lines" && [ofFile.lines.length, ofFile.more]).toEqual([
+      LIMITS.maxNextFileLines,
+      7,
+    ])
+    expect(() =>
+      decode({
+        version: drawn,
+        folder: "/o",
+        files: [empty(LIMITS.maxNextFileLines + 1)],
+        total: 1,
+      }),
+    ).toThrow(/at \["files"\]\[0\]\["diff"\]/)
+    // Five files, each within a file's limit, that together come to the total's or one line more.
+    const each = LIMITS.maxNextFilesLines / 5
+    const together = (lastFile: number) =>
+      Array.from({ length: 5 }, (_, i) => ({
+        ...empty(i < 4 ? each : lastFile),
+        path: `f${i}`,
+      }))
+    expect(
+      decode({ version: drawn, folder: "/o", files: together(each), total: 5 }).files,
+    ).toHaveLength(5)
+    expect(() =>
+      decode({ version: drawn, folder: "/o", files: together(each + 1), total: 5 }),
+    ).toThrow(new RegExp(`Expected at most ${LIMITS.maxNextFilesLines} diff lines`))
+  })
+
+  it("updates only with the next files a client showed: RunBlock sends their version, and a run past a change is refused, through JSON", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
+    const shown = { session: "s1", block: "greet", nextFilesVersion: drawn }
+    expect(payload(shown)).toEqual({ session, block: greet, nextFilesVersion: version })
+    for (const nextFilesVersion of ["", drawn.slice(1), `${drawn}0`, drawn.toUpperCase(), "v1"])
+      expect(() => payload({ ...shown, nextFilesVersion })).toThrow(/at \["nextFilesVersion"\]/)
+
+    const result = Schema.toCodecJson(RunResult)
+    const refused: RunResult = { _tag: "Refused", reason: { _tag: "NextFilesChanged" } }
+    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(result)(refused)))
+    expect(sent).toEqual({ _tag: "Refused", reason: { _tag: "NextFilesChanged" } })
+    expect(Schema.decodeUnknownSync(result)(sent)).toEqual(refused)
+  })
+
+  it("binds an agent's Update to the next files the person approves, on a run's approval only, and refuses one over a change, naming no file, through JSON", () => {
+    const json = Schema.toCodecJson(Approval)
+    const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
+    const asked: Approval = { approval, block: greet, action: "run", nextFilesVersion: version }
+    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(json)(asked)))
+    expect(sent).toEqual({ approval: "a1", block: "greet", action: "run", nextFilesVersion: drawn })
+    expect(Schema.decodeUnknownSync(json)(sent)).toEqual(asked)
+    // A credential action's approval has no key for one, so a strict decode refuses it.
+    type ActionApproval = Exclude<Approval, { readonly action: "run" }>
+    expectTypeOf<"nextFilesVersion">().not.toExtend<keyof ActionApproval>()
+    expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...sent, action: "SignIn" })).toThrow(
+      /Expected no excess property\n  at \["nextFilesVersion"\]/,
+    )
+    expect(() => Schema.decodeUnknownSync(json)({ ...sent, nextFilesVersion: "v1" })).toThrow(
+      /at \["nextFilesVersion"\]/,
+    )
+
+    const result = Schema.toCodecJson(RunResult)
+    const refused: RunResult = { _tag: "Refused", reason: { _tag: "OutputChanged" } }
+    const out = JSON.parse(JSON.stringify(Schema.encodeSync(result)(refused)))
+    expect(out).toEqual({ _tag: "Refused", reason: { _tag: "OutputChanged" } })
+    expect(Schema.decodeUnknownSync(result)(out)).toEqual(refused)
+  })
+
+  it("is the person's only to read: an agent's GetNextFiles is Forbidden, as the engine refuses it", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetNextFiles.payloadSchema))
+    expect(payload({ session: "s1", block: "greet" })).toEqual({ session, block: greet })
+    const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetNextFiles.errorSchema))
+    expect(
+      errors({ _tag: "Forbidden", command: "GetNextFiles", origin: "agent", reason: "personOnly" }),
+    ).toBeInstanceOf(Forbidden)
+    expect(errors({ _tag: "NoNextFiles", block: "greet" })).toBeInstanceOf(NoNextFiles)
+    expect(PERSON_ONLY).toContain("GetNextFiles")
+    expect(Object.values(BASELINE_MCP_TOOLS)).not.toContain("GetNextFiles")
   })
 })
 

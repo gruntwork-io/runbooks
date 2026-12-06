@@ -334,6 +334,71 @@ describe("the common auth view", () => {
     expect(region === undefined ? undefined : Redacted.value(region)).toBe("us-west-2")
   })
 
+  it("writes each character a reader doesn't see in a picker's value, name and rows as its code point, where a provider's words or a default holds some, and signs in with the value as it is", async () => {
+    const user = userEvent.setup()
+    const { none: _none, ...withoutNone } = PICKER
+    const hostile = {
+      ...withoutNone,
+      choices: [
+        { value: "a\u202Eb", label: "L\u200Bx" },
+        { value: "c", label: "C\u2066" },
+      ],
+    }
+    const regions = {
+      ...CREDENTIALS,
+      defaults: { defaultRegion: "a\u202Eb" },
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: hostile } },
+      },
+    }
+    drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
+    const picker = screen.getByRole("combobox", { name: "Default Region" })
+    expect(picker.textContent).toBe("aU+202EbLU+200Bx")
+    await user.click(picker)
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "aU+202EbLU+200Bx",
+      "cCU+2066",
+    ])
+    // A row is named, for a screen reader, by its value and name as marks.
+    expect(
+      screen.getAllByRole("option").map((option) => option.getAttribute("aria-label")),
+    ).toEqual(["a[U+202E]b L[U+200B]x", "c C[U+2066]"])
+    // Nothing drawn is the character: a hidden input holds the value as it is sent, and its note says it.
+    expect(document.body.textContent).not.toMatch(/[\u202E\u200B\u2066]/u)
+  })
+
+  it("opens a picker with nothing searched for, whether its last search ended in Escape or in a pick", async () => {
+    const user = userEvent.setup()
+    const { none: _none, ...withoutNone } = PICKER
+    const regions = {
+      ...CREDENTIALS,
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: withoutNone } },
+      },
+    }
+    drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
+    const picker = screen.getByRole("combobox", { name: "Default Region" })
+    const search = () =>
+      screen.getByRole("combobox", { name: "Search Default Region" }) as HTMLInputElement
+    const rows = () => screen.queryAllByRole("option").length
+
+    await user.click(picker)
+    await user.type(search(), "oregon")
+    expect(rows()).toBe(1)
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await user.click(picker)
+    expect([search().value, rows()]).toEqual(["", 3])
+
+    await user.type(search(), "oregon")
+    await user.click(screen.getByRole("option", { name: "us-west-2 US West (Oregon)" }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await user.click(picker)
+    expect([search().value, rows()]).toEqual(["", 3])
+  })
+
   it("offers the picker's row that empties a field while its method has no default, and signs in with the field present and empty once it is", async () => {
     const user = userEvent.setup()
     const regions = {
@@ -386,9 +451,12 @@ describe("the common auth view", () => {
     expect(request.action.fields).toEqual({})
   })
 
-  it("draws a choice whose value is empty as the list's row for none, and signs in with the field present and empty only once the person picked it", async () => {
-    const user = userEvent.setup()
-    const gcloud = {
+  describe("a field that lists choices", () => {
+    /** The gcloud Config method, its configuration field listing `choices` as the Google plugin does. */
+    const gcloud = (
+      choices: ReadonlyArray<{ readonly value: string; readonly label: string }>,
+      defaults: Record<string, string> = {},
+    ) => ({
       name: "gcloud",
       label: "gcloud Config",
       fields: [
@@ -397,41 +465,168 @@ describe("the common auth view", () => {
           label: "gcloud configuration",
           required: false,
           secret: false,
-          choices: [
-            { value: "", label: "No configuration" },
-            { value: "default", label: "default" },
-            { value: "prod", label: "prod" },
-          ],
+          choices,
         },
       ],
-      defaults: {},
-    }
-    const sent = drawn({ _tag: "SignedOut", methods: [gcloud] })
-    const select = screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
-    // One row for none, the provider's, not a second one of the form's own.
-    expect(Array.from(select.options, (option) => [option.value, option.textContent])).toEqual([
-      ["", "No configuration"],
-      ["default", "default"],
-      ["prod", "prod"],
-    ])
-    const fieldsOf = (at: number) => {
-      const request = sent[at]
-      if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
-        throw new Error(`sent ${JSON.stringify(sent)}`)
-      return Object.entries(request.action.fields).map(
-        ([name, value]) => [name, Redacted.value(value)] as const,
+      defaults,
+    })
+    /** What an absent field uses, first; then none; then the rest. */
+    const ACTIVE_FIRST = [
+      { value: "dev", label: "dev (active)" },
+      { value: "", label: "No configuration" },
+      { value: "default", label: "default" },
+    ]
+    /** No active configuration that exists: none is first. */
+    const NONE_FIRST = [
+      { value: "", label: "No configuration" },
+      { value: "default", label: "default" },
+      { value: "dev", label: "dev" },
+    ]
+    /** What each sign-in sent in its fields, by name. */
+    const signedIn = (sent: ReadonlyArray<ViewRequest>) =>
+      sent.flatMap((request) =>
+        request._tag === "ActOnCredential" && request.action._tag === "SignIn"
+          ? [
+              Object.fromEntries(
+                Object.entries(request.action.fields).map(
+                  ([name, value]) => [name, Redacted.value(value)] as const,
+                ),
+              ),
+            ]
+          : [],
       )
-    }
-    // Never touched: nothing said.
-    await click("Authenticate")
-    expect(fieldsOf(0)).toEqual([])
-    await user.selectOptions(select, "prod")
-    await click("Authenticate")
-    expect(fieldsOf(1)).toEqual([["configuration", "prod"]])
-    // Picked: present and empty.
-    await user.selectOptions(select, "No configuration")
-    await click("Authenticate")
-    expect(fieldsOf(2)).toEqual([["configuration", ""]])
+    const select = () => screen.getByLabelText(/^gcloud configuration/) as HTMLSelectElement
+    /** The row the closed select shows. */
+    const closed = () => select().selectedOptions[0]?.textContent
+
+    it("shows the choice an untouched field uses, which is its first, and signs in without the field until the person picks a row", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({ _tag: "SignedOut", methods: [gcloud(ACTIVE_FIRST)] })
+      expect(select().selectedIndex).toBe(0)
+      expect(closed()).toBe("dev (active)")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{}])
+      // Picked: said, the first row too, and the empty one present and empty.
+      await user.selectOptions(select(), "No configuration")
+      expect(closed()).toBe("No configuration")
+      await click("Authenticate")
+      await user.selectOptions(select(), "default")
+      await click("Authenticate")
+      await user.selectOptions(select(), "dev (active)")
+      expect(closed()).toBe("dev (active)")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([
+        {},
+        { configuration: "" },
+        { configuration: "default" },
+        { configuration: "dev" },
+      ])
+    })
+
+    it("signs in with the field present and empty when the provider's row for none is the first, which is what the closed select shows", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({ _tag: "SignedOut", methods: [gcloud(NONE_FIRST)] })
+      // One row for none, the provider's, not a second one of the form's own.
+      expect(Array.from(select().options, (option) => [option.value, option.textContent])).toEqual([
+        ["", "No configuration"],
+        ["default", "default"],
+        ["dev", "dev"],
+      ])
+      expect(select().selectedIndex).toBe(0)
+      expect(closed()).toBe("No configuration")
+      // The row is shown picked and can't be picked again, so it is said as shown.
+      await click("Authenticate")
+      await user.selectOptions(select(), "default")
+      await click("Authenticate")
+      await user.selectOptions(select(), "No configuration")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([
+        { configuration: "" },
+        { configuration: "default" },
+        { configuration: "" },
+      ])
+    })
+
+    it("shows the configuration a block fills in, though the provider does not list it, and signs in with that one", async () => {
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "prod" })],
+      })
+      expect(closed()).toBe("prod")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
+    })
+
+    it("keeps the row of a configuration a block fills in that the provider does not list, once another is picked, so the person can return to it", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "prod" })],
+      })
+      await user.selectOptions(select(), "default")
+      expect(Array.from(select().options, (option) => option.textContent)).toContain("prod")
+      await user.selectOptions(select(), "prod")
+      expect(closed()).toBe("prod")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "prod" }])
+    })
+
+    it("shows the row a block fills in when the provider lists it, and signs in with it", async () => {
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [gcloud(ACTIVE_FIRST, { configuration: "default" })],
+      })
+      expect(closed()).toBe("default")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ configuration: "default" }])
+    })
+
+    it("offers None for an optional field whose provider lists no empty choice, and leaves the field out for it", async () => {
+      const user = userEvent.setup()
+      const sent = drawn({
+        _tag: "SignedOut",
+        methods: [
+          gcloud([
+            { value: "default", label: "default" },
+            { value: "dev", label: "dev" },
+          ]),
+        ],
+      })
+      expect(Array.from(select().options, (option) => option.textContent)).toEqual([
+        "None",
+        "default",
+        "dev",
+      ])
+      expect(closed()).toBe("None")
+      await click("Authenticate")
+      await user.selectOptions(select(), "dev")
+      await click("Authenticate")
+      await user.selectOptions(select(), "None")
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{}, { configuration: "dev" }, {}])
+    })
+
+    it("signs in with the first choice of a required field, which the select shows, with one choice to pick", async () => {
+      const profile = {
+        name: "profile",
+        label: "Local Profile",
+        fields: [
+          {
+            name: "profile",
+            label: "Profile",
+            required: true,
+            secret: false,
+            choices: [{ value: "dev", label: "dev" }],
+          },
+        ],
+        defaults: {},
+      }
+      const sent = drawn({ _tag: "SignedOut", methods: [profile] })
+      expect(screen.getByLabelText(/^Profile/)).toHaveProperty("value", "dev")
+      expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
+      await click("Authenticate")
+      expect(signedIn(sent)).toEqual([{ profile: "dev" }])
+    })
   })
 
   it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
@@ -2093,6 +2288,9 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     await user.type(screen.getByLabelText(/^Token/), "ghp_one")
     expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
     await user.type(field, " ghe.example.com ")
+    // The token typed before there was a host went with the change: it is typed again for this one.
+    expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
+    await user.type(screen.getByLabelText(/^Token/), "ghp_one")
     await click("Authenticate")
     // Back to a listed host: the field goes, and what was typed with it.
     await user.selectOptions(select, "github.com")
@@ -2173,6 +2371,186 @@ describe("the common auth view, at the levels its sign-in form asks", () => {
     expect(
       signIns(block.sent).map(({ fields, targets }) => [fields["token"], targets?.["host"]]),
     ).toEqual([["glpat-FOR-COM", "https://gitlab.com"]])
+  })
+
+  it("never sends the token typed for a listed host to a host typed under Other instance…: choosing it draws the token field anew", async () => {
+    const { sent } = lived(GITHUB)
+    const user = userEvent.setup()
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    await user.type(token(), "ghp_FOR_GITHUB_COM")
+    expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
+    await user.selectOptions(picker("GitHub host:"), "Other instance…")
+    expect(token().value).toBe("")
+    await user.type(screen.getByLabelText("GitHub host"), "ghe.example.com")
+    await user.type(token(), "ghp_FOR_GHE")
+    await click("Authenticate")
+    expect(
+      signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed]),
+    ).toEqual([["ghp_FOR_GHE", undefined, { host: "ghe.example.com" }]])
+  })
+
+  it("takes a token typed while no host was shown when the person chooses Other instance… instead of one", async () => {
+    lived({
+      ...GITHUB,
+      choices: [
+        {
+          ...GITHUB.choices[0],
+          options: [
+            { id: "github.com", name: "github.com" },
+            { id: "ghe.corp.example", name: "ghe.corp.example" },
+          ],
+        },
+      ],
+    })
+    const user = userEvent.setup()
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    await user.type(token(), "ghp_FOR_NO_HOST")
+    await user.selectOptions(picker("GitHub host:"), "Other instance…")
+    expect(token().value).toBe("")
+  })
+
+  describe("with two levels in one form", () => {
+    const GROUP = {
+      level: { name: "group", label: "Group", chosen: "beforeSignIn" },
+      look: { label: "Group" },
+      options: [
+        { id: "platform", name: "Platform" },
+        { id: "data", name: "Data" },
+      ],
+    }
+    const TWO = { ...GITLAB, choices: [GITLAB_HOST, GROUP] }
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    const authenticate = () => screen.getByRole("button", { name: "Authenticate" })
+
+    it("draws a picker for each level, and Reload once, with the last", () => {
+      lived(TWO)
+      expect((picker("GitLab host:") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(
+        "gitlab.com",
+      )
+      expect((picker("Group:") as HTMLSelectElement).value).toBe("")
+      const reloads = screen.getAllByRole("button", { name: "Reload" })
+      expect(reloads).toHaveLength(1)
+      expect(reloads[0]?.closest(".auth-choice")).toBe(picker("Group:").closest(".auth-choice"))
+    })
+
+    it("keeps Authenticate off until each level that offers several shows a target, and sends each level's", async () => {
+      const { sent } = lived(TWO)
+      const user = userEvent.setup()
+      await user.type(token(), "glpat-one")
+      // The host starts on the one marked; the group on none.
+      expect(authenticate()).toHaveProperty("disabled", true)
+      await user.selectOptions(picker("Group:"), "Data")
+      await user.type(token(), "glpat-two")
+      expect(authenticate()).toHaveProperty("disabled", false)
+      await click("Authenticate")
+      expect(
+        signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed]),
+      ).toEqual([["glpat-two", { host: "https://gitlab.com", group: "data" }, undefined]])
+    })
+
+    it("sends the text typed at one level in place of its target, and the other level's target beside it", async () => {
+      const { sent } = lived(TWO)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("Group:"), "Platform")
+      await user.type(screen.getByLabelText("GitLab Instance URL"), "gitlab.example.com")
+      await user.type(token(), "glpat-typed")
+      await click("Authenticate")
+      expect(
+        signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed]),
+      ).toEqual([["glpat-typed", { group: "platform" }, { host: "gitlab.example.com" }]])
+    })
+
+    it("takes the token typed when either level changes what it shows", async () => {
+      lived(TWO)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("Group:"), "Data")
+      await user.type(token(), "glpat-one")
+      await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+      expect(token().value).toBe("")
+      await user.type(token(), "glpat-two")
+      await user.selectOptions(picker("Group:"), "Platform")
+      expect(token().value).toBe("")
+    })
+  })
+
+  describe("a token typed while one host shows", () => {
+    const token = () => screen.getByLabelText(/^Token/) as HTMLInputElement
+    const authenticate = () => screen.getByRole("button", { name: "Authenticate" })
+    const field = () => screen.getByLabelText("GitLab Instance URL")
+    /** What each SignIn sent: its token, the target it picked and the host it typed. */
+    const sentTo = (sent: ReadonlyArray<ViewRequest>) =>
+      signIns(sent).map(({ fields, targets, typed }) => [fields["token"], targets, typed])
+
+    it("never goes to an Instance URL edited in after it: the token goes with the change, and Authenticate asks for it again", async () => {
+      const { sent } = lived(GITLAB)
+      const user = userEvent.setup()
+      await user.selectOptions(picker("GitLab host:"), "gitlab.corp.example")
+      await user.type(token(), "glpat-FOR-CORP")
+      expect(authenticate()).toHaveProperty("disabled", false)
+      await user.type(field(), "gitlab.example.com")
+      expect(token().value).toBe("")
+      expect(authenticate()).toHaveProperty("disabled", true)
+      await user.type(token(), "glpat-FOR-EXAMPLE")
+      await click("Authenticate")
+      expect(sentTo(sent)).toEqual([
+        ["glpat-FOR-EXAMPLE", undefined, { host: "gitlab.example.com" }],
+      ])
+    })
+
+    it("never goes from one Instance URL to another, nor back to a listed host once the box is cleared", async () => {
+      const { sent } = lived(GITLAB)
+      const user = userEvent.setup()
+      await user.type(field(), "gitlab.one.example")
+      await user.type(token(), "glpat-FOR-ONE")
+      await user.clear(field())
+      await user.type(field(), "gitlab.two.example")
+      expect(token().value).toBe("")
+      await user.type(token(), "glpat-FOR-TWO")
+      await user.clear(field())
+      // No text: the host picked, which the token typed for the URL was not for.
+      expect(token().value).toBe("")
+      await user.type(token(), "glpat-FOR-COM")
+      await click("Authenticate")
+      expect(sentTo(sent)).toEqual([["glpat-FOR-COM", { host: "https://gitlab.com" }, undefined]])
+    })
+
+    it("stays gone when the URL is edited back to what it was", async () => {
+      lived(GITLAB)
+      const user = userEvent.setup()
+      await user.type(field(), "gitlab.one.example")
+      await user.type(token(), "glpat-FOR-ONE")
+      await user.type(field(), "x")
+      expect(token().value).toBe("")
+      await user.type(field(), "{Backspace}")
+      expect((field() as HTMLInputElement).value).toBe("gitlab.one.example")
+      expect(token().value).toBe("")
+      expect(authenticate()).toHaveProperty("disabled", true)
+    })
+
+    it("never goes to an Instance URL put in place of another by one change, such as a paste over the text selected", async () => {
+      const { sent } = lived(GITLAB)
+      const user = userEvent.setup()
+      await user.type(field(), "gitlab.one.example")
+      await user.type(token(), "glpat-FOR-ONE")
+      // The same length, and no empty box between: one change event, as a paste over a selection sends.
+      fireEvent.change(field(), { target: { value: "gitlab.two.example" } })
+      expect(token().value).toBe("")
+      expect(authenticate()).toHaveProperty("disabled", true)
+      await user.type(token(), "glpat-FOR-TWO")
+      await click("Authenticate")
+      expect(sentTo(sent)).toEqual([["glpat-FOR-TWO", undefined, { host: "gitlab.two.example" }]])
+    })
+
+    it("stays while the URL changes only by the blanks around it", async () => {
+      const { sent } = lived(GITLAB)
+      const user = userEvent.setup()
+      await user.type(field(), "gitlab.one.example")
+      await user.type(token(), "glpat-FOR-ONE")
+      await user.type(field(), " ")
+      expect(token().value).toBe("glpat-FOR-ONE")
+      await click("Authenticate")
+      expect(sentTo(sent)).toEqual([["glpat-FOR-ONE", undefined, { host: "gitlab.one.example" }]])
+    })
   })
 
   it("keeps the person's pick through a Reload that still lists it, and after one that dropped it shows no host until they pick again", async () => {
@@ -2313,4 +2691,160 @@ describe("the tenant rows of a service principal", () => {
     expect(screen.queryByText(HINT)).toBeNull()
     expect(screen.getByRole("button", { name: "Sign in to Fake Fabrikam" })).toBeDefined()
   })
+})
+
+describe("names and words a provider gives, drawn in the card", () => {
+  const HOSTILE = "\u202e\u200b\u0007"
+  /** Fake Fabrikam, with each of the three characters a reader can't see in its name. */
+  const TENANT = { id: "00000000-0000-0000-0000-0000000fab01", name: `Fake${HOSTILE}Fabrikam` }
+  const IDENTITY_OF = {
+    ...IDENTITY,
+    principal: `user${HOSTILE}@fabrikam.example`,
+    targets: {
+      tenant: TENANT,
+      subscription: { id: "00000000-0000-0000-0000-00000000b001", name: `Prod${HOSTILE}uction` },
+    },
+    warnings: [{ message: `Verify${HOSTILE} the roles.` }],
+  }
+  /** The marks a hostile text is drawn with: one per character, each naming its code point. */
+  const MARKS = ["U+202E", "U+200B", "U+0007"]
+
+  /** Whether the page holds none of the three characters, and `count` marks of each. */
+  const marked = (count: number) => {
+    const text = document.body.textContent ?? ""
+    for (const character of HOSTILE) expect(text).not.toContain(character)
+    const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
+    for (const name of MARKS) expect(marks.filter((mark) => mark === name)).toHaveLength(count)
+  }
+
+  it("marks the characters in the principal, the targets and the warnings of a login it found", () => {
+    drawn({ _tag: "Found", identity: IDENTITY_OF, source: "env" })
+    // The principal, a tenant, a subscription and a warning: four texts.
+    marked(4)
+  })
+
+  it("marks them in a signed-in card's identity, and in the tenant a row names, and the sign-in to it", () => {
+    drawn({
+      _tag: "Ready",
+      identity: IDENTITY_OF,
+      source: "env",
+      reach: [{ role: "billing", ...TENANT, status: "needsMfa", message: "It wants MFA." }],
+    })
+    // The card's four, the row's name and the button's.
+    marked(6)
+    expect(screen.getByRole("button", { name: /^Sign in to Fake/ })).toBeDefined()
+  })
+
+  it("marks them in the targets it lists to choose from, and in the one that needs a sign-in", () => {
+    drawn({
+      _tag: "ChoosingTarget",
+      level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+      options: [TENANT],
+      chosen: {},
+      identity: IDENTITY_OF,
+      needsSignIn: { ...TENANT, message: "It wants you." },
+    })
+    // The card's four, the option's, the sentence's and the button's.
+    marked(7)
+  })
+
+  /** The value of each attribute and the text of each text node on the page, which a reader or a screen reader takes in. */
+  const readable = () => {
+    const found: Array<string> = []
+    for (const element of document.body.querySelectorAll("*")) {
+      for (const name of element.getAttributeNames()) found.push(element.getAttribute(name) ?? "")
+      // Node type 3 is a text node.
+      for (const node of element.childNodes)
+        if (node.nodeType === 3) found.push(node.textContent ?? "")
+    }
+    return found
+  }
+
+  it("draws a provider whose principal, tenant, subscription and warning hold invisible characters marked in every state that shows them, with none raw in any text or attribute", () => {
+    const SUBSCRIPTION = IDENTITY_OF.targets.subscription
+    const SUBSCRIPTIONS = { name: "subscription", label: "Subscription", chosen: "afterSignIn" }
+    const TENANTS = { ...SUBSCRIPTIONS, name: "tenant", label: "Tenant", reach: true }
+    // Each state that draws the identity, with how many texts of the hostile four, the card's,
+    // and of the targets it lists and the sign-in it offers, it draws of each character.
+    const states: ReadonlyArray<readonly [string, Record<string, unknown>, number]> = [
+      ["Found", { _tag: "Found", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Confirming", { _tag: "Confirming", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Ready", { _tag: "Ready", identity: IDENTITY_OF, source: "env" }, 4],
+      ["Expired", { _tag: "Expired", identity: IDENTITY_OF, source: "env" }, 4],
+      [
+        "RequirementNotMet",
+        {
+          _tag: "RequirementNotMet",
+          identity: IDENTITY_OF,
+          unmet: [{ kind: "scopes", scopes: ["repo"] }],
+        },
+        4,
+      ],
+      [
+        "ChoosingTarget, at the subscription",
+        {
+          _tag: "ChoosingTarget",
+          level: SUBSCRIPTIONS,
+          options: [SUBSCRIPTION],
+          chosen: { tenant: TENANT },
+          identity: IDENTITY_OF,
+        },
+        5,
+      ],
+      [
+        "ChoosingTarget, at a tenant that wants a sign-in",
+        {
+          _tag: "ChoosingTarget",
+          level: TENANTS,
+          options: [TENANT],
+          chosen: {},
+          identity: IDENTITY_OF,
+          needsSignIn: { ...TENANT, message: "It wants you." },
+        },
+        7,
+      ],
+    ]
+    /** Each of the three characters, with the code point its mark names. */
+    const RAW = Array.from(HOSTILE, (character, at) => [character, MARKS[at]] as const)
+    const problems: Array<string> = []
+    for (const [which, json, count] of states) {
+      drawn(json)
+      for (const text of readable())
+        for (const [character, name] of RAW)
+          if (text.includes(character)) {
+            // Said by code point: the failure's own text holds no raw character.
+            const shown = RAW.reduce((cut, [raw]) => cut.replaceAll(raw, "?"), text.slice(0, 40))
+            problems.push(`${which}: ${name} raw in "${shown}"`)
+          }
+      const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
+      for (const name of MARKS)
+        if (marks.filter((mark) => mark === name).length !== count)
+          problems.push(`${which}: not ${count} of ${name}`)
+      cleanup()
+    }
+    expect(problems).toEqual([])
+  })
+
+  it.each([
+    ["a role's tenant", { _tag: "Role", role: "billing" }],
+    ["the tenant a choice waits on", { _tag: "Choice", level: "tenant", target: TENANT }],
+  ])(
+    "marks them in the name of %s, in the sentence that says the sign-in to it is under way",
+    (_which, purpose) => {
+      drawn({
+        _tag: "SigningInTo",
+        identity: IDENTITY,
+        source: "env",
+        purpose,
+        code: "FAKE-CODE",
+        waiting: true,
+        reach: [{ role: "billing", ...TENANT, status: "needsMfa" }],
+      })
+      const sentence = screen.getByText(/^Signing in to /)
+      expect(Array.from(sentence.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual(
+        MARKS,
+      )
+      marked(1)
+    },
+  )
 })

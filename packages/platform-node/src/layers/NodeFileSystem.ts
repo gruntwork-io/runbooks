@@ -7,6 +7,8 @@ import * as path from "node:path"
 import * as os from "node:os"
 import { Cause, Effect, Layer, Option, Predicate, Queue, Stream } from "effect"
 import { watch as chokidarWatch } from "chokidar"
+import { neverRejects } from "@runbooks/core/errors/bug"
+import { errorMessage } from "@runbooks/core/errors/message"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type {
   CreateOptions,
@@ -341,14 +343,17 @@ const impl: FileSystemShape = {
   stat: (filePath: string) =>
     Effect.tryPromise({
       try: async () => {
-        const s = await fs.stat(filePath)
+        // As bigints: an index node may pass what a number holds exactly.
+        const s = await fs.stat(filePath, { bigint: true })
         return {
-          size: s.size,
+          size: Number(s.size),
           isFile: s.isFile(),
           isDirectory: s.isDirectory(),
           mtime: s.mtime,
           // Node makes up permission bits on Windows from the read-only flag.
-          mode: process.platform === "win32" ? Option.none() : Option.some(s.mode & 0o777),
+          mode: process.platform === "win32" ? Option.none() : Option.some(Number(s.mode) & 0o777),
+          // A system that gives no index node reports 0.
+          identity: s.ino === 0n ? Option.none() : Option.some(`${s.dev}:${s.ino}`),
         }
       },
       catch: (err) => mapReadError(err, filePath),
@@ -433,10 +438,13 @@ const impl: FileSystemShape = {
 
   // It answers false, never fails, when a path cannot be resolved.
   isContainedInReal: (filePath: string, container: string) =>
-    Effect.promise(() => isContainedInReal(filePath, container)),
+    neverRejects("the check that a path is inside a folder", () =>
+      isContainedInReal(filePath, container),
+    ),
 
   walk: (dir: string) => walkFolder(dir),
-  folderUse: (dir, bounds) => Effect.promise((signal) => folderUse(dir, bounds, fs, signal)),
+  folderUse: (dir, bounds) =>
+    neverRejects("the measure of a folder", (signal) => folderUse(dir, bounds, fs, signal)),
 
   watch: (paths: string[], options?: WatchOptions) =>
     Stream.callback<WatchEvent, FileWatchError | FileWatchLimitError>((queue) =>
@@ -466,7 +474,16 @@ const impl: FileSystemShape = {
           return watcher
         }),
         // Close the watcher when the stream terminates.
-        (watcher) => Effect.promise(() => watcher?.close() ?? Promise.resolve()),
+        // A watcher that fails to close is left to the process's end: nothing a person can act on.
+        (watcher) =>
+          Effect.tryPromise({
+            try: () => watcher?.close() ?? Promise.resolve(),
+            catch: errorMessage,
+          }).pipe(
+            Effect.catch((message) =>
+              Effect.logWarning(`A file watcher did not close: ${message}`),
+            ),
+          ),
       ),
     ),
 }

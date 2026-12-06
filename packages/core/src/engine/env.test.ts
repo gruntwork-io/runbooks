@@ -567,6 +567,7 @@ describe("a run's environment", () => {
           RUNBOOK_OUTPUT: expect.stringMatching(/^runbooks-run-\w+\/output$/),
           RUNBOOK_ENV: expect.stringMatching(/^runbooks-run-\w+\/env$/),
           GENERATED_FILES: expect.stringMatching(/^runbooks-run-\w+\/files$/),
+          RUNBOOK_PLAN_DIR: expect.stringMatching(/^runbooks-run-\w+\/plans$/),
         })
       }),
     )
@@ -629,6 +630,26 @@ describe("a run's environment", () => {
       expect(log).not.toContain(secret)
   })
 
+  it("holds at most 60 characters of the block's id in the location of that warning", async () => {
+    const id = "c".repeat(100_000)
+    const runbook = [
+      '<Run id="first" command="first" args={["X=one"]} />',
+      '<Run id="second" command="second" args={["X=two"]} />',
+      `<Run id="${id}" command="c" envFrom={["first", "second"]} />`,
+    ].join("\n\n")
+    const events = await withSession(runbook, {}, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("first")
+        yield* rb.run("second")
+        yield* rb.run(id)
+        return yield* rb.close
+      }),
+    )
+    const warnings = events.flatMap(({ event }) => (event._tag === "Warning" ? [event] : []))
+    expect(warnings.map(({ warning }) => warning.code)).toEqual(["envConflict"])
+    expect(warnings[0]?.warning.location.block).toEqual({ tag: "Run", id: `${"c".repeat(60)}…` })
+  })
+
   it("is the whole environment a block hands its process", async () => {
     await withSession(
       '<Shell id="s" label="s" script="true" env={{ OWN: "own" }} />',
@@ -644,6 +665,7 @@ describe("a run's environment", () => {
               RUNBOOK_OUTPUT: expect.stringMatching(/\/output$/),
               RUNBOOK_ENV: expect.stringMatching(/\/env$/),
               GENERATED_FILES: expect.stringMatching(/\/files$/),
+              RUNBOOK_PLAN_DIR: expect.stringMatching(/\/plans$/),
             },
           ])
         }),

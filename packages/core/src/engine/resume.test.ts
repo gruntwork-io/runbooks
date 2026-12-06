@@ -23,6 +23,7 @@ import {
 import { TestClock } from "effect/testing"
 import {
   BlockId,
+  defineCredential,
   defineTask,
   endWithExitCode,
   TaskCancelled,
@@ -60,6 +61,7 @@ import {
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
+import { planOf } from "../test-utils/envSessions.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -95,6 +97,9 @@ const blockId = Schema.decodeSync(BlockId)
 
 const line = (text: string): TaskEvent<string> => ({ _tag: "Log", stream: "stdout", line: text })
 
+/** How many times each script that runs differently after its first run has run (`SCRIPTS`). Each test that uses one empties it. */
+const laterRuns = { deployThenHang: 0, deployThenFail: 0 }
+
 /** What each `<Run command>` does. */
 const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskError>>> = {
   deploy: Stream.make(
@@ -108,6 +113,21 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
   // Five lines as long as a log line may be: 81,920 characters.
   wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
   hang: Stream.never,
+  // Gives a url and a list of names, as a block whose output a field's options may come from.
+  urlAndNames: Stream.make(
+    { _tag: "Output", key: "url", value: "https://app" },
+    { _tag: "Output", key: "names", value: '["us-east-1", "eu-west-1"]' },
+  ),
+  // Deploys the first time it runs, as the test counts (`laterRuns`), then runs until it is stopped.
+  deployThenHang: Stream.suspend(() =>
+    laterRuns.deployThenHang++ === 0 ? SCRIPTS.deploy! : Stream.never,
+  ),
+  // Deploys the first time it runs, then fails.
+  deployThenFail: Stream.suspend(() =>
+    laterRuns.deployThenFail++ === 0
+      ? SCRIPTS.deploy!
+      : Stream.fail(new TaskFailed({ message: "the script failed" })),
+  ),
   warns: Stream.make({ _tag: "Warning", message: "one service is still starting" }),
   exits2: Stream.concat(Stream.make(line("starting")), endWithExitCode(2)),
   writes: Stream.make(
@@ -236,20 +256,52 @@ const branched = defineTask({
  * The toy registry, `<Run>` running `SCRIPTS`, `<Wrap>`, a `<Run>` whose
  * run finishes the session (`TaskBlock.finishesSession`), `<Finds>`, a
  * `<Run>` whose runs find a count (`FINDERS`), and `<Checked>`, a
- * `<Clone>` that checks a resumed run (`checked`). An output whose key
- * starts with `secret` is sensitive.
+ * `<Clone>` that checks a resumed run (`checked`), and `<Plans>`, a `<Run>`
+ * that leaves a plan in `$RUNBOOK_PLAN_DIR` for each unit in `args`, each
+ * creating 500 resources when its command is `big`, else one, and then
+ * fails when its command is `fails`. An output whose key starts with
+ * `secret` is sensitive.
  */
 const REGISTRY = {
   ...TOY_REGISTRY,
   Checked: checked,
   Branched: branched,
   Run: run,
+  Script: defineTask({
+    ...TOY_REGISTRY.Script,
+    outputs: (p) =>
+      Object.fromEntries(
+        (p.outputs ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]),
+      ),
+    run: (p) => SCRIPTS[p.command ?? ""] ?? Stream.empty,
+  }),
+  /** A sign-in that stands for something outside the session, as GitAuth and AzureAuth's do (`outsideState`). */
+  Outside: defineCredential({ ...TOY_REGISTRY.CloudLogin, name: "Outside", outsideState: true }),
   Wrap: defineTask({ ...run, name: "Wrap", finishesSession: true }),
   Finds: defineTask({
     ...TOY_REGISTRY.Run,
     name: "Finds",
     findings: Found,
     run: (p) => FINDERS[p.command ?? ""] ?? Stream.empty,
+  }),
+  Plans: defineTask({
+    ...TOY_REGISTRY.Run,
+    name: "Plans",
+    run: (p, input) =>
+      Stream.fromEffectDrain(
+        Effect.gen(function* () {
+          const dir = input.env["RUNBOOK_PLAN_DIR"]
+          if (dir === undefined) return yield* new TaskFailed({ message: "no RUNBOOK_PLAN_DIR" })
+          const fs = yield* FileSystem
+          for (const unit of p.args ?? []) {
+            const at = `${Redacted.value(dir)}/${unit}`
+            yield* fs.mkdir(at, { recursive: true })
+            yield* fs.writeFile(`${at}/tfplan.json`, planOf(unit, p.command === "big" ? 500 : 1))
+          }
+          if (p.command === "fails")
+            return yield* new TaskFailed({ message: "The script exited 1." })
+        }).pipe(Effect.mapError(() => new TaskFailed({ message: "The plan was not written." }))),
+      ),
   }),
 }
 
@@ -361,6 +413,9 @@ const open = Effect.gen(function* () {
     set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       engine.setValues({ ...target(block), values }),
     reset: (block: string) => engine.resetBlock(target(block)),
+    /** Enters a value in place of a part of a field's template, as a person does by replacing a chip (`SetValues.parts`). */
+    enterPart: (block: string, field: string, key: string, value: string) =>
+      engine.setValues({ ...target(block), values: {}, parts: { [field]: [{ key, value }] } }),
     act: (block: string, action: CredentialAction) =>
       engine.actOnCredential({ ...target(block), action }),
     /** The block's credential state once it moves to `tag`. */
@@ -1832,6 +1887,97 @@ const savedRow = (id: string, name: string): SessionRow => ({
   nextSequence: 0,
   finishedAt: Option.none(),
   launchedFrom: Option.none(),
+})
+
+describe("a resumed run's plan", () => {
+  it("comes back marked as from an earlier run, until the block runs again", async () => {
+    const on = machine('<Plans id="p" command="small" args={["live/app"]} />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+        expect((yield* rb.task("p")).plan).not.toHaveProperty("fromEarlierRun")
+      }),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const { plan } = yield* rb.task("p")
+        expect(plan?.summary.units.map((u) => u.name)).toEqual(["live/app"])
+        expect(plan?.fromEarlierRun).toBe(true)
+        yield* rb.trust
+        yield* rb.run("p")
+        const again = (yield* rb.task("p")).plan
+        expect(again?.summary.units.map((u) => u.name)).toEqual(["live/app"])
+        expect(again).not.toHaveProperty("fromEarlierRun")
+      }),
+    )
+  })
+
+  it("is saved with a run that failed, which comes back failed with it", async () => {
+    const on = machine('<Plans id="p" command="fails" args={["live/app"]} />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+        expect((yield* rb.task("p")).status).toMatchObject({ _tag: "Failed" })
+      }),
+    )
+    const task = await start(on, Effect.flatten(Effect.map(open, (rb) => rb.task("p"))))
+    expect(task.status).toMatchObject({ _tag: "Failed" })
+    expect(task.plan?.summary.units.map((u) => u.name)).toEqual(["live/app"])
+    expect(task.plan?.fromEarlierRun).toBe(true)
+  })
+
+  // So the plan, the log, the files and the findings leave a saved run room for its outputs.
+  it("is saved cut to 256 KiB of JSON, from its last unit back, its totals whole", async () => {
+    const on = machine('<Plans id="p" command="big" args={["a", "b"]} />')
+    const live = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+        return (yield* rb.task("p")).plan?.summary
+      }),
+    )
+    expect(JSON.stringify(live).length).toBeGreaterThan(256 * 1024)
+    const resumed = await start(on, Effect.map(open, (rb) => rb.task("p")).pipe(Effect.flatten))
+    const summary = resumed.plan?.summary
+    expect(JSON.stringify(summary).length).toBeLessThanOrEqual(256 * 1024)
+    expect(summary?.totals).toEqual(live?.totals)
+    expect(summary?.units[0]).toEqual(live?.units[0])
+    expect(summary?.units[1]?.resources.flatMap((r) => r.attributes)).toEqual([])
+    expect(summary?.units[1]?.resources[0]?.omittedAttributes).toBe(1)
+  })
+
+  it("is left out, and the run brought back, when this Runbooks can't read it", async () => {
+    const on = machine('<Plans id="p" command="small" args={["live/app"]} />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("p")
+      }),
+    )
+    const saved = on.database.events().find((row) => row.block === "p" && row.kind === "run")
+    if (saved === undefined) throw new Error("The run was not saved.")
+    const payload = Option.getOrThrow(testPlaintext(saved.payload))
+    expect(payload).toContain('"totals":{"add":1,')
+    on.database.put({
+      ...saved,
+      payload: testCiphertext(payload.replace('"totals":{"add":1,', '"totals":{"add":"one",')),
+    })
+    const task = await start(on, Effect.flatten(Effect.map(open, (rb) => rb.task("p"))))
+    expect(task.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(task).not.toHaveProperty("plan")
+  })
 })
 
 describe("a session's name", () => {
@@ -4868,6 +5014,583 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(after.ran.notices).toBeUndefined()
     expect(after.reset.status).toEqual({ _tag: "Idle" })
     expect(after.reset.notices).toBeUndefined()
+  })
+})
+
+describe("a resumed script's outputs from an earlier run (BlockView.fromEarlierRun)", () => {
+  /** A sign-in that stands for something outside the session, and a plain one, as AwsAuth's is. */
+  const LOGINS = [
+    '<Outside id="login" account="111" role="Admin" />',
+    '<CloudLogin id="plain" account="111" role="Admin" />',
+  ].join("\n\n")
+  const READS_LOGIN =
+    '<Script id="inspect" envFrom="login" command="deploy" outputs={["url", "secretToken"]} />'
+
+  /** Opens the session, trusts it, and waits for each of `logins` to be ready. */
+  const signedInTo = (...logins: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      for (const login of logins) yield* rb.until(login, "Ready")
+      return rb
+    })
+
+  /** What `fromEarlierRun` is for each of `blocks`, by block: true, or absent. */
+  const marksOf = (rb: Effect.Success<typeof open>, blocks: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const marks: Record<string, true | undefined> = {}
+      for (const block of blocks) marks[block] = (yield* rb.task(block)).fromEarlierRun
+      return marks
+    })
+
+  const IN_ENVIRONMENT = { providers: { cloud: inEnvironment } }
+
+  it("marks the outputs a resumed script took back, when it read a sign-in that stands for something outside the session, and drops the mark once it runs again", async () => {
+    const on = machine([LOGINS, READS_LOGIN].join("\n\n"))
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login")
+        yield* rb.run("inspect")
+        return yield* rb.task("inspect")
+      }),
+      IN_ENVIRONMENT,
+    )
+    // A run of this session's is not from an earlier one.
+    expect(first.fromEarlierRun).toBeUndefined()
+
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login")
+        const taken = yield* rb.task("inspect")
+        // The outputs are still published, and the block still runs: nothing waits for the mark.
+        const status = yield* rb.status("inspect")
+        yield* rb.run("inspect")
+        return { taken, status, again: yield* rb.task("inspect") }
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(resumed.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(resumed.taken.fromEarlierRun).toBe(true)
+    expect(resumed.taken.outputs).toEqual({
+      url: { _tag: "Shown", value: "https://app" },
+      secretToken: { _tag: "Hidden" },
+    })
+    expect(resumed.again.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(resumed.again.fromEarlierRun).toBeUndefined()
+  })
+
+  it("marks the block that reads what stands outside, and not one that reads a plain sign-in, nothing, or only waits for the marked one", async () => {
+    const on = machine(
+      [
+        LOGINS,
+        READS_LOGIN,
+        '<Script id="plain-reader" envFrom="plain" command="deploy" outputs={["url"]} />',
+        '<Script id="nothing" command="deploy" outputs={["url"]} />',
+        '<Script id="waits" dependsOn="inspect" command="deploy" outputs={["url"]} />',
+        '<Script id="no-outputs" envFrom="login" command="warns" />',
+      ].join("\n\n"),
+    )
+    const names = ["inspect", "plain-reader", "nothing", "waits", "no-outputs"]
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login", "plain")
+        for (const block of names) yield* rb.run(block)
+      }),
+      IN_ENVIRONMENT,
+    )
+    const marks = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login", "plain")
+        return yield* marksOf(rb, names)
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(marks).toEqual({
+      inspect: true,
+      "plain-reader": undefined,
+      nothing: undefined,
+      waits: undefined,
+      // It read the login, and has no outputs to describe it.
+      "no-outputs": undefined,
+    })
+  })
+
+  it("marks a script that names the sign-in with an old `<cloud>AuthId` prop, which the parser reads as an `envFrom` source", async () => {
+    const on = machine(
+      [
+        LOGINS,
+        '<Script id="old-prop" awsAuthId="login" command="deploy" outputs={["url"]} />',
+        '<Script id="plain-old-prop" awsAuthId="plain" command="deploy" outputs={["url"]} />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login", "plain")
+        yield* rb.run("old-prop")
+        yield* rb.run("plain-old-prop")
+      }),
+      IN_ENVIRONMENT,
+    )
+    const marks = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login", "plain")
+        return yield* marksOf(rb, ["old-prop", "plain-old-prop"])
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(marks).toEqual({ "old-prop": true, "plain-old-prop": undefined })
+  })
+
+  it("marks a script that reads the outputs of a marked script, and keeps the mark when the one it read runs again, until it runs itself", async () => {
+    const on = machine(
+      [
+        LOGINS,
+        READS_LOGIN,
+        '<Script id="downstream" env={{ URL: "{{ .outputs.inspect.url }}" }} command="deploy" outputs={["url"]} />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login")
+        yield* rb.run("inspect")
+        yield* rb.run("downstream")
+      }),
+      IN_ENVIRONMENT,
+    )
+    const seen = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login")
+        const resumed = yield* marksOf(rb, ["inspect", "downstream"])
+        yield* rb.run("inspect")
+        // What the downstream script took back was made from the earlier outputs.
+        const upstreamRan = yield* marksOf(rb, ["inspect", "downstream"])
+        yield* rb.run("downstream")
+        return { resumed, upstreamRan, downstreamRan: yield* marksOf(rb, ["downstream"]) }
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(seen.resumed).toEqual({ inspect: true, downstream: true })
+    expect(seen.upstreamRan).toEqual({ inspect: undefined, downstream: true })
+    expect(seen.downstreamRan).toEqual({ downstream: undefined })
+  })
+
+  it("marks a script that works in a repository a block made, but not the block that made it", async () => {
+    const on = machine(
+      [
+        '<Checked id="clone" url="https://example.com/acme/repo.git" />',
+        '<Script id="scan" repository="clone" command="deploy" outputs={["url"]} />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("clone")
+        yield* rb.run("scan")
+      }),
+    )
+    const marks = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return yield* marksOf(rb, ["clone", "scan"])
+      }),
+    )
+    expect(marks).toEqual({ clone: undefined, scan: true })
+  })
+
+  it("keeps the mark when a rerun is cancelled, as the outputs are the earlier run's still, and drops it when the rerun fails, which withdraws them", async () => {
+    laterRuns.deployThenHang = 0
+    laterRuns.deployThenFail = 0
+    const on = machine(
+      [
+        LOGINS,
+        '<Script id="hangs" envFrom="login" command="deployThenHang" outputs={["url", "secretToken"]} />',
+        '<Script id="fails" envFrom="login" command="deployThenFail" outputs={["url", "secretToken"]} />',
+      ].join("\n\n"),
+    )
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login")
+        yield* rb.run("hangs")
+        yield* rb.run("fails")
+      }),
+      IN_ENVIRONMENT,
+    )
+    const seen = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* signedInTo("login")
+        yield* rb.start("hangs")
+        yield* engine.cancelBlock({ session: rb.view.session, block: blockId("hangs") })
+        yield* rb.run("fails")
+        return { hangs: yield* rb.task("hangs"), fails: yield* rb.task("fails") }
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(seen.hangs.status).toEqual({ _tag: "Failed", error: new TaskCancelled({}) })
+    expect(seen.hangs.keptOutputs).toBe(true)
+    expect(seen.hangs.fromEarlierRun).toBe(true)
+    expect(seen.fails.status._tag).toBe("Failed")
+    expect(seen.fails.outputs).toEqual({})
+    expect(seen.fails.fromEarlierRun).toBeUndefined()
+  })
+
+  it("leaves a cancelled rerun of a run this session made unmarked: the outputs it keeps are this session's", async () => {
+    laterRuns.deployThenHang = 0
+    const on = machine(
+      [
+        LOGINS,
+        '<Script id="hangs" envFrom="login" command="deployThenHang" outputs={["url", "secretToken"]} />',
+      ].join("\n\n"),
+    )
+    const kept = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* signedInTo("login")
+        yield* rb.run("hangs")
+        yield* rb.start("hangs")
+        yield* engine.cancelBlock({ session: rb.view.session, block: blockId("hangs") })
+        return yield* rb.task("hangs")
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(kept.keptOutputs).toBe(true)
+    expect(kept.fromEarlierRun).toBeUndefined()
+  })
+
+  it("leaves a block reset after the session resumed unmarked: a reset withdraws the outputs and the run", async () => {
+    const on = machine([LOGINS, READS_LOGIN].join("\n\n"))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login")
+        yield* rb.run("inspect")
+      }),
+      IN_ENVIRONMENT,
+    )
+    const reset = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* signedInTo("login")
+        yield* rb.reset("inspect")
+        return yield* rb.task("inspect")
+      }),
+      IN_ENVIRONMENT,
+    )
+    expect(reset.status).toEqual({ _tag: "Idle" })
+    expect(reset.fromEarlierRun).toBeUndefined()
+  })
+
+  describe("a form's fields that read those outputs", () => {
+    const FORM_READING_INSPECT = [
+      '<Form id="pick">',
+      "```yaml",
+      "- name: url",
+      "  type: string",
+      '  default: "{{ .outputs.inspect.url }}"',
+      "- name: region",
+      "  type: enum",
+      "  options: { _tag: FromOutput, block: inspect, output: names }",
+      "- name: typed",
+      "  type: string",
+      "- name: plain",
+      "  type: string",
+      "  default: fixed",
+      "```",
+      "</Form>",
+    ].join("\n")
+    const RUNBOOK_FORM = [
+      LOGINS,
+      '<Script id="inspect" envFrom="login" command="urlAndNames" outputs={["url", "names"]} />',
+      FORM_READING_INSPECT,
+    ].join("\n\n")
+
+    /** The blocks each of the form's fields says its outputs are from an earlier run of, by field. */
+    const fieldMarks = (rb: Effect.Success<typeof open>) =>
+      Effect.map(rb.form("pick"), ({ fields = [] }) =>
+        Object.fromEntries(fields.map((field) => [field.name, field.fromEarlierRun])),
+      )
+
+    it("name the block a field's options or linked default read, until it runs again, and are told when that changes", async () => {
+      const on = machine(RUNBOOK_FORM)
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.run("inspect")
+        }),
+        IN_ENVIRONMENT,
+      )
+      const seen = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          // A field typed with a reference reads the outputs as a linked default does.
+          yield* rb.set("pick", { typed: "{{ .outputs.inspect.url }}/x" })
+          const resumed = yield* fieldMarks(rb)
+          yield* rb.run("inspect")
+          const ran = yield* fieldMarks(rb)
+          return { resumed, ran, events: yield* rb.close }
+        }),
+        IN_ENVIRONMENT,
+      )
+      expect(seen.resumed).toEqual({
+        url: [blockId("inspect")],
+        region: [blockId("inspect")],
+        typed: [blockId("inspect")],
+        plain: undefined,
+      })
+      expect(seen.ran).toEqual({
+        url: undefined,
+        region: undefined,
+        typed: undefined,
+        plain: undefined,
+      })
+      // The window reads a form's fields again when it is told they changed.
+      expect(
+        seen.events.filter(({ event }) => event._tag === "FieldsChanged" && event.block === "pick"),
+      ).not.toEqual([])
+    })
+
+    it("drop the block of a chip the person replaced with a value, and keep it for a chip of another field that reads it", async () => {
+      const on = machine(
+        [
+          LOGINS,
+          '<Script id="inspect" envFrom="login" command="urlAndNames" outputs={["url", "names"]} />',
+          [
+            '<Form id="pick">',
+            "```yaml",
+            "- name: url",
+            "  type: string",
+            '  default: "{{ .outputs.inspect.url }}"',
+            "- name: mirror",
+            "  type: string",
+            '  default: "{{ .outputs.inspect.url }}"',
+            "- name: typed",
+            "  type: string",
+            "```",
+            "</Form>",
+          ].join("\n"),
+        ].join("\n\n"),
+      )
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.run("inspect")
+        }),
+        IN_ENVIRONMENT,
+      )
+      const seen = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.set("pick", { typed: "{{ .outputs.inspect.url }}/x" })
+          const before = yield* fieldMarks(rb)
+          yield* rb.enterPart("pick", "url", "outputs.inspect.url", "https://mine")
+          const urlReplaced = yield* fieldMarks(rb)
+          yield* rb.enterPart("pick", "typed", "outputs.inspect.url", "https://mine")
+          return { before, urlReplaced, typedReplaced: yield* fieldMarks(rb) }
+        }),
+        IN_ENVIRONMENT,
+      )
+      const inspect = blockId("inspect")
+      expect(seen.before).toEqual({ url: [inspect], mirror: [inspect], typed: [inspect] })
+      // The replaced chip reads nothing now; the other fields' still read the block's outputs.
+      expect(seen.urlReplaced).toEqual({ url: undefined, mirror: [inspect], typed: [inspect] })
+      expect(seen.typedReplaced).toEqual({ url: undefined, mirror: [inspect], typed: undefined })
+    })
+
+    it("keep a block while another chip of the field still reads it, and name only the blocks whose chips are left", async () => {
+      const on = machine(
+        [
+          LOGINS,
+          '<Script id="inspect" envFrom="login" command="urlAndNames" outputs={["url", "names"]} />',
+          '<Script id="scan" envFrom="login" command="urlAndNames" outputs={["url", "names"]} />',
+          [
+            '<Form id="pick">',
+            "```yaml",
+            "- name: both",
+            "  type: string",
+            '  default: "{{ .outputs.inspect.url }} {{ .outputs.inspect.names }} {{ .outputs.scan.url }}"',
+            "```",
+            "</Form>",
+          ].join("\n"),
+        ].join("\n\n"),
+      )
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.run("inspect")
+          yield* rb.run("scan")
+        }),
+        IN_ENVIRONMENT,
+      )
+      const seen = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.enterPart("pick", "both", "outputs.inspect.url", "https://mine")
+          const oneOfTwo = yield* fieldMarks(rb)
+          yield* rb.enterPart("pick", "both", "outputs.inspect.names", "mine")
+          const bothOfInspect = yield* fieldMarks(rb)
+          yield* rb.enterPart("pick", "both", "outputs.scan.url", "mine")
+          return { oneOfTwo, bothOfInspect, all: yield* fieldMarks(rb) }
+        }),
+        IN_ENVIRONMENT,
+      )
+      const inspect = blockId("inspect")
+      const scan = blockId("scan")
+      expect(seen.oneOfTwo).toEqual({ both: [inspect, scan] })
+      expect(seen.bothOfInspect).toEqual({ both: [scan] })
+      expect(seen.all).toEqual({ both: undefined })
+    })
+
+    it("name nothing in a session that ran the block itself", async () => {
+      const seen = await start(
+        machine(RUNBOOK_FORM),
+        Effect.gen(function* () {
+          const rb = yield* signedInTo("login")
+          yield* rb.run("inspect")
+          return yield* fieldMarks(rb)
+        }),
+        IN_ENVIRONMENT,
+      )
+      expect(Object.values(seen)).toEqual([undefined, undefined, undefined, undefined])
+    })
+  })
+})
+
+describe("resuming a session's form fields", () => {
+  /** A form whose defaults are `region`, `count`, `tags` and `note`, as a runbook of one release or the next gives them. */
+  const form = (defaults: {
+    readonly region: string
+    readonly count: number
+    readonly tags: ReadonlyArray<string>
+    readonly note?: string
+  }) =>
+    [
+      '<Form id="form">',
+      "```yaml",
+      "- name: region",
+      "  type: string",
+      `  default: ${defaults.region}`,
+      "- name: count",
+      "  type: int",
+      `  default: ${defaults.count}`,
+      "- name: debug",
+      "  type: bool",
+      "- name: tags",
+      "  type: list",
+      `  default: [${defaults.tags.join(", ")}]`,
+      "- name: note",
+      "  type: string",
+      ...(defaults.note === undefined ? [] : [`  default: ${defaults.note}`]),
+      "```",
+      "</Form>",
+    ].join("\n")
+
+  const OLD = { region: "us-west-2", count: 3, tags: ["web"] }
+  const NEW = { region: "us-east-1", count: 4, tags: ["web", "cache"], note: "hello" }
+
+  /** Each field's value as the resumed session's form shows it. */
+  const resumedValues = (on: Machine) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return valuesOf((yield* rb.form("form")).fields)
+      }),
+    )
+
+  const shown = (value: FieldValue) => ({ _tag: "Shown", value })
+
+  it("starts a field nobody edited from the runbook's current default, and keeps one the person edited", async () => {
+    const on = machine(form(OLD))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { count: 5, debug: true, tags: ["web", "db"] })
+      }),
+    )
+    on.files[RUNBOOK] = form(NEW)
+
+    const values = await resumedValues(on)
+    // `region` and `note` were never edited: they take what the runbook gives now.
+    expect(values["region"]).toEqual(shown("us-east-1"))
+    expect(values["note"]).toEqual(shown("hello"))
+    // The rest the person changed, so they keep it: each one differs from its default of that time.
+    expect(values["count"]).toEqual(shown(5))
+    expect(values["debug"]).toEqual(shown(true))
+    expect(values["tags"]).toEqual(shown(["web", "db"]))
+  })
+
+  it("keeps a field the person cleared, and takes the current default for one they set back to the default it had", async () => {
+    const on = machine(form(OLD))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "", count: 5 })
+        yield* rb.set("form", { count: 3 })
+      }),
+    )
+    on.files[RUNBOOK] = form(NEW)
+
+    const values = await resumedValues(on)
+    expect(values["region"]).toEqual(shown(""))
+    expect(values["count"]).toEqual(shown(4))
+  })
+
+  it("keeps what was saved when the runbook's default has not changed, as it was", async () => {
+    const on = machine(form(OLD))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { count: 5 })
+      }),
+    )
+    const values = await resumedValues(on)
+    expect(values["region"]).toEqual(shown("us-west-2"))
+    expect(values["count"]).toEqual(shown(5))
+    expect(values["tags"]).toEqual(shown(["web"]))
+  })
+
+  it("starts it from the current default again after a second resume, edited or not as before", async () => {
+    const on = machine(form(OLD))
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { count: 5 })
+      }),
+    )
+    on.files[RUNBOOK] = form(NEW)
+    expect((await resumedValues(on))["region"]).toEqual(shown("us-east-1"))
+    on.files[RUNBOOK] = form({ ...NEW, region: "eu-west-1", count: 9 })
+    const again = await resumedValues(on)
+    expect(again["region"]).toEqual(shown("eu-west-1"))
+    expect(again["count"]).toEqual(shown(5))
   })
 })
 
