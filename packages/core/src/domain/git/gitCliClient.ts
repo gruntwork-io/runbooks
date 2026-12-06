@@ -8,6 +8,8 @@ import * as path from "node:path"
 import { type Cause, Effect, Layer, Option, Stream } from "effect"
 import {
   CLONE_DEADLINE_MS,
+  GIT_READ_DEADLINE_MS,
+  GIT_WRITE_DEADLINE_MS,
   GitClient,
   PUSH_DEADLINE_MS,
   REF_LIST_DEADLINE_MS,
@@ -382,9 +384,38 @@ const emptyFolder = (deps: Deps) =>
     (made) => Effect.ignore(deps.files.rm(made, { recursive: true, force: true })),
   )
 
+/** What runGit holds a git to. */
+interface GitLimits {
+  /** How long git may run, or undefined where the caller's own deadline holds. */
+  readonly deadlineMs: number | undefined
+}
+
+/** A git that reads the repository: refs, config, the index or the work tree. */
+const READING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS }
+
+/** A git that writes the index or objects. */
+const WRITING: GitLimits = { deadlineMs: GIT_WRITE_DEADLINE_MS }
+
+/**
+ * A git that talks to a remote, in a call that has its own deadline
+ * (CLONE_DEADLINE_MS, PUSH_DEADLINE_MS), which the remote's slowness may
+ * take.
+ */
+const REMOTE: GitLimits = { deadlineMs: undefined }
+
+/** The git command in `args`, as a failure names it, with its options and `-c key=value` pairs left out. */
+const subcommandOf = (args: ReadonlyArray<string>): string =>
+  args.find((arg, at) => !arg.startsWith("-") && args[at - 1] !== "-c") ?? "git"
+
+/** A duration as a failure says it: seconds under 2 minutes, minutes after. */
+const durationText = (ms: number): string =>
+  ms < 120_000 ? `${ms / 1_000} seconds` : `${ms / 60_000} minutes`
+
 /**
  * Run a git command, collect all output, and return stdout lines.
- * Fails with GitError if the exit code is non-zero.
+ * Fails with GitError if the exit code is non-zero, and with a GitError
+ * Runbooks stopped (`stoppedByRunbooks`), git killed, if it runs past
+ * `limits.deadlineMs`.
  *
  * `env` overrides the spawn environment; defaults to `repoEnv(deps, cwd)`.
  * Callers that need extra variables (e.g. a fallback committer identity, a
@@ -397,8 +428,9 @@ function runGit(
   cwd: string,
   stdin?: string,
   env?: Record<string, string | undefined>,
+  limits: GitLimits = READING,
 ) {
-  return Effect.gen(function* () {
+  const run = Effect.gen(function* () {
     const proc = yield* deps.spawner.spawn("git", args, {
       cwd,
       stdin,
@@ -422,6 +454,22 @@ function runGit(
 
     return stdout
   }).pipe(Effect.scoped)
+  const { deadlineMs } = limits
+  return deadlineMs === undefined
+    ? run
+    : run.pipe(
+        // Ending the run stops git.
+        Effect.timeoutOrElse({
+          duration: deadlineMs,
+          orElse: () =>
+            Effect.fail(
+              stopped(
+                `git ${args.join(" ")}`,
+                `Runbooks stopped git ${subcommandOf(args)}: it was still running after ${durationText(deadlineMs)}`,
+              ),
+            ),
+        }),
+      )
 }
 
 /**
@@ -601,6 +649,8 @@ function clearSkipWorktreeOfPresentFiles(deps: Deps, repoPath: string) {
       ["update-index", "--no-skip-worktree", "-z", "--stdin"],
       repoPath,
       present.map((p) => `${p}\0`).join(""),
+      undefined,
+      WRITING,
     )
   })
 }
@@ -683,7 +733,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         if (ref && !commit) cloneArgs.push("--branch", ref)
         // `--` so a URL starting with `-` can never read as an option.
         cloneArgs.push("--", url, dest)
-        yield* runGit(deps, cloneArgs, options?.repoPath ?? ".", undefined, env)
+        yield* runGit(deps, cloneArgs, options?.repoPath ?? ".", undefined, env, REMOTE)
 
         let rev = "HEAD"
         if (commit) {
@@ -702,13 +752,13 @@ function makeGitClient(deps: Deps): GitClientShape {
           } else {
             // Not reachable from anything the clone fetched (e.g. a pull
             // request head): ask for it by id.
-            yield* runGit(deps, ["fetch", "origin", commit], dest, undefined, env)
+            yield* runGit(deps, ["fetch", "origin", commit], dest, undefined, env, REMOTE)
             rev = "FETCH_HEAD"
           }
         }
 
         if (commit) {
-          yield* runGit(deps, ["checkout", "--detach", rev], dest, undefined, env)
+          yield* runGit(deps, ["checkout", "--detach", rev], dest, undefined, env, REMOTE)
         }
         // A clone that ends between two measures is measured once more.
         yield* refuseOverSize(deps, dest)
@@ -882,12 +932,12 @@ function makeGitClient(deps: Deps): GitClientShape {
           const [fetchUrl = ""] = yield* runGit(deps, ["remote", "get-url", remote], repoPath)
           if (sameHttpOrigin(pushUrl, fetchUrl)) {
             const authEnv = withGitHttpAuth(env, pushUrl, options.token, options.username)
-            yield* runGit(deps, args, repoPath, undefined, authEnv)
+            yield* runGit(deps, args, repoPath, undefined, authEnv, REMOTE)
             return
           }
         }
 
-        yield* runGit(deps, args, repoPath, undefined, env)
+        yield* runGit(deps, args, repoPath, undefined, env, REMOTE)
       }).pipe(
         // Ending the push stops git and its process group, its ssh with it.
         Effect.timeoutOrElse({
@@ -1192,7 +1242,7 @@ function makeGitClient(deps: Deps): GitClientShape {
         // they aren't staged as broken submodule gitlinks.
         const excludes = excludePaths.map((p) => `:(exclude)${p.replace(/\/+$/, "")}`)
         const args = excludes.length === 0 ? add : [...add, "--", ".", ...excludes]
-        yield* runGit(deps, args, repoPath).pipe(
+        yield* runGit(deps, args, repoPath, undefined, undefined, WRITING).pipe(
           // git before 2.34 has no `--sparse`. How a git that old stages a
           // sparse checkout without it is not tested here, so say what is
           // needed rather than risk committing only part of what the blocks
@@ -1237,7 +1287,7 @@ function makeGitClient(deps: Deps): GitClientShape {
           }
         }
 
-        yield* runGit(deps, args, repoPath, undefined, env)
+        yield* runGit(deps, args, repoPath, undefined, env, WRITING)
       }),
   }
 }

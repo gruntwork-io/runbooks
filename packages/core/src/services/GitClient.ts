@@ -74,6 +74,27 @@ export const REF_LIST_MAX_CHARS = 10_000_000
  */
 export const REF_LIST_DEADLINE_MS = 60_000
 
+/**
+ * How long a git that reads a repository (rev-parse, status, diff, ls-files,
+ * rev-list, branch, remote, config, show) may run before Runbooks stops it:
+ * 60 seconds. The method that ran it then fails with a GitError Runbooks
+ * stopped (`stoppedByRunbooks`), git killed. A git that reads a FIFO a
+ * checkout's config names never ends. These answer in under a second on a
+ * repository of 220,000 files: on an Apple M4 Max with Git 2.54, `status`
+ * took 0.46 to 0.47 seconds over 5 runs (1.0 for 200,000 untracked files,
+ * one run), `diff HEAD --numstat` 0.23 to 0.26, `ls-files` 0.03 to 0.04 and
+ * `rev-parse` 0.01, so a minute is over 50 times the longest.
+ */
+export const GIT_READ_DEADLINE_MS = 60_000
+
+/**
+ * How long a git that writes a repository (add, commit, update-index) may
+ * run before Runbooks stops it: 10 minutes, as for a clone or a push. On the
+ * same machine `add -A` of 200,000 new small files took 132 seconds (one
+ * run) and a commit of them 8.8, so this is over 4 times the longest.
+ */
+export const GIT_WRITE_DEADLINE_MS = 10 * 60_000
+
 /** The token a git sends a remote, over https to its host only, and as whom (see gitCredentialUsername). */
 export type RemoteAuth = Pick<CloneOptions, "token" | "username">
 

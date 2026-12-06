@@ -1597,6 +1597,22 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     expect(stoppedFor(outcome.after, "10 minutes")).toBe(true)
     expect(outcome.killed).toBe(true)
   })
+
+  it("leaves a push, which talks to a remote, to its own deadline of 10 minutes, as for a clone", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.push(os.tmpdir(), "origin", "main"),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE)
+          const atAMinute = run.pollUnsafe()
+          yield* TestClock.adjust(9 * MINUTE)
+          return { args: running.args, atAMinute, after: yield* endOfRun(run) }
+        }),
+    )
+    expect(outcome.args).toContain("push")
+    expect(outcome.atAMinute).toBeUndefined()
+    expect(stoppedFor(outcome.after, "10 minutes")).toBe(true)
+  })
 })
 
 describe("GitCliClientLive.cloneSimple's bounds", () => {
