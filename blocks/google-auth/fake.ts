@@ -20,6 +20,14 @@
  *   names fake-project-dev, with every scope here.
  * - The `adc` source: a user with gcloud's default scopes only, and no
  *   project, so a block that requires the admin scope goes past it.
+ * - The token `fake-google-locked-0001` in GOOGLE_CREDENTIALS: a user whose
+ *   project is locked-9999, which no list holds and whose read Google
+ *   refuses (a 403). The plugin still uses it, and says so in the
+ *   identity's warnings: `<account> can't read project "<id>": commands
+ *   that use it may be refused.` Choosing another project drops it. A
+ *   block that pins locked-9999 is refused, as pinMismatch. The token
+ *   `fake-google-flaky-0001` has flaky-9999, whose read gets a 503: used,
+ *   pinned or not, with no warning.
  *
  * Service Account Key takes one of its key and its key file, as the
  * plugin's sign-in does, which refuses both and neither, and says so in its
@@ -192,7 +200,16 @@ export const GOOGLE_FAKE: FakeScript = {
     project: [
       { id: "fake-project-dev", name: "Fake Development" },
       { id: "fake-project-prod", name: "Fake Production" },
+      // Not in the list, as a project the account can't see is not: a pin or a login's own project reaches them.
+      { id: "locked-9999", name: "locked-9999", unlisted: true, read: "refused" },
+      { id: "flaky-9999", name: "flaky-9999", unlisted: true, read: "unavailable" },
     ],
+  },
+  refusedRead: {
+    warning: ({ principal, id }) =>
+      `${principal} can't read project "${id}": commands that use it may be refused.`,
+    pinned: ({ principal, id }) =>
+      `The block uses project ${id}, which ${principal} can't read. Sign in as an identity with access to it.`,
   },
   named: { adc: "fake-google-adc-0001", gcloud: "fake-google-gcloud-0001" },
   requirements: ["scopes"],
@@ -219,6 +236,22 @@ export const GOOGLE_FAKE: FakeScript = {
       authType: "authorized_user",
       scopes: EVERY_SCOPE,
       targets: { project: "fake-project-dev" },
+    },
+    {
+      token: "fake-google-locked-0001",
+      principal: "fake-locked@example.com",
+      kind: "user",
+      authType: "authorized_user",
+      scopes: EVERY_SCOPE,
+      targets: { project: "locked-9999" },
+    },
+    {
+      token: "fake-google-flaky-0001",
+      principal: "fake-flaky@example.com",
+      kind: "user",
+      authType: "authorized_user",
+      scopes: EVERY_SCOPE,
+      targets: { project: "flaky-9999" },
     },
     {
       token: "fake-google-adc-0001",

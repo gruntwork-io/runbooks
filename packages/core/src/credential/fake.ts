@@ -122,6 +122,26 @@ export interface FakeTarget {
   readonly id: string
   readonly name: string
   readonly parent?: string
+  /**
+   * A listing leaves it out, though a pin or a choice by its id reaches it: a
+   * project the account can't see in Google's list but can be told to use.
+   */
+  readonly unlisted?: true
+  /**
+   * What the plugin's read of it answers: `refused`, a 403, or
+   * `unavailable`, a 503. Unpinned, it selects the target either way: a
+   * refused one adds the script's `refusedRead.warning` to the identity's
+   * warnings while it is selected, an unavailable one nothing. A pin that
+   * names a refused one answers `pinMismatch` with `refusedRead.pinned`.
+   */
+  readonly read?: "refused" | "unavailable"
+}
+
+/** A target whose read was refused, and who it was refused. */
+interface RefusedRead {
+  readonly principal: string
+  readonly level: string
+  readonly id: string
 }
 
 /** A way to break the secret rules or the declared names, for the credential client's tests. */
@@ -212,6 +232,15 @@ export interface FakeScript {
   readonly targets: { readonly [level: string]: ReadonlyArray<FakeTarget> }
   /** The detection sources it names itself, each with the token of the login it finds there. */
   readonly named?: { readonly [source: string]: string }
+  /**
+   * What the plugin says of a target whose `read` was refused: the words of
+   * the identity's `warning` while it is selected, and of the `pinned`
+   * refusal a pin that names it gets. Absent: a read is never refused.
+   */
+  readonly refusedRead?: {
+    readonly warning: (refused: RefusedRead) => string
+    readonly pinned: (refused: RefusedRead) => string
+  }
   readonly requirements: ReadonlyArray<Wire.RequirementKind>
   readonly logins: ReadonlyArray<FakeLogin>
   /** Whether `env` names a credentials file it writes in the state directory, owner-only. */
@@ -507,6 +536,12 @@ export const fakeCredentialPlugin =
             return yield* refusal("requirementNotMet", "The login lacks what the block requires.", {
               unmet,
             })
+          for (const [level, id] of Object.entries(pins))
+            if (script.refusedRead !== undefined && isRefused(script, level, id))
+              return yield* refusal(
+                "pinMismatch",
+                script.refusedRead.pinned({ principal: login.principal, level, id }),
+              )
           const selected = new Map<string, Wire.Target | null>()
           for (const [level, id] of Object.entries({ ...login.targets, ...pins })) {
             if (id === null) {
@@ -530,16 +565,40 @@ export const fakeCredentialPlugin =
           return signedIn
         })
 
-      const identityOf = (state: SignedIn) => ({
-        principal: faulty("secretInIdentity") ? state.login.token : state.login.principal,
-        kind: state.login.kind,
-        method: state.method,
-        targets: Object.fromEntries(state.selected),
-        ...Option.match(expiryOf(state), {
-          onNone: () => ({}),
-          onSome: (expiresAt) => ({ expiresAt: new Date(expiresAt).toISOString() }),
-        }),
-      })
+      /** The warning for each selected target the plugin's read of was refused. */
+      const warningsOf = (state: SignedIn) => {
+        const script = configured?.script
+        const refused = script?.refusedRead
+        if (script === undefined || refused === undefined) return []
+        return [...state.selected].flatMap(([level, target]) =>
+          target !== null && isRefused(script, level, target.id)
+            ? [
+                {
+                  message: refused.warning({
+                    principal: state.login.principal,
+                    level,
+                    id: target.id,
+                  }),
+                },
+              ]
+            : [],
+        )
+      }
+
+      const identityOf = (state: SignedIn) => {
+        const warnings = warningsOf(state)
+        return {
+          principal: faulty("secretInIdentity") ? state.login.token : state.login.principal,
+          kind: state.login.kind,
+          method: state.method,
+          targets: Object.fromEntries(state.selected),
+          ...Option.match(expiryOf(state), {
+            onNone: () => ({}),
+            onSome: (expiresAt) => ({ expiresAt: new Date(expiresAt).toISOString() }),
+          }),
+          ...(warnings.length === 0 ? {} : { warnings }),
+        }
+      }
 
       const loginOf = (script: FakeScript, token: string) =>
         script.logins.find((login) => login.token === token)
@@ -728,6 +787,7 @@ export const fakeCredentialPlugin =
             )
           return {
             targets: (script.targets[level.name] ?? [])
+              .filter((target) => target.unlisted !== true)
               .filter((target) => wire.parent === undefined || target.parent === wire.parent)
               .filter(
                 (target) => login === undefined || mayReach(script, login, level.name, target.id),
@@ -923,6 +983,10 @@ const targetOf = (script: FakeScript, level: string, id: string): Wire.Target | 
   const found = script.targets[level]?.find((target) => target.id === id)
   return found === undefined ? undefined : { id: found.id, name: found.name }
 }
+
+/** Whether the plugin's read of target `id` at `level` is refused. */
+const isRefused = (script: FakeScript, level: string, id: string): boolean =>
+  script.targets[level]?.some((target) => target.id === id && target.read === "refused") === true
 
 /** Whether `login` may select target `id` at `level`: one the level lists, and the login's access allows. */
 const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: string) =>
