@@ -2031,7 +2031,7 @@ describe("parseRunbook", () => {
         ])
         expect(listed[0]?.location.block).toEqual({ tag: "Run", id: "t" })
         expect(listed[0]?.message).toContain("files/t1.txt")
-        expect(listed[0]?.message).toContain(`${MOST} distinct inputs`)
+        expect(listed[0]?.message).toContain("1,000 distinct inputs")
         expect(node.inputs).toHaveLength(MOST)
         expect(node._tag).toBe("Misconfigured")
       })
