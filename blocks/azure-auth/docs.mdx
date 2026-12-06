@@ -333,7 +333,7 @@ The plugin sorts Entra's refusals by the error code in `az`'s text, and by a few
 For a service principal, every refusal is **No access**: it has no user to sign in again. Any refusal of a user's login with another code is **Couldn't check**, with the plugin's words, cut at 1,024 characters. So is:
 
 - text that is neither a tenant's ID nor a domain, such as `ids[2] is neither a tenant id nor a domain`, which names the place in the list and not its text;
-- a tenant with no answer in 30 seconds, as "no answer within 30s".
+- a tenant with no answer in 30 seconds, as "no answer within 30s", for a service principal too.
 
 A role's `id` can be a tenant's domain, which the plugin checks as it checks an ID. The row shows the ID or domain as you wrote it, with the tenant's name only once `az` gave a token for a domain, and **Sign in to** passes it to `az login --tenant`. IDs are asked as you wrote them, without spaces at either end. A block lists at most 20 roles, which the plugin takes in one check; it takes up to 100.
 

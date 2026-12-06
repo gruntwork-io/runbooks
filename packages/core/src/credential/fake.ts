@@ -198,7 +198,8 @@ export interface FakeScript {
     /**
      * Targets a check hears nothing of before its deadline, as the plugin's
      * 30 seconds run out: each is answered `unknown`, with the target's
-     * name when it has one, and "no answer within 30s".
+     * name when it has one, and "no answer within 30s", whoever signed in,
+     * a service principal included.
      */
     readonly silent?: ReadonlyArray<string>
     /**
@@ -780,12 +781,13 @@ export const fakeCredentialPlugin =
               // An id asked by its domain maps to a tenant, and so to a name, only once az gave a token.
               const named = (reachable: boolean) =>
                 reachable || lowerCase(id) === lowerCase(target.id) ? { name: target.name } : {}
-              if (!mayReach(script, state.login, wire.level, target.id))
-                return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
+              // A token that never comes says nothing of access, whoever asked.
               if (
                 checks.silent?.some((silent) => lowerCase(silent) === lowerCase(target.id)) === true
               )
                 return { id, status: "unknown", ...named(false), message: "no answer within 30s" }
+              if (!mayReach(script, state.login, wire.level, target.id))
+                return { id, status: "noAccess", message: REFUSED_WORDS.noAccess }
               const status = refusalOf(script, state.login, wire.level, target.id)
               if (status === undefined) return { id, status: "reachable", ...named(true) }
               // A service principal has no person to sign in again: what refuses it is no access.
