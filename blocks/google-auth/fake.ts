@@ -157,7 +157,7 @@ export type GcloudAdc =
 
 /** The fake's machine: its gcloud configurations, and who its Application Default Credentials are. */
 export interface GcloudMachine {
-  /** In gcloud's order, each with the account it is set up for, when it has one. Any other name is one that is gone. */
+  /** In any order, each with the account it is set up for, when it has one. Any other name is one that is gone. */
   readonly configurations: ReadonlyArray<{ readonly name: string; readonly account?: string }>
   readonly adc: GcloudAdc
 }
@@ -222,10 +222,15 @@ const quotedName = (name: string): string => {
   return `"${head}${chars.length > MAX_WARNED_NAME ? "…" : ""}"`
 }
 
+/** Orders configurations by name, in byte order: gcloud's names are ASCII, so UTF-16 order is byte order. */
+const byName = (a: { readonly name: string }, b: { readonly name: string }): number =>
+  a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+
 /**
  * The choices of the gcloud tab's configuration field, as the plugin lists
  * them: the active configuration, when the machine has it, then No
- * configuration, then the others, in gcloud's order. A label notes `active`,
+ * configuration, then the others, sorted by name in byte order, as the plugin
+ * sorts them, whatever order the machine holds them in. A label notes `active`,
  * and, for one set up for another account than the credentials' user, as
  * tokeninfo names it, `another account:` and that account, quoted as the
  * sign-in's refusal quotes it. An account of the same address in another case,
@@ -239,7 +244,7 @@ const configurationChoices = (
   const active = named === "" ? "default" : named
   const held = machine.configurations.some(({ name }) => name === active) ? active : undefined
   const user = machine.adc.kind === "user" ? machine.adc.account.toLowerCase() : undefined
-  const listed = machine.configurations.map(({ name, account }) => {
+  const listed = [...machine.configurations].sort(byName).map(({ name, account }) => {
     const notes = [
       ...(name === held ? ["active"] : []),
       ...(user !== undefined && account !== undefined && account.toLowerCase() !== user

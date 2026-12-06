@@ -90,7 +90,7 @@ Organizations created on or after 3 May 2024 block new keys by default. If you c
 3. Run `gcloud auth application-default login` in a terminal. It opens your browser.
 4. Choose the account to sign in as.
 5. If Google asks which permissions to allow, check **Select all**, then click **Continue**.
-6. On the block's **gcloud Config** tab, choose a configuration from **gcloud configuration**, which lists the machine's: the active one first, then **No configuration**, which signs in with the Application Default Credentials alone, then the others. A sign-in that names none uses the first. With no active configuration and none named `default`, the first is **No configuration**.
+6. On the block's **gcloud Config** tab, choose a configuration from **gcloud configuration**, which lists the machine's: the active one first, then **No configuration**, which signs in with the Application Default Credentials alone, then the others, sorted by name. A sign-in that names none uses the first. With no active configuration and none named `default`, the first is **No configuration**.
 
 To sign in as another account, run `gcloud auth application-default login` again and choose that account. The new login replaces the old one. A configuration is set up for one account, its `core/account`: when the Application Default Credentials sign in as another user, the block refuses them, naming both. Choose a configuration set up for that user, or sign in again as the configuration's account. Only a user's login is compared, not a service account's.
 
