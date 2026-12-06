@@ -2363,6 +2363,8 @@ function overLimit(limit: RunbookFileLimit): string {
       return `holds over ${most} files and folders. A folder a block names may hold at most ${most}.`
     case "depth":
       return `is over ${most} folders deep. A folder a block names may nest folders at most ${most} deep.`
+    case "inputs":
+      return `is where the files a block names pass ${most} distinct inputs, each read as \`{{ .inputs.<name> }}\`. A block may read at most ${most}.`
   }
 }
 

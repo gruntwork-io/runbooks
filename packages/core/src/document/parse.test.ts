@@ -21,7 +21,7 @@ import { type ConfigError, type ConfigWarning, MAX_ERRORS, MAX_WARNINGS } from "
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
-import type { FileFact } from "./files.ts"
+import { type FileFact, RUNBOOK_FILE_LIMITS } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import * as nearestModule from "./nearest.ts"
 import { fileProblem, parseRunbook, writtenProps } from "./parse.ts"
@@ -1972,6 +1972,76 @@ describe("parseRunbook", () => {
       expect(edgesOf(`${guarded}\n{{ .outputs.a.k }}\n${guarded}`)).toEqual([
         [1, 0, { _tag: "Output", key: "k", guarded: false }],
       ])
+    })
+
+    // A file holds tens of thousands of reads of an input, each its own, and
+    // a block's node holds one entry for each.
+    describe("the inputs a block's files read", () => {
+      const MOST = RUNBOOK_FILE_LIMITS.inputs
+      /** A line of each of `count` reads of an input, by its own name, from `first`. */
+      const inputs = (count: number, first = 0) =>
+        Array.from({ length: count }, (_, index) => `{{ .inputs.f${first + index} }}`).join("\n")
+      /** The block `t`'s node: its inputs, and the errors it carries. */
+      const nodeOf = (text: string | ReadonlyArray<string>, source?: string) => {
+        const texts = (typeof text === "string" ? [text] : text).map((each, index) => ({
+          path: `files/t${index}.txt`,
+          text: each,
+          bytes: Buffer.from(each),
+          mode: 0o644,
+        }))
+        const result = parseRunbook(
+          source ?? '<Run id="t" path="files" />',
+          TOY_REGISTRY,
+          { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          new Map([
+            [
+              toPath("files"),
+              {
+                _tag: "Found",
+                hash: toHash(`sha256:${createHash("sha256").update("files").digest("hex")}`),
+                texts,
+              },
+            ],
+          ]),
+        )
+        if (result._tag === "Invalid") throw new Error("refused")
+        const [node] = result.document.blocks
+        if (node === undefined) throw new Error("no block")
+        return { node, listed: configErrors(result) }
+      }
+
+      it("reads a block's files up to the most it may, each input once", () => {
+        const { node, listed } = nodeOf([inputs(MOST), inputs(MOST)])
+        expect(listed).toEqual([])
+        expect(node.inputs).toHaveLength(MOST)
+      })
+
+      it("refuses a block whose files read one input more, at the path it names, and keeps no more", () => {
+        const { node, listed } = nodeOf([inputs(MOST - 1), inputs(10, MOST - 1)])
+        expect(listed.map((error) => [error.code, error.location.prop])).toEqual([
+          ["badFile", "path"],
+        ])
+        expect(listed[0]?.location.block).toEqual({ tag: "Run", id: "t" })
+        expect(listed[0]?.message).toContain("files/t1.txt")
+        expect(listed[0]?.message).toContain(`${MOST} distinct inputs`)
+        expect(node.inputs).toHaveLength(MOST)
+        expect(node._tag).toBe("Misconfigured")
+      })
+
+      it("refuses it once, however many of the block's files pass the limit", () => {
+        const { listed } = nodeOf([inputs(MOST), inputs(5, MOST), inputs(5, MOST + 5)])
+        expect(listed.map((error) => error.code)).toEqual(["badFile"])
+      })
+
+      it("counts the inputs of each block alone, and the inputs its props read among them", () => {
+        const source = [
+          `<Run id="t" path="files" />`,
+          `<Run id="u" command="{{ .inputs.f0 }}" path="files" />`,
+        ].join("\n\n")
+        const { listed } = nodeOf(inputs(MOST), source)
+        // `t` reads MOST inputs, and `u` reads the same MOST, `f0` among them.
+        expect(listed).toEqual([])
+      })
     })
 
     it("searches for an unknown block's suggestion only for an error it lists", () => {
