@@ -129,6 +129,10 @@ export interface BoilerplateCli {
   readonly whenMissing: string
 }
 
+/** What to do about a render stopped for its memory: the CLI holds one file whole. */
+const LESS_MEMORY =
+  "Make the template render less, or split its largest file into several: the CLI holds a file whole while it renders it."
+
 /** A memory limit as a message names it: `1 GiB`, or `512 MiB`. */
 const memoryText = (bytes: number): string =>
   bytes % 1024 ** 3 === 0 ? `${bytes / 1024 ** 3} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`
@@ -168,7 +172,7 @@ function runBoilerplateCli(
         const code = yield* proc.exitCode
         if (yield* proc.overMemoryLimit)
           return yield* new RenderError({
-            message: `${label} used more than ${memoryText(LIMITS.maxRenderMemoryBytes)} of memory, so Runbooks stopped it.`,
+            message: `${label} used more than ${memoryText(LIMITS.maxRenderMemoryBytes)} of memory, so Runbooks stopped it. ${LESS_MEMORY}`,
           })
         if (code !== 0) {
           const stderrText = stderr.join("\n").trim()
