@@ -402,6 +402,8 @@ class Parse {
     readonly named: NamedFile
     readonly texts: ReadonlyArray<FileText>
   }> = []
+  /** The blocks whose files read more distinct inputs than a block may (`RUNBOOK_FILE_LIMITS.inputs`), by index. */
+  private readonly pastInputs = new Set<number>()
   /** Attribute and expression nodes the literal check refused, which have no value to read. */
   private readonly refused = new Set<MdxNode>()
   /** The nodes at the top of the runbook, where a page is written. */
@@ -889,20 +891,28 @@ class Parse {
    * Each `{{ .inputs.<path> }}` in the files a block names, which joins the
    * inputs its run is given (`NodeFields.inputs`) after its props', and
    * the files themselves, whose outputs `toCheck` reads when the graph asks
-   * for them.
+   * for them. The block keeps at most `RUNBOOK_FILE_LIMITS.inputs` of the
+   * inputs: the file where it would keep one more is a `badFile`, once for
+   * the block, and its files are read no further for inputs.
    */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     const walked = this.blocks[named.index]
     const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
-    for (const { path: relative, text } of texts) {
+    read: for (const { path: relative, text } of texts) {
+      if (this.pastInputs.has(named.index)) break
       for (const reference of referencesIn(text)) {
-        if (reference._tag === "Input" && !inputs.has(reference.path))
-          inputs.set(reference.path, {
-            path: reference.path,
-            ...(named.prop !== undefined ? { prop: named.prop } : {}),
-            span: reference.span,
-            inFile: relative,
-          })
+        if (reference._tag !== "Input" || inputs.has(reference.path)) continue
+        if (inputs.size >= RUNBOOK_FILE_LIMITS.inputs) {
+          this.pastInputs.add(named.index)
+          this.badFile(named, { _tag: "OverLimit", limit: "inputs", path: relative })
+          break read
+        }
+        inputs.set(reference.path, {
+          path: reference.path,
+          ...(named.prop !== undefined ? { prop: named.prop } : {}),
+          span: reference.span,
+          inFile: relative,
+        })
       }
     }
     this.templateFiles.push({ named, texts })
