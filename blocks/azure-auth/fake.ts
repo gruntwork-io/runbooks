@@ -34,7 +34,7 @@
  * none of the other Azure names: no AZURE_CONFIG_DIR, ARM_USE_CLI or
  * AZURE_AUTH_TYPE.
  */
-import type { FakeScript } from "@runbooks/core/credential/fake"
+import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 import { debugQuoted } from "@runbooks/core/credential/rustDebug"
 import { trimLikeRust } from "@runbooks/core/credential/trimLikeRust"
 
@@ -200,6 +200,25 @@ const fieldProblems = ({
   return problems.length === 0 ? undefined : `signIn: ${problems.join("; ")}`
 }
 
+/**
+ * The plugin's check of the settings `configure` gets: it has one, `cloud`,
+ * which is `public` or `usgovernment` as written. A setting it lacks is
+ * refused first, each shown only as an identifier; a value is shown only as
+ * one too.
+ */
+const settingChecks = (settings: { readonly [setting: string]: string }): string | undefined => {
+  const unknown = Object.keys(settings)
+    .filter((name) => name !== "cloud")
+    .map(shownName)
+    .sort()
+  if (unknown.length > 0)
+    return `configure: Azure has no setting ${unknown.join(", ")}: its only setting is cloud`
+  const cloud = settings["cloud"]
+  return cloud === undefined || cloud === "public" || cloud === "usgovernment"
+    ? undefined
+    : `configure: settings.cloud must be public or usgovernment, not ${debugQuoted(shownName(cloud))}`
+}
+
 const TENANT_ID = { name: "tenantId", label: "Tenant ID", required: false, secret: false }
 
 export const AZURE_FAKE: FakeScript = {
@@ -211,6 +230,7 @@ export const AZURE_FAKE: FakeScript = {
     cloud: "ARM_ENVIRONMENT",
   },
   settings: { cloud: ["public", "usgovernment"] },
+  settingChecks,
   constraintsCheck,
   sourcesCheck,
   fieldProblems,
