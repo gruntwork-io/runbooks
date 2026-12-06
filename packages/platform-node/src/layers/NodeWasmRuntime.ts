@@ -244,7 +244,7 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
                 retire(running)
                 return Effect.fail(
                   new WasmError({
-                    message: `The boilerplate WASM's worker did not load within ${WORKER_START_MILLIS / 1000} seconds, and was stopped.`,
+                    message: `The boilerplate WASM's worker did not load within ${WORKER_START_MILLIS / 1000} seconds, and was stopped. Change a value the template reads, or open the runbook again, to render with a new worker.`,
                     kind: "load",
                   }),
                 )
