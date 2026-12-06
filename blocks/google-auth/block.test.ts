@@ -1876,6 +1876,46 @@ describe("gcloud Config, when gcloud's active configuration is gone", () => {
     expect(identity?.warnings ?? []).toEqual([])
   })
 
+  // Rust's `str::trim` removes the characters with the Unicode White_Space
+  // property: U+0085 among them, U+FEFF not. JavaScript's `trim` does the reverse.
+  const WHITE_SPACE = [
+    "\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680",
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a",
+    "\u2028\u2029\u202f\u205f\u3000",
+  ].join("")
+
+  it("trims the active name of every character Rust's trim removes, from both ends", async () => {
+    expect(await named(`${WHITE_SPACE}gone${WHITE_SPACE}`)).toEqual([{ message: gone("gone") }])
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: WHITE_SPACE })
+    expect(identity?.principal).toBe("fake-gcloud@example.com")
+    expect(identity?.warnings ?? []).toEqual([])
+  })
+
+  it("trims U+0085 from the active name, alone or at either end, as Rust's trim does", async () => {
+    expect(await named("\u0085gone")).toEqual([{ message: gone("gone") }])
+    expect(await named("gone\u0085")).toEqual([{ message: gone("gone") }])
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "\u0085" })
+    expect(identity?.principal).toBe("fake-gcloud@example.com")
+    expect(identity?.warnings ?? []).toEqual([])
+  })
+
+  it("keeps U+FEFF in the active name, alone or at either end, as Rust's trim does", async () => {
+    expect(await named("\ufeffgone")).toEqual([{ message: gone(String.raw`\u{feff}gone`) }])
+    expect(await named("gone\ufeff")).toEqual([{ message: gone(String.raw`gone\u{feff}`) }])
+    expect(await named("\ufeff")).toEqual([{ message: gone(String.raw`\u{feff}`) }])
+  })
+
+  it("finds the active configuration under the name trimmed as Rust's trim does", async () => {
+    for (const active of ["\u0085default\u0085", "\u3000default\u00a0"]) {
+      const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: active })
+      expect(identity?.principal).toBe("fake-gcloud@example.com")
+      expect(identity?.warnings ?? []).toEqual([])
+    }
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "\ufeffdefault" })
+    expect(identity?.principal).toBe("fake-adc@example.com")
+    expect(identity?.warnings).toEqual([{ message: gone(String.raw`\u{feff}default`) }])
+  })
+
   it("signs in as gcloud's configuration, with no warning, when the active one exists, or none is named, or the person names one", async () => {
     for (const [fields, environment] of [
       [{}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "default" }],
@@ -1928,6 +1968,23 @@ describe("gcloud Config's list of configurations", () => {
       ["other", String.raw`other (active, another account: "ana@example.com")`],
       ["", "No configuration"],
       ["default", "default"],
+      ["dev", "dev"],
+    ])
+  })
+
+  it("reads the active name trimmed as Rust's trim does: U+0085 removed, U+FEFF kept", async () => {
+    expect(
+      await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "\u0085other\u0085" }),
+    ).toEqual([
+      ["other", String.raw`other (active, another account: "ana@example.com")`],
+      ["", "No configuration"],
+      ["default", "default"],
+      ["dev", "dev"],
+    ])
+    expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "\ufeffother" })).toEqual([
+      ["", "No configuration"],
+      ["default", "default"],
+      ["other", `other ${ANA}`],
       ["dev", "dev"],
     ])
   })
