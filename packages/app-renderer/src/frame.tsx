@@ -1569,14 +1569,18 @@ function Body({
     // views.ts requires a view for every display block: this is one the document sent no props for.
     case "display":
       return <div className="block-body">{children}</div>
-    case "form":
+    case "form": {
+      const setByView = form === undefined ? undefined : outputsSetByView(form)
       return (
         <FieldSlots>
           <div className="block-body">
             {own}
-            {fields}
-            {/* A task's own form has no Submit: the task's run uses its values. */}
-            {instructionMode || form === undefined || "nestedIn" in block ? null : (
+            {setByView === undefined ? fields : <Outputs outputs={setByView} />}
+            {/* A task's own form has no Submit: the task's run uses its values. A view's own form takes none: its view submits. */}
+            {instructionMode ||
+            form === undefined ||
+            "nestedIn" in block ||
+            setByView !== undefined ? null : (
               <>
                 <Actions buttons={buttonsFor(form, { _tag: "form" }, LABELS.form)} act={act} />
                 {held}
@@ -1585,6 +1589,7 @@ function Body({
           </div>
         </FieldSlots>
       )
+    }
     case "credential": {
       const credential = view?.class === "credential" ? view : undefined
       return (
@@ -1606,6 +1611,28 @@ function Body({
       throw new Error(`The frame has no body for ${JSON.stringify(unhandled)}.`)
     }
   }
+}
+
+/**
+ * The values of a form whose every field its own view sets
+ * (`FieldView.readOnly` `view`), as a block's outputs are drawn: today's
+ * Iframe lists what its page set so, in a footer, and has no fields and no
+ * Submit. A field its view has not set is not listed, and a form that was
+ * reset lists none: it keeps its values, but its page set none of them
+ * since. Undefined for any other form.
+ */
+function outputsSetByView(form: ViewOf<"form">): Readonly<Record<string, OutputView>> | undefined {
+  const { fields } = form
+  if (fields === undefined || fields.length === 0 || fields.some((one) => one.readOnly !== "view"))
+    return undefined
+  if (form.status._tag === "Idle") return {}
+  return Object.fromEntries(
+    fields.flatMap(({ name, value }): Array<[string, OutputView]> => {
+      if (value === undefined) return []
+      if (value._tag === "Hidden") return [[name, value]]
+      return typeof value.value === "string" ? [[name, { _tag: "Shown", value: value.value }]] : []
+    }),
+  )
 }
 
 /**
