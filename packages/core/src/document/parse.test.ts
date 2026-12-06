@@ -1173,6 +1173,12 @@ describe("parseRunbook", () => {
       expect(timed(lines).codes).toEqual(["tooSlow"])
     })
 
+    it("refuses an ESM block of many nodes at its first character, where MDX places it at column 0", () => {
+      const [error] = errors(`export const a = [\n${"1,\n".repeat(16_000)}1]\n\n# Deploy\n`)
+      expect(error?.code).toBe("tooSlow")
+      expect(error?.location.span.start).toEqual({ line: 1, column: 1 })
+    })
+
     it("reads an env of 300 references, and a list of 500 options, as a runbook may write them", () => {
       const keys = Array.from({ length: 300 }, (_, i) => `K${i}: "{{ .outputs.b.v${i} }}"`)
       expect(timed(`<Run id="a" env={{ ${keys.join(", ")} }} />\n`).codes).not.toContain("tooSlow")
