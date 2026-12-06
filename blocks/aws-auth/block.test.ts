@@ -1210,9 +1210,13 @@ describe("AwsAuth against the fake", () => {
         }),
       { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
     )
-    for (const answer of [answers.role, answers.account])
+    for (const [level, answer] of [
+      ["role", answers.role],
+      ["account", answers.account],
+    ] as const)
       expect(answer).toMatchObject({
-        _tag: "NotOffered",
+        _tag: "ListingFailed",
+        level,
         message: expect.stringContaining("their targets are fixed"),
       })
     expect(asCredential(answers.after).credential?._tag).toBe("Ready")

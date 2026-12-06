@@ -3063,7 +3063,7 @@ describe("signing in", () => {
     )
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
   })
-  it("keeps a Ready login whose provider refuses to list a level, and refuses the action in the provider's words", async () => {
+  it("keeps a Ready login whose provider refuses to list a level, and answers ListingFailed in the provider's words", async () => {
     const words = "There is no role to choose for these credentials: their targets are fixed."
     await withCloud(
       '<CloudLogin id="cloud" account="111" />',
@@ -3079,7 +3079,7 @@ describe("signing in", () => {
           yield* rb.until("cloud", "Ready")
           expect(
             yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
-          ).toEqual({ _tag: "NotOffered", field: "id", value: null, offered: [], message: words })
+          ).toEqual({ _tag: "ListingFailed", level: "role", message: words })
           expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111"),

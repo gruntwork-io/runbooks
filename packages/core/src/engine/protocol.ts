@@ -2765,9 +2765,9 @@ export const ActResult = Schema.Union([
    * not offer now, in its field `field`. Nothing changed. A null `id` is no
    * target, at a level that is not optional. A Ready block holds no list of
    * a level's targets, so for an `id` it offers none: it lists the level to
-   * choose the id, and says in `message` why when the provider cannot, as
-   * AWS cannot for keys, whose account and role are fixed. The block stays
-   * Ready.
+   * choose the id, and when the provider cannot, as AWS cannot for keys,
+   * whose account and role are fixed, the answer is `ListingFailed` and the
+   * block stays Ready.
    */
   Schema.TaggedStruct("NotOffered", {
     field: Schema.Literals(["method", "level", "id", "role"]),
