@@ -118,6 +118,8 @@ The tools are the same in the app, through `runbooks mcp --app`, and without the
 
 A block's `viewData` in `get_block` marks each character a reader doesn't see in its data, such as one that reverses the text after it, by its code point, as `[U+202E]`, as the window marks it where it draws it. So an agent can't name a folder whose name holds one, such as in [DirPicker](/authoring/blocks/dirpicker/#view-data)'s path, which refuses a path with a mark in it: you pick such a folder yourself, in the window. Runbooks keeps a block's data of up to 524,288 characters as JSON, which writes a quote, a backslash, a line break or a tab as two characters and another control character as six. Data past it, with `get_block`'s marks counted, is `{ "_tag": "TooLarge" }`.
 
+A task's `plan` in `get_block` marks each character a reader doesn't see in its text, such as a unit's name, a resource's address, or an attribute's path or value, by its code point in the same way. The plan is at most 1,048,576 characters as JSON, with the marks counted: past it, `get_block` lists less of it from the last unit back, and counts what it left out.
+
 A block's `viewData` is one of:
 
 - `Waiting`, with what it waits for.

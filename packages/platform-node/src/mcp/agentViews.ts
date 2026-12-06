@@ -15,9 +15,17 @@
  *   draws it. Marks make data longer: marked data past
  *   `LIMITS.maxViewDataChars` as JSON is `TooLarge`, as the engine keeps
  *   none past it.
+ * - get_block and wait_for_block give a task's plan (`BlockView.plan`) with
+ *   each string in it marked the same way: its unit's folder, its
+ *   addresses and its values are a script's text. Marks make it longer, so
+ *   it is cut to fit `LIMITS.maxPlanChars` again (`fitPlan`), its totals
+ *   whole. A task's log and the paths of the files its run touched are
+ *   given as they are: the log is the script's output as printed, which
+ *   its tool says.
  */
 import { Schema } from "effect"
 import { markedInvisible } from "@runbooks/core/document/invisible"
+import { fitPlan } from "@runbooks/core/domain/plan/summary"
 import {
   type BlockView,
   EngineEvent,
@@ -26,6 +34,7 @@ import {
   LIMITS,
   Opened,
   OpenResult,
+  type PlanView,
   SessionView,
   ShownChanged,
   ShownView,
@@ -87,6 +96,15 @@ const markedData = (data: unknown): unknown => {
   return data
 }
 
+/** `value`, JSON, with each string in it marked: a string stays a string, so the type holds. */
+const markedAs = <A>(value: A): A => markedData(value) as A
+
+/** `plan` with each string in its summary marked, and the summary cut to fit once more, as marks lengthen it. */
+const planForAgent = (plan: PlanView): PlanView => ({
+  ...plan,
+  summary: fitPlan(markedAs(plan.summary), LIMITS.maxPlanChars),
+})
+
 /** `viewData` with each string of its data marked, or `TooLarge` once marks take it past the bound. */
 const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
   if (viewData._tag !== "Read") return viewData
@@ -96,17 +114,25 @@ const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
     : { _tag: "TooLarge" }
 }
 
-/** `block` with its view data marked (`viewDataForAgent`). A credential block reads none. */
+/**
+ * `block` with its view data marked (`viewDataForAgent`), and a task's plan
+ * (`planForAgent`). A credential block has neither.
+ */
 const blockForAgent = (block: BlockView): BlockView => {
   switch (block.class) {
     case "credential":
       return block
     case "display":
     case "form":
-    case "task":
       return block.viewData === undefined
         ? block
         : { ...block, viewData: viewDataForAgent(block.viewData) }
+    case "task":
+      return {
+        ...block,
+        ...(block.viewData === undefined ? {} : { viewData: viewDataForAgent(block.viewData) }),
+        ...(block.plan === undefined ? {} : { plan: planForAgent(block.plan) }),
+      }
   }
 }
 
