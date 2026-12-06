@@ -5,7 +5,12 @@ import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  type CredentialError,
+  defineTask,
+  endWithExitCode,
+} from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
   type FakeScript,
@@ -13,7 +18,7 @@ import {
   fakeCredentialProviders,
 } from "@runbooks/core/credential/fake"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
-import { CredentialProviders } from "@runbooks/core/credential/provider"
+import { type CredentialProvider, CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -869,6 +874,43 @@ const signInWithKey = (s: Opened, block: string) =>
     fields: { key: Redacted.make(KEY) },
   })
 
+/**
+ * What `use` answers of the fake Google provider opened with `settings` and
+ * `environment`, or the message of the refusal that ends it first. The
+ * provider reads its settings at its first call, `describe`.
+ */
+const onGoogleFake = (
+  config: {
+    readonly settings?: Record<string, string>
+    readonly environment?: Record<string, string>
+  },
+  use: (provider: CredentialProvider) => Effect.Effect<string, CredentialError>,
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const providers = yield* CredentialProviders
+        const provider = yield* providers.open("google", {
+          stateDir: "/state/s1/google",
+          environment: new Map(
+            Object.entries(config.environment ?? {}).map(([name, text]) => [
+              name,
+              Redacted.make(text),
+            ]),
+          ),
+          caBundleFile: Option.none(),
+          proxy: Option.none(),
+          settings: config.settings ?? {},
+        })
+        return yield* use(provider)
+      }),
+    ).pipe(
+      Effect.match({ onFailure: (error) => error.message, onSuccess: (answer) => answer }),
+      Effect.provide(fakeCredentialProviders({ google: GOOGLE_FAKE })),
+      Effect.provide(Layer.succeed(FileSystem, testFileSystem({}, ["/state/s1/google"]))),
+    ),
+  )
+
 describe("GoogleAuth against the fake", () => {
   it("signs in with a typed service account key, which comes with its project, and no event, view or output holds the key", async () => {
     const { signedOut, ready, sent, document } = await trusted(
@@ -1123,6 +1165,32 @@ describe("GoogleAuth against the fake", () => {
         expect(through.method?.unavailable).toBeUndefined()
         expect(through.after?._tag).toBe("ChoosingTarget")
       }
+    })
+
+    /** What the oauth tab says of why it can't sign in, or `available`, on a machine whose environment is `environment`. */
+    const tab = (environment: Record<string, string>) =>
+      onGoogleFake({ environment }, (provider) =>
+        Effect.map(
+          provider.describe,
+          (info) =>
+            info.methods.find((method) => method.name === "oauth")?.unavailable?.message ??
+            "available",
+        ),
+      )
+    const ID = "GOOGLE_OAUTH_CLIENT_ID"
+    const SECRET = "GOOGLE_OAUTH_CLIENT_SECRET"
+
+    it("reads a client variable that is only U+0085 as unset, as Rust's trim does", async () => {
+      expect(await tab({ GOOGLE_OAUTH_CLIENT_CREDENTIALS: "\u0085" })).toBe(NO_CLIENT)
+      expect(await tab({ [ID]: "\u0085", [SECRET]: "fake-not-secret" })).toBe(NO_CLIENT)
+      expect(await tab({ [ID]: "fake-client.example", [SECRET]: "\u0085" })).toBe(
+        `${ID} is set without ${SECRET}. ${MISSING_SECRET}`,
+      )
+    })
+
+    it("reads a client variable that is only U+FEFF as set, as Rust's trim does", async () => {
+      expect(await tab({ GOOGLE_OAUTH_CLIENT_CREDENTIALS: "\ufeff" })).toBe("available")
+      expect(await tab({ [ID]: "\ufeff", [SECRET]: "\ufeff" })).toBe("available")
     })
 
     it("signs in with the client the block gives, with none in the environment", async () => {
@@ -2053,6 +2121,61 @@ describe("gcloud Config's list of configurations", () => {
       ["long", `long (another account: "${"n".repeat(256)}…")`],
       ["q", String.raw`q (another account: "a\"b\u{202e}@example.com")`],
     ])
+  })
+})
+
+describe("the Google fake, reading a region or zone trimmed as Rust's trim does", () => {
+  const rule =
+    "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
+  /** `name` with U+0085 at either end, at its start, or alone: Rust's trim removes it. */
+  const trimmed = (name: string) => [`\u0085${name}\u0085`, `${name}\u0085`, "\u0085"]
+  /** `name` with U+FEFF at its start, at its end, or alone: Rust's trim keeps it. */
+  const kept = (name: string) => [`\ufeff${name}`, `${name}\ufeff`, "\ufeff"]
+  const SETTINGS = [
+    ["defaultRegion", "us-central1", "region, such as us-central1"],
+    ["defaultZone", "us-central1-a", "zone, such as us-central1-a"],
+  ] as const
+  /** The answer to a block's `setting` of `value`: accepted, or the plugin's refusal. */
+  const asSetting = (setting: string, value: string) =>
+    onGoogleFake({ settings: { [setting]: value } }, (provider) =>
+      Effect.as(provider.describe, "accepted"),
+    )
+  /** The answer to a sign-in with a Default Region of `region`: accepted, or the plugin's refusal. */
+  const asField = (region: string) =>
+    onGoogleFake({}, (provider) =>
+      Effect.gen(function* () {
+        yield* provider.describe
+        yield* Stream.runCollect(
+          provider.signIn(
+            "service_account",
+            { key: Redacted.make(KEY), defaultRegion: Redacted.make(region) },
+            { pins: {}, requirements: [] },
+          ),
+        )
+        return "accepted"
+      }),
+    )
+  const refusedField = `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${rule}`
+
+  it("takes a setting with U+0085 at either end, or alone, as the name or none", async () => {
+    for (const [setting, name] of SETTINGS)
+      for (const value of trimmed(name)) expect(await asSetting(setting, value)).toBe("accepted")
+  })
+
+  it("refuses a setting with U+FEFF at either end, or alone, as not a name", async () => {
+    for (const [setting, name, what] of SETTINGS)
+      for (const value of kept(name))
+        expect(await asSetting(setting, value)).toBe(
+          `settings.${setting} must be a Google Cloud ${what}: ${rule}`,
+        )
+  })
+
+  it("takes a Default Region with U+0085 at either end, or alone, as the name or none", async () => {
+    for (const value of trimmed("us-central1")) expect(await asField(value)).toBe("accepted")
+  })
+
+  it("refuses a Default Region with U+FEFF at either end, or alone, as not a name", async () => {
+    for (const value of kept("us-central1")) expect(await asField(value)).toBe(refusedField)
   })
 })
 
