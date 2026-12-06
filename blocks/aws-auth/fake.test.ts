@@ -82,3 +82,56 @@ describe("the AWS fake's refusal of a call's pins and requirements", () => {
     )
   })
 })
+
+describe("the AWS fake's refusal of detection sources", () => {
+  const prefix = (shown: string) =>
+    invalid(
+      `the env source's prefix ${shown} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`,
+    )
+
+  it("names a source other than env and an earlier block's values, showing the first 64 characters", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    const named = (shown: string) =>
+      invalid(
+        `AWS has no detection source named ${shown}: it reads env and an earlier block's values`,
+      )
+    expect(await refused(session.detect([{ kind: "named", name: "cli" }]))).toEqual(named('"cli"'))
+    expect(await refused(session.detect([{ kind: "named", name: 'a"b\n' }]))).toEqual(
+      named('"a\\"b\\n"'),
+    )
+    expect(await refused(session.detect([{ kind: "named", name: "n".repeat(70) }]))).toEqual(
+      named(`"${"n".repeat(64)}"`),
+    )
+  })
+
+  it("refuses the first source it can't read, in the order given, and takes an empty prefix and a values source", async () => {
+    const { session } = await openFake(AWS_FAKE)
+    expect(
+      await refused(
+        session.detect([
+          { kind: "named", name: "zzz" },
+          { kind: "env", prefix: "b" },
+        ]),
+      ),
+    ).toEqual(
+      invalid(
+        `AWS has no detection source named "zzz": it reads env and an earlier block's values`,
+      ),
+    )
+    expect(
+      await refused(
+        session.detect([
+          { kind: "env", prefix: "b" },
+          { kind: "named", name: "zzz" },
+        ]),
+      ),
+    ).toEqual(prefix('"b"'))
+    expect(
+      await session.detect([
+        { kind: "env", prefix: "" },
+        { kind: "env", prefix: "PROD_" },
+        { kind: "values", values: {}, from: "keys" },
+      ]),
+    ).toEqual({ result: { found: false } })
+  })
+})
