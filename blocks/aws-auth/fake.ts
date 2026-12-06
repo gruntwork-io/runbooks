@@ -7,7 +7,8 @@
  * and a region, which the plugin refuses when it is no region name, naming
  * the variable it read it in: AWS_REGION, else AWS_DEFAULT_REGION. A run gets
  * what the plugin gives it: AWS_SECRET_ACCESS_KEY, the access key id and
- * session token a source held, or the login's own after a sign-in, and
+ * session token a source held, or a sign-in typed (an empty session token goes
+ * to the outputs when there is none), and
  * AWS_CREDENTIAL_EXPIRATION: a source's, if it is an RFC 3339 date, else the
  * login's own when its credential expires. It gets the Default
  * Region a sign-in held as AWS_REGION, and the region the source held, else
@@ -17,8 +18,11 @@
  * the block's Default Region, an env source's prefix that is not upper-case
  * letters, digits and underscores ending in one, an account pin that is not
  * 12 digits, an SSO Start URL that is not an https:// URL, and a field its
- * method needs that is left out or empty, which it names with the method's
- * other missing fields, before it checks the value of any. Its logins:
+ * method needs that is left out or empty, which it names with the fields its
+ * method lacks, before it checks the value of any. A profile it doesn't list
+ * is refused by the files that would hold it. Unlike the plugin, it reads no
+ * web identity role or token file, and asks no STS: keys it knows are valid
+ * whatever the access key id beside them, white space included. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
  *   user in account 111111111111, which it comes with, and with no role, as

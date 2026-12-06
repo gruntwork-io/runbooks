@@ -63,6 +63,13 @@
  * It splits each scope a block requires on white space, as the plugin does, so
  * one entry can name several.
  *
+ * A source that holds a project, region or zone beside a login gives them to
+ * it, and so does a gcloud configuration that names them (`GcloudMachine`): the
+ * project behind a pin, the region and zone behind the block's own. A sign-in
+ * or source whose configuration is set up for another account than the
+ * credentials' is refused, as notSignedIn, naming both. The refusals of a
+ * detect's sources are joined, each led by the variable it was read from.
+ *
  * Google Sign-In needs an OAuth client: the plugin refuses a sign-in with
  * none, half of one, or a file and an id, and marks the method notConfigured
  * at configure while its environment holds none (GOOGLE_OAUTH_CLIENT_CREDENTIALS,
@@ -72,7 +79,8 @@
  * sign-in carries the client the block gives or the person types. With
  * none, the plugin refuses it in the same words.
  *
- * Unlike the plugin, it reads no key file or client file.
+ * Unlike the plugin, it reads no OAuth client file, and takes the text of a
+ * service account's key or key file as its token, not a JSON document.
  */
 import {
   type DetectFailure,
