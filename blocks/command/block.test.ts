@@ -166,6 +166,7 @@ describe("a command", () => {
       "RUNBOOK_INFO_LOG",
       "RUNBOOK_LOG",
       "RUNBOOK_OUTPUT",
+      "RUNBOOK_PLAN_DIR",
       "RUNBOOK_WARN_LOG",
     ])
   })
@@ -759,6 +760,7 @@ describe("in instruction mode", () => {
       values: new Map([["token", Redacted.make<FieldValue>("fake-secret-7f3a")]]),
       outputs: new Map(),
       files: new Map([["a.sh", "#!/usr/bin/env python3\nprint(1)"]]),
+      fileBytes: new Map(),
     }
     expect(command.instruction({ path }, reads)).toEqual([
       { kind: "text", markdown: "Run this script:" },
@@ -804,7 +806,12 @@ describe("its script files, read as the session holds them", () => {
     for (const script of ["#!/usr/bin/env python3\nprint(1)", "#!/bin/sh\necho hi", "echo hi"]) {
       const [, code] = command.instruction(
         { path },
-        { values: new Map(), outputs: new Map(), files: new Map([["a.sh", script]]) },
+        {
+          values: new Map(),
+          outputs: new Map(),
+          files: new Map([["a.sh", script]]),
+          fileBytes: new Map(),
+        },
       )
       expect<unknown>(command.scriptLanguage?.({ path }, script)).toBe(
         code?.kind === "code" && code.language,
@@ -843,5 +850,36 @@ describe("its script file", () => {
   it("moves the document's hash when it changes", async () => {
     expect(await hashOf("echo one\n")).not.toEqual(await hashOf("echo two\n"))
     expect(await hashOf("echo one\n")).toEqual(await hashOf("echo one\n"))
+  })
+})
+
+describe("the Azure tenants it needs", () => {
+  const decoded = (p: object) => Schema.decodeUnknownSync(command.props)({ command: "true", ...p })
+
+  it("names the roles it acts in, as one name or a list", () => {
+    const prop: string | undefined = command.reaches?.prop
+    expect(prop).toBe("azureTenants")
+    expect(command.reaches?.roles(decoded({ azureTenants: "billing" }))).toEqual(["billing"])
+    expect(command.reaches?.roles(decoded({ azureTenants: ["landing zone", "billing"] }))).toEqual([
+      "landing zone",
+      "billing",
+    ])
+    expect(command.reaches?.roles(decoded({}))).toEqual([])
+  })
+
+  it("refuses names that are not text, at the prop", () => {
+    const errors = configErrors(
+      parseRunbook(
+        [
+          '<Command id="a" command="x" azureTenants={[1]} />',
+          '<Command id="b" command="x" azureTenants={["billing"]} />',
+        ].join("\n\n"),
+        REGISTRY,
+        { file: RUNBOOK, appVersion: "0.31.0" },
+      ),
+    ).filter((error) => error.code === "badProp")
+    expect(errors.map((error) => [error.location.span.start.line, error.location.prop])).toEqual([
+      [1, "azureTenants"],
+    ])
   })
 })

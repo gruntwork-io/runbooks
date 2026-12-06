@@ -241,7 +241,8 @@ function Connect({ url, headersFile }: { readonly url: string; readonly headersF
       </p>
       <div className="space-y-1">
         <p className="font-medium">Connect Claude Code</p>
-        <code className="block min-w-0 rounded bg-muted p-2 text-xs break-all whitespace-pre-wrap select-text">
+        {/* Tailwind's `block` by its property: app.css's `.block` is a block's frame. */}
+        <code className="min-w-0 rounded bg-muted p-2 text-xs break-all whitespace-pre-wrap select-text [display:block]">
           {STDIO_COMMAND}
         </code>
         <p className="text-muted-foreground">

@@ -449,6 +449,8 @@ describe("runbooks mcp, a block's view data", () => {
   type Call = (
     name: string,
     args: Record<string, unknown>,
+    /** Whether the tool refuses the call as an error: its text says why, and there is no result. */
+    refused?: boolean,
   ) => Promise<{ readonly result: any; readonly text: string }>
 
   /**
@@ -476,12 +478,12 @@ describe("runbooks mcp, a block's view data", () => {
     })
     const mcp = new Client({ name: "test", version: "0.0.0" })
     await mcp.connect(transport)
-    const call = async (name: string, args: Record<string, unknown>) => {
+    const call: Call = async (name, args, refused = false) => {
       const answer = await mcp.callTool({ name, arguments: args })
-      expect(answer.isError ?? false).toBe(false)
+      expect(answer.isError ?? false).toBe(refused)
       const [content] = answer.content as ReadonlyArray<{ readonly text: string }>
       return {
-        result: (answer.structuredContent as { result: any }).result,
+        result: (answer.structuredContent as { result: any } | undefined)?.result,
         text: content?.text ?? "",
       }
     }
@@ -550,20 +552,18 @@ describe("runbooks mcp, a block's view data", () => {
     })
   }, 30_000)
 
-  it("refuses in set_inputs a folder name get_block gave with a mark, saying to pick that folder in the window, so no run takes it", async () => {
+  it("refuses in set_inputs a folder name get_block gave with a mark, saying to send the character itself, so no run takes the mark", async () => {
     await withPicker(["prod\u202efdp.txt"], async (call, session) => {
       const { viewData } = (await call("get_block", { session, block: "target" })).result
       const folders: ReadonlyArray<string> = viewData.data.levels[0].folders
       expect(folders).toContain("prod[U+202E]fdp.txt")
-      const set = await call("set_inputs", {
-        session,
-        block: "target",
-        values: { path: "prod[U+202E]fdp.txt" },
-      })
-      expect(set.result.errors).toEqual({
-        path: "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it.",
-      })
-      expect(set.result.rejected).toEqual({})
+      const set = await call(
+        "set_inputs",
+        { session, block: "target", values: { path: "prod[U+202E]fdp.txt" } },
+        true,
+      )
+      expect(set.text).toContain("values.path: Holds the mark [U+202E]")
+      expect(set.text).toContain("send U+202E itself, not the text [U+202E]")
       expect((await call("run_block", { session, block: "target" })).result).toEqual({
         _tag: "Refused",
         reason: { _tag: "NeedsInput", fields: ["path"] },

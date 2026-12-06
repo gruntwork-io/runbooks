@@ -12,7 +12,12 @@
  * - waiting, it says what for, each block a link to it (`blockers`);
  * - rendering, and failed, with the template's error, the boxes today's
  *   app shows;
- * - rendered, the file, and under it how much a cut left out;
+ * - rendered, the file, and under it how much a cut left out. Its bar
+ *   has today's two copy buttons (CodeFileHeader.tsx): Copy local path,
+ *   beside the name, and Copy raw file, at the right, for a file shown
+ *   whole. Each copies what the block shows, a sensitive value
+ *   `<redacted>`; Copy raw file copies an invisible character the file
+ *   holds as itself (`RenderedFile.raw`), where the text drawn marks it;
  * - took too long, too large to render or to show, or a fault in the
  *   render, a box that says so.
  *
@@ -21,9 +26,11 @@
  * shows of the file is in `viewData`: of its props, it reads only the
  * template, to draw as written in instruction mode.
  */
+import { CheckIcon, CopyIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { LIMITS, type ViewDataDecoded } from "@runbooks/core/protocol"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { type DisplayProps, MAX_PREVIEW_CHARS, type RenderedFile } from "./block.ts"
 
 type Shown = ViewDataDecoded<RenderedFile>
@@ -61,11 +68,68 @@ function Failure({ message, details }: { readonly message: string; readonly deta
   )
 }
 
-/** The file's bar: its name, as today's CodeFileHeader draws it. */
-function FileBar({ file }: { readonly file: string }) {
+/** How long a copy button says why the clipboard took nothing: long enough to read it. */
+const NOT_COPIED_FOR_MS = 6000
+
+/**
+ * One of the bar's copy buttons, as today's: a click copies `text`, and for
+ * two seconds its icon is a check mark and its tip says "Copied!". Where
+ * today's says nothing when the clipboard takes nothing, its tip says why.
+ */
+function CopyButton({
+  label,
+  text,
+  iconSize,
+}: {
+  readonly label: string
+  readonly text: string
+  readonly iconSize: string
+}) {
+  const { result, copy } = useCopyToClipboard({ notCopiedForMs: NOT_COPIED_FOR_MS })
+  const tip =
+    result === undefined
+      ? label
+      : result._tag === "Copied"
+        ? "Copied!"
+        : `Not copied: ${result.reason}`
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={label}
+        title={tip}
+        onClick={() => void copy(text)}
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:cursor-pointer hover:bg-accent hover:text-accent-foreground"
+      >
+        {result?._tag === "Copied" ? (
+          <CheckIcon aria-hidden className="h-2 w-2" />
+        ) : (
+          <CopyIcon aria-hidden className={iconSize} />
+        )}
+      </button>
+      {/* What the click came to, for a screen reader, as the tip shows it. */}
+      <span role="status" aria-label={label} className="sr-only">
+        {result === undefined ? "" : tip}
+      </span>
+    </>
+  )
+}
+
+/**
+ * The file's bar, as today's CodeFileHeader draws it: its name and Copy
+ * local path, and at the right Copy raw file, which copies `text`. A file
+ * cut to show has no Copy raw file: it would copy part of the file.
+ */
+function FileBar({ file, text }: { readonly file: string; readonly text: string | undefined }) {
   return (
     <div className="-mb-2 flex h-8 items-center justify-between border border-border bg-muted px-2 font-sans text-xs text-muted-foreground">
-      <div className="min-w-0 truncate">{file}</div>
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="min-w-0 truncate">{file}</div>
+        <CopyButton label="Copy local path" text={file} iconSize="h-4 w-4" />
+      </div>
+      {text === undefined ? null : (
+        <CopyButton label="Copy raw file" text={text} iconSize="h-3 w-3" />
+      )}
     </div>
   )
 }
@@ -178,7 +242,10 @@ function Rendered({ preview }: { readonly preview: RenderedFile }) {
     case "Rendered":
       return (
         <div data-file={preview.file}>
-          <FileBar file={preview.file} />
+          <FileBar
+            file={preview.file}
+            text={preview.cut === undefined ? (preview.raw ?? preview.text) : undefined}
+          />
           <FileText text={preview.text} />
           {preview.cut === undefined ? null : (
             <p className="mt-2 mb-0 text-xs text-muted-foreground">

@@ -193,6 +193,8 @@ describe("the AI Agent Access dialog", () => {
       },
     })
     expect(dialog().textContent).not.toContain("Bearer")
+    // Tailwind's `block` utility would draw the command as a block's card: app.css's `.block`.
+    expect(dialog().querySelectorAll(".block")).toHaveLength(0)
   })
 
   it("says nothing of where agents reach the app while access is off", async () => {

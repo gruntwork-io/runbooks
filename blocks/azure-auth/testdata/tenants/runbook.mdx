@@ -1,0 +1,46 @@
+# AzureAuth's tenants
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs this block in against the fake Azure provider (`blocks/azure-auth/fake.ts`), whose `az` login reaches both of its tenants. Fake Contoso always answers. Fake Fabrikam wants multi-factor authentication until the person signs in to it, which a test cannot do.
+
+`azure` takes that login, pinned to Fake Contoso and its management subscription, and lists two tenants by what the runbook uses them for. The landing zone is the tenant it signed in at. Billing is the one `pick` names, so a step that needs it waits for `pick`.
+
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  detectCredentials={["cli"]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+  tenants={[
+    { role: "landing zone" },
+    {
+      role: "billing",
+      id: "{{ .outputs.pick.BillingTenantId }}",
+      optional: true,
+      when: "creating subscriptions",
+    },
+  ]}
+/>
+
+<Command
+  id="pick"
+  outputs={["BillingTenantId"]}
+  command={`echo "BillingTenantId=00000000-0000-0000-0000-0000000fab01" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+`landing` needs only the landing zone's tenant, and gets its ID in `AZURE_TENANT_LANDING_ZONE`.
+
+<Command
+  id="landing"
+  envFrom={["azure"]}
+  azureTenants={["landing zone"]}
+  command={`test "$AZURE_TENANT_LANDING_ZONE" = 00000000-0000-0000-0000-0000000c0501`}
+/>
+
+`billing_step` needs billing's tenant: it waits for `pick`, then for a sign-in that can get a token in Fake Fabrikam.
+
+<Command
+  id="billing_step"
+  envFrom={["azure"]}
+  azureTenants={["billing"]}
+  command={`test "$AZURE_TENANT_BILLING" = 00000000-0000-0000-0000-0000000fab01`}
+/>

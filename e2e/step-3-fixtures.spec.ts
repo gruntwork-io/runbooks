@@ -8,8 +8,10 @@
  * window shows:
  *
  * - Each test case launches the app on a user data folder of its own, the
- *   test case's `env` on top of this process's, with the fake credential
- *   providers (RUNBOOKS_FAKE_CREDENTIALS=1) that `runbooks` signs in with.
+ *   test case's `env` on top of this process's, each `${RUNBOOKS_TEST_DIR}`
+ *   in it the fixture's folder, as `runbooks test` gives it, with the fake
+ *   credential providers (RUNBOOKS_FAKE_CREDENTIALS=1) that `runbooks`
+ *   signs in with.
  * - The person trusts the runbook through the trust prompt when a block in
  *   it waits for trust, types each of the test case's `inputs` into its
  *   field (a list's items and a map's entries each added with Add), then
@@ -119,6 +121,18 @@ function listOf(value: unknown, where: string): ReadonlyArray<unknown> {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value)) throw new Error(`${where} is not a list.`)
   return value
+}
+
+/**
+ * A test case's env value as `runbooks test` gives a run it
+ * (packages/cli/src/testFile.ts, `expandEnvValue`): each
+ * `${RUNBOOKS_TEST_DIR}` the folder the test file is in. These fixtures
+ * write no other `${`, so one fails.
+ */
+function envValueOf(value: string, folder: string, where: string): string {
+  const expanded = value.replaceAll("${RUNBOOKS_TEST_DIR}", folder)
+  if (expanded.includes("${")) throw new Error(`${where} has a \${ this spec does not read.`)
+  return expanded
 }
 
 function textsOf(value: unknown, where: string): Readonly<Record<string, string>> {
@@ -452,7 +466,15 @@ for (const fixture of DRIVEN) {
       test(testCase.name, async ({ launch, userDataDir }) => {
         const { page } = await launch({
           args: [folder],
-          env: { RUNBOOKS_FAKE_CREDENTIALS: "1", ...testCase.env },
+          env: {
+            RUNBOOKS_FAKE_CREDENTIALS: "1",
+            ...Object.fromEntries(
+              Object.entries(testCase.env).map(([name, value]) => [
+                name,
+                envValueOf(value, folder, `${fixture}: ${testCase.name}: env.${name}`),
+              ]),
+            ),
+          },
         })
         // It opened: its document is drawn, each block's frame with it.
         await expect(page.locator(".runbook-body")).toBeVisible(FIRST_DRAW)

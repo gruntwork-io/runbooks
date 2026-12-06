@@ -384,6 +384,50 @@ describe("the fakes gate's test cases", () => {
       expect(skipsIn(around)?.length, around).toBeGreaterThan(0)
   })
 
+  // A test focused with `only` runs alone, in Playwright and in `bun test --only`, and leaves each
+  // other test in the file unrun: a case that holds beside it is not one that runs.
+  it("flags a test focused with only anywhere in the file, as it leaves this case unrun", () => {
+    const flagged = (source: string) => caseFaultOf(source, "holds")?.includes("focused") === true
+    for (const focused of [
+      'test.only("other", () => {})',
+      'it.only("other", () => {})',
+      'describe.only("other", () => {\n  it("inside", () => {})\n})',
+      'test.describe.only("other", () => {})',
+      'test.describe.serial.only("other", () => {})',
+      "test\n  .only(\n    'other', () => {})",
+    ]) {
+      expect(flagged(`${CASE}\n${focused}`), focused).toBe(true)
+      expect(flagged(`${focused}\n${CASE}`), focused).toBe(true)
+    }
+    expect(caseFaultOf(`${CASE}\n${CASE.replace("holds", "other")}`, "holds")).toBeUndefined()
+    // A word that only ends in `only`, or a call on something else, is none: a receiver that ends
+    // in `it`, another object, an array, and a call in a comment, a block comment or a string.
+    for (const other of [
+      'const a = [].only("x")',
+      'const a = [1].only("x")',
+      'const a = options.only("x")',
+      'const a = submit.only("x")',
+      'const b = reportonly("x")',
+      '// test.only("x", () => {})',
+      '/* it.only("x") */',
+      'const s = "test.only(\\"x\\")"',
+    ])
+      expect(caseFaultOf(`${CASE}\n${other}`, "holds"), other).toBeUndefined()
+  })
+
+  it("says a test focused with only leaves a case unrun, and not that the case is skipped or marked to fail", () => {
+    const why = caseFaultOf(`${CASE}\nit.only("other", () => {})`, "holds") ?? ""
+    expect(why).toContain("focused")
+    expect(why).not.toContain("skipped")
+    expect(why).toContain('line 4: it.only("other", () => {})')
+    // A skip beside it is still said to be one.
+    const both =
+      caseFaultOf(`describe.skip("a", () => {\n${CASE}\n})\nit.only("other", () => {})`, "holds") ??
+      ""
+    expect(both).toContain("skipped, or marked to fail: line 1: describe.skip(")
+    expect(both).toContain("focused")
+  })
+
   it("says why a case can't be counted on: unreadable, no call, skipped, or asserting nothing", () => {
     expect(caseFaultOf(CASE, "holds")).toBeUndefined()
     expect(caseFaultOf(`const s = "unterminated\n${CASE}`, "holds")).toContain(

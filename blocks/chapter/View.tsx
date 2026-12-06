@@ -5,6 +5,7 @@
  * nothing around a display block (`drawsItself`) either.
  */
 import type { ReactNode } from "react"
+import { markedOneLine } from "@runbooks/core/protocol"
 import type { ChapterProps } from "./block.ts"
 
 export function ChapterView({
@@ -15,5 +16,5 @@ export function ChapterView({
   /** The markdown and blocks written inside it, rendered. */
   readonly children?: ReactNode
 }) {
-  return <section aria-label={props.title}>{children}</section>
+  return <section aria-label={markedOneLine(props.title)}>{children}</section>
 }

@@ -16,6 +16,7 @@ const {
   fireEvent,
   render,
   screen,
+  within,
 } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { AuthView } = await import("./authView.tsx")
@@ -331,6 +332,40 @@ describe("the common auth view", () => {
     // toEqual can't tell two Redacted values apart: compare what each holds.
     const region = request.action.fields["defaultRegion"]
     expect(region === undefined ? undefined : Redacted.value(region)).toBe("us-west-2")
+  })
+
+  it("writes each character a reader doesn't see in a picker's value, name and rows as its code point, where a provider's words or a default holds some, and signs in with the value as it is", async () => {
+    const user = userEvent.setup()
+    const { none: _none, ...withoutNone } = PICKER
+    const hostile = {
+      ...withoutNone,
+      choices: [
+        { value: "a\u202Eb", label: "L\u200Bx" },
+        { value: "c", label: "C\u2066" },
+      ],
+    }
+    const regions = {
+      ...CREDENTIALS,
+      defaults: { defaultRegion: "a\u202Eb" },
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: hostile } },
+      },
+    }
+    drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
+    const picker = screen.getByRole("combobox", { name: "Default Region" })
+    expect(picker.textContent).toBe("aU+202EbLU+200Bx")
+    await user.click(picker)
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "aU+202EbLU+200Bx",
+      "cCU+2066",
+    ])
+    // A row is named, for a screen reader, by its value and name as marks.
+    expect(
+      screen.getAllByRole("option").map((option) => option.getAttribute("aria-label")),
+    ).toEqual(["a[U+202E]b L[U+200B]x", "c C[U+2066]"])
+    // Nothing drawn is the character: a hidden input holds the value as it is sent, and its note says it.
+    expect(document.body.textContent).not.toMatch(/[\u202E\u200B\u2066]/u)
   })
 
   it("opens a picker with nothing searched for, whether its last search ended in Escape or in a pick", async () => {
@@ -1055,6 +1090,126 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["ChooseTarget role ReadOnly", "ChooseTarget role null"])
   })
 
+  describe("changing a ready block's target", () => {
+    const TENANTS = [
+      { id: "00000000-0000-0000-0000-0000000c0501", name: "Fake Contoso" },
+      { id: "00000000-0000-0000-0000-0000000fab01", name: "Fake Fabrikam" },
+    ]
+    const TENANT = { name: "tenant", label: "Tenant", chosen: "afterSignIn" }
+    const CHOOSING = {
+      _tag: "ChoosingTarget",
+      level: TENANT,
+      options: TENANTS,
+      chosen: {},
+      identity: IDENTITY,
+    }
+
+    it("puts Change tenant beside Sign out on a Ready block that names the tenant as its level, and sends ChangeTarget for it", async () => {
+      const sent = drawn({
+        _tag: "Ready",
+        identity: IDENTITY,
+        source: "env",
+        change: { level: "tenant", label: "Tenant" },
+      })
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+        "Change tenant",
+        "Sign out",
+      ])
+      await click("Change tenant")
+      expect(sent).toEqual([
+        { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "tenant" } },
+      ])
+    })
+
+    it("says Change subscription when the subscription is the level, and draws no change button for a block that names none", async () => {
+      drawn({
+        _tag: "Ready",
+        identity: IDENTITY,
+        source: "env",
+        change: { level: "subscription", label: "Subscription" },
+      })
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+        "Change subscription",
+        "Sign out",
+      ])
+      cleanup()
+      drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Sign out"])
+    })
+
+    it("moves the focus into the picker a change opens, and back to the Change button where Cancel closes it", async () => {
+      const READY = {
+        _tag: "Ready",
+        identity: IDENTITY,
+        source: "env",
+        change: { level: "tenant", label: "Tenant" },
+      }
+      const { move } = lived(READY)
+      await click("Change tenant")
+      move({ ...CHOOSING, current: TENANTS[0]!.id })
+      expect(document.activeElement).toBe(screen.getByRole("group", { name: "Choose the Tenant" }))
+      // Another choice at the same level, or the picker saying why it did not go through, keeps the focus where it is.
+      const first = screen.getAllByRole("button")[0] ?? null
+      first?.focus()
+      move({
+        ...CHOOSING,
+        current: TENANTS[0]!.id,
+        lastError: { _tag: "CredentialError", kind: "accessDenied", message: "No." },
+      })
+      expect(document.activeElement).toBe(first)
+      move(READY)
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change tenant" }))
+    })
+
+    it("takes the focus nowhere when the block signs out instead of going back", () => {
+      const { move } = lived({
+        ...CHOOSING,
+        current: TENANTS[0]!.id,
+      })
+      move({ _tag: "SignedOut", methods: METHODS })
+      expect(document.activeElement).toBe(document.body)
+    })
+
+    it("marks the target the block has among the options, by its name and ID, and None when it has none", async () => {
+      drawn({ ...CHOOSING, current: TENANTS[0]!.id })
+      const picker = screen.getByRole("group", { name: "Choose the Tenant" })
+      const buttons = Array.from(picker.querySelectorAll("button"))
+      expect(buttons.map((b) => b.textContent)).toEqual([
+        `Fake Contoso (${TENANTS[0]!.id}) current`,
+        `Fake Fabrikam (${TENANTS[1]!.id})`,
+      ])
+      expect(buttons.map((b) => b.getAttribute("aria-current"))).toEqual(["true", null])
+      cleanup()
+
+      drawn({
+        ...CHOOSING,
+        level: {
+          name: "subscription",
+          label: "Subscription",
+          chosen: "afterSignIn",
+          optional: true,
+        },
+        options: [{ id: "sub-1", name: "Management" }],
+        current: null,
+      })
+      const none = Array.from(
+        screen.getByRole("group", { name: "Choose the Subscription" }).querySelectorAll("button"),
+      )
+      expect(none.map((b) => b.getAttribute("aria-current"))).toEqual([null, "true"])
+      expect(none.map((b) => b.textContent)).toEqual(["Management (sub-1)", "None current"])
+    })
+
+    it("marks nothing when the block is choosing for the first time, and Cancel gives the change up", async () => {
+      const sent = drawn(CHOOSING)
+      const picker = screen.getByRole("group", { name: "Choose the Tenant" })
+      expect(
+        Array.from(picker.querySelectorAll("button")).map((b) => b.getAttribute("aria-current")),
+      ).toEqual([null, null])
+      await click("Cancel")
+      expect(actions(sent)).toEqual(["Cancel"])
+    })
+  })
+
   describe("at a level that takes a typed target", () => {
     const HOST = {
       _tag: "ChoosingTarget",
@@ -1296,6 +1451,25 @@ describe("the common auth view", () => {
       expect(screen.getByRole("alert").textContent).toBe(`Not signed in: ${PAGE(NOTE)}`)
     })
 
+    it("draws why a change of target did not go through in the picker's alert as plain text, marked and cut to a page", () => {
+      const choosing = (message: string) => ({
+        _tag: "ChoosingTarget",
+        level: { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
+        options: [{ id: "tenant-1", name: "Fake Contoso" }],
+        chosen: {},
+        identity: IDENTITY,
+        current: "tenant-1",
+        lastError: { _tag: "CredentialError", kind: "accessDenied", message },
+      })
+      drawn(choosing(HOSTILE))
+      expectDrawn(screen.getByRole("alert"), "Not changed: ", "")
+      // The picker stays, for another choice or Cancel.
+      expect(screen.getByRole("group", { name: "Choose the Tenant" })).toBeTruthy()
+      cleanup()
+      drawn(choosing(MEGABYTE))
+      expect(screen.getByRole("alert").textContent).toBe(`Not changed: ${PAGE(NOTE)}`)
+    })
+
     it("draws an unavailable block's error in its alert as plain text, marked and cut to a page", () => {
       const unavailable = (message: string) => ({
         _tag: "Unavailable",
@@ -1506,6 +1680,153 @@ describe("the common auth view, signed out again", () => {
     block.move({ _tag: "Detecting" })
     block.move({ _tag: "SignedOut", methods: [CREDENTIALS, SSO], defaultMethod: "sso" })
     expect(screen.getByRole("tab", { selected: true }).textContent).toBe("AWS SSO")
+  })
+})
+
+describe("the tenant rows of a signed-in block", () => {
+  const ROWS = [
+    { role: "landing zone", id: "t-1", name: "Fake Contoso", status: "reachable" },
+    {
+      role: "billing",
+      label: "Billing",
+      when: "creating subscriptions",
+      id: "t-2",
+      name: "Fake Fabrikam",
+      status: "needsMfa",
+      message: "The tenant wants multi-factor authentication: sign in to it.",
+    },
+    { role: "later", status: "pending", pendingOn: ["keys"] },
+    { role: "unused", status: "notNeeded" },
+    { role: "denied", id: "t-3", status: "noAccess", message: "The sign-in has no access to it." },
+    { role: "fresh", id: "t-4", status: "unchecked" },
+    { role: "broken", id: "t-5", name: "Fake Broken", status: "unknown", message: "No answer." },
+  ]
+  const READY = { _tag: "Ready", identity: IDENTITY, source: "env", reach: ROWS }
+
+  /** The rows' text, one per role, in order. */
+  const rowsText = () =>
+    Array.from(
+      screen
+        .getByRole("list", { name: "Tenants this runbook uses" })
+        .querySelectorAll(":scope > li"),
+      (row) => row.textContent,
+    )
+
+  it("lists each role with its tenant, how it stands and when the runbook needs it, one waiting for a block linking to it", () => {
+    drawn(READY)
+    const [zone, billing, later, unused, denied, fresh, broken] = rowsText()
+    expect(zone).toContain("landing zone")
+    expect(zone).toContain("Fake Contoso (t-1)")
+    expect(zone).toContain("Ready")
+    expect(billing).toContain("Billing")
+    expect(billing).toContain("Fake Fabrikam (t-2)")
+    expect(billing).toContain("Needs MFA")
+    expect(billing).toContain("Needed when creating subscriptions")
+    expect(billing).toContain("The tenant wants multi-factor authentication: sign in to it.")
+    expect(later).toContain("Pending: set by keys")
+    expect(unused).toContain("Not needed")
+    expect(denied).toContain("No access")
+    expect(fresh).toContain("t-4")
+    expect(fresh).toContain("Checking")
+    expect(broken).toContain("Couldn't check")
+    // A block on the page is a link that scrolls to it.
+    expect(
+      within(screen.getByRole("list", { name: "Tenants this runbook uses" })).getAllByRole("link"),
+    ).toHaveLength(1)
+  })
+
+  it("offers Sign in to a tenant where signing in may fix it, and sends its role", async () => {
+    const sent = drawn(READY)
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Sign in to Fake Fabrikam",
+      "Sign in to Fake Broken",
+      "Check again",
+      "Sign out",
+    ])
+    await click("Sign in to Fake Fabrikam")
+    expect(sent).toEqual([
+      { _tag: "ActOnCredential", action: { _tag: "SignInTo", role: "billing" } },
+    ])
+  })
+
+  it("says a role's id that is no tenant, in the row's words, and offers no sign-in to it", () => {
+    drawn({
+      ...READY,
+      reach: [
+        {
+          role: "billing",
+          status: "invalid",
+          message: 'The ID of the role "billing", "--help", is not a tenant ID or a domain name.',
+        },
+      ],
+    })
+    const [row] = rowsText()
+    expect(row).toContain("billing")
+    expect(row).toContain("Bad ID")
+    expect(row).toContain("is not a tenant ID or a domain name")
+    expect(screen.queryByRole("button", { name: /Sign in to/ })).toBeNull()
+  })
+
+  it("draws a tenant's name and ID, wherever they show, as text it did not write: each invisible character marked", async () => {
+    const sent = drawn({
+      ...READY,
+      reach: [
+        {
+          role: "billing",
+          id: "t-\u202e2",
+          name: "Fake\u200bFabrikam",
+          status: "needsMfa",
+          message: "Needs MFA.",
+        },
+      ],
+    })
+    const row = screen
+      .getByRole("list", { name: "Tenants this runbook uses" })
+      .querySelector(":scope > li")
+    expect(Array.from(row?.querySelectorAll("mark") ?? [], (mark) => mark.textContent)).toEqual([
+      "U+200B",
+      "U+202E",
+    ])
+    // The button that signs in to it says which tenant, the same way.
+    const button = screen.getByRole("button", { name: /^Sign in to/ })
+    expect(Array.from(button.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
+      "U+200B",
+    ])
+    await userEvent.setup().click(button)
+    expect(actions(sent)).toEqual(["SignInTo"])
+  })
+
+  it("offers one Check again for the rows, and none without them", async () => {
+    const sent = drawn(READY)
+    await click("Check again")
+    expect(actions(sent)).toEqual(["CheckAgain"])
+    cleanup()
+    drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+  })
+
+  it("shows no list for a block that lists no roles", () => {
+    drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
+    expect(screen.queryByRole("list", { name: "Tenants this runbook uses" })).toBeNull()
+  })
+
+  it("shows a sign-in to a tenant as a sign-in is shown: its page and code, that it waits, and Cancel", async () => {
+    const sent = drawn({
+      _tag: "SigningInTo",
+      identity: IDENTITY,
+      source: "env",
+      role: "billing",
+      url: "https://fake.invalid/device",
+      code: "FAKE-CODE",
+      waiting: true,
+      reach: ROWS,
+    })
+    expect(screen.getByText("Signing in to Fake Fabrikam.")).toBeDefined()
+    expect(screen.getByText("FAKE-CODE")).toBeDefined()
+    expect(screen.getByText("Waiting for you to finish signing in.")).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
+    await click("Cancel")
+    expect(actions(sent)).toEqual(["Cancel"])
   })
 })
 

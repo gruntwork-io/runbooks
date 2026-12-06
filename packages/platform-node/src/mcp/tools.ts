@@ -14,7 +14,7 @@ import { Cause, Effect, Exit, Schema } from "effect"
 import { RpcSchema } from "effect/rpc"
 import { bugInRunbooksError } from "@runbooks/core/errors/bug"
 import { type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
-import { AGENT_RESULTS } from "./agentViews.ts"
+import { AGENT_RESULTS, markedJson } from "./agentViews.ts"
 import {
   type AgentCommand,
   MCP_LIMITS,
@@ -23,6 +23,7 @@ import {
   type ToolsServed,
   toolsFor,
 } from "./contract.ts"
+import { refusedMarks } from "./markedInput.ts"
 
 /** Who answers what a call asks, in the instructions, where the tools are `served`. */
 const ANSWERS: { readonly [S in ToolsServed]: string } = {
@@ -40,6 +41,7 @@ const instructionsFor = (served: ToolsServed) =>
     "Fill a form with set_inputs or confirm_inputs, then run_block submits it. run_block runs a task.",
     ANSWERS[served],
     "read_events follows a session from get_session's `sequence`. Sensitive values are Hidden, except in a task's log, which is its script's output as printed.",
+    "Each character a reader doesn't see in any string of a result, such as U+202E, is written as its code point, `[U+202E]`: a runbook's own words may hold text the person can't see and you can read. A tool refuses what you send that holds a mark, a name or option too: send the character itself, not the text `[U+202E]`.",
   ].join(" ")
 
 /** What a tool reads of its command: its schemas, none of which needs a service. */
@@ -69,7 +71,11 @@ const closed = (document: unknown): unknown => {
     : node
 }
 
-/** A schema's JSON codec as the SDK takes one: its validation and its JSON Schema. */
+/**
+ * A schema's JSON codec as the SDK takes one: its validation and its JSON
+ * Schema. An input also refuses each text that holds a mark
+ * (`refusedMarks`), whatever else it refuses, so every tool does.
+ */
 function standardOf(
   schema: Schema.Codec<unknown, unknown>,
   input: boolean,
@@ -82,6 +88,13 @@ function standardOf(
   return {
     "~standard": {
       ...validate,
+      validate: input
+        ? async (value, options) => {
+            const result = await validate.validate(value, options)
+            const marked = refusedMarks(value)
+            return marked.length === 0 ? result : { issues: [...(result.issues ?? []), ...marked] }
+          }
+        : validate.validate,
       jsonSchema: {
         input: (options) => close(jsonSchema.input(options)),
         output: (options) => close(jsonSchema.output(options)),
@@ -154,12 +167,12 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
         Effect.flatMap((exit) => {
           if (Exit.isSuccess(exit))
             return Effect.map(encodeSuccess(project(exit.value)), (result) =>
-              answer({ result }, false),
+              answer({ result: markedJson(result) }, false),
             )
           const error = Cause.findErrorOption(exit.cause)
           if (error._tag === "Some" && isTypedError(error.value))
             return Effect.map(encodeError(error.value), (encoded) =>
-              answer({ error: encoded }, true),
+              answer({ error: markedJson(encoded) }, true),
             )
           return Effect.failCause(exit.cause)
         }),

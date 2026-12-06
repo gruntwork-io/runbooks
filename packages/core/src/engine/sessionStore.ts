@@ -90,6 +90,12 @@ export const MAX_SAVED_REVIEWED_CHARS = 262_144
  */
 export const MAX_SAVED_REVIEWED_TEXT_CHARS = 524_288
 /**
+ * A run's plan is saved cut to this many characters of JSON (`fitPlan`), so
+ * the plan, the log, the files the run touched and its findings leave a
+ * saved state (`MAX_SAVED_PAYLOAD_CHARS`) half its room for the outputs.
+ */
+export const MAX_SAVED_PLAN_CHARS = 262_144
+/**
  * The event sequences a session reserves when it opens. A later session of
  * its id starts where it ended, once its close is saved, and past the
  * reserve if it never is: an app that stops without closing. One session
@@ -253,11 +259,27 @@ export const SavedOutputs = Schema.Array(
 )
 export type SavedOutputs = typeof SavedOutputs.Type
 
+/**
+ * What a run of a task that renders its output wrote (`Written` in the
+ * session): its output folder, and a digest of the files it touched there,
+ * as it wrote them, which holds nothing of what they hold. A resumed
+ * session's agent's Update checks the output folder against it.
+ */
+const SavedWritten = Schema.Struct({ output: Schema.String, digest: Schema.String })
+
 export const SavedRun = Schema.Union([
   /** A form block, submitted. */
   Schema.TaggedStruct("Submitted", {}),
   /** A form block reset after a Submit: not submitted, but its readers get its values live. */
   Schema.TaggedStruct("ResetAfterSubmit", {}),
+  /**
+   * A task that renders its output, reset after a run: the run is gone, and
+   * the files it wrote there are kept, as it may be run again over them.
+   */
+  Schema.TaggedStruct("Reset", {
+    ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
+  }),
   /** A run the app stopped on before it ended. */
   Schema.TaggedStruct("Running", {}),
   Schema.TaggedStruct("Done", {
@@ -278,7 +300,14 @@ export const SavedRun = Schema.Union([
     log: SavedLog,
     /** What the run found (`BlockView.findings`), which a resumed session's view shows again. */
     findings: Schema.optionalKey(Schema.Json),
+    /**
+     * Its plan's summary (`BlockView.plan`), cut to `MAX_SAVED_PLAN_CHARS`.
+     * Read back with the summary's schema: one this Runbooks can't read is
+     * left out, and the run still comes back.
+     */
+    plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
   }),
   Schema.TaggedStruct("Failed", {
     error: TaskError,
@@ -286,7 +315,9 @@ export const SavedRun = Schema.Union([
     kept: Schema.optionalKey(SavedOutputs),
     log: SavedLog,
     findings: Schema.optionalKey(Schema.Json),
+    plan: Schema.optionalKey(Schema.Json),
     ...SavedFiles.fields,
+    written: Schema.optionalKey(SavedWritten),
   }),
 ])
 export type SavedRun = typeof SavedRun.Type

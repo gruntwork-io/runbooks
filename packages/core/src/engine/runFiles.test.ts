@@ -51,6 +51,7 @@ const FILES: RunFiles = {
   RUNBOOK_OUTPUT: "/run/output",
   RUNBOOK_ENV: "/run/env",
   GENERATED_FILES: "/run/files",
+  RUNBOOK_PLAN_DIR: "/run/plans",
 }
 
 /** What `readRunFiles` makes of `files`, its outputs revealed. */
@@ -417,6 +418,42 @@ describe("the generated files", () => {
         "/gen/repo/.git/config",
       ])
       expect(files["/gen/repo/.git/config"]).toBe("[core]")
+    }
+  })
+
+  // A script gives a file its name, of any characters and, here, any length: a message that names
+  // one quotes it as a path is quoted, its invisible characters marked and cut at 1,024.
+  it("names a file it did not copy as a path is quoted: marked, and cut at 1,024 characters", async () => {
+    // Each folder, and what a message quotes of it and the rest of the path.
+    const folders: ReadonlyArray<readonly [string, (rest: string) => string]> = [
+      ["new\u202E", (rest) => `new<U+202E>${rest}`],
+      ["d".repeat(2_000), () => `${"d".repeat(1_024)}…`],
+    ]
+    for (const [folder, quoted] of folders) {
+      const refused = async (written: string, patch: Partial<typeof FileSystem.Service> = {}) => {
+        const files = { [`/run/files/${written}`]: "planted" }
+        const fs = Layer.succeed(FileSystem, { ...testFileSystem(files), ...patch })
+        const failed = await Effect.runPromise(
+          Effect.flip(copyGenerated("/run/files", "/gen")).pipe(Effect.provide(fs)),
+        )
+        return failed.failure.message
+      }
+      expect(
+        await refused(`${folder}/x.txt`, { isContainedInReal: () => Effect.succeed(false) }),
+      ).toBe(
+        `Runbooks did not copy ${quoted("/x.txt")} from $GENERATED_FILES: its place in the generated folder leads outside it.`,
+      )
+      expect(await refused(`${folder}/.git/hooks/post-commit`)).toBe(
+        `Runbooks did not copy ${quoted("/.git/hooks/post-commit")} from $GENERATED_FILES: it would be written into .git, which git reads as a repository's own folder.`,
+      )
+      expect(
+        await refused(`${folder}/x.txt`, {
+          copyFile: (_from: string, to: string) =>
+            Effect.fail(new FileWriteError({ path: to, cause: "no space left" })),
+        }),
+      ).toBe(
+        `Runbooks could not copy ${quoted("/x.txt")} from $GENERATED_FILES into the generated folder.`,
+      )
     }
   })
 

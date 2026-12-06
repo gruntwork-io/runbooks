@@ -16,6 +16,7 @@ import type {
   SessionsUnreadable,
   SessionSummary,
 } from "@runbooks/core/protocol"
+import { markedInvisible, markedOneLine } from "@runbooks/core/protocol"
 import { statusOf } from "../byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 
@@ -64,7 +65,7 @@ const said = (message: string): Said => ({ _tag: "Said", message })
 
 /** The engine's sessions database could not answer: `so`, what came of it, and why. */
 const sessionsUnreadable = (error: SessionsUnreadable, so: string) =>
-  said(`The saved sessions could not be read${so}: ${error.message}`)
+  said(`The saved sessions could not be read${so}: ${markedInvisible(error.message)}`)
 
 const NOT_LISTED = failureLines(", so the sessions can't be listed")
 
@@ -99,17 +100,24 @@ export interface Switched {
 
 const opened = (result: OpenResult, so: string): Switched | Said => {
   if (result._tag === "Opened") return { _tag: "Switched", session: result.session.session }
-  const errors = result.errors.map((error) => error.message).join(" ")
+  const errors = result.errors.map((error) => markedInvisible(error.message)).join(" ")
   return said(`The runbook has errors${so}: ${errors}`)
 }
 
 const unreadable = (error: RunbookUnreadable, so: string) =>
-  said(`The runbook ${error.path} could not be read${so}: ${error.message}`)
+  said(
+    `The runbook ${markedOneLine(error.path)} could not be read${so}: ${markedInvisible(error.message)}`,
+  )
 
 /** The session the window shows, which a switch or a reset replaces. */
 type Shown = Pick<SessionSummary, "session" | "name">
 
-/** The session `name` is being opened, reset or switched from by another command, which ends. */
+/**
+ * The session `name` is being opened, reset or switched from by another command, which ends.
+ * A session's name is one the engine gives or checks (`sessionNameProblem`: lowercase letters,
+ * digits and hyphens), so it is said as it is, where a runbook's path and an error's words, which
+ * hold any character, are written with their hidden characters as code points.
+ */
 const busy = (name: string) => said(`${name} is being opened or closed elsewhere. Try again.`)
 
 const NOT_SWITCHED = failureLines(", so the window shows the session it had")

@@ -1,0 +1,17 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: bits
+    inputs:
+      app.Name: edge
+    steps:
+      - block: app
+        expect: success
+        assertions:
+          - type: file_equals
+            path: run.sh
+            value: "#!/usr/bin/env bash\necho edge\n"
+      - block: bits
+        expect: success

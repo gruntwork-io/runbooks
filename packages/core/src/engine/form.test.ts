@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Redacted, Result } from "effect"
+import { Redacted, Result, Schema } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import { type FieldValue, type FormSpec, LengthRule } from "@runbooks/blocks-core/form"
 import { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
@@ -14,6 +15,7 @@ import {
   inputReader,
   inputsIn,
   isReadable,
+  linkedFieldsOf,
   makeForm,
   restoreValues,
   resumeValues,
@@ -47,7 +49,12 @@ const toyRender: FormSources["render"] = (template, variables) => {
 }
 
 /** What a form reads beyond its own fields, for one that reads nothing else. */
-const NONE: FormSources = { field: () => undefined, output: () => "notRun", render: toyRender }
+const NONE: FormSources = {
+  field: () => undefined,
+  output: () => "notRun",
+  render: toyRender,
+  inherits: false,
+}
 
 /** The form `spec` makes, which a test expects to have no problems. */
 const formOf = (spec: FormSpec) => Result.getOrThrow(makeForm(spec))
@@ -741,6 +748,7 @@ const sourcesOf = (
       : undefined
   },
   render: toyRender,
+  inherits: false,
 })
 
 /** What a block that reads `form` gets, unwrapped, by field name. */
@@ -1085,6 +1093,132 @@ describe("a linked default", () => {
     expect(given(typed)).toEqual({ mode: "b", extra: "mine" })
     const hidden = enter(typed, { mode: "a" }, "person", NONE).form
     expect(given(hidden)).toEqual({ mode: "a", extra: "a-x" })
+  })
+})
+
+describe("a task's own field that a form its block reads has", () => {
+  const form = () =>
+    formOf(
+      toyFormSpec([
+        field("env", { default: "own", required: true }),
+        field("tier", {
+          type: "enum",
+          options: { _tag: "FromOutput", block: "plans", output: "tiers" },
+        }),
+        field("note"),
+      ]),
+    )
+  /** A task's sources: the forms it reads hold `fields`. */
+  const reading = (
+    fields: Readonly<Record<string, FieldValue>>,
+    secret: ReadonlyArray<string> = [],
+  ) => ({
+    ...sourcesOf(fields, {}, secret),
+    inherits: true,
+  })
+
+  it("is that form's value, read-only, with no default, error or options wait of its own, and counts as reviewed", () => {
+    const sources = reading({ env: "prod", tier: "gold" })
+    expect(given(form(), sources)).toMatchObject({ env: "prod", tier: "gold" })
+    expect(
+      fieldViews(form(), sources).map(
+        ({ name, value, default: start, readOnly, reviewed, unresolved }) => ({
+          name,
+          value,
+          start,
+          readOnly,
+          reviewed,
+          unresolved,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "env",
+        value: { _tag: "Shown", value: "prod" },
+        start: undefined,
+        readOnly: "inherited",
+        reviewed: true,
+        unresolved: [],
+      },
+      {
+        name: "tier",
+        value: { _tag: "Shown", value: "gold" },
+        start: undefined,
+        readOnly: "inherited",
+        reviewed: true,
+        unresolved: [],
+      },
+      {
+        name: "note",
+        value: undefined,
+        start: undefined,
+        readOnly: undefined,
+        reviewed: false,
+        unresolved: [],
+      },
+    ])
+    expect(unreviewedOf(form(), sources)).toEqual(["note"])
+    expect(isReadable(form(), sources)).toBe(true)
+  })
+
+  it("is that form's value where its own default uses other values, which it neither follows nor resolves", () => {
+    const linked = formOf(toyFormSpec([field("note"), field("zone", { default: "{{ .note }}-a" })]))
+    const sources = reading({ zone: "eu-1" })
+    const zone = viewOf(enter(linked, { note: "us" }, "person", sources).form, "zone", sources)
+    expect(zone).toMatchObject({
+      value: { _tag: "Shown", value: "eu-1" },
+      linkedDefault: false,
+      readOnly: "inherited",
+    })
+    expect(zone?.resolvedValue).toBeUndefined()
+  })
+
+  it("refuses a person's value and an agent's, saying where it comes from, and keeps the form's", () => {
+    const sources = reading({ env: "prod" })
+    for (const origin of ["person", "agent"] as const) {
+      const entered = enter(form(), { env: "dev", note: "n" }, origin, sources)
+      expect(entered.rejected).toEqual({
+        env: '"env" is read-only: its value comes from a form the block reads (`inputsId`).',
+      })
+      expect(given(entered.form, sources)).toMatchObject({ env: "prod", note: "n" })
+    }
+  })
+
+  it("leaves its error and its wait to that form: it gives what an empty field does, the form is readable, and a form that reads this one gets that form's", () => {
+    const tier = reading({ tier: "gold" })
+    const failed = { _tag: "Failed", error: "Env is required" } as const
+    const waiting = {
+      _tag: "Waiting",
+      outputs: new Map([[Schema.decodeSync(BlockId)("plans"), "env"]]),
+    } as const
+    for (const [sources, read] of [
+      [reading({ env: "", tier: "gold" }), { _tag: "Ready", value: hold(false, "") }],
+      [{ ...tier, field: (name: string) => (name === "env" ? failed : tier.field(name)) }, failed],
+      [
+        { ...tier, field: (name: string) => (name === "env" ? waiting : tier.field(name)) },
+        waiting,
+      ],
+    ] as const) {
+      expect(fieldErrors(form(), sources)).toEqual([])
+      expect(isReadable(form(), sources)).toBe(true)
+      expect(given(form(), sources).env).toBe("")
+      expect(viewOf(form(), "env", sources)).toMatchObject({ unresolved: [] })
+      expect(linkedFieldsOf(form(), sources).get("env")).toEqual(read)
+    }
+  })
+
+  it("shows that form's sensitive value hidden", () => {
+    expect(viewOf(form(), "env", reading({ env: "s3cret" }, ["env"]))?.value).toEqual({
+      _tag: "Hidden",
+    })
+  })
+
+  it("is the form's own, and wins, where its block is not a task", () => {
+    const sources = sourcesOf({ env: "prod" })
+    expect(given(form(), sources).env).toBe("own")
+    expect(viewOf(form(), "env", sources)?.value).toEqual({ _tag: "Shown", value: "own" })
+    expect(viewOf(form(), "env", sources)?.readOnly).toBeUndefined()
+    expect(enter(form(), { env: "dev" }, "person", sources).rejected).toEqual({})
   })
 })
 

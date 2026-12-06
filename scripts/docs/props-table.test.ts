@@ -470,6 +470,7 @@ describe("the registry's tables", () => {
       "timeoutMs",
       "exclusive",
       "repository",
+      "azureTenants",
       "successMessage",
       "failMessage",
       "runningMessage",
@@ -492,6 +493,7 @@ describe("the registry's tables", () => {
     expect(row(rows, "timeoutMs")).toMatchObject({ type: "number", default: "3600000" })
     expect(row(rows, "exclusive")).toMatchObject({ type: "boolean", default: "false" })
     expect(row(rows, "outputs")).toMatchObject({ type: "string[]" })
+    expect(row(rows, "azureTenants")).toMatchObject({ type: "string | string[]", required: false })
     for (const message of ["successMessage", "failMessage", "runningMessage"])
       expect(row(rows, message)).toMatchObject({ type: "string", shown: true })
     expect(row(rows, "title")).toMatchObject({ required: false, shown: true })
