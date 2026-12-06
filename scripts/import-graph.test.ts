@@ -209,6 +209,8 @@ const CORE_MAY_LOAD: Readonly<Record<string, string>> = {
   "remark-parse": "parses Markdown text in memory",
   "remark-mdx": "parses MDX text in memory",
   "remark-gfm": "parses GitHub's Markdown tables and lists in memory",
+  acorn: "parses a JavaScript expression in memory, which MDX's expressions are read with",
+  "acorn-jsx": "lets acorn read JSX in an expression, as MDX's own acorn does",
 }
 
 /**
