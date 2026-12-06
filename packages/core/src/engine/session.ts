@@ -151,6 +151,7 @@ import {
   fillProps,
   holdsReference,
   jsonHoldsReference,
+  type FilledMarkdown,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
@@ -988,6 +989,12 @@ interface BlockRecord {
   nextFilesStarted: number | undefined
   /** What it shows, as last logged. */
   shownLogged: ShownView | undefined
+  /**
+   * The trees it last made of the markdown it shows (`FilledMarkdown`),
+   * which a step takes again for a text that fills to the same. At most one
+   * entry for each text the block has.
+   */
+  readonly markdownFilled: FilledMarkdown
   /** Its next run as last drafted: its version, and what it was drafted from. */
   nextRun: Versioned | undefined
   /** The scripts its next run shows (`nextRunScriptsOf`), once read: none for a task that runs none. */
@@ -1074,6 +1081,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     nextFiles: undefined,
     nextFilesStarted: had?.nextFilesStarted,
     shownLogged: undefined,
+    markdownFilled: new Map(),
     nextRun: undefined,
     nextRunScripts: undefined,
     readPlaces: undefined,
@@ -4299,10 +4307,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...(nextFiles === undefined ? {} : { nextFiles }),
           }
     const sources = fillSourcesOf(node)
+    const kept = recordAt(node.index).markdownFilled
     const descriptionTree = descriptionTreeOf(
       node,
       description,
-      (text) => fillMarkdown(text, sources).value,
+      (text) => fillMarkdown(text, sources, kept).value,
     )
     // Props their schema refuses filled show as written, their trees too.
     const filled = shows === undefined ? undefined : filledProps(shows, sources)
@@ -4318,7 +4327,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             shows.written,
             shows.node.props,
             Result.isSuccess(filled)
-              ? (text) => fillMarkdown(text, sources).value
+              ? (text) => fillMarkdown(text, sources, kept).value
               : blockMarkdownTree,
           )
     return {

@@ -10,6 +10,7 @@ import {
   fillMarkdown,
   fillProps,
   holdsReference,
+  type FilledMarkdown,
   referencesIn,
   unfilledPart,
 } from "./fill.ts"
@@ -281,6 +282,27 @@ describe("a markdown fill", () => {
     })
     // Today's app fills first and parses after: the same text made a link, an image and a heading.
     expect(fill("{{ .inputs.env }}", sources({ env: evil })).value).toBe(evil)
+  })
+
+  it("gives the tree it kept for a text that fills to the same, and a new one where a value or the text a conditional chooses changes, never taking a value's text for markdown", () => {
+    const kept: FilledMarkdown = new Map()
+    const hi = (name: string) =>
+      paragraph({ type: "strong", children: [text("Hi")] }, text(` ${name}`))
+    const hello = "**Hi** {{ .inputs.name }}"
+    const ada = fillMarkdown(hello, sources({ name: "Ada" }), kept).value
+    expect(ada).toEqual(hi("Ada"))
+    // The same text and values: the same tree, not a copy of it.
+    expect(fillMarkdown(hello, sources({ name: "Ada" }), kept).value).toBe(ada)
+    expect(fillMarkdown(hello, sources({ name: "Grace" }), kept).value).toEqual(hi("Grace"))
+    expect(ada).toEqual(hi("Ada"))
+    expect(kept.size).toBe(1)
+    // A text a value fills to, which another branch of the author's text writes as markdown, stays text.
+    const either = '{{ if eq .inputs.mode "a" }}*x*{{ else }}{{ .inputs.v }}{{ end }}'
+    const emphasis = fillMarkdown(either, sources({ mode: "a", v: "*x*" }), kept).value
+    const value = fillMarkdown(either, sources({ mode: "b", v: "*x*" }), kept).value
+    expect(emphasis).toEqual(paragraph({ type: "emphasis", children: [text("x")] }))
+    expect(value).toEqual(paragraph(text("*x*")))
+    expect(value).toEqual(fillMarkdown(either, sources({ mode: "b", v: "*x*" })).value)
   })
 
   it("gives no tree for text of more than MAX_BLOCK_MARKDOWN_CHARS characters as written, and still names the references it has no value for", () => {
