@@ -44,7 +44,7 @@ import {
 } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
-import { ScriptText, undrawnCharacters } from "./scriptText.tsx"
+import { ScriptCode, ScriptText, undrawnCharacters } from "./scriptText.tsx"
 import { ScriptFacts } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -276,11 +276,7 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
         <div className="next-run-script">
           <InvisibleNote script={script} where="below" text={text} />
           {text === undefined ? null : (
-            <pre className="next-run-code" aria-label="Script">
-              <code className={`language-${language}`}>
-                <ScriptText text={text} />
-              </code>
-            </pre>
+            <ScriptCode text={text} language={language} className="next-run-code" label="Script" />
           )}
         </div>
       )

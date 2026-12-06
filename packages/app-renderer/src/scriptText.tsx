@@ -21,7 +21,8 @@
  * it. A mark stands between the coloured parts of the text, which keep
  * their classes on either side of it, so no element is inside another.
  *
- * A script in a box to copy (`ScriptCode`, instruction mode's command)
+ * A script in a box to copy (`ScriptCode`: instruction mode's command, a
+ * next run's script, a source view, fenced code in the runbook's text)
  * is drawn so, and a copy of any of it puts the script's own characters on
  * the clipboard, not the marks: the person pastes what a run would run,
  * and the marks showed them what is in it.
@@ -224,14 +225,17 @@ export function ScriptCode({
   text,
   language,
   className,
+  label,
 }: {
   readonly text: string
-  readonly language: string
-  readonly className: string
+  readonly language?: string | undefined
+  readonly className?: string | undefined
+  /** The box's accessible name. */
+  readonly label?: string | undefined
 }): ReactNode {
   return (
-    <pre className={className} onCopy={(event) => copyScript(event, text)}>
-      <code className={`language-${language}`}>
+    <pre className={className} aria-label={label} onCopy={(event) => copyScript(event, text)}>
+      <code className={language === undefined ? undefined : `language-${language}`}>
         <ScriptText text={text} />
       </code>
     </pre>

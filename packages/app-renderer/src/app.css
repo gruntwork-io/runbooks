@@ -880,6 +880,20 @@
     @apply cursor-help;
   }
 
+  /* Fenced code in the runbook's text (markdown.tsx): today's Copy code button, over its top right corner while the pointer is over the code. */
+  .code-block {
+    @apply relative;
+  }
+  .code-block-copy {
+    @apply absolute top-2 right-2 cursor-pointer rounded-md border border-border bg-muted p-1.5 text-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-accent hover:text-foreground focus:opacity-100 focus:ring-1 focus:ring-ring focus:outline-none;
+  }
+  .code-block:hover .code-block-copy {
+    @apply opacity-100;
+  }
+  .code-block-copy svg {
+    @apply size-4;
+  }
+
   /* Instruction mode's steps (frame.tsx's InstructionBody): each command as today's code box. */
   .block-instruction {
     @apply space-y-3;

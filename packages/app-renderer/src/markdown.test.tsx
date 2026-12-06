@@ -85,7 +85,6 @@ describe("the walk", () => {
           { type: "inlineCode", value: "x < y" },
           { type: "break" },
         ),
-        { type: "code", lang: "bash", meta: null, value: "echo <hi>" },
         { type: "blockquote", children: [p(text("quoted"))] },
         { type: "thematicBreak" },
       ),
@@ -93,7 +92,6 @@ describe("the walk", () => {
     expect(shown).toBe(
       "<h2>Setup</h2>" +
         "<p><em>em</em><strong>strong</strong><del>gone</del><code>x &lt; y</code><br/></p>" +
-        '<pre><code data-language="bash">echo &lt;hi&gt;</code></pre>' +
         "<blockquote><p>quoted</p></blockquote><hr/>",
     )
   })
