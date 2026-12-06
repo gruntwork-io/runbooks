@@ -183,7 +183,11 @@ export const AWS_FAKE: FakeScript = {
     sessionToken: "AWS_SESSION_TOKEN",
     expiresAt: "AWS_CREDENTIAL_EXPIRATION",
   },
-  parts: { accessKeyId: { required: true }, sessionToken: { sensitive: true } },
+  tokenTo: ["env", "output"],
+  parts: {
+    accessKeyId: { required: true, typedIn: "accessKeyId" },
+    sessionToken: { sensitive: true, typedIn: "sessionToken", emptyTo: ["output"] },
+  },
   readsExpiry: true,
   sourceRegion: {
     field: "defaultRegion",

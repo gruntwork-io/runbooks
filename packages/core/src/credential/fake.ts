@@ -113,6 +113,15 @@ export interface FakePart {
   readonly sensitive?: true
   /** Where `env` sends it. Absent: the run's environment and the block's outputs. */
   readonly to?: ReadonlyArray<"env" | "output">
+  /**
+   * The sign-in field whose typed value a run gets as the part, as keys typed
+   * in are what a run gets: for a method that has the field, the value typed
+   * in it, or none when it was left out or empty; any other method's login has
+   * its own (`FakeLogin.values`).
+   */
+  readonly typedIn?: string
+  /** A run whose credential has none of it gets it empty, to these only: an output the variable lacks. */
+  readonly emptyTo?: ReadonlyArray<"env" | "output">
 }
 
 /** The region a detection source holds in variables (`FakeScript.sourceRegion`). */
@@ -315,6 +324,8 @@ export interface FakeScript {
    * which holds the token. Absent, the name `names.token` gives.
    */
   readonly tokenVariable?: string
+  /** Where `env` sends the token. Absent: the run's environment only. */
+  readonly tokenTo?: ReadonlyArray<"env" | "output">
   /**
    * Other variables a source may hold the token in, read after
    * `tokenVariable` when it is unset or empty, as the Google plugin reads
@@ -1300,11 +1311,13 @@ export const fakeCredentialPlugin =
           if (method.prompts !== undefined && pinned !== undefined)
             signedInTo.add(lowerCase(pinned))
           const selected = yield* accept(script, login, wire.pins, wire.requirements)
+          const typedIn = Object.values(script.parts ?? {}).flatMap((part) =>
+            part.typedIn === undefined ? [] : [part.typedIn],
+          )
           const held = new Map(
             method.fields.flatMap(({ name, secret }) =>
-              secret ||
               !Object.hasOwn(fields, name) ||
-              !Object.hasOwn(script.fieldNames ?? {}, name)
+              !(typedIn.includes(name) || (!secret && Object.hasOwn(script.fieldNames ?? {}, name)))
                 ? []
                 : [[name, fields[name] ?? ""] as const],
             ),
@@ -1489,7 +1502,7 @@ export const fakeCredentialPlugin =
               name,
               value: state.login.token,
               sensitive: !faulty("secretNotSensitive"),
-              to: ["env"],
+              to: [...(script.tokenTo ?? ["env"])],
               file: false,
             })
           if (state.login.bearer === true)
@@ -1542,17 +1555,39 @@ export const fakeCredentialPlugin =
           }
           if (script.names !== undefined) {
             for (const [part, spec] of Object.entries(script.parts ?? {})) {
+              const typedField =
+                spec.typedIn !== undefined &&
+                state.read === undefined &&
+                script.methods.some(
+                  (method) =>
+                    method.name === state.method &&
+                    method.fields.some((field) => field.name === spec.typedIn),
+                )
+                  ? spec.typedIn
+                  : undefined
+              const typed = typedField === undefined ? undefined : state.fields.get(typedField)
               const value =
                 state.read?.parts.get(part) ??
                 state.chosen?.[part] ??
-                (state.read === undefined ? state.login.values?.[part] : undefined)
-              if (value !== undefined)
+                (typedField !== undefined
+                  ? typed === ""
+                    ? undefined
+                    : typed
+                  : state.read === undefined
+                    ? state.login.values?.[part]
+                    : undefined)
+              const given = value ?? (spec.emptyTo === undefined ? undefined : "")
+              if (given !== undefined)
                 for (const name of fakeName(script, part))
                   values.push({
                     name,
-                    value,
+                    value: given,
                     sensitive: spec.sensitive === true,
-                    to: [...(spec.to ?? ["env", "output"])],
+                    to: [
+                      ...(value === undefined
+                        ? (spec.emptyTo ?? [])
+                        : (spec.to ?? ["env", "output"])),
+                    ],
                     file: false,
                   })
             }
