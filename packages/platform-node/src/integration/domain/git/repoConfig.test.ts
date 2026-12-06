@@ -559,8 +559,9 @@ describe("a checkout's own git config and hooks (real git)", () => {
   }
 
   /**
-   * `op`, run with the environment git gives the programs a hook starts: it
-   * names `checkout` as the repository, whatever folder git runs in.
+   * `op`, run with GIT_DIR and GIT_WORK_TREE naming `checkout` as the
+   * repository, as a program git starts has them (a hook of a repository
+   * whose git directory is elsewhere, or git run with --git-dir).
    */
   async function startedByHookOf<A>(checkout: string, op: () => Promise<A>): Promise<A> {
     process.env.GIT_DIR = path.join(checkout, ".git")
