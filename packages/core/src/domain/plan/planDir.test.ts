@@ -250,3 +250,26 @@ describe("readPlanDir's bounds on a folder", () => {
     expect(summary.unread).toBe(true)
   })
 })
+
+describe("readPlanDir's memory", () => {
+  it("holds one file's parse at a time, however many files it reads", async () => {
+    // 1.5 million objects parse to about 100 MiB of heap: four held at once are over 300 MiB.
+    const text = `[${"{},".repeat(1_500_000)}0]`
+    const heaps: number[] = []
+    const fs: FileSystemShape = {
+      ...testFileSystem(),
+      walk: () => walkOf([0, 1, 2, 3].map((i) => [`f${i}.json`, text.length] as const)),
+      readFileUpTo: () =>
+        Effect.sync(() => {
+          Bun.gc(true)
+          heaps.push(process.memoryUsage().heapUsed)
+          return { text, truncated: false }
+        }),
+    }
+    await read(fs)
+    expect(heaps).toHaveLength(4)
+    const [first = 0, , , last = 0] = heaps
+    // What the fourth read still holds of the three files before it.
+    expect(Math.round((last - first) / MiB)).toBeLessThan(50)
+  })
+})
