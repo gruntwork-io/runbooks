@@ -37,7 +37,7 @@ import type {
 } from "@runbooks/core/protocol"
 import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
-import { askToHide, hiddenKeysIn } from "./hidden.ts"
+import { askToHide, hiddenKeysIn, makeNotKeptStore, type NotKeptStore } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
 import { lookUp } from "./lookup.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
@@ -91,6 +91,8 @@ export interface Following {
   readonly reloading: ReloadingStore
   /** The script files of each block whose source view is open, which a view opens. */
   readonly scriptFiles: ScriptFilesStore
+  /** Why each key's hide was not kept, by key (`hidden.ts`). */
+  readonly notKept: NotKeptStore
   /** The session's folder, once the window has read it, which a value in it is shown from. */
   readonly sessionFolder: SessionFolderStore
   /**
@@ -144,11 +146,11 @@ export interface Following {
    */
   readonly reload: (block: BlockView["block"], hash: Reloading["hash"]) => Effect.Effect<void>
   /**
-   * Asks the engine to keep `key` hidden in `runbook` (`hidden.ts`), each
-   * ask once the one before was answered, so each starts from the settings
-   * the last one kept.
+   * Asks the engine to keep `key` hidden in the session's runbook
+   * (`hidden.ts`), each ask once the one before was answered, and keeps in
+   * `notKept` why the engine did not keep it.
    */
-  readonly hide: (runbook: string, key: string) => Effect.Effect<void>
+  readonly hide: (key: string) => Effect.Effect<void>
   /**
    * Asks the engine to keep `width` as the runbook's width (null: the
    * layout's own), each ask once the one before was answered, so the
@@ -176,6 +178,7 @@ export const FollowingContext = createContext<Following>({
   trusting: makeTrustingStore(),
   reloading: makeReloadingStore(),
   scriptFiles: NO_SCRIPT_FILES,
+  notKept: makeNotKeptStore(),
   sessionFolder: NO_SESSION_FOLDER,
   act: () => Effect.succeed(undefined),
   enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -293,15 +296,17 @@ export function useReloading(block: BlockView["block"]): Reloading | undefined {
 
 /** What the person hid in `runbook`, as the settings now say, and a way to hide more there. */
 export function useHidden(runbook: string): Hidden {
-  const { settings, hide } = useContext(FollowingContext)
+  const { settings, hide, notKept } = useContext(FollowingContext)
   const select = () => settings.get()?.hiddenInRunbooks
   const hidden = useSyncExternalStore(settings.subscribe, select, select)
+  const why = useSyncExternalStore(notKept.subscribe, notKept.get, notKept.get)
   const keys = hiddenKeysIn(hidden ?? [], runbook)
   return {
     has: (key) => keys.includes(key),
     hide: (key) => {
-      Effect.runFork(hide(runbook, key))
+      Effect.runFork(hide(key))
     },
+    notKept: (key) => why.get(key),
   }
 }
 
@@ -334,6 +339,7 @@ export function followingOf(
   const trusting = makeTrustingStore()
   const reloading = makeReloadingStore()
   const scriptFiles = makeScriptFilesStore(engine, session, live)
+  const notKept = makeNotKeptStore()
   const sessionFolder = makeSessionFolderStore()
   // A semaphore lets its waiters in in the order they came.
   const inTurn = Semaphore.makeUnsafe(1)
@@ -345,6 +351,7 @@ export function followingOf(
     trusting,
     reloading,
     scriptFiles,
+    notKept,
     sessionFolder,
     act: (block, request) => inTurn.withPermit(ask(engine, session, block, request)),
     enter: (block, values, parts) =>
@@ -379,7 +386,12 @@ export function followingOf(
           Effect.sync(() => reloading.set(block, { hash, drawn, answer })),
         )
       }),
-    hide: (runbook, key) => hidesInTurn.withPermit(askToHide(engine, settingsNow, runbook, key)),
+    hide: (key) =>
+      hidesInTurn.withPermit(
+        Effect.flatMap(askToHide(engine, settingsNow, session, key), (why) =>
+          Effect.sync(() => notKept.keep(key, why)),
+        ),
+      ),
     keepWidth: (width) =>
       widthsInTurn.withPermit(askToChange(engine, settingsNow, { runbookWidth: width })),
     pickPath: (browse) => pickPath(engine, session, browse),

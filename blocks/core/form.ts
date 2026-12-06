@@ -37,9 +37,11 @@ export const PlainRule = Schema.Struct({ kind: Schema.Literals(PLAIN_KINDS), mes
 export type PlainRule = typeof PlainRule.Type
 
 /**
- * A value at least `min` and at most `max` characters long. Made only by
- * its schema (a decode, or `LengthRule.makeOption`), which refuses a `min`
- * above `max`: no value would fit.
+ * A value at least `min` and at most `max` long, as Boilerplate counts it
+ * (`length(min, max)`): a text's UTF-8 bytes, a list's items, a map's
+ * entries. A bound of 0 or less sets no limit. Made only by its schema (a
+ * decode, or `LengthRule.makeOption`), which refuses a `min` above `max`:
+ * no value would fit.
  */
 export const LengthRule = Schema.Struct({
   kind: Schema.Literal("length"),
@@ -65,9 +67,17 @@ const compiled = (text: string): RegExp | undefined =>
 const QUOTED_PATTERN_CHARS = 60
 
 /**
- * A regular expression as its author wrote it, which compiles with no
- * flags. A decode refuses one that doesn't, quoting its first
- * `QUOTED_PATTERN_CHARS` characters, a control character escaped.
+ * The most characters a regex rule's pattern may have, in either syntax.
+ * It bounds what compiling one costs, and what an error or a client is
+ * shown of it; no pattern written by hand is near it.
+ */
+export const MAX_PATTERN_CHARS = 4_096
+
+/**
+ * A regular expression in JavaScript's syntax as its author wrote it,
+ * which compiles with no flags. A decode refuses one that doesn't,
+ * quoting its first `QUOTED_PATTERN_CHARS` characters, a control
+ * character escaped.
  */
 export const PatternText = Schema.String.check(
   Schema.makeFilter((text: string) =>
@@ -78,39 +88,83 @@ export const PatternText = Schema.String.check(
 )
 
 /**
- * A value `regexp` matches, somewhere in it. `pattern` is the text its
- * author wrote, which the field's error and a client's view show, and
- * `regexp` is it compiled with no flags, as today's app compiled it: a
- * RegExp's `source` would write a `/` as `\/` and no pattern as `(?:)`.
- * Made only by its schema (a decode, or `regexRule`), which checks that
- * `regexp` is `pattern` compiled, so the text shown is the pattern matched.
- * The validator matches with `String.prototype.search`.
+ * What a `go` rule matches a value with: whether its pattern matches
+ * somewhere in a value, and the size of the compiled pattern, which the
+ * time of a match grows with. It remembers nothing between calls. The core
+ * makes one with RE2, which this package can't load, so the schema checks
+ * only that it has both.
  */
-export const RegexRule = Schema.Struct({
-  kind: Schema.Literal("regex"),
-  pattern: PatternText,
-  regexp: Schema.RegExp,
-  message,
-})
-  .check(
+interface Matcher {
+  readonly test: (value: string) => boolean
+  readonly programSize: () => number
+}
+
+const MatcherSchema: Schema.Codec<Matcher> = Schema.declare(
+  (value: unknown): value is Matcher =>
+    typeof value === "object" &&
+    value !== null &&
+    "test" in value &&
+    typeof value.test === "function" &&
+    "programSize" in value &&
+    typeof value.programSize === "function",
+  { expected: "a matcher with a test and a programSize function" },
+)
+
+/** A regex rule's pattern as its author wrote it, shown in the field's error and to a client. */
+const PatternChars = Schema.String.check(Schema.isMaxLength(MAX_PATTERN_CHARS))
+
+/**
+ * A value `regexp` matches, somewhere in it. `pattern` is the text its
+ * author wrote, which the field's error and a client's view show. Made only
+ * by its schema (a decode, `regexRule`, or `goRegexRule`), whichever syntax
+ * the pattern is written in:
+ *
+ * - `javascript`: a block's own rule for one of its fields. `regexp` is
+ *   `pattern` compiled with no flags, as today's app compiled it: a RegExp's
+ *   `source` would write a `/` as `\/` and no pattern as `(?:)`.
+ * - `go`: Go's syntax (RE2), as a `boilerplate.yml` writes it, which
+ *   Boilerplate itself compiles when it renders a template. `regexp` is
+ *   the core's RE2 matcher for `pattern` (`goRegexRule`), whose time is in
+ *   proportion to the value matched.
+ *
+ * The validator matches with `regexp.test`.
+ */
+export const RegexRule = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("regex"),
+    syntax: Schema.Literal("javascript"),
+    pattern: PatternChars,
+    regexp: Schema.RegExp,
+    message,
+  }).check(
     Schema.makeFilter(
       ({ pattern, regexp }: { readonly pattern: string; readonly regexp: RegExp }) =>
         regexp.flags === "" && compiled(pattern)?.source === regexp.source
           ? undefined
           : "its `regexp` is not its `pattern` compiled with no flags",
     ),
-  )
-  .pipe(Schema.brand("RegexRule"))
+  ),
+  Schema.Struct({
+    kind: Schema.Literal("regex"),
+    syntax: Schema.Literal("go"),
+    pattern: PatternChars,
+    regexp: MatcherSchema,
+    message,
+  }),
+]).pipe(Schema.brand("RegexRule"))
 export type RegexRule = typeof RegexRule.Type
 
 /**
- * The rule that a value match `pattern`, compiled with no flags, its error
- * `says` when one doesn't; none when the pattern doesn't compile.
+ * The rule that a value match `pattern`, in JavaScript's syntax, compiled
+ * with no flags, its error `says` when one doesn't; none when the pattern
+ * doesn't compile. For the rules of a block's own fields: a
+ * `boilerplate.yml`'s are in Go's syntax (`goRegexRule`).
  */
 export const regexRule = (pattern: string, says?: string): Option.Option<RegexRule> =>
   Option.flatMap(Option.fromUndefinedOr(compiled(pattern)), (regexp) =>
     RegexRule.makeOption({
       kind: "regex",
+      syntax: "javascript",
       pattern,
       regexp,
       ...(says === undefined ? {} : { message: says }),

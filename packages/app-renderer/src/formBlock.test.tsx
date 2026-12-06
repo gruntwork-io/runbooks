@@ -10,6 +10,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // A form block's frame as a person uses it, in a jsdom page (testDom.ts):
 // what it draws from the engine's view, and what it asks the engine for.
@@ -109,6 +110,7 @@ function page(view: BlockView, instructionMode = false, said?: string) {
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),

@@ -233,6 +233,7 @@ const Handlers = EngineProtocol.toLayer({
   ResolveApproval: unused,
   GetSettings: unused,
   ChangeSettings: unused,
+  HideInRunbook: unused,
   WatchSettings: () => Stream.die("not used in this test"),
   WatchAgentListener: () => Stream.die("not used in this test"),
   WatchLoginPath: () => Stream.die("not used in this test"),
@@ -1453,6 +1454,7 @@ describe("engine protocol", () => {
       | "labels"
       | "log"
       | "keptOutputs"
+      | "fromEarlierRun"
       | "fields"
       | "sections"
       | "files"

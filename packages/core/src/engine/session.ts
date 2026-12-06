@@ -124,7 +124,8 @@ import {
 } from "../credential/lifecycle.ts"
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
-import { ConfigError, ConfigWarning, type Span } from "../document/configError.ts"
+import { type ConfigError, ConfigWarning, MAX_ERRORS, type Span } from "../document/configError.ts"
+import { type FoundError, FoundErrors } from "../document/foundErrors.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import {
@@ -150,6 +151,7 @@ import {
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
+import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
@@ -250,6 +252,7 @@ import {
   sectionsOf,
   outputsOf,
   restoreValues,
+  resumeValues,
   savedValuesOf,
   unreviewedOf,
   valuesOf,
@@ -277,6 +280,7 @@ import {
   withReserved,
 } from "./env.ts"
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
+import { readersOfOutsideState } from "./outsideState.ts"
 import { trustChangesOf } from "./rememberedTrust.ts"
 import {
   draftNextRun,
@@ -573,6 +577,12 @@ interface Slot {
   readonly reads: ReadonlyArray<{ readonly index: number; readonly id: BlockId }>
   /** The outputs its templates read: each block once, with the keys read. */
   readonly readsOutputs: ReadonlyArray<OutputsRead>
+  /**
+   * Whether it is a script task that reads state outside the session
+   * (`readersOfOutsideState`): its outputs from an earlier session's run are
+   * marked (`BlockView.fromEarlierRun`).
+   */
+  readonly readsOutsideState: boolean
   readonly runnable: Option.Option<Runnable>
   /** A form's declared outputs, published while it is done. None for another block. */
   readonly formOutputs: FormOutputDecls
@@ -667,6 +677,13 @@ interface Run {
    * (`checkResumed`).
    */
   awaitsCheck: boolean
+  /**
+   * Whether the outputs the run leaves published, its own when it is done or
+   * those it kept when it was cancelled, are the ones an earlier session's
+   * run made: the session took the run back, or a cancelled rerun of one
+   * kept them. A run that ends well made its own.
+   */
+  fromEarlierRun: boolean
 }
 
 /**
@@ -1070,12 +1087,18 @@ const offeredBy = (runnable: Runnable): ReadonlyArray<string> =>
 
 /** What the session reads of one block when it opens. */
 interface BlockRead {
-  /** The block's node, with any error found reading it after the parser's. */
+  /** The block's node, as the parser made it. */
   readonly node: BlockNode
   /** Its form, as it starts: a form block's, or a task's own. */
   readonly form: Option.Option<Form>
   /** Its own props as a client is sent them (`DocumentBlock`). */
   readonly props: Option.Option<Schema.Json>
+  /**
+   * The errors found reading it, which the document lists beside the
+   * parser's (`withProblems`). A block with any is misconfigured, and has
+   * neither form nor props.
+   */
+  readonly problems: ReadonlyArray<FoundError>
 }
 
 /**
@@ -1086,14 +1109,16 @@ interface BlockRead {
  * naming a field its form does not have, a read of a key of a field that is
  * no map (`withKeyedReads`), or props that cannot be sent, is a
  * configuration error in its block, which the block's node then holds beside
- * the parser's, so the block is `Misconfigured` like any other.
+ * the parser's, so the block is `Misconfigured` like any other. The
+ * document lists no more than `MAX_ERRORS` of them with the parser's.
  */
 const readBlocks = Effect.fnUntraced(function* (
   document: RunbookDocument,
   texts: ReadonlyMap<number, RunbookTexts>,
+  patterns: PatternScope,
 ) {
   const read = yield* Effect.forEach(document.blocks, (node): Effect.Effect<BlockRead> => {
-    const none: BlockRead = { node, form: Option.none(), props: Option.none() }
+    const none: BlockRead = { node, form: Option.none(), props: Option.none(), problems: [] }
     // The parser found errors in it: the block is Misconfigured, and nothing more is read.
     if (node._tag === "Misconfigured") return Effect.succeed(none)
     const { props } = node
@@ -1104,27 +1129,37 @@ const readBlocks = Effect.fnUntraced(function* (
         return Effect.succeed(withShownProps(document, none))
       case "form":
         return Effect.map(
-          readForm(document, node, node.block.fields(props, texts.get(node.index) ?? NO_FILES)),
+          readForm(
+            document,
+            node,
+            withPatternScope(patterns, () =>
+              node.block.fields(props, texts.get(node.index) ?? NO_FILES),
+            ),
+          ),
           (formRead) =>
             withShownProps(
               document,
               withOutputFields(document, formRead, node.block.outputs(props)),
             ),
         )
-      case "task":
+      case "task": {
+        const fields = node.block.fields
         return Effect.map(
-          node.block.fields === undefined
+          fields === undefined
             ? Effect.succeed(readProps(document, node))
             : Effect.map(
                 readForm(
                   document,
                   node,
-                  node.block.fields(props, texts.get(node.index) ?? NO_FILES),
+                  withPatternScope(patterns, () =>
+                    fields(props, texts.get(node.index) ?? NO_FILES),
+                  ),
                 ),
                 (formRead) => withShownProps(document, formRead),
               ),
           (taskRead) => withNextRunShown(document, taskRead, node, texts.get(node.index)),
         )
+      }
       case "display":
         return Effect.succeed(readProps(document, node))
     }
@@ -1138,7 +1173,7 @@ const readBlocks = Effect.fnUntraced(function* (
   const indices = blockIndicesOf(document)
   const checked = read.map((blockRead) => withKeyedReads(document, blockRead, forms, indices))
   return {
-    document: { ...document, blocks: checked.map(({ node }) => node) },
+    document: { ...document, blocks: withProblems(document, checked) },
     forms: formsOf(checked),
     props: new Map(
       checked.flatMap(({ node, props }) =>
@@ -1161,21 +1196,26 @@ const readForm = (
   Effect.match(fields, {
     onSuccess: (spec) =>
       Result.match(makeForm(spec), {
-        onSuccess: (form) => ({ node, form: Option.some(form), props: Option.none() }),
+        onSuccess: (form) => ({
+          node,
+          form: Option.some(form),
+          props: Option.none(),
+          problems: [],
+        }),
         onFailure: (problems) => ({
-          node: problems
-            .map((problem) => openError(document, node, problem))
-            .reduce(withError, node),
+          node,
           form: Option.none(),
           props: Option.none(),
+          problems: problems.map((problem) => openProblem(document, node, problem)),
         }),
       }),
     onFailure: (errors) => ({
-      node: errors
-        .map(({ message, prop, at }) => openError(document, node, message, { prop, at }))
-        .reduce(withError, node),
+      node,
       form: Option.none(),
       props: Option.none(),
+      problems: errors.map(({ message, prop, at }) =>
+        openProblem(document, node, message, { prop, at }),
+      ),
     }),
   })
 
@@ -1190,24 +1230,30 @@ function withOutputFields(
 ): BlockRead {
   if (Option.isNone(read.form)) return read
   const fields = read.form.value.map(({ field }) => field.name)
-  const errors = Object.entries(outputs).flatMap(([output, { field }]) => {
-    if (fields.includes(field)) return []
-    const suggestion = nearest(field, fields)
-    const has =
-      fields.length > 0
-        ? `Its fields: ${fields.map((name) => said(name)).join(", ")}.`
-        : "It has no fields."
-    return [
-      openError(
-        document,
-        read.node,
-        `The output "${said(output)}" carries the field "${said(field)}", which the form does not have. ${has}`,
-        suggestion === undefined ? {} : { suggestion: said(suggestion) },
-      ),
-    ]
-  })
-  if (errors.length === 0) return read
-  return { node: errors.reduce(withError, read.node), form: Option.none(), props: Option.none() }
+  const named = new Set(fields)
+  const has =
+    fields.length > 0
+      ? `Its fields: ${fields.map((name) => said(name)).join(", ")}.`
+      : "It has no fields."
+  const problems = Object.entries(outputs).flatMap(([output, { field }]) =>
+    named.has(field)
+      ? []
+      : [
+          openProblem(
+            document,
+            read.node,
+            `The output "${said(output)}" carries the field "${said(field)}", which the form does not have. ${has}`,
+            {
+              suggestion: () => {
+                const near = nearest(field, fields)
+                return near === undefined ? undefined : said(near)
+              },
+            },
+          ),
+        ],
+  )
+  if (problems.length === 0) return read
+  return { node: read.node, form: Option.none(), props: Option.none(), problems }
 }
 
 /** The type of a field that is no map, with its article, as a message names it. */
@@ -1237,7 +1283,7 @@ function withKeyedReads(
   indices: ReadonlyMap<BlockId, number>,
 ): BlockRead {
   const { node } = read
-  if (node._tag === "Misconfigured") return read
+  if (node._tag === "Misconfigured" || read.problems.length > 0) return read
   const given = new Set(node.inputs.map(({ path }) => path))
   const viewed = (viewDataOf(node.block)?.templates?.(node.props) ?? []).flatMap((text) =>
     templateReferences(text).flatMap((ref) => (ref._tag === "Input" ? [ref.path] : [])),
@@ -1249,30 +1295,30 @@ function withKeyedReads(
     ),
   ]
   const lastFirst = [...inputsReadBy(node, indices).map(({ index }) => index), node.index].reverse()
-  const errors = reads.flatMap((written) => {
+  const problems = reads.flatMap((written) => {
     const [name = "", ...keys] = written.path.split(".")
     if (keys.length === 0) return []
     for (const index of lastFirst) {
       const field = forms.get(index)?.find((entry) => entry.field.name === name)?.field
       const form = document.blocks[index]
       if (field === undefined || form === undefined) continue
-      return field.type === "map" ? [] : [keyedReadError(document, node, written, field, form)]
+      return field.type === "map" ? [] : [keyedReadProblem(document, node, written, field, form)]
     }
     return []
   })
-  return errors.length === 0
+  return problems.length === 0
     ? read
-    : { node: errors.reduce(withError, node), form: Option.none(), props: Option.none() }
+    : { node, form: Option.none(), props: Option.none(), problems }
 }
 
-/** The error `withKeyedReads` gives for `written`, which reads a key of `field` of `form`. */
-function keyedReadError(
+/** The problem `withKeyedReads` finds in `written`, which reads a key of `field` of `form`. */
+function keyedReadProblem(
   document: RunbookDocument,
   node: ConfiguredNode,
   written: WrittenInput,
   field: Exclude<Field, { readonly type: "map" }>,
   form: BlockNode,
-): ConfigError {
+): FoundError {
   const { path, prop, span, inFile } = written
   const where =
     inFile !== undefined
@@ -1283,7 +1329,7 @@ function keyedReadError(
   // A name is what the author wrote, of any length: each is quoted (`said`), the field's name and its keys apart.
   const name = said(field.name)
   const quoted = `${name}.${said(path.slice(field.name.length + 1))}`
-  return openError(
+  return openProblem(
     document,
     node,
     `${where} reads {{ .inputs.${quoted} }}, but ${name} is ${KEYLESS_TYPE[field.type]} field of ${blockName(form)}, and only a map field has keys. Read {{ .inputs.${name} }}, or make ${name} a map field.`,
@@ -1309,18 +1355,18 @@ const sentProps = (block: AnyBlock, props: unknown) =>
 
 function readProps(document: RunbookDocument, node: ConfiguredNode): BlockRead {
   return Result.match(sentProps(node.block, node.props), {
-    onSuccess: (props) => ({ node, form: Option.none(), props: Option.some(props) }),
+    onSuccess: (props) => ({ node, form: Option.none(), props: Option.some(props), problems: [] }),
     onFailure: (error) => ({
-      node: withError(
-        node,
-        openError(
+      node,
+      form: Option.none(),
+      props: Option.none(),
+      problems: [
+        openProblem(
           document,
           node,
           `Runbooks could not send <${node.tag}>'s props to the window (${error.message.replace(/\s+/g, " ")}). This is a bug in Runbooks, not in the runbook.`,
         ),
-      ),
-      form: Option.none(),
-      props: Option.none(),
+      ],
     }),
   })
 }
@@ -1332,7 +1378,7 @@ function readProps(document: RunbookDocument, node: ConfiguredNode): BlockRead {
  * props it shows, is as it was.
  */
 function withShownProps(document: RunbookDocument, read: BlockRead): BlockRead {
-  if (read.node._tag === "Misconfigured") return read
+  if (read.node._tag === "Misconfigured" || read.problems.length > 0) return read
   const shown = shownPropsOf(read.node.block)
   if (shown.length === 0) return read
   const sent = readProps(document, read.node)
@@ -1353,8 +1399,8 @@ const propsIn = (props: Schema.Json): EncodedProps =>
 const pickedProps = (props: Schema.Json, names: ReadonlyArray<string>): EncodedProps =>
   Object.fromEntries(Object.entries(propsIn(props)).filter(([name]) => names.includes(name)))
 
-/** A configuration error the engine found in a block when the session opened. */
-const openError = (
+/** A configuration error the engine found in a block when the session opened, to be listed or counted. */
+const openProblem = (
   document: RunbookDocument,
   node: BlockNode,
   message: string,
@@ -1365,24 +1411,53 @@ const openError = (
     span,
   }: {
     readonly prop?: string
-    readonly suggestion?: string
+    readonly suggestion?: NonNullable<FoundError["suggestion"]>
     /** In a file the block names, rather than at the block: `PropError.at`. */
     readonly at?: PropError["at"]
     /** In the runbook, at this span rather than the block's. */
     readonly span?: Span
   } = {},
-) =>
-  new ConfigError({
-    code: "badProp",
-    message,
-    location: {
-      file: at === undefined ? document.file : namedFileLocation(document.file, at.file),
-      span: at === undefined ? (span ?? node.span) : pointSpan(at.line, at.column),
-      block: { tag: node.tag, ...(node.idAsWritten === undefined ? {} : { id: node.idAsWritten }) },
-      ...(prop === undefined ? {} : { prop }),
-    },
-    ...(suggestion === undefined ? {} : { suggestion }),
+): FoundError => ({
+  code: "badProp",
+  message,
+  location: {
+    file: at === undefined ? document.file : namedFileLocation(document.file, at.file),
+    span: at === undefined ? (span ?? node.span) : pointSpan(at.line, at.column),
+    block: { tag: node.tag, ...(node.idAsWritten === undefined ? {} : { id: node.idAsWritten }) },
+    ...(prop === undefined ? {} : { prop }),
+  },
+  ...(suggestion === undefined ? {} : { suggestion }),
+  index: node.index,
+})
+
+/**
+ * The nodes of `read`, each with the errors found reading it after the
+ * parser's. The document lists `MAX_ERRORS` in all, the parser's first, in
+ * file order, and one that counts the rest; a block with a problem and
+ * none listed has that one (`FoundErrors`).
+ */
+function withProblems(
+  document: RunbookDocument,
+  read: ReadonlyArray<BlockRead>,
+): ReadonlyArray<BlockNode> {
+  const parsed = new Set(
+    document.blocks.flatMap((node) => (node._tag === "Misconfigured" ? node.errors : [])),
+  )
+  const found = new FoundErrors(document.file, Math.max(0, MAX_ERRORS - parsed.size))
+  for (const { problems } of read) for (const problem of problems) found.add(problem)
+  const { errors, more } = found.list()
+  const own = new Map<number, ConfigError[]>()
+  for (const { error, index } of errors) {
+    if (index === undefined) continue
+    const list = own.get(index)
+    if (list === undefined) own.set(index, [error])
+    else list.push(error)
+  }
+  return read.map(({ node }) => {
+    const listed = (own.get(node.index) ?? []).reduce(withError, node)
+    return more?.blocks.has(node.index) === true ? withError(listed, more.error) : listed
   })
+}
 
 /** A file a task runs as a script, with the text the session holds of it. */
 interface HeldScriptFile {
@@ -1462,19 +1537,18 @@ function withNextRunShown(
   task: ConfiguredNode<"task">,
   files: RunbookTexts | undefined,
 ): BlockRead {
-  if (read.node._tag === "Misconfigured") return read
+  if (read.node._tag === "Misconfigured" || read.problems.length > 0) return read
   const scripts = nextRunScriptsOf(task, files ?? NO_FILES)
   if (scripts.length === 0) return read
   const problems = nextRunProblems(scripts, read.node.shared.env ?? {})
   if (problems.length === 0) return read
   return {
-    node: problems
-      .map(({ message, prop }) =>
-        openError(document, read.node, message, prop === undefined ? {} : { prop }),
-      )
-      .reduce(withError, read.node),
+    node: read.node,
     form: Option.none(),
     props: Option.none(),
+    problems: problems.map(({ message, prop }) =>
+      openProblem(document, read.node, message, prop === undefined ? {} : { prop }),
+    ),
   }
 }
 
@@ -1679,6 +1753,7 @@ function inputsReadBy(node: BlockNode, indices: ReadonlyMap<BlockId, number>): S
 }
 
 function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
+  const outside = readersOfOutsideState(document)
   const ids = new Map<number, BlockId>()
   for (const node of document.blocks) if (node.id !== undefined) ids.set(node.index, node.id)
   const indices = blockIndicesOf(document)
@@ -1723,6 +1798,7 @@ function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
         waits,
         reads,
         readsOutputs,
+        readsOutsideState: outside.has(node.index),
         runnable: runnableOf(node),
         formOutputs: formOutputsOf(node),
       },
@@ -1978,6 +2054,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       awaitsCheck:
         state._tag === "Done" &&
         Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
+      fromEarlierRun: true,
     }
   }
   switch (saved._tag) {
@@ -2560,7 +2637,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
   const tally = yield* SessionWork
-  const opening = yield* readBlocks(options.runbook.document, options.runbook.texts)
+  const opening = yield* readBlocks(
+    options.runbook.document,
+    options.runbook.texts,
+    options.runbook.patterns,
+  )
   // What the session holds of its runbook: what it opened, until it reloads (`reload`).
   let document = opening.document
   let texts = options.runbook.texts
@@ -2920,7 +3001,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const record = recordAt(slot.index)
     const { form } = record
     const values = resume?.values.get(slot.id)
-    if (values !== undefined && form !== undefined) form.now = restoreValues(form.now, values)
+    if (values !== undefined && form !== undefined) form.now = resumeValues(form.now, values)
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
     // A resumed session saved the form as it was, not as it was submitted, so that is what its latest Submit took.
@@ -3676,6 +3757,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         })
       },
       render: renderOfValue(index),
+      fromEarlierRun: (block) => {
+        const slot = slots.find((candidate) => candidate.id === block)
+        return slot !== undefined && earlierRunOf(slot)
+      },
       // As `field` and `output` find them: the last form read that has the field, the block's declaration.
       sensitive: (named) => {
         if (node === undefined) return false
@@ -5349,6 +5434,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
     outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
 
+  /**
+   * Whether the outputs the task in `slot` publishes are an earlier session's
+   * run's, and it read state outside the session: a script task whose
+   * resumed run, or the run a cancelled rerun of it kept, gave outputs
+   * (`BlockView.fromEarlierRun`).
+   */
+  const earlierRunOf = (slot: Slot): boolean => {
+    const run = runAt(slot.index)
+    return (
+      slot.readsOutsideState && run?.fromEarlierRun === true && (outputsOfRun(run)?.size ?? 0) > 0
+    )
+  }
+
   /** The outputs the task at `index` kept of its done run when a rerun was cancelled. */
   const keptAt = (index: number): ReadonlyMap<string, Held<string>> | undefined => {
     const state = runAt(index)?.state
@@ -5508,6 +5606,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             branch: state.branch,
           })),
         }
+        run.fromEarlierRun = false
         if (isCurrent(run))
           emit({
             _tag: "OutputsPublished",
@@ -5518,6 +5617,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const error = taskErrorOf(exit.cause)
         const kept = error._tag === "TaskCancelled" ? state.kept : Option.none()
         run.state = { _tag: "Failed", error, kept }
+        run.fromEarlierRun &&= Option.isSome(kept)
         if (Option.isSome(kept) && isCurrent(run))
           emit({ _tag: "OutputsPublished", block: run.slot.id, outputs: outputsView(kept.value) })
       }
@@ -5791,6 +5891,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             filesTruncated: false,
             findings: undefined,
             awaitsCheck: false,
+            fromEarlierRun: previous?.fromEarlierRun === true,
             state: {
               _tag: "Running",
               scope: runScope,
@@ -6112,6 +6213,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
           ...published,
           ...(keptOutputs ? { keptOutputs } : {}),
+          ...(earlierRunOf(slot) ? { fromEarlierRun: true as const } : {}),
           ...fields,
           ...(run === undefined || run.files.size === 0
             ? {}
@@ -6185,7 +6287,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
         const sizesBefore = storeSizes()
 
-        const read = yield* readBlocks(next.document, next.texts)
+        const read = yield* readBlocks(next.document, next.texts, next.patterns)
         const nextSlots = slotsOf(read.document)
         const nextCredentialSlots = credentialSlotsOf(nextSlots)
         const nextFileHashes = fileHashesOf(read.document)

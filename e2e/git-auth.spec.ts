@@ -393,9 +393,10 @@ test.describe("GitAuth in the window", () => {
       await expect(field).toBeFocused()
       await expect(field).toHaveAttribute("placeholder", "github.example.com")
 
-      // What isn't a host is refused at the field, quoting none of it, and nothing is sent.
-      await token.fill(TYPED)
+      // What isn't a host is refused at the field, quoting none of it, and nothing is sent. The
+      // token is typed after the host: one typed before it goes when the host's text changes.
       await field.fill("not a host")
+      await token.fill(TYPED)
       await git.getByRole("button", { name: "Authenticate" }).click()
       const refusal =
         "That is not a GitHub host, such as github.com, acme.ghe.com or github.example.com."
@@ -700,6 +701,113 @@ test.describe("GitAuth in the window", () => {
       // The stand-in got the token typed, once: gitlab.com was never the host.
       expect(forge.received.filter(({ url }) => url === "/api/v4/user")).toEqual([
         { method: "GET", url: "/api/v4/user", authorization: `Bearer ${TYPED}`, body: "" },
+      ])
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test("host picker: a token typed for one Instance URL goes when the URL's text changes, and the host gets only the token typed after it", async ({
+    launch,
+  }, testInfo) => {
+    const forge = await gitlabStandIn()
+    try {
+      const cli = cliStandIns(testInfo.outputPath("cli"), forge.host, { loggedIn: false })
+      cli.list(["gitlab.com"])
+      const { page } = await launch({
+        args: [GLAB_HOST_RUNBOOK],
+        env: { ...cli.env, NODE_EXTRA_CA_CERTS: forge.ca },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const gitlab = blockOf(page, "gitlab")
+      const instance = gitlab.getByRole("textbox", { name: "GitLab Instance URL" })
+      const token = gitlab.getByRole("textbox", { name: /^Personal Access Token/ })
+      const authenticate = gitlab.getByRole("button", { name: "Authenticate" })
+
+      // A token typed while the listed host shows is not sent to the URL typed in after it.
+      await token.fill(TYPED)
+      await expect(authenticate).toBeEnabled()
+      await instance.fill(forge.web)
+      await expect(token).toHaveValue("")
+      await expect(authenticate).toBeDisabled()
+
+      // Nor from one URL to another, nor back to a URL it was typed for.
+      await instance.fill("gitlab.one.example.com")
+      await token.fill(TYPED)
+      await instance.fill(forge.web)
+      await expect(token).toHaveValue("")
+      await token.fill(TYPED)
+      await instance.fill("gitlab.one.example.com")
+      await expect(token).toHaveValue("")
+      await instance.fill(forge.web)
+      await expect(token).toHaveValue("")
+      expect(forge.received).toEqual([])
+
+      // Blanks around the text change nothing, and the token typed for the URL goes to it alone.
+      await token.fill(TYPED)
+      await instance.fill(` ${forge.web} `)
+      await expect(token).toHaveValue(TYPED)
+      await authenticate.click()
+      await expect(gitlab.getByText("Signed in.")).toBeVisible()
+      expect(forge.received.filter(({ url }) => url === "/api/v4/user")).toEqual([
+        { method: "GET", url: "/api/v4/user", authorization: `Bearer ${TYPED}`, body: "" },
+      ])
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test("other instance: a token typed for one host goes when the host's text changes, and the host gets only the token typed after it", async ({
+    launch,
+  }, testInfo) => {
+    const forge = await forgeStandIn(({ method, url }) =>
+      method === "GET" && url === "/api/v3/user"
+        ? [200, { login: "octo-e2e", name: "Octo E2E" }]
+        : [404, { message: "Not Found" }],
+    )
+    try {
+      const cliConfig = testInfo.outputPath("cli-config")
+      fs.mkdirSync(cliConfig, { recursive: true })
+      const { page } = await launch({
+        args: [testdata("other-instance")],
+        env: {
+          FORGE: forge.host,
+          NODE_EXTRA_CA_CERTS: forge.ca,
+          GH_CONFIG_DIR: cliConfig,
+          GLAB_CONFIG_DIR: cliConfig,
+          ...DECOYS,
+        },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+      const git = blockOf(page, "git")
+      await git.getByRole("tab", { name: "Personal Access Token" }).click()
+      const token = git.getByRole("textbox", { name: /^Personal Access Token/ })
+      const authenticate = git.getByRole("button", { name: "Authenticate" })
+      await git.getByLabel("GitHub host:").selectOption({ label: "Other instance…" })
+      const field = git.getByRole("textbox", { name: "GitHub host" })
+
+      // A token typed for one host typed, and the stand-in's typed in after it, is not sent to it.
+      await field.fill("ghe.one.example.com")
+      await token.fill(TYPED)
+      await expect(authenticate).toBeEnabled()
+      await field.fill(forge.web)
+      await expect(token).toHaveValue("")
+      await expect(authenticate).toBeDisabled()
+      // Edited back, and on again: the token does not come back.
+      await field.fill("ghe.one.example.com")
+      await expect(token).toHaveValue("")
+      await field.fill(forge.web)
+      await expect(token).toHaveValue("")
+      expect(forge.received).toEqual([])
+
+      // Typed after the host, it goes to that host alone.
+      await token.fill(TYPED)
+      await authenticate.click()
+      await expect(git.getByText("Signed in.")).toBeVisible()
+      expect(forge.received).toEqual([
+        { method: "GET", url: "/api/v3/user", authorization: `Bearer ${TYPED}`, body: "" },
       ])
     } finally {
       await forge.close()

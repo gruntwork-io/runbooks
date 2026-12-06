@@ -248,7 +248,7 @@ inputs:
   config.Enabled: true          # boolean literal
 ```
 
-A value its variable's type refuses, such as text for a `list` variable, leaves the block needing input, as it would in the app's form. A step that expects that block to fail passes. Otherwise the step of that block, or of a block waiting for it, fails and names the input and why: `show: Expected success, got blocked: Waiting for config. The test's input config.Tags is invalid: Expected a list.`
+A value its variable's type refuses, such as text for a `list` variable, or one that breaks a [validation](/authoring/boilerplate/#validation-types) such as `length(1, 64)`, leaves the block needing input, as it would in the app's form. A step that expects that block to fail passes. Otherwise the step of that block, or of a block waiting for it, fails and names the input and why: `show: Expected success, got blocked: Waiting for config. The test's input config.Tags is invalid: Expected a list.`
 
 #### Fuzz values
 

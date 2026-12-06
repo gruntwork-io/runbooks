@@ -76,6 +76,7 @@
     "terraform",
     "terragrunt",
     "testdata",
+    "tfvars",
     "tofu",
     "tokeninfo",
     "Unencodable",

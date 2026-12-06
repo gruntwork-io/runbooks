@@ -128,6 +128,11 @@ test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
       expect({ others }).toEqual({ others: [] })
       expect(policy).toMatch(/(^|; )script-src 'self'(;|$)/)
       expect(policy).not.toContain("'unsafe-eval'")
+      // A worker's script is a file of the page's own (the Files cards'
+      // colours, files/syntaxWorker.ts): script-src 'self' allows it, and
+      // no worker-src or blob: widens that.
+      expect(policy).not.toContain("worker-src")
+      expect(policy).not.toContain("blob:")
     })
   })
 

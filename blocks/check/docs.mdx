@@ -308,6 +308,8 @@ echo "account_id=$ACCOUNT_ID" >> "$RUNBOOK_OUTPUT"
 
 The rules are a Command's: only declared outputs are kept and can be read, a declared output the script never writes fails the block that reads it, and Runbooks reads the file when the script exits 0 or 2, so a check that ends with a warning keeps its outputs. See [Block outputs](/authoring/blocks/command/#block-outputs) in the Command block docs for the format, and [Block outputs](/authoring/inputs-and-outputs/#block-outputs) in Inputs and outputs.
 
+A resumed session gives the outputs of a check that read a sign-in or a repository, with `envFrom` or `repository`, the badge **From an earlier run: run again to refresh**, as it does a Command's. See [Outputs from an earlier run](/authoring/inputs-and-outputs/#outputs-from-an-earlier-run).
+
 ## Capturing output files
 
 A check script can write to `$GENERATED_FILES` and read `$REPO_FILES` the same way a command script does. Files in `$GENERATED_FILES` are kept when the check exits 0 or 2. See [Capturing output files](/authoring/blocks/command/#capturing-output-files).

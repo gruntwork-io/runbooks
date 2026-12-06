@@ -2909,3 +2909,9 @@ describe("AzureAuth after the system's trust store is read again", () => {
     expect(seen).toEqual({ configured: [null, "/data/plugins-ca-bundle-1.pem"], started: 2 })
   })
 })
+
+describe("AzureAuth and the outputs of a resumed script", () => {
+  it("declares that its login stands for something outside the session, so a resumed script that read it is marked as from an earlier run", () => {
+    expect(azureAuth.outsideState).toBe(true)
+  })
+})

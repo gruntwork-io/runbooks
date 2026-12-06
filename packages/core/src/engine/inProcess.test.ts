@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { readFileSync } from "node:fs"
 import { inspect } from "node:util"
 import {
@@ -38,6 +38,8 @@ import {
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
 import type { ProviderConfig, ProviderInfo } from "../credential/provider.ts"
+import * as configErrorModule from "../document/configError.ts"
+import { MAX_ERRORS } from "../document/configError.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { CliInstaller } from "../domain/system/cliInstaller.ts"
 import { PathPicker } from "../domain/system/pathPicker.ts"
@@ -366,6 +368,36 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     runbookFiles: () => [],
     provides: [],
     effects: [],
+  }),
+  /** A form whose `count` fields each have a problem, as a `boilerplate.yml` of that many wrong fields has. */
+  ManyBad: defineForm({
+    name: "ManyBad",
+    since: "0.1.0",
+    class: "form",
+    props: Schema.Struct({ count: Schema.Number, file: Schema.optionalKey(Schema.String) }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["values"],
+    effects: [],
+    outputs: () => ({}),
+    fields: ({ count, file = "form.yml" }) =>
+      Effect.fail([
+        new PropError({
+          prop: "path",
+          message: "Problem 1",
+          at: { file, line: 1, column: 1 },
+        }),
+        ...Array.from(
+          { length: count - 1 },
+          (_, index) =>
+            new PropError({
+              prop: "path",
+              message: `Problem ${index + 2}`,
+              at: { file, line: index + 2, column: 1 },
+            }),
+        ),
+      ]),
   }),
   /** A form whose fields cannot be read, as a template whose `boilerplate.yml` is missing. */
   BadForm: defineForm({
@@ -2219,6 +2251,73 @@ describe("the session's document", () => {
       }),
     )
   })
+
+  // The session reads each form when it opens, before the person trusts the
+  // runbook, and a form's file may hold a MiB of problems.
+  describe("the errors the engine finds when a session opens", () => {
+    /** The errors of each block of `runbook`, as a window is sent them, and how many errors were built. */
+    const opening = async (runbook: string) => {
+      const Original = configErrorModule.ConfigError
+      const spy = spyOn(configErrorModule, "ConfigError").mockImplementation(((
+        ...args: ConstructorParameters<typeof Original>
+      ) => Reflect.construct(Original, args)) as never)
+      try {
+        return await withClients({ runbook }, ({ person }) =>
+          Effect.gen(function* () {
+            const { session } = yield* opened(person)
+            // Before the client decodes the document it asks for, which builds the errors it is sent.
+            const built = spy.mock.calls.length
+            const { blocks } = yield* person.GetDocument({ session })
+            return {
+              blocks: blocks.map((block) =>
+                block._tag === "Misconfigured" ? block.errors : undefined,
+              ),
+              built,
+            }
+          }),
+        )
+      } finally {
+        spy.mockRestore()
+      }
+    }
+
+    it("lists the first 100 of a form's problems, builds no more, and counts the rest", async () => {
+      const { blocks, built } = await opening('<ManyBad id="many" count={20000} />')
+      expect(built).toBeLessThanOrEqual(MAX_ERRORS + 2)
+      const [errors] = blocks
+      expect(errors).toHaveLength(MAX_ERRORS + 1)
+      expect(errors?.slice(0, MAX_ERRORS).map((error) => error.location.span.start.line)).toEqual(
+        Array.from({ length: MAX_ERRORS }, (_, index) => 1 + index),
+      )
+      expect(errors?.at(-1)?.message).toBe(
+        `And ${20000 - MAX_ERRORS} more errors from here on, not listed one by one.`,
+      )
+    })
+
+    it("lists the parser's errors first, and the engine's in the room that is left", async () => {
+      const bad = Array.from({ length: 60 }, (_, index) => `<Run id="r${index}" args="x" />`)
+      const { blocks } = await opening([...bad, '<ManyBad id="many" count={100} />'].join("\n\n"))
+      const listed = blocks.flatMap((errors) => errors ?? [])
+      expect(new Set(listed).size).toBe(MAX_ERRORS + 1)
+      expect(blocks.at(-1)).toHaveLength(MAX_ERRORS - 60 + 1)
+      expect(blocks.at(-1)?.at(-1)?.message).toBe(
+        "And 60 more errors from here on, not listed one by one.",
+      )
+    })
+
+    it("keeps a form misconfigured whose problems were not listed, and says why", async () => {
+      const { blocks } = await opening(
+        [
+          '<ManyBad id="first" count={150} file="a.yml" />',
+          '<ManyBad id="second" count={5} file="b.yml" />',
+        ].join("\n\n"),
+      )
+      expect(blocks[0]).toHaveLength(MAX_ERRORS + 1)
+      expect(blocks[1]?.map((error) => error.message)).toEqual([
+        `And ${150 - MAX_ERRORS + 5} more errors from here on, not listed one by one.`,
+      ])
+    })
+  })
 })
 
 describe("the in-process transport's caller", () => {
@@ -2299,6 +2398,7 @@ describe("agent access", () => {
       }),
       GetSettings: agent.GetSettings(),
       ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
+      HideInRunbook: agent.HideInRunbook({ session, key: "welcome" }),
       WatchSettings: Stream.runCollect(agent.WatchSettings()),
       WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
       WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
@@ -2382,6 +2482,41 @@ describe("agent access", () => {
   })
 })
 
+describe("hiding a key in a runbook", () => {
+  it("hides it in the runbook the session has open, as the person asks, and names a session it does not have", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        const answer = yield* person.HideInRunbook({ session: view.session, key: "welcome" })
+        expect(answer._tag === "Changed" && answer.settings.settings.hiddenInRunbooks).toEqual([
+          { runbook: view.path, keys: ["welcome"] },
+        ])
+        expect((yield* person.GetSettings()).settings.hiddenInRunbooks).toEqual([
+          { runbook: view.path, keys: ["welcome"] },
+        ])
+        expect(
+          yield* Effect.flip(person.HideInRunbook({ session: sessionId("gone"), key: "welcome" })),
+        ).toMatchObject({ _tag: "UnknownSession", session: "gone" })
+      }),
+    )
+  })
+})
+
+describe("the runbooks a person hid keys in", () => {
+  it("are not an agent's to read: its settings have no runbook paths", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        yield* person.HideInRunbook({ session: view.session, key: "welcome" })
+        expect((yield* agent.GetSettings()).settings.hiddenInRunbooks).toEqual([])
+        const watched = yield* agent.WatchSettings().pipe(Stream.take(1), Stream.runCollect)
+        expect(watched.map(({ settings }) => settings.hiddenInRunbooks)).toEqual([[]])
+        expect((yield* agent.GetSettings()).settings.agentAccess).toBe(true)
+      }),
+    )
+  })
+})
+
 describe("the in-process transport's lifetime", () => {
   it("ends every session's events, every settings watch and every window and app command watch, when the engine closes", async () => {
     await Effect.runPromise(
@@ -2460,6 +2595,7 @@ const UNUSED = {
   ResolveApproval: unused,
   GetSettings: unused,
   ChangeSettings: unused,
+  HideInRunbook: unused,
   WatchSettings: () => Stream.die("not used in this test"),
   WatchAgentListener: () => Stream.die("not used in this test"),
   WatchLoginPath: () => Stream.die("not used in this test"),

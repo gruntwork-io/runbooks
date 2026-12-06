@@ -1460,3 +1460,9 @@ describe("GoogleAuth's title", () => {
     expect(seen.configures).toBe(1)
   })
 })
+
+describe("GoogleAuth and the outputs of a resumed script", () => {
+  it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
+    expect(googleAuth.outsideState).toBeUndefined()
+  })
+})

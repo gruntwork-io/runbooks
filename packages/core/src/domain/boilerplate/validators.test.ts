@@ -74,7 +74,7 @@ describe("validateVariableValue", () => {
       validations: [{ kind: "digit" as const }, length(2, 4)],
     }
     expect(validateVariableValue(variable, 8080)).toBeUndefined()
-    expect(validateVariableValue(variable, 80800)).toBe("Must be between 2 and 4 characters")
+    expect(validateVariableValue(variable, 80800)).toBe("Must be 2 to 4 characters long")
   })
 
   it("ignores custom rules", () => {
@@ -91,7 +91,7 @@ describe("validateVariableValue", () => {
     }
     const version = { name: "version", validations: [{ kind: "semver" as const }] }
     expect(validateVariableValue(code, "")).toBe("code is required")
-    expect(validateVariableValue(code, "abc")).toBe("Must match pattern: ^[A-Z]{3}$")
+    expect(validateVariableValue(code, "abc")).toBe("Must match ^[A-Z]{3}$")
     expect(validateVariableValue(code, "ABC")).toBeUndefined()
     expect(validateVariableValue(version, "1.2")).toBe(
       "Must be a valid semantic version (e.g., 1.2.3)",
@@ -120,26 +120,71 @@ describe("a regex rule", () => {
     })
     expect(problems).toEqual([])
     expect(spec.fields.map((field) => validateVariableValue(field, "!!!"))).toEqual(
-      written.map((pattern) => `Must match pattern: ${pattern}`),
+      written.map((pattern) => `Must match ${pattern}`),
     )
   })
 
   it("matches its pattern anywhere in the value unless it is anchored", () => {
     const rule = { name: "x", validations: [regexOf("[0-9]")] }
     expect(validateVariableValue(rule, "ab1")).toBeUndefined()
-    expect(validateVariableValue(rule, "abc")).toBe("Must match pattern: [0-9]")
+    expect(validateVariableValue(rule, "abc")).toBe("Must match [0-9]")
   })
 })
 
 describe("a length rule", () => {
-  it("takes a value from its least length to its greatest", () => {
-    const rule = { name: "x", validations: [length(2, 5)] }
-    expect(
-      ["a", "abcde", "a".repeat(40)].map((value) => validateVariableValue(rule, value)),
-    ).toEqual([
-      "Must be between 2 and 5 characters",
-      undefined,
-      "Must be between 2 and 5 characters",
-    ])
+  it("takes a value from its least length to its greatest, and says what length it wants", () => {
+    const check = (min: number, max: number, value: unknown) =>
+      validateVariableValue({ name: "x", validations: [length(min, max)] }, value)
+    expect(check(1, 64, "a".repeat(65))).toBe("Must be 1 to 64 characters long")
+    expect(check(1, 64, "a".repeat(64))).toBeUndefined()
+    expect(check(3, 3, "ab")).toBe("Must be exactly 3 characters long")
+    expect(check(1, 1, "ab")).toBe("Must be exactly 1 character long")
+    expect(check(0, 256, "a".repeat(257))).toBe("Must be at most 256 characters long")
+    expect(check(-1, 2, "abc")).toBe("Must be at most 2 characters long")
+  })
+
+  it("sets no limit with a bound of 0 or less, as Boilerplate does", () => {
+    const check = (min: number, max: number, value: string) =>
+      validateVariableValue({ name: "x", validations: [length(min, max)] }, value)
+    expect(check(0, 0, "a".repeat(1000))).toBeUndefined()
+    expect(check(-3, -1, "a".repeat(1000))).toBeUndefined()
+    expect(check(0, 3, "a".repeat(3))).toBeUndefined()
+  })
+
+  it("counts a text's UTF-8 bytes, as Boilerplate does", () => {
+    const variable = { name: "x", validations: [length(1, 4)] }
+    expect(validateVariableValue(variable, "abcd")).toBeUndefined()
+    expect(validateVariableValue(variable, "abcé")).toBe("Must be 1 to 4 characters long")
+    expect(validateVariableValue(variable, "😀")).toBeUndefined()
+    expect(validateVariableValue(variable, "é😀")).toBe("Must be 1 to 4 characters long")
+  })
+
+  it("counts a list's items and a map's entries, and leaves an empty one to the required check", () => {
+    const variable = { name: "x", validations: [length(1, 2)] }
+    expect(validateVariableValue(variable, ["a", "b"])).toBeUndefined()
+    expect(validateVariableValue(variable, ["a", "b", "c"])).toBe("Must have 1 to 2 items")
+    expect(validateVariableValue(variable, { a: 1, b: 2, c: 3 })).toBe("Must have 1 to 2 entries")
+    expect(validateVariableValue(variable, [])).toBeUndefined()
+    expect(validateVariableValue({ ...variable, required: true }, [])).toBe("x is required")
+    const one = { name: "x", validations: [length(0, 1)] }
+    expect(validateVariableValue(one, ["a", "b"])).toBe("Must have at most 1 item")
+    expect(validateVariableValue(one, { a: 1, b: 2 })).toBe("Must have at most 1 entry")
+    const exactly = { name: "x", validations: [length(2, 2)] }
+    expect(validateVariableValue(exactly, ["a"])).toBe("Must have exactly 2 items")
+  })
+
+  it("prefers a rule's own message", () => {
+    const variable = { name: "x", validations: [length(3, 24, "3 to 24 characters, please")] }
+    expect(validateVariableValue(variable, "ab")).toBe("3 to 24 characters, please")
+    expect(validateVariableValue({ ...variable }, ["a"])).toBe("3 to 24 characters, please")
+  })
+})
+
+describe("a regex rule against a list or a map", () => {
+  it("checks only text: a list's items and a map's entries are never matched", () => {
+    const variable = { name: "x", validations: [regexOf("^[a-z]+$")] }
+    expect(validateVariableValue(variable, "Abc")).toBe("Must match ^[a-z]+$")
+    expect(validateVariableValue(variable, ["Abc"])).toBeUndefined()
+    expect(validateVariableValue(variable, { Abc: "Abc" })).toBeUndefined()
   })
 })

@@ -6,6 +6,7 @@ import {
   FieldValue,
   isTemplateTrue,
   LengthRule,
+  MAX_PATTERN_CHARS,
   MAX_VALUE_DEPTH,
   PatternText,
   regexRule,
@@ -176,26 +177,41 @@ describe("Validation", () => {
     }>().not.toExtend<Validation>()
   })
 
-  it("gives a regex rule its pattern as written and that pattern compiled with no flags, and takes no arguments for any other kind", () => {
+  it("gives a JavaScript regex rule its pattern as written and that pattern compiled with no flags, and takes no arguments for any other kind", () => {
     const rule = Option.getOrThrow(regexRule("^[a-z]+/[a-z]+$", "Two words."))
-    expect([rule.kind, rule.pattern, rule.regexp.source, rule.regexp.flags, rule.message]).toEqual([
+    if (rule.syntax !== "javascript") throw new Error(`a ${rule.syntax} rule`)
+    expect([
+      rule.kind,
+      rule.syntax,
+      rule.pattern,
+      rule.regexp.source,
+      rule.regexp.flags,
+      rule.message,
+    ]).toEqual([
       "regex",
+      "javascript",
       "^[a-z]+/[a-z]+$",
       String.raw`^[a-z]+\/[a-z]+$`,
       "",
       "Two words.",
     ])
     expect(Option.isNone(regexRule("[0-9"))).toBe(true)
-    const written = { kind: "regex", pattern: "^[a-z]+$" }
+    const written = { kind: "regex", syntax: "javascript", pattern: "^[a-z]+$" }
     expect(strict(Validation, { ...written, regexp: /^[a-z]+$/ })).toBe("decoded")
     expect(strict(Validation, written)).not.toBe("decoded")
+    expect(strict(Validation, { kind: "regex", pattern: "^[a-z]+$", regexp: /^[a-z]+$/ })).not.toBe(
+      "decoded",
+    )
     // The text shown is the pattern matched.
     expect(strict(Validation, { ...written, regexp: /^[0-9]+$/ })).not.toBe("decoded")
     expect(strict(Validation, { ...written, regexp: /^[a-z]+$/i })).not.toBe("decoded")
+    // A JavaScript rule's is a RegExp, not any matcher.
+    expect(strict(Validation, { ...written, regexp: { test: () => true } })).not.toBe("decoded")
     expect(strict(Validation, { kind: "regex" })).not.toBe("decoded")
     // Only its schema makes one, so its RegExp is its pattern's.
     expectTypeOf<{
       readonly kind: "regex"
+      readonly syntax: "javascript"
       readonly pattern: string
       readonly regexp: RegExp
     }>().not.toExtend<Validation>()
@@ -203,6 +219,30 @@ describe("Validation", () => {
     expect(strict(Validation, { kind: "email", regexp: /x/ })).not.toBe("decoded")
     expect(strict(Validation, { kind: "email", pattern: /x/ })).not.toBe("decoded")
     expect(strict(Validation, { kind: "custom", args: [1] })).not.toBe("decoded")
+  })
+
+  it("gives a Go regex rule the pattern its author wrote and a matcher for it, made by the core", () => {
+    const written = { kind: "regex", syntax: "go", pattern: "(?i)^[[:alpha:]]+$" }
+    // This package takes any matcher: it can't load RE2, which makes the real one.
+    const matcher = { test: () => true, programSize: () => 3 }
+    expect(strict(Validation, { ...written, regexp: matcher })).toBe("decoded")
+    expect(strict(Validation, written)).not.toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: "^[a-z]+$" })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: {} })).not.toBe("decoded")
+    // A size is what the check of a long value reads, so a RegExp, which has none, is no matcher.
+    expect(strict(Validation, { ...written, regexp: { test: () => true } })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: /^[a-z]+$/ })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, syntax: "re2", regexp: matcher })).not.toBe("decoded")
+  })
+
+  it(`takes a pattern of at most ${MAX_PATTERN_CHARS} characters, in either syntax`, () => {
+    const regexp = { test: () => true, programSize: () => 3 }
+    const long = (syntax: string, length: number) =>
+      strict(Validation, { kind: "regex", syntax, pattern: "a".repeat(length), regexp })
+    expect(long("go", MAX_PATTERN_CHARS)).toBe("decoded")
+    expect(long("go", MAX_PATTERN_CHARS + 1)).not.toBe("decoded")
+    expect(Option.isSome(regexRule("a".repeat(MAX_PATTERN_CHARS)))).toBe(true)
+    expect(Option.isNone(regexRule("a".repeat(MAX_PATTERN_CHARS + 1)))).toBe(true)
   })
 })
 
