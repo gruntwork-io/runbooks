@@ -19,6 +19,7 @@
  */
 import { Predicate, Schema } from "effect"
 import { cutText } from "../../cut-text.ts"
+import { nestsTooDeeply, TOO_DEEP } from "./jsonLimits.ts"
 
 /** What a plan does to one resource. */
 export const PlanAction = Schema.Literals([
@@ -196,6 +197,18 @@ const addCounts = (a: PlanCounts, b: PlanCounts): Counting => ({
   forget: a.forget + b.forget,
   move: a.move + b.move,
 })
+
+/** A unit with no plan to show. */
+const unplannedUnit = (name: string): PlanUnit => ({
+  name,
+  planned: false,
+  counts: emptyCounts(),
+  resources: [],
+  outputs: [],
+})
+
+/** A unit whose plan file wasn't read, or couldn't be: `error` says why. */
+const unreadUnit = (name: string, error: string): PlanUnit => ({ ...unplannedUnit(name), error })
 
 // ---------------------------------------------------------------------------
 // Reading a plan
@@ -709,8 +722,13 @@ function countsOf(resources: readonly PlanResourceChange[]): PlanCounts {
   return counts
 }
 
-/** The summary of one unit's plan, given the JSON `show -json` printed for it. */
+/**
+ * The summary of one unit's plan, given the JSON `show -json` printed for
+ * it: a unit with an error when the plan nests deeper than `MAX_JSON_DEPTH`,
+ * which the reading below recurses through.
+ */
 export function summarizePlan(name: string, plan: { readonly [key: string]: unknown }): PlanUnit {
+  if (nestsTooDeeply(plan)) return unreadUnit(name, TOO_DEEP)
   const secrets = sensitiveValues(plan)
   const all = arrayAt(plan, "resource_changes")
     .filter(isObject)
@@ -796,18 +814,6 @@ export function unitNameOf(relativePath: string): string {
   const slash = relativePath.lastIndexOf("/")
   return bounded(slash >= 0 ? relativePath.slice(0, slash) : relativePath.replace(/\.json$/i, ""))
 }
-
-/** A unit with no plan to show. */
-const unplannedUnit = (name: string): PlanUnit => ({
-  name,
-  planned: false,
-  counts: emptyCounts(),
-  resources: [],
-  outputs: [],
-})
-
-/** A unit whose plan file wasn't read, or couldn't be: `error` says why. */
-const unreadUnit = (name: string, error: string): PlanUnit => ({ ...unplannedUnit(name), error })
 
 /**
  * What one file of the plan folder gives: a unit for a plan, or one that

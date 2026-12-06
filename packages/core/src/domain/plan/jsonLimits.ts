@@ -15,7 +15,7 @@
  */
 
 /** The most levels a plan file's JSON may nest. */
-export const MAX_JSON_DEPTH = 100
+const MAX_JSON_DEPTH = 100
 
 /** The most objects and lists a plan file's JSON may hold, nested or not. */
 const MAX_JSON_CONTAINERS = 4_000_000
@@ -60,4 +60,24 @@ export function unreadablePlanText(text: string): string | undefined {
     }
   }
   return undefined
+}
+
+/**
+ * Whether `value`, JSON as `JSON.parse` gives it, nests deeper than
+ * `MAX_JSON_DEPTH`: the same bound, on a value. It walks without
+ * recursing, holding one level's iterator at a time.
+ */
+export function nestsTooDeeply(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false
+  const open = [Object.values(value)[Symbol.iterator]()]
+  for (let level = open.at(-1); level !== undefined; level = open.at(-1)) {
+    const next = level.next()
+    if (next.done === true) {
+      open.pop()
+    } else if (typeof next.value === "object" && next.value !== null) {
+      if (open.length >= MAX_JSON_DEPTH) return true
+      open.push(Object.values(next.value)[Symbol.iterator]())
+    }
+  }
+  return false
 }
