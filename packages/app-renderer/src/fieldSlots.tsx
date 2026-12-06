@@ -17,6 +17,7 @@ import {
   useSyncExternalStore,
 } from "react"
 import { createPortal } from "react-dom"
+import { markedOneLine } from "@runbooks/core/protocol"
 import { makeStore, type Store } from "./store.ts"
 
 /** What the form's mounts and the views' slots have told each other, by field name. */
@@ -75,7 +76,9 @@ export function SlotMount({ field }: { readonly field: string }) {
       store.set({ ...store.get(), mounts: withEntry(store.get().mounts, field, undefined) })
     }
   }, [store, field, element])
-  return store === undefined ? null : <div ref={setElement} data-field-slot={field} />
+  return store === undefined ? null : (
+    <div ref={setElement} data-field-slot={markedOneLine(field)} />
+  )
 }
 
 /**

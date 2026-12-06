@@ -9,6 +9,8 @@
  *   the payload's, as JSON Schema, refusing a key the payload does not have.
  *   A call whose arguments do not decode is refused before the engine sees
  *   it, with every problem at its path, and no value under `values` quoted.
+ *   So is one that holds a mark such as `[U+00AD]` (`refusedMarks`): the
+ *   text a tool gave in place of a character no reader sees.
  * - A result's `structuredContent` is `{ result }`, the command's success as
  *   the protocol encodes it, and its output schema is that, so a field or an
  *   event the protocol gains reaches the tools with no edit here. Its text
@@ -207,7 +209,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "set_inputs",
       title: "Fill in a form",
       description:
-        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A field get_block shows with `setBy: \"person\"` is the person's to set, in the window: yours is not entered. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
+        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A value or name holding a mark such as `[U+00AD]` is refused: send U+00AD itself, not the text. A field get_block shows with `setBy: \"person\"` is the person's to set, in the window: yours is not entered. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
         LIMITS.maxRenderWaitMillis / 1000 +
         " seconds at most, with each field's error, the fields still rendering (`rendering`: get_block shows what they come to, and any error, once they end), the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
       hints: ENTER,

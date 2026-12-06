@@ -1751,7 +1751,8 @@ class Parse {
       const keys = path.map((segment) => (typeof segment === "object" ? segment.key : segment))
       const [head, ...rest] = keys.map(String)
       const prop = head ?? ""
-      const at = rest.length > 0 ? ` (at ${rest.join(".")})` : ""
+      // Each key is the author's: an env name, a key under a field.
+      const at = rest.length > 0 ? ` (at ${rest.map(said).join(".")})` : ""
       // In YAML children, each problem is an error of its own, at its own line.
       if (prop === childrenProp && yaml !== undefined && !skip.has(prop)) {
         const offset = nodeAt(yaml.doc.contents, keys.slice(1))?.range?.[0] ?? 0

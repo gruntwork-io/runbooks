@@ -36,6 +36,7 @@ import type {
   SessionId,
   SessionSummary,
 } from "@runbooks/core/protocol"
+import { markedOneLine } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
 import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
@@ -327,9 +328,9 @@ function SessionsList({
           <p className="sessions-quiet">No sessions match {query.trim()}.</p>
         ) : (
           groups.map((group) => (
-            <section key={group.path} aria-label={group.path}>
-              <h3 className="sessions-runbook" title={group.path}>
-                {group.path}
+            <section key={group.path} aria-label={markedOneLine(group.path)}>
+              <h3 className="sessions-runbook" title={markedOneLine(group.path)}>
+                {markedOneLine(group.path)}
               </h3>
               <ul>
                 {group.sessions.map((session) => (

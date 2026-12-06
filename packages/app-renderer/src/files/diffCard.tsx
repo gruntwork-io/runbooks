@@ -20,6 +20,7 @@ import { useState } from "react"
 import {
   type DiffLine,
   LIMITS,
+  markedOneLine,
   type RepositoryChange,
   type RepositoryDiff,
 } from "@runbooks/core/protocol"
@@ -80,8 +81,12 @@ export function Proportion({
   )
 }
 
-/** The id of a file's card, which a tree item scrolls to. */
-export const diffCardId = (path: string) => `diff-file-${path}`
+/**
+ * The id of a file's card, which a tree item scrolls to. An id is never
+ * drawn, so none needs a mark for a reader (see `cardId` in filesPanel.tsx,
+ * which marks its path the same way, for the same reasons).
+ */
+export const diffCardId = (path: string) => `diff-file-${markedOneLine(path)}`
 
 export function DiffCard({
   file,

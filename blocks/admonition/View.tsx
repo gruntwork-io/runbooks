@@ -10,6 +10,7 @@
  */
 import { AlertCircle, AlertTriangle, CheckCircle, Info, type LucideIcon, X } from "lucide-react"
 import { createElement, type ReactNode, useEffect, useState } from "react"
+import { markedOneLine } from "@runbooks/core/protocol"
 import { MarkdownChildren } from "@runbooks/ui/markdown-children"
 import type { AdmonitionProps, AdmonitionType } from "./block.ts"
 
@@ -147,7 +148,7 @@ export function AdmonitionView({
                 setPhase("confirmed")
               }}
             >
-              {props.confirmationText}
+              {markedOneLine(props.confirmationText)}
             </button>
             {key === undefined ? null : (
               // The box's own text colour, as its body's: muted text is under AA's 4.5 on a tinted box.

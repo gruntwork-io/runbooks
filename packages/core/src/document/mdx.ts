@@ -10,6 +10,7 @@ import remarkMdx from "remark-mdx"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
 import type { Position } from "./configError.ts"
+import { markedInvisible } from "./invisible.ts"
 
 /** The fields of the MDX mdast nodes the parser reads (mdast, mdast-util-mdx-jsx, mdast-util-mdx-expression). */
 export interface MdxNode {
@@ -154,9 +155,13 @@ function syntaxProblem(error: unknown): SyntaxProblem {
       "ruleId" in error && error.ruleId === "acorn" && error.cause instanceof Error
         ? error.cause.message
         : error.reason
-    return { reason, at: { line: Math.max(line, 1), column: Math.max(column, 1) } }
+    // It quotes the character it refuses, and the author's own words.
+    return {
+      reason: markedInvisible(reason),
+      at: { line: Math.max(line, 1), column: Math.max(column, 1) },
+    }
   }
-  return { reason: String(error), at: { line: 1, column: 1 } }
+  return { reason: markedInvisible(String(error)), at: { line: 1, column: 1 } }
 }
 
 /**
