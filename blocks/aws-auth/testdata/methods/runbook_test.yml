@@ -5,6 +5,7 @@ settings:
 tests:
   - name: offered methods
     env:
+      AWS_ACCESS_KEY_ID: AKIAFAKE0001
       AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
     steps:
       # A test can't type a secret: the blocks that look nowhere wait signed out.

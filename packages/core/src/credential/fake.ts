@@ -76,6 +76,12 @@ export interface FakeLogin {
   readonly fixedTargets?: true
   /** The type of credential it is, which `names.authType` gives a run as an output: `service_account`. */
   readonly authType?: string
+  /**
+   * What a run gets of each part `FakeScript.parts` lists when it signed in
+   * by a method: the access key id and session token of keys. A login found
+   * in a source gets the source's own.
+   */
+  readonly values?: { readonly [part: string]: string }
 }
 
 /** What a run gets under a field's names when no sign-in typed a value in the field (`FakeScript.fieldDefaults`). */
@@ -88,6 +94,33 @@ export interface FakeFieldDefault {
    * setting's. Absent, an empty field is as one left out.
    */
   readonly emptyAsksForNone?: true
+}
+
+/** A value beside the token that a run gets, and a detection source may hold (`FakeScript.parts`). */
+export interface FakePart {
+  /** A source that lacks it, or holds it empty, holds no login: detection finds nothing there. */
+  readonly required?: true
+  /** `env` marks it sensitive. */
+  readonly sensitive?: true
+  /** Where `env` sends it. Absent: the run's environment and the block's outputs. */
+  readonly to?: ReadonlyArray<"env" | "output">
+}
+
+/** The region a detection source holds in variables (`FakeScript.sourceRegion`). */
+export interface FakeSourceRegion {
+  /** The sign-in field it stands for: a run gets it under that field's names. */
+  readonly field: string
+  /** The variables an `env` source holds it in, under its prefix: the first one set is read. */
+  readonly env: ReadonlyArray<string>
+  /** The variables a `values` source holds it in: the first one set is read. */
+  readonly values: ReadonlyArray<string>
+  /**
+   * What the plugin refuses of a value, in the words of its refusal, which
+   * names `variable`, prefix included. None for one it takes. A source that
+   * holds a login with a region it refuses is skipped, and answers this if
+   * no other source finds one.
+   */
+  readonly refusal: (variable: string, value: string) => string | undefined
 }
 
 export interface FakeMethod {
@@ -215,6 +248,33 @@ export interface FakeScript {
    * which holds the token. Absent, the name `names.token` gives.
    */
   readonly tokenVariable?: string
+  /**
+   * Other variables a source may hold the token in, read after
+   * `tokenVariable` when it is unset or empty, as the Google plugin reads
+   * a bearer token in GOOGLE_OAUTH_ACCESS_TOKEN or CLOUDSDK_AUTH_ACCESS_TOKEN.
+   */
+  readonly moreTokenVariables?: ReadonlyArray<string>
+  /**
+   * By part, the values beside the token that `env` gives a run, under the
+   * names `names` gives the part: a login found in a source gets what the
+   * source holds in the variable of that name (under the source's prefix),
+   * and one that signed in by a method gets its `FakeLogin.values`. Needs
+   * `names`.
+   */
+  readonly parts?: { readonly [part: string]: FakePart }
+  /**
+   * A source holds when the credential expires in the variable `names.expiresAt`
+   * names, as an RFC 3339 date and time, which the plugin reads and ignores
+   * when it is none; a login found there expires then, and not by its
+   * lifetime.
+   */
+  readonly readsExpiry?: true
+  /**
+   * The region a source holds beside a login, which the login found there
+   * gets as its sign-in field of `field`: its run gets it where a sign-in's
+   * Default Region would give it.
+   */
+  readonly sourceRegion?: FakeSourceRegion
   /**
    * The settings `configure` takes, each with the values it may have, as
    * the Azure plugin's `cloud` is `public` or `usgovernment`. Another value
@@ -440,6 +500,15 @@ interface SignedIn {
   readonly fields: ReadonlyMap<string, string>
   /** The warnings the sign-in itself gave, as a setting that is gone (`FakeMethod.staleSetting`). */
   readonly notes: ReadonlyArray<string>
+  /**
+   * What the source a login was found in held: each of the script's `parts`,
+   * and when its credential expires, if the script `readsExpiry`. None for a
+   * sign-in.
+   */
+  readonly read?: {
+    readonly parts: ReadonlyMap<string, string>
+    readonly expiresAt?: number
+  }
   issuedAt: number
 }
 
@@ -627,9 +696,18 @@ export const fakeCredentialPlugin =
         selected: Map<string, Wire.Target | null>,
         fields: ReadonlyMap<string, string> = new Map(),
         notes: ReadonlyArray<string> = [],
+        read?: SignedIn["read"],
       ) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
-          signedIn = { login, method, selected, fields, notes, issuedAt: now }
+          signedIn = {
+            login,
+            method,
+            selected,
+            fields,
+            notes,
+            issuedAt: now,
+            ...(read === undefined ? {} : { read }),
+          }
           return signedIn
         })
 
@@ -684,7 +762,7 @@ export const fakeCredentialPlugin =
       const fromEnv = (name: string) =>
         Effect.gen(function* () {
           const token = environment[name]
-          if (token !== undefined) return { token, method: "env" }
+          if (token !== undefined && token !== "") return { token, method: "env" }
           const file = environment[`${name}_FILE`]
           if (file === undefined) return { token: undefined, method: "env" }
           const files = yield* FileSystem
@@ -708,7 +786,7 @@ export const fakeCredentialPlugin =
         values: { readonly [name: string]: string },
       ) =>
         Effect.gen(function* () {
-          if (tokenName !== undefined && Object.hasOwn(values, tokenName)) return values[tokenName]
+          if (tokenName !== undefined && (values[tokenName] ?? "") !== "") return values[tokenName]
           const file = fakeName(script, "credentialsFile")
             .map((name) => (Object.hasOwn(values, name) ? values[name] : undefined))
             .find((value) => value !== undefined)
@@ -739,6 +817,7 @@ export const fakeCredentialPlugin =
           }
           // A script that names no token value has none to find.
           const tokenName = script.tokenVariable ?? fakeName(script, "token")[0]
+          let unreadable: string | undefined
           for (const source of wire.sources) {
             const named = script.named ?? {}
             if (source.kind === "named" && !Object.hasOwn(named, source.name))
@@ -756,6 +835,12 @@ export const fakeCredentialPlugin =
                     }
                   : { token: named[source.name], source: source.name, method: source.name }
             if (found.token === undefined) continue
+            const read = readSource(script, source, environment)
+            if (read === undefined) continue
+            if (read.unreadable !== undefined) {
+              unreadable ??= read.unreadable
+              continue
+            }
             const login = loginOf(script, found.token)
             if (login === undefined)
               return yield* refusal(
@@ -763,9 +848,13 @@ export const fakeCredentialPlugin =
                 `The token in ${found.source} is not one the fake knows.`,
               )
             const selected = yield* accept(script, login, wire.pins, wire.requirements)
-            const state = yield* signInWith(login, found.method, selected)
+            const state = yield* signInWith(login, found.method, selected, read.fields, [], {
+              parts: read.parts,
+              ...(read.expiresAt === undefined ? {} : { expiresAt: read.expiresAt }),
+            })
             return { found: true, identity: identityOf(state), source: found.source }
           }
+          if (unreadable !== undefined) return yield* invalid(unreadable)
           return { found: false }
         })
 
@@ -965,6 +1054,31 @@ export const fakeCredentialPlugin =
               for (const name of typeof named === "string" ? [named] : named)
                 values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
           }
+          if (script.names !== undefined) {
+            for (const [part, spec] of Object.entries(script.parts ?? {})) {
+              const value =
+                state.read === undefined ? state.login.values?.[part] : state.read.parts.get(part)
+              if (value !== undefined)
+                for (const name of fakeName(script, part))
+                  values.push({
+                    name,
+                    value,
+                    sensitive: spec.sensitive === true,
+                    to: [...(spec.to ?? ["env", "output"])],
+                    file: false,
+                  })
+            }
+            const expiresAt = expiryOf(state)
+            if (Option.isSome(expiresAt))
+              for (const name of fakeName(script, "expiresAt"))
+                values.push({
+                  name,
+                  value: new Date(expiresAt.value).toISOString(),
+                  sensitive: false,
+                  to: ["env", "output"],
+                  file: false,
+                })
+          }
           const fileNames = fakeName(script, "credentialsFile")
           if (script.file === true && fileNames.length > 0) {
             const file = faulty("fileOutsideStateDir")
@@ -1060,6 +1174,59 @@ export const trimLikeRust = (text: string): string => {
 }
 
 /**
+ * What a source holds beside a login's token, as the plugin reads it: none when it lacks a
+ * required part (it holds no login); else the parts it holds, the region it
+ * holds as the sign-in field it stands for, and why the plugin refuses that
+ * region, if it does. A `named` source holds nothing beside its login.
+ */
+const readSource = (
+  script: FakeScript,
+  source: Wire.Source,
+  environment: { readonly [name: string]: string },
+):
+  | {
+      readonly parts: ReadonlyMap<string, string>
+      readonly fields: ReadonlyMap<string, string>
+      readonly expiresAt?: number
+      readonly unreadable?: string
+    }
+  | undefined => {
+  if (source.kind === "named") return { parts: new Map(), fields: new Map() }
+  const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
+  const holds = (name: string): string | undefined => {
+    const value = source.kind === "env" ? environment[`${prefix}${name}`] : source.values[name]
+    return value === undefined || value === "" ? undefined : value
+  }
+  const parts = new Map<string, string>()
+  for (const [part, spec] of Object.entries(script.parts ?? {})) {
+    const name = fakeName(script, part)[0]
+    const value = name === undefined ? undefined : holds(name)
+    if (value !== undefined) parts.set(part, value)
+    else if (spec.required === true) return undefined
+  }
+  const dated =
+    script.readsExpiry === true ? holds(fakeName(script, "expiresAt")[0] ?? "") : undefined
+  const expiresAt = dated !== undefined && RFC_3339.test(dated) ? Date.parse(dated) : Number.NaN
+  const read = { parts, ...(Number.isNaN(expiresAt) ? {} : { expiresAt }) }
+  const region = script.sourceRegion
+  if (region === undefined) return { ...read, fields: new Map() }
+  const variable = (source.kind === "env" ? region.env : region.values).find(
+    (name) => holds(name) !== undefined,
+  )
+  const value = variable === undefined ? undefined : holds(variable)
+  if (variable === undefined || value === undefined) return { ...read, fields: new Map() }
+  const unreadable = region.refusal(`${prefix}${variable}`, value)
+  return {
+    ...read,
+    fields: new Map([[region.field, value]]),
+    ...(unreadable === undefined ? {} : { unreadable }),
+  }
+}
+
+/** A date and time as RFC 3339 writes it: `T`, seconds, optional fraction, and `Z` or an offset. */
+const RFC_3339 = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/
+
+/**
  * What a run gets under the names of sign-in field `field`: what the sign-in
  * typed in it, or else what `FakeScript.fieldDefaults` gives: the setting of
  * the field's own name, read as `trimmedFields` says, else the default's
@@ -1126,8 +1293,14 @@ const tokenOf = (method: FakeMethod, fields: { readonly [name: string]: string }
   )
 }
 
-/** When the credential expires, in epoch milliseconds: never without a lifetime. */
+/**
+ * When the credential expires, in epoch milliseconds: when its source says it
+ * does, else by its login's lifetime, never without one.
+ */
 const expiryOf = (state: SignedIn): Option.Option<number> =>
+  state.read?.expiresAt !== undefined ? Option.some(state.read.expiresAt) : lifetimeExpiryOf(state)
+
+const lifetimeExpiryOf = (state: SignedIn): Option.Option<number> =>
   state.login.lifetimeMillis === undefined
     ? Option.none()
     : Option.some(state.issuedAt + state.login.lifetimeMillis)

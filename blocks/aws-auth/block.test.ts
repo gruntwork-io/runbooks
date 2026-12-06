@@ -34,6 +34,9 @@ const RUNBOOK = "/rb/runbook.mdx"
 const SECRET = "fake-aws-secret-0001"
 /** The fake's role session keys: they come with role Admin, as `sts assume-role` keys do. */
 const ROLE_SESSION = "fake-aws-role-0001"
+/** The access key ids the fake gives a run of each: the keys signed in with, and a role session's. */
+const KEY_ID = "AKIAFAKE0001"
+const ROLE_KEY_ID = "ASIAFAKE0001"
 const blockId = Schema.decodeSync(BlockId)
 const TITLE = { title: "Sign in to AWS" }
 /** Its props, decoded, with the title every AwsAuth must have. */
@@ -272,8 +275,9 @@ describe("AwsAuth's instruction", () => {
 })
 
 /**
- * A task that publishes the fake's secret key as AWS_SECRET_ACCESS_KEY, as
- * a script that assumes a role does, or fails with `exitCode`.
+ * A task that publishes the fake's secret key as AWS_SECRET_ACCESS_KEY, and
+ * its access key id, as a script that assumes a role does, or fails with
+ * `exitCode`.
  */
 const assumeRole = defineTask({
   name: "AssumeRole",
@@ -285,10 +289,16 @@ const assumeRole = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process"],
-  outputs: () => ({ AWS_SECRET_ACCESS_KEY: { sensitive: true } }),
+  outputs: () => ({
+    AWS_ACCESS_KEY_ID: { sensitive: false },
+    AWS_SECRET_ACCESS_KEY: { sensitive: true },
+  }),
   run: (p) =>
     p.exitCode === undefined
-      ? Stream.make({ _tag: "Output", key: "AWS_SECRET_ACCESS_KEY", value: SECRET } as const)
+      ? Stream.fromIterable([
+          { _tag: "Output", key: "AWS_ACCESS_KEY_ID", value: KEY_ID },
+          { _tag: "Output", key: "AWS_SECRET_ACCESS_KEY", value: SECRET },
+        ] as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
 })
@@ -600,7 +610,7 @@ describe("AwsAuth against the fake", () => {
             emptied: yield* regionOf("from_emptied"),
           }
         }),
-      { AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
+      { AWS_ACCESS_KEY_ID: ROLE_KEY_ID, AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
     )
     expect(regions).toEqual({
       found: { _tag: "Shown", value: "eu-west-1" },
@@ -904,7 +914,12 @@ describe("AwsAuth against the fake", () => {
           const other = asCredential(yield* s.view("other"))
           return { found, prod, other }
         }),
-      { AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
+      {
+        AWS_ACCESS_KEY_ID: KEY_ID,
+        AWS_SECRET_ACCESS_KEY: SECRET,
+        PROD_AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
+        PROD_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+      },
     )
     expect(states.found.credential).toMatchObject({ _tag: "Found", source: "env" })
     expect(states.prod.credential?._tag).toBe("Ready")
@@ -952,7 +967,7 @@ describe("AwsAuth against the fake", () => {
           const good = yield* once(s, "good", "Found")
           return { lower, bare, good }
         }),
-      { PROD_AWS_SECRET_ACCESS_KEY: SECRET },
+      { PROD_AWS_ACCESS_KEY_ID: KEY_ID, PROD_AWS_SECRET_ACCESS_KEY: SECRET },
     )
     const rule =
       "is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_"
@@ -992,7 +1007,7 @@ describe("AwsAuth against the fake", () => {
           )
           return { keys, sso }
         }),
-      { AWS_SECRET_ACCESS_KEY: SECRET },
+      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
     )
     expect(states.keys.credential).toMatchObject({
       lastError: {
@@ -1034,7 +1049,7 @@ describe("AwsAuth against the fake", () => {
           const profile = yield* once(s, "profile", "Ready")
           return { found, confirmed, profile }
         }),
-      { AWS_SECRET_ACCESS_KEY: SECRET },
+      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
     )
     for (const state of [states.found, states.confirmed, states.profile]) {
       expect(state.credential).toMatchObject({
@@ -1069,7 +1084,7 @@ describe("AwsAuth against the fake", () => {
           })
           return { role, account, after: yield* s.view("aws") }
         }),
-      { AWS_SECRET_ACCESS_KEY: SECRET },
+      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
     )
     for (const answer of [answers.role, answers.account])
       expect(answer).toMatchObject({
@@ -1091,7 +1106,12 @@ describe("AwsAuth against the fake", () => {
           const session = yield* once(s, "session", "Ready")
           return { user, session }
         }),
-      { USER_AWS_SECRET_ACCESS_KEY: SECRET, SESSION_AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
+      {
+        USER_AWS_ACCESS_KEY_ID: KEY_ID,
+        USER_AWS_SECRET_ACCESS_KEY: SECRET,
+        SESSION_AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
+        SESSION_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+      },
     )
     expect(states.user.credential).toMatchObject({
       _tag: "SignedOut",
@@ -1122,7 +1142,7 @@ describe("AwsAuth against the fake", () => {
           })
           return { tabs, keys, found: yield* once(s, "found", "Found") }
         }),
-      { AWS_SECRET_ACCESS_KEY: SECRET },
+      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
     )
     const signedOut = states.tabs.credential
     expect(
@@ -1159,7 +1179,7 @@ describe("AwsAuth against the fake", () => {
           return { before: asCredential(before), after }
         }),
       // The environment holds a login too, which the block's source comes before.
-      { AWS_SECRET_ACCESS_KEY: SECRET },
+      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
     )
     expect(states.before.status).toEqual(WAITING_FOR_ASSUME_ROLE)
     expect(states.before.credential).toBeUndefined()
@@ -1201,7 +1221,7 @@ describe("AwsAuth against the fake", () => {
           const after = yield* once(s, "aws", "Found")
           return { before: asCredential(before), signIn, failed: asTask(failed), after }
         }),
-      { AWS_SECRET_ACCESS_KEY: SECRET },
+      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
     )
     expect(states.before.status).toEqual(WAITING_FOR_ASSUME_ROLE)
     expect(states.signIn).toEqual({ _tag: "NotAllowed", state: "Blocked" })
@@ -1226,7 +1246,7 @@ describe("AwsAuth against the fake", () => {
           })
           return { aws: asCredential(aws), source: asTask(yield* s.view("assume_role")) }
         }),
-      { AWS_SECRET_ACCESS_KEY: SECRET },
+      { AWS_ACCESS_KEY_ID: KEY_ID, AWS_SECRET_ACCESS_KEY: SECRET },
     )
     expect(fromEnv.aws.credential).toMatchObject({ _tag: "Found", source: "env" })
     expect(fromEnv.source.status).toEqual({ _tag: "Idle" })

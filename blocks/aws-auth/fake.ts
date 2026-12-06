@@ -1,12 +1,17 @@
 /**
  * The fake `aws` provider's script: AWS's methods, fields and levels, as
  * the AWS plugin describes them, answered from memory, for `runbooks test`
- * and the app's dev mode (`blocks/fakes.ts`). It names one value, the
- * secret key, so a run gets AWS_SECRET_ACCESS_KEY and no other key; a
- * detection source finds a login under that name. A run gets the Default
- * Region a sign-in held as AWS_REGION, as the plugin gives it, and the
- * block's own, else us-east-1, when the sign-in held none or the login was
- * found. It refuses what the plugin refuses, in the plugin's words: a
+ * and the app's dev mode (`blocks/fakes.ts`). A detection source finds a
+ * login as the plugin does: it holds the secret key, which names the login,
+ * and the access key id, both set and not empty, and may hold a session token
+ * and a region, which the plugin refuses when it is no region name, naming
+ * the variable it read it in: AWS_REGION, else AWS_DEFAULT_REGION. A run gets
+ * what the plugin gives it: AWS_SECRET_ACCESS_KEY, the access key id and
+ * session token a source held, or the login's own after a sign-in, and
+ * AWS_CREDENTIAL_EXPIRATION when the credential expires. It gets the Default
+ * Region a sign-in held as AWS_REGION, and the region the source held, else
+ * the block's own, else us-east-1, when the sign-in held none or the login
+ * was found. It refuses what the plugin refuses, in the plugin's words: a
  * Default Region or SSO Region that is no region name, a setting other than
  * the block's Default Region, an env source's prefix that is not upper-case
  * letters, digits and underscores ending in one, an account pin that is not
@@ -150,7 +155,22 @@ const DEFAULT_REGION = {
 
 export const AWS_FAKE: FakeScript = {
   prefix: "AWS",
-  names: { token: "AWS_SECRET_ACCESS_KEY" },
+  names: {
+    token: "AWS_SECRET_ACCESS_KEY",
+    accessKeyId: "AWS_ACCESS_KEY_ID",
+    sessionToken: "AWS_SESSION_TOKEN",
+    expiresAt: "AWS_CREDENTIAL_EXPIRATION",
+  },
+  parts: { accessKeyId: { required: true }, sessionToken: { sensitive: true } },
+  sourceRegion: {
+    field: "defaultRegion",
+    env: ["AWS_REGION", "AWS_DEFAULT_REGION"],
+    values: ["AWS_REGION"],
+    refusal: (variable, value) => {
+      const why = notARegion(value)
+      return why === undefined ? undefined : `${variable}: ${why}`
+    },
+  },
   fieldNames: { defaultRegion: "AWS_REGION" },
   fieldDefaults: { defaultRegion: { otherwise: "us-east-1" } },
   fieldChecks: {
@@ -226,6 +246,7 @@ export const AWS_FAKE: FakeScript = {
       kind: "user",
       targets: { account: "111111111111", role: null },
       fixedTargets: true,
+      values: { accessKeyId: "AKIAFAKE0001" },
     },
     {
       token: "fake-aws-role-0001",
@@ -233,12 +254,14 @@ export const AWS_FAKE: FakeScript = {
       kind: "role",
       targets: { account: "111111111111", role: "Admin" },
       fixedTargets: true,
+      values: { accessKeyId: "ASIAFAKE0001", sessionToken: "fake-aws-session-0001" },
     },
     {
       token: "fake-aws-sso-0001",
       principal: "fake-sso@example.com",
       kind: "user",
       lifetimeMillis: 8 * 60 * 60_000,
+      values: { accessKeyId: "ASIAFAKESSO0001", sessionToken: "fake-aws-sso-session-0001" },
     },
   ],
 }

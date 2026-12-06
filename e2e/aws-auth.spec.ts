@@ -40,6 +40,10 @@ const SECRET = "fake-aws-secret-0001"
 /** The fake's role session keys: they come with role Admin (blocks/aws-auth/fake.ts). */
 const ROLE_SESSION = "fake-aws-role-0001"
 
+/** The access key ids the fake gives the keys above (blocks/aws-auth/fake.ts), which a source must hold with them. */
+const KEY_ID = "AKIAFAKE0001"
+const ROLE_KEY_ID = "ASIAFAKE0001"
+
 /** A secret access key the fake knows no login for. */
 const WRONG_SECRET = "fake-aws-wrong-secret-7c3a"
 
@@ -268,7 +272,13 @@ test.describe("AwsAuth in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("detect")],
-      env: { ...DEV_MODE, AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: ROLE_SESSION },
+      env: {
+        ...DEV_MODE,
+        AWS_ACCESS_KEY_ID: KEY_ID,
+        AWS_SECRET_ACCESS_KEY: SECRET,
+        PROD_AWS_ACCESS_KEY_ID: ROLE_KEY_ID,
+        PROD_AWS_SECRET_ACCESS_KEY: ROLE_SESSION,
+      },
     })
     await expectCleanRunbook(page)
     await trust(page)
