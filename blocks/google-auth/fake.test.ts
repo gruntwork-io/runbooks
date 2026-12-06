@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { type FakeAnswer, openFake, refusalOf } from "@runbooks/core/test-utils/fakePluginCalls"
-import { GOOGLE_FAKE } from "./fake.ts"
+import { GOOGLE_FAKE, googleFake } from "./fake.ts"
 
 // What the Google fake answers to a call a block never sends, in the words
 // of the Google plugin's refusals.
@@ -125,5 +125,63 @@ describe("the Google fake's refusal of a sign-in's fields", () => {
         "The defaultRegion field must be empty or a Google Cloud region, such as us-central1: up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit",
       ),
     )
+  })
+})
+
+describe("the Google fake's refusal of a gcloud configuration set up for another account", () => {
+  const OTHER = `gcloud configuration production is set up for "ops@example.com", but the Application Default Credentials sign in as "fake-gcloud@example.com". Choose a configuration set up for "fake-gcloud@example.com", or sign in without one.`
+  const notSignedIn = (message: string) => ({ kind: "notSignedIn", message })
+
+  it("refuses a configuration the sign-in names, and the active one when it names none, naming both accounts", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    expect(await refused(session.signIn("gcloud", { configuration: "production" }))).toEqual(
+      notSignedIn(OTHER),
+    )
+    const active = await openFake(GOOGLE_FAKE, {
+      environment: { CLOUDSDK_ACTIVE_CONFIG_NAME: "production" },
+    })
+    expect(await refused(active.session.signIn("gcloud", {}))).toEqual(notSignedIn(OTHER))
+  })
+
+  it("takes a configuration set up for the same account, in another case, and no configuration", async () => {
+    const { session } = await openFake(GOOGLE_FAKE)
+    for (const configuration of ["dev", "default", ""])
+      expect(await session.signIn("gcloud", { configuration })).toMatchObject({
+        result: { principal: expect.any(String) },
+      })
+    const shouting = await openFake(
+      googleFake({
+        configurations: [{ name: "dev", account: "FAKE-GCLOUD@Example.com" }],
+        adc: { kind: "user", account: "fake-gcloud@example.com" },
+      }),
+    )
+    expect(await shouting.session.signIn("gcloud", { configuration: "dev" })).toMatchObject({
+      result: { principal: expect.any(String) },
+    })
+  })
+
+  it("compares only a user's login, and none that Google can't name", async () => {
+    for (const adc of [{ kind: "serviceAccount" }, { kind: "tokeninfoFails" }] as const) {
+      const { session } = await openFake(
+        googleFake({ configurations: [{ name: "production", account: "ops@example.com" }], adc }),
+      )
+      expect(await session.signIn("gcloud", { configuration: "production" })).toMatchObject({
+        result: { principal: expect.any(String) },
+      })
+    }
+  })
+
+  it("passes a source whose configuration is set up for another account to the next, answering it if none finds a login", async () => {
+    const environment = { CLOUDSDK_ACTIVE_CONFIG_NAME: "production" }
+    const { session } = await openFake(GOOGLE_FAKE, { environment })
+    expect(await refused(session.detect([{ kind: "named", name: "gcloud" }]))).toEqual(
+      notSignedIn(`Credentials were found but can't be used: ${OTHER}`),
+    )
+    expect(
+      await session.detect([
+        { kind: "named", name: "gcloud" },
+        { kind: "named", name: "adc" },
+      ]),
+    ).toMatchObject({ result: { found: true, source: "adc" } })
   })
 })
