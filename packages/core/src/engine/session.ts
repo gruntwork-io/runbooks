@@ -151,13 +151,14 @@ import {
   fillProps,
   holdsReference,
   jsonHoldsReference,
+  type FilledMarkdown,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said, saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
-import { markdownTree } from "../document/markdown.ts"
+import { blockMarkdownTree, markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import { blockName } from "../document/graph.ts"
 import {
@@ -988,6 +989,12 @@ interface BlockRecord {
   nextFilesStarted: number | undefined
   /** What it shows, as last logged. */
   shownLogged: ShownView | undefined
+  /**
+   * The trees it last made of the markdown it shows (`FilledMarkdown`),
+   * which a step takes again for a text that fills to the same. At most one
+   * entry for each text the block has.
+   */
+  readonly markdownFilled: FilledMarkdown
   /** Its next run as last drafted: its version, and what it was drafted from. */
   nextRun: Versioned | undefined
   /** The scripts its next run shows (`nextRunScriptsOf`), once read: none for a task that runs none. */
@@ -1074,6 +1081,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     nextFiles: undefined,
     nextFilesStarted: had?.nextFilesStarted,
     shownLogged: undefined,
+    markdownFilled: new Map(),
     nextRun: undefined,
     nextRunScripts: undefined,
     readPlaces: undefined,
@@ -1793,6 +1801,22 @@ function nestedMarkdownOf(
 /** What a read of `block`'s view data may do (`ViewData.does`), for a block that declares it. */
 const viewDataDoesOf = (block: AnyBlock): string | undefined => viewDataOf(block)?.does
 
+/**
+ * The tree of `node`'s description, `description` as written or filled
+ * (`tree`), where the window's frame draws a description. A configured
+ * display block's frame draws none: its view draws all of itself
+ * (`drawsItself`), and its own `description` prop's tree is in `markdown`.
+ * A misconfigured one shows a header, which draws it.
+ */
+const descriptionTreeOf = (
+  node: BlockNode,
+  description: string | undefined,
+  tree: (description: string) => TreeNode | undefined,
+): TreeNode | undefined =>
+  description === undefined || (node._tag === "Configured" && node.class === "display")
+    ? undefined
+    : tree(description)
+
 /** The session's document as a window renders it, each block's props as `readBlocks` encoded them. */
 function documentViewOf(
   document: RunbookDocument,
@@ -1812,6 +1836,7 @@ function documentViewOf(
     tree: document.tree,
     blocks: document.blocks.map((node): DocumentBlock => {
       const { title, description, autoCollapse } = node.shared
+      const descriptionTree = descriptionTreeOf(node, description, blockMarkdownTree)
       const { block } = node
       const noun =
         block.class === "display" && topLevel.has(node.index) ? block.page?.noun : undefined
@@ -1827,6 +1852,7 @@ function documentViewOf(
         span: node.span,
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
+        ...(descriptionTree === undefined ? {} : { descriptionTree }),
         ...(autoCollapse === undefined ? {} : { autoCollapse }),
       }
       const page = noun === undefined ? {} : { page: { noun } }
@@ -1835,7 +1861,7 @@ function documentViewOf(
           ? { _tag: "Misconfigured", ...placed, class: "display", ...page, errors: node.errors }
           : { _tag: "Misconfigured", ...placed, class: node.class, errors: node.errors }
       const sent = props.get(node.index)
-      const markdown = markdownOf(block, sent, node.props, markdownTree)
+      const markdown = markdownOf(block, sent, node.props, blockMarkdownTree)
       const content = {
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
@@ -4281,6 +4307,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...(nextFiles === undefined ? {} : { nextFiles }),
           }
     const sources = fillSourcesOf(node)
+    const kept = recordAt(node.index).markdownFilled
+    const descriptionTree = descriptionTreeOf(
+      node,
+      description,
+      (text) => fillMarkdown(text, sources, kept).value,
+    )
     // Props their schema refuses filled show as written, their trees too.
     const filled = shows === undefined ? undefined : filledProps(shows, sources)
     const shownProps =
@@ -4294,12 +4326,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             shows.node.block,
             shows.written,
             shows.node.props,
-            Result.isSuccess(filled) ? (text) => fillMarkdown(text, sources).value : markdownTree,
+            Result.isSuccess(filled)
+              ? (text) => fillMarkdown(text, sources, kept).value
+              : blockMarkdownTree,
           )
     return {
       index: node.index,
       ...(title === undefined ? {} : { title: fill(title, sources).value }),
       ...(description === undefined ? {} : { description: fill(description, sources).value }),
+      ...(descriptionTree === undefined ? {} : { descriptionTree }),
       ...(shownProps === undefined ? {} : { props: shownProps }),
       ...(markdown === undefined ? {} : { markdown }),
       ...(values === undefined ? {} : { values }),

@@ -226,29 +226,32 @@ test.describe("Iframe in the window", () => {
     await trust(page)
     const picker = blockOf(page, "region_picker")
     const status = picker.locator(".block-status")
-    const field = (label: string) => picker.getByRole("textbox", { name: new RegExp(`^${label}`) })
+    // The outputs the page set, listed below it as a Command's are: a name and its value in each row.
+    const outputs = picker.locator("dl.block-outputs")
+    const listed = picker.getByRole("button", { name: /^View Outputs/ })
     const inPicker = <T>(code: string) =>
       inGuest<T>(app, /^runbook-asset:\/\/[^/]+\/picker\/index\.html$/, code)
     const sent = () => inPicker<string>('document.getElementById("inputs").textContent')
     const pick = (selector: string) => inPicker(`document.querySelector('${selector}').click()`)
 
-    // A form step whose fields only the page sets.
+    // A form step whose outputs only the page sets: none listed yet, and no fields to type in.
     await expect(picker).toHaveAttribute("data-status", "NeedsInput")
-    await expect(picker.getByText("(set above)")).toHaveCount(2)
+    await expect(listed).toHaveCount(0)
+    await expect(picker.getByRole("textbox")).toHaveCount(0)
     await picker.getByRole("button", { name: "Load page" }).click()
     await expect.poll(sent).toBe('{"environment":"staging","token":"<redacted>"}')
 
     // The nested frame posts first, so had it got through, its zone would be there first.
     await expect.poll(() => inPicker("window.nestedPosted === true")).toBe(true)
     await pick('[data-region="eu-west-1"]')
-    await expect(field("Region")).toHaveValue("eu-west-1")
-    await expect(field("Zone")).toHaveValue("")
+    await expect(outputs).toContainText("eu-west-1")
+    await expect(outputs).not.toContainText("zone")
     await expect(picker).toHaveAttribute("data-status", "NeedsInput")
 
     // The last output the page sets submits the form, with no click on Submit.
     await pick('[data-zone="b"]')
     await expect(status).toHaveText("Done")
-    await expect(field("Zone")).toHaveValue("b")
+    await expect(outputs).toContainText("zone")
     const show = blockOf(page, "show_region")
     await show.getByRole("button", { name: "Run" }).click()
     await expect(show).toHaveAttribute("data-status", "Done")
@@ -275,19 +278,20 @@ test.describe("Iframe in the window", () => {
     await expect(picker.getByRole("alert")).toHaveText(
       'The page set output "zone" to a number. Outputs must be strings.',
     )
-    await expect(field("Region")).toHaveValue("eu-west-1")
+    await expect(outputs).toContainText("eu-west-1")
 
-    // Reload withdraws the outputs, keeps the values, and the new page sets them again.
+    // Reload withdraws the outputs, which the list shows none of, and the new page sets them again.
     await picker.getByRole("button", { name: "Reload" }).click()
     await expect(picker).toHaveAttribute("data-status", "Idle")
     await expect(picker.getByRole("alert")).toHaveCount(0)
     await expect.poll(sent).toBe('{"environment":"production","token":"<redacted>"}')
+    await expect(listed).toHaveCount(0)
     await pick('[data-region="us-east-1"]')
-    await expect(field("Region")).toHaveValue("us-east-1")
     await expect(picker).toHaveAttribute("data-status", "Idle")
     await pick('[data-zone="a"]')
     await expect(status).toHaveText("Done")
-    await expect(field("Zone")).toHaveValue("a")
+    await expect(outputs).toContainText("us-east-1")
+    await expect(outputs).toContainText("a")
   })
 
   test("misconfigured: each error in the frame's place, and the runbook's other blocks", async ({

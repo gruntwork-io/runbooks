@@ -122,7 +122,7 @@ function CopyButton({
  */
 function FileBar({ file, text }: { readonly file: string; readonly text: string | undefined }) {
   return (
-    <div className="-mb-2 flex h-8 items-center justify-between border border-border bg-muted px-2 font-sans text-xs text-muted-foreground">
+    <div className="-mb-2 flex h-8 items-center justify-between border border-border bg-panel px-2 font-sans text-xs text-panel-muted-foreground">
       <div className="flex min-w-0 items-center gap-2">
         <div className="min-w-0 truncate">{file}</div>
         <CopyButton label="Copy local path" text={file} iconSize="h-4 w-4" />

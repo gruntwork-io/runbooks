@@ -30,6 +30,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
+import * as markdownModule from "../document/markdown.ts"
 import * as showWhenModule from "../domain/boilerplate/showWhen.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
@@ -5263,6 +5264,180 @@ describe("what a block shows, filled", () => {
       event._tag === "ShownChanged" && event.shown.index === index ? [event.shown] : [],
     )
 
+  it("gives a block's description as the tree the window walks, as written and filled, each value text in it", async () => {
+    const strong: TreeNode = { type: "strong", children: [{ type: "text", value: "Ship" }] }
+    const paragraph = (value: string): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children: [strong, { type: "text", value: value }] }],
+    })
+    const DEPLOY =
+      '<Run id="deploy" command="build" inputsId="config" description="**Ship** to {{ .inputs.name }} with {{ .inputs.token }}" />'
+    await withEngine(
+      [FORM, DEPLOY].join("\n\n"),
+      { build },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        expect(blocks[1]?.descriptionTree).toEqual(
+          paragraph(" to {{ .inputs.name }} with {{ .inputs.token }}"),
+        )
+        yield* rb.set("config", { name: "[Grace](https://evil)", token: "tok-FAKE-IN-77c" })
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        const shown = (yield* rb.view).shown.find((one) => one.index === 1)
+        expect(shown?.description).toBe("**Ship** to [Grace](https://evil) with <redacted>")
+        expect(shown?.descriptionTree).toEqual(
+          paragraph(" to [Grace](https://evil) with <redacted>"),
+        )
+      }),
+    )
+  })
+
+  it("gives a description of more than 1,000 characters no tree, written or filled, so the window draws its text and the event stays the size of the text", async () => {
+    // 100,000 characters of emphasis: its tree comes to over 2 MB.
+    const long = `${"*a* ".repeat(25_000)}{{ .inputs.name }}`
+    await withEngine(
+      withFields(`<Form id="config" description="${long}">`, ["- name: name", "  type: string"]),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        expect(blocks[0]?.description).toBe(long)
+        expect(blocks[0]?.descriptionTree !== undefined).toBe(false)
+        yield* rb.set("config", { name: "Grace" })
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        yield* rb.close
+        const [shown] = shownOf(Array.from(yield* Fiber.join(recording)), 0).slice(-1)
+        expect(shown?.description).toBe(`${long.slice(0, -"{{ .inputs.name }}".length)}Grace`)
+        expect(shown?.descriptionTree !== undefined).toBe(false)
+        expect(JSON.stringify(shown).length).toBeLessThan(110_000)
+      }),
+    )
+  })
+
+  it("draws a description as markdown up to 1,000 characters as written, a reference counted as written, and as text past it", async () => {
+    const reference = "{{ .inputs.name }}"
+    const written = (length: number) => `${"a".repeat(length - reference.length)}${reference}`
+    await withEngine(
+      [1_000, 1_001]
+        .map((length, at) =>
+          withFields(`<Form id="f${at}" description="${written(length)}">`, [
+            "- name: name",
+            "  type: string",
+            "  default: Ada",
+          ]),
+        )
+        .join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        const view = yield* rb.view
+        // At 1,000 the tree is there, in the document and filled; at 1,001, neither is.
+        expect(blocks.map((block) => block.descriptionTree !== undefined)).toEqual([true, false])
+        expect(view.shown.map((one) => one.descriptionTree !== undefined)).toEqual([true, false])
+        expect(view.shown.map((one) => one.description?.length)).toEqual([
+          1_000 - reference.length + "Ada".length,
+          1_001 - reference.length + "Ada".length,
+        ])
+      }),
+    )
+  })
+
+  it("gives a display block's markdown prop of more than 1,000 characters no tree either, so its view draws the text", async () => {
+    const long = "*a* ".repeat(251)
+    const LONG_NOTE = `<Note id="long" title="**Hi** {{ .inputs.name }}" description="${long}" inputsId="config" />`
+    await withEngine(
+      [FORM, LONG_NOTE].join("\n\n"),
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const { blocks } = yield* rb.document
+        const [shown] = (yield* rb.view).shown
+        // The title, as short as it is, keeps its tree.
+        expect(
+          Object.keys(blocks[1]?._tag === "Configured" ? (blocks[1].markdown ?? {}) : {}),
+        ).toEqual(["title"])
+        expect(Object.keys(shown?.markdown ?? {})).toEqual(["title"])
+        expect(shown?.props).toMatchObject({ description: long })
+      }),
+    )
+  })
+
+  it("keeps the tree of a description for a display block the frame draws a header for: one misconfigured, whose errors show in place of its view", async () => {
+    await withEngine(
+      '<Note id="bad" description="**Careful**" confirmationText="" />',
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const { blocks } = yield* rb.document
+        expect(blocks[0]?._tag).toBe("Misconfigured")
+        expect(blocks[0]?.descriptionTree).toEqual({
+          type: "root",
+          children: [
+            {
+              type: "paragraph",
+              children: [{ type: "strong", children: [{ type: "text", value: "Careful" }] }],
+            },
+          ],
+        })
+      }),
+    )
+  })
+
+  // Every step looks at what each block shows. A description parsed each time costs a step as many
+  // parses as there are blocks that read a value, 1,000 of them 100 ms.
+  it("parses a description again only when what it fills to changes, however many blocks read a value", async () => {
+    const parsesFor = async (blocks: number) => {
+      const runbook = [
+        ...Array.from({ length: blocks }, (_, at) =>
+          withFields(`<Form id="f${at}" description="**Hi** {{ .inputs.name }}">`, [
+            "- name: name",
+            "  type: string",
+            "  default: Ada",
+          ]),
+        ),
+        withFields(
+          `<Form id="flip" description='{{ if eq .inputs.mode "a" }}*one*{{ else }}**two**{{ end }}'>`,
+          ["- name: mode", "  type: string", "  default: a"],
+        ),
+      ].join("\n\n")
+      const parses = spyOn(markdownModule, "markdownTree")
+      try {
+        return await withEngine(
+          runbook,
+          {},
+          Effect.gen(function* () {
+            const rb = yield* commandsFor(yield* open)
+            yield* rb.trust
+            // The step changes the one description that reads the value.
+            yield* rb.set("f0", { name: "Grace" })
+            parses.mockClear()
+            expect(yield* rb.run("f0")).toEqual({ _tag: "Submitted" })
+            const values = parses.mock.calls.length
+            const shown = (yield* rb.view).shown.find(({ index }) => index === 0)
+            expect(shown?.description).toBe("**Hi** Grace")
+            // And this one, whose conditional chooses the other text.
+            yield* rb.set("flip", { mode: "b" })
+            parses.mockClear()
+            expect(yield* rb.run("flip")).toEqual({ _tag: "Submitted" })
+            return { values, flipped: parses.mock.calls.length }
+          }),
+        )
+      } finally {
+        parses.mockRestore()
+      }
+    }
+    expect([await parsesFor(5), await parsesFor(25)]).toEqual([
+      { values: 1, flipped: 1 },
+      { values: 1, flipped: 1 },
+    ])
+  })
+
   it("fills a display block's props and every block's title from the forms it reads and the outputs given, and logs each change", async () => {
     const strong: TreeNode = { type: "strong", children: [{ type: "text", value: "Hi" }] }
     const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
@@ -5326,6 +5501,8 @@ describe("what a block shows, filled", () => {
           },
         })
         expect(blocks[3]).not.toHaveProperty("markdown")
+        // A display block's frame draws no description, its view the markdown prop: no tree of the shared one.
+        expect(blocks[2]).not.toHaveProperty("descriptionTree")
 
         // Until its first Submit, a form's readers get it as it starts.
         yield* rb.set("config", { name: "[Grace](https://evil)", token: "tok-FAKE-IN-77c" })

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import type { TreeNode } from "./tree.ts"
-import { allowedParts, markdownTree } from "./markdown.ts"
+import {
+  allowedParts,
+  blockMarkdownTree,
+  drawsAsMarkdown,
+  MAX_BLOCK_MARKDOWN_CHARS,
+  markdownTree,
+} from "./markdown.ts"
 import { MAX_NESTING } from "./mdx.ts"
 
 const text = (value: string): TreeNode => ({ type: "text", value })
@@ -138,6 +144,21 @@ describe("markdownTree", () => {
       }
     }
     expect(nearlySpent()).toEqual(markdownTree("text"))
+  })
+})
+
+describe("a block's markdown", () => {
+  it("is drawn as markdown up to MAX_BLOCK_MARKDOWN_CHARS characters, and as its text past them", () => {
+    const upTo = "*a* ".repeat(MAX_BLOCK_MARKDOWN_CHARS / 4)
+    expect(drawsAsMarkdown(upTo)).toBe(true)
+    expect(blockMarkdownTree(upTo)).toEqual(markdownTree(upTo))
+    expect(drawsAsMarkdown(`${upTo}a`)).toBe(false)
+    expect(blockMarkdownTree(`${upTo}a`)).toBeUndefined()
+  })
+
+  it("counts a character that is two UTF-16 units as two, as the text's length does", () => {
+    expect(drawsAsMarkdown("\u{1F600}".repeat(MAX_BLOCK_MARKDOWN_CHARS / 2))).toBe(true)
+    expect(drawsAsMarkdown("\u{1F600}".repeat(MAX_BLOCK_MARKDOWN_CHARS / 2 + 1))).toBe(false)
   })
 })
 

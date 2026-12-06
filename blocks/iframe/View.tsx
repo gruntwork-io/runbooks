@@ -21,9 +21,10 @@
  * - A local page talks to the view (`messages.ts`): it gets `values`, the
  *   values of the forms the block's `inputsId` names, once it has loaded,
  *   each time they change, and when it asks. An Iframe with outputs is a
- *   form, which the frame draws below this view, its fields read-only: the
- *   view sets them from what the page sets, and submits them once the page
- *   set every one, as today's app takes them with no Submit click. Reload
+ *   form whose fields only this view sets, from what the page sets; the
+ *   frame lists them below this view as outputs, as today's footer does,
+ *   with no fields and no Submit. The view submits them once the page set
+ *   every one, as today's app takes them with no Submit click. Reload
  *   resets the form first, so its outputs are withdrawn until the page
  *   sets them again. A message the view can't take is refused whole, and
  *   why shows under the page.

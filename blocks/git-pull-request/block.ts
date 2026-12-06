@@ -129,6 +129,7 @@ export type GitPullRequestReferenced = ReferencedBy<GitPullRequestProps, typeof 
 const field = (name: string, description: string) => ({
   name,
   description,
+  descriptionAsTip: true as const,
   required: false,
   validations: [],
   sensitive: false,
