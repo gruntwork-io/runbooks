@@ -673,6 +673,8 @@ A block that was still running, or ran again, may have logged more than the runn
 
 The runner prints each runbook's configuration warnings, such as a [deprecated prop](/authoring/inputs-and-outputs/#credentials-from-sign-in-blocks), under the runbook's name and counts them in the summary line. In a JUnit report they go in the suite's `<system-err>`. A warning doesn't fail a test.
 
+It prints each block's configuration errors there too, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. They fail no test case of their own. A step that runs the block fails with `config_error`, which a step can expect, and a block no step names is left alone. To fail on any such error, run [`runbooks validate`](/commands/cli-reference/#runbooks-validate).
+
 ### CI output
 
 To write a JUnit XML report:
