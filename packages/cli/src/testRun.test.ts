@@ -1256,3 +1256,41 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     })
   })
 })
+
+describe("a test case the engine's answer ends", () => {
+  /** A client that sends no command but those in `commands`, and finds no block misconfigured. */
+  const clientOf = (commands: Partial<CaseClient>): CaseClient => ({
+    GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+    GetBlock: unsent("GetBlock"),
+    SetValues: unsent("SetValues"),
+    RunBlock: unsent("RunBlock"),
+    WaitForBlock: unsent("WaitForBlock"),
+    CancelBlock: unsent("CancelBlock"),
+    GetOutputs: unsent("GetOutputs"),
+    ActOnCredential: unsent("ActOnCredential"),
+    ReadEvents: unsent("ReadEvents"),
+    ...commands,
+  })
+
+  it("reports how long it ran when the engine fails it, not 0", async () => {
+    let nanos = 0n
+    const report = await caseReport(
+      '<Run id="fix" command="fix" />',
+      "fix",
+      // 7 ms pass, then the engine dies.
+      clientOf({
+        GetDocument: () =>
+          Effect.suspend(() => {
+            nanos = 7_000_000n
+            return Effect.die("the engine died")
+          }),
+      }),
+      clockOf(
+        () => nanos,
+        () => Effect.never,
+      ),
+    )
+    expect([report.outcome, report.durationMillis]).toEqual(["failed", 7])
+    expect(report.message).toStartWith("runbooks test could not run it: ")
+  })
+})
