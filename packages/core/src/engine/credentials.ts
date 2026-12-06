@@ -412,9 +412,33 @@ const formLevels = (levels: ReadonlyArray<Level>, request: CredentialRequest) =>
       : []
   })
 
-/** The sign-in methods the block offers, as the view draws them: the block's defaults filled in, never a secret field's, and its look. */
+/**
+ * Whether the block gives `method` a field of its own: a value for one of
+ * its fields that not every method of the provider has. A field every
+ * method takes, such as a Default Region, sets the sign-in up for none.
+ */
+const givesOwnField = (
+  info: ProviderInfo,
+  method: Method,
+  given: { readonly [field: string]: string } | undefined,
+): boolean =>
+  Object.entries(given ?? {}).some(
+    ([name, value]) =>
+      value !== "" &&
+      method.fields.some((field) => field.name === name) &&
+      info.methods.some((other) => !other.fields.some((field) => field.name === name)),
+  )
+
+/**
+ * The sign-in methods the block offers, as the view draws them: the block's
+ * defaults filled in, never a secret field's, and its look. A method its
+ * provider marks `notConfigured` is no longer unavailable when the block
+ * gives it a field of its own: the provider judges it by the environment
+ * alone, and the block sets it up. Any other reason stands.
+ */
 const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<MethodView> =>
   offeredOf(info, request).map((method) => {
+    const { unavailable, ...usable } = method
     const shown = new Set(method.fields.filter((field) => !field.secret).map((field) => field.name))
     const given = Object.hasOwn(request.methodDefaults, method.name)
       ? request.methodDefaults[method.name]
@@ -423,8 +447,12 @@ const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyAr
       request.methodLooks !== undefined && Object.hasOwn(request.methodLooks, method.name)
         ? request.methodLooks[method.name]
         : undefined
+    const stands =
+      unavailable !== undefined &&
+      !(unavailable.kind === "notConfigured" && givesOwnField(info, method, given))
     return {
-      ...method,
+      ...usable,
+      ...(stands ? { unavailable } : {}),
       defaults: Object.fromEntries(Object.entries(given ?? {}).filter(([name]) => shown.has(name))),
       ...(look === undefined ? {} : { look: lookView(look, method) }),
     }

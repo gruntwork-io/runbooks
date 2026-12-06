@@ -34,7 +34,9 @@
  * none, half of one, or a file and an id, and marks the method unavailable
  * at configure while its environment holds none (GOOGLE_OAUTH_CLIENT_CREDENTIALS,
  * or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET), whatever the
- * block's own client props say: configure sees only the environment.
+ * block's own client props say: configure sees only the environment. The
+ * engine offers the method again when the block gives a client, and the
+ * sign-in then carries it.
  *
  * Unlike the plugin, it reads no key file or client file.
  */

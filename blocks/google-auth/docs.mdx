@@ -257,7 +257,7 @@ With none of them, the provider takes the client from the environment Runbooks s
 
 These are separate from `GOOGLE_APPLICATION_CREDENTIALS`, which holds the credentials a sign-in makes.
 
-Where there is no client, in the props or the environment, the **Google Sign-In** tab says "Google Sign-In can't be used" and why, in place of its button, so the user finds out before a click.
+A block that gives a client offers the **Google Sign-In** tab whether or not the environment holds one. Where there is no client, in the props or the environment, the tab says "Google Sign-In can't be used" and why, in place of its button, so the user finds out before a click.
 
 ### Creating an OAuth client
 
@@ -398,7 +398,7 @@ tests:
 
 A compiled `runbooks` runs the plugin from the folder it is in. Run from source, it runs the one in the repository's `resources/bin`, where `just fetch-plugins` puts it. If the plugin isn't there, or isn't the one `resources/plugins.lock` pins, the step fails with an error that names the file and says what to do.
 
-Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs GoogleAuth blocks in against a fake Google provider instead, which never contacts Google. Its service account key is `fake-google-key-0001`, which comes with the project `fake-project-prod`: set it in a test's `env` as `GOOGLE_CREDENTIALS`, or under the prefix the block reads, and the block finds it. The fake always finds a user's credentials in the Application Default Credentials, with gcloud's default scopes and no project, and in the active gcloud configuration, with the project `fake-project-dev`. Its **Google Sign-In** needs an OAuth client, as the plugin's does: a test that signs in with it sets `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to any path in its `env`, or its tab says it can't be used. A run gets what the plugin gives it: the credentials file under `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, the project, the account as `CLOUDSDK_CORE_ACCOUNT`, and never `GOOGLE_CREDENTIALS`, which the block reads and never sets. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
+Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own tests are, `runbooks` signs GoogleAuth blocks in against a fake Google provider instead, which never contacts Google. Its service account key is `fake-google-key-0001`, which comes with the project `fake-project-prod`: set it in a test's `env` as `GOOGLE_CREDENTIALS`, or under the prefix the block reads, and the block finds it. The fake always finds a user's credentials in the Application Default Credentials, with gcloud's default scopes and no project, and in the active gcloud configuration, with the project `fake-project-dev`. Its **Google Sign-In** needs an OAuth client, as the plugin's does: a test that signs in with it gives the block a client, or sets `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to any path in its `env`, or its tab says it can't be used. A run gets what the plugin gives it: the credentials file under `GOOGLE_APPLICATION_CREDENTIALS` and `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, the project, the account as `CLOUDSDK_CORE_ACCOUNT`, and never `GOOGLE_CREDENTIALS`, which the block reads and never sets. A compiled `runbooks` ignores `RUNBOOKS_FAKE_CREDENTIALS`.
 
 ## Security
 
