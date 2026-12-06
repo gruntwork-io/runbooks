@@ -232,6 +232,41 @@ describe("FormView", () => {
     ).toEqual(["read_landing_zone"])
   })
 
+  it("draws the invisible characters of a field that reads outputs from an earlier run as marks, beside a hint that holds only the blocks' ids", () => {
+    const earlier = [Schema.decodeSync(BlockId)("read_landing_zone")] as const
+    lateEngine(
+      [
+        field("Name", "string", { value: shown("web\u202Es"), fromEarlierRun: earlier }),
+        field("Size", "enum", {
+          options: ["s\u200Bm", "xl"],
+          value: shown("xl"),
+          fromEarlierRun: earlier,
+        }),
+      ],
+      [],
+      new Set(["read_landing_zone"]),
+    ).page()
+    const name = screen.getByTestId("field-Name")
+    const size = screen.getByTestId("field-Size")
+    // The value a text box holds has its note; the hint says the same words under each field.
+    expect(inside(name).getByRole("note").textContent).toBe(
+      "This value holds characters no one can see: web[U+202E]s",
+    )
+    expect(
+      [name, size].map((card) => card.querySelector(".form-earlier-run")?.textContent),
+    ).toEqual(Array(2).fill("From an earlier run of read_landing_zone. Run it again to refresh."))
+    expect(
+      [...inside(size).getByRole<HTMLSelectElement>("combobox").options].map(
+        (option) => option.value,
+      ),
+    ).toEqual(["s[U+200B]m", "xl"])
+    // No text of either field, hint included, is a character no one sees.
+    expect([name, size].map((card) => /[\u202E\u200B]/u.test(card.textContent ?? ""))).toEqual([
+      false,
+      false,
+    ])
+  })
+
   it("marks a field's control invalid while the field has an error, for today's red border, and a valid one not", () => {
     lateEngine([
       field("repoOrg", "string", { error: "Repo Org is required" }),
