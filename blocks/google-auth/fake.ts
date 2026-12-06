@@ -49,6 +49,9 @@
  * `str::trim` does: one of only white space is empty, the others are used
  * without the white space at their ends.
  *
+ * It splits each scope a block requires on white space, as the plugin does, so
+ * one entry can name several.
+ *
  * Google Sign-In needs an OAuth client: the plugin refuses a sign-in with
  * none, half of one, or a file and an id, and marks the method notConfigured
  * at configure while its environment holds none (GOOGLE_OAUTH_CLIENT_CREDENTIALS,
@@ -353,6 +356,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   },
   named: { adc: "fake-google-adc-0001", gcloud: "fake-google-gcloud-0001" },
   requirements: ["scopes"],
+  splitsScopes: true,
   logins: [
     {
       token: "fake-google-key-0001",

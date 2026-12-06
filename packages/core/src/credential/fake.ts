@@ -355,6 +355,12 @@ export interface FakeScript {
     readonly pinned: (refused: RefusedRead) => string
   }
   readonly requirements: ReadonlyArray<Wire.RequirementKind>
+  /**
+   * Each scope a block requires is split on white space (Unicode's, as Rust's
+   * `split_whitespace`), as the Google plugin does: an entry can name several
+   * scopes, and one of only white space names none.
+   */
+  readonly splitsScopes?: true
   readonly logins: ReadonlyArray<FakeLogin>
   /** Whether `env` names a credentials file it writes in the state directory, owner-only. */
   readonly file?: boolean
@@ -662,7 +668,13 @@ export const fakeCredentialPlugin =
           }
           const unmet = requirements.flatMap((requirement): Array<Wire.Requirement> => {
             if (requirement.kind === "scopes") {
-              const missing = requirement.scopes.filter((scope) => !login.scopes?.includes(scope))
+              const wanted =
+                script.splitsScopes === true
+                  ? requirement.scopes.flatMap((entry) =>
+                      entry.split(WHITE_SPACE_RUN).filter(Boolean),
+                    )
+                  : requirement.scopes
+              const missing = wanted.filter((scope) => !login.scopes?.includes(scope))
               return missing.length === 0 ? [] : [{ kind: "scopes", scopes: missing }]
             }
             const missing = requirement.roles.filter((role) => !login.roles?.includes(role.role))
@@ -1159,6 +1171,7 @@ export const fakeCredentialPlugin =
     })
 
 const WHITE_SPACE = /\p{White_Space}/u
+const WHITE_SPACE_RUN = /\p{White_Space}+/u
 
 /**
  * `text` without the characters at its ends that Rust's `str::trim` removes,
