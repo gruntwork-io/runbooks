@@ -68,9 +68,9 @@ The form's fields come from the `boilerplate.yml` in `path`'s folder, as an [Inp
 
 ## What the template reads
 
-Each file reads the form's values by name, such as `{{ .VpcName }}`, and again under `.inputs`, such as `{{ .inputs.VpcName }}`. It reads another block's outputs under `.outputs`, such as `{{ .outputs.create_account.account_id }}`. The block waits for each block whose outputs its files read, and a file that reads an output of a block the runbook doesn't have is a configuration error.
+Each file reads the form's values by name, such as `{{ .VpcName }}`, and again under `.inputs`, such as `{{ .inputs.VpcName }}`. It reads another block's outputs under `.outputs`, such as `{{ .outputs.create_account.account_id }}`. A file's or folder's name reads them as its text does, as in `{{ .outputs.create_account.account_id }}.tfvars`. The block waits for each block whose outputs its files' names or texts read, and a file that reads an output of a block the runbook doesn't have is a configuration error at that file.
 
-The block also waits for each value its files read under `.inputs` to have one, as a [Command](/authoring/blocks/command/#setting-variables-with-env) waits for the values its `env` reads: an empty field counts as no value unless it has a `default`, and the block names the field it waits for. A value read by name, such as `{{ .VpcName }}`, doesn't hold the block. The files read at most 1,000 distinct inputs between them: where they read one more, the block is a configuration error at its `path`, naming that file.
+The block also waits for each value its files' names or texts read under `.inputs` to have one, as a [Command](/authoring/blocks/command/#setting-variables-with-env) waits for the values its `env` reads: an empty field counts as no value unless it has a `default`, and the block names the field it waits for. A value read by name, such as `{{ .VpcName }}`, doesn't hold the block. The files read at most 1,000 distinct inputs between them: where they read one more, the block is a configuration error at its `path`, naming that file.
 
 A `boilerplate.yml` is one of the files it reads. A variable whose linked default is `{{ .inputs.Team }}-vpc` holds the block while `Team` is empty, and one written `{{ .Team }}-vpc` doesn't.
 
