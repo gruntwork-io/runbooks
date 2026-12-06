@@ -1829,6 +1829,51 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("gives an agent each block's description as text, never as the tree a window draws, so a runbook of long descriptions that read a value still opens", async () => {
+    // 120 forms, each with 978 characters of emphasis and a reference in its description: a tree of each is 22 KB, 2.6 MB in all.
+    const forms = Array.from({ length: 120 }, (_, at) =>
+      [
+        `<Form id="f${at}" description="${"*a* ".repeat(240)}{{ .inputs.name }}">`,
+        "```yaml",
+        "- name: name",
+        "  type: string",
+        "  default: Ada",
+        "```",
+        "</Form>",
+      ].join("\n"),
+    )
+    await withTools(AGENTS, async ({ mcp, person, fs }) => {
+      await Effect.runPromise(fs.writeFile("/rb/described.mdx", forms.join("\n\n")))
+      const session = await person((client) => openTrusted(client, "/rb/described.mdx"))
+      await person((client) =>
+        Effect.gen(function* () {
+          yield* client.SetValues({ session, block: blockId("f0"), values: { name: "Grace" } })
+          yield* client.RunBlock({ session, block: blockId("f0") })
+        }),
+      )
+      for (const [name, args] of [
+        ["get_session", { session }],
+        ["get_document", { session }],
+        ["read_events", { session, limit: 1000 }],
+      ] as const) {
+        const got = await call(mcp, name, args)
+        expect([name, got.structured?.error]).toEqual([name, undefined])
+        expect([name, got.text.includes("descriptionTree")]).toEqual([name, false])
+        expect([name, got.text.length < MCP_LIMITS.maxResultChars / 4]).toEqual([name, true])
+      }
+      const shown = (await call(mcp, "get_session", { session })).structured?.result.shown
+      expect(shown?.[0]?.description).toBe(`${"*a* ".repeat(240)}Grace`)
+      const { tools } = await mcp.listTools()
+      for (const name of ["open_session", "get_session", "read_events", "get_document"])
+        expect([
+          name,
+          propertyNames(tools.find((tool) => tool.name === name)?.outputSchema).includes(
+            "descriptionTree",
+          ),
+        ]).toEqual([name, false])
+    })
+  })
+
   it("holds no sensitive value in any result: a field's value and default, and an output, read through every tool", async () => {
     await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {
       const session = await person(openTrusted)

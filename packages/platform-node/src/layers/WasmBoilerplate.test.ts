@@ -190,6 +190,23 @@ describe("wasmBoilerplate's renderTemplate", () => {
     }
   })
 
+  it("stops a CLI that prints more than 1,000 lines on standard output, and takes one that prints 1,000", async () => {
+    const rendering = async (count: number) => {
+      const { spawner, renderer } = makeRenderer()
+      const render = Effect.runPromise(Effect.result(renderer.renderTemplate("/tpl", "/out", {})))
+      await until(() => spawner.processes.length === 1)
+      spawner.processes[0]!.finish(
+        0,
+        Array.from({ length: count }, (): OutputLine => ({ line: "", source: "stdout" })),
+      )
+      return render
+    }
+    expect(Result.isSuccess(await rendering(1_000))).toBe(true)
+    const stopped = await rendering(1_001)
+    expect(Result.isFailure(stopped)).toBe(true)
+    if (Result.isFailure(stopped)) expect(stopped.failure.message).toContain("1,000 lines")
+  })
+
   it("takes a CLI that prints 65,536 characters, as a render that succeeds", async () => {
     const { spawner, renderer } = makeRenderer()
 

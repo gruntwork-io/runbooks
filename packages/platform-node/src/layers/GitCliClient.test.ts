@@ -1441,6 +1441,48 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
   })
 })
 
+describe("GitCliClientLive's empty folder, where a git with no repository runs", () => {
+  /**
+   * `operation` over a git that exits with `exitCode`, and for each git it
+   * starts, whether the folder it ran in was there while it ran and is
+   * there after the call.
+   */
+  const foldersOf = async (
+    operation: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
+    exitCode: number,
+  ) => {
+    const ran: Array<{ cwd: string | undefined; during: boolean }> = []
+    const spawner = makeRecordingSpawner((_command, _args, cwd) => {
+      ran.push({ cwd, during: cwd !== undefined && fs.existsSync(cwd) })
+      return { lines: [], exitCode }
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* operation(yield* GitClient)
+      }).pipe(Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))), Effect.result),
+    )
+    return ran.map(({ cwd, during }) => ({
+      during,
+      after: cwd !== undefined && fs.existsSync(cwd),
+    }))
+  }
+
+  it.each([
+    ["configValue", (client: GitClientShape) => client.configValue("http.sslBackend")],
+    ["listRemoteRefs", (client: GitClientShape) => client.listRemoteRefs("https://example.test/r")],
+  ])(
+    "%s runs git in a folder that is gone once it ends, whether git succeeds or fails",
+    async (_name, operation) => {
+      for (const exitCode of [0, 1]) {
+        const folders = await foldersOf(operation, exitCode)
+        expect(folders.length).toBeGreaterThan(0)
+        expect(folders.every(({ during }) => during)).toBe(true)
+        expect(folders.filter(({ after }) => after)).toEqual([])
+      }
+    },
+  )
+})
+
 describe("GitCliClientLive.configValue's deadline", () => {
   it(`stops a config read still running at ${CONFIG_READ_TIMEOUT_MS / 1000} seconds, and not before, with a GitError`, async () => {
     // git is a process the test ends, on the test's clock.
@@ -1573,6 +1615,86 @@ describe("GitCliClientLive's deadlines for the gits it runs in a repository", ()
     expect(outcome.killed).toBe(true)
   })
 
+  it("stops a git that lists, such as status, still running at 60 seconds, and not before", async () => {
+    const outcome = await whileGitRuns(
+      (client) => client.status(os.tmpdir()),
+      (run, running) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(MINUTE - 1)
+          const before = run.pollUnsafe()
+          yield* TestClock.adjust(1)
+          return {
+            args: running.args.slice(0, 1),
+            before,
+            after: yield* endOfRun(run),
+            killed: running.killed(),
+          }
+        }),
+    )
+    expect(outcome.args).toEqual(["status"])
+    expect(outcome.before).toBeUndefined()
+    expect(stoppedFor(outcome.after, "60 seconds")).toBe(true)
+    expect(outcome.killed).toBe(true)
+  })
+
+  it("stops the git that shows a file's committed text still running at 60 seconds, and gives the file no committed text", async () => {
+    const SHA = "a".repeat(40)
+    const spawner = makeControlledSpawner()
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const diffing = yield* Effect.forkChild(Effect.result((yield* GitClient).diff(os.tmpdir())))
+        // Each git that runs in the repository follows git's config read and its index read.
+        const answerNext = (command: string, lines: OutputLine[] = []) =>
+          Effect.gen(function* () {
+            yield* waitFor(() => spawner.processes.length > answered)
+            const process = spawner.processes[answered]!
+            expect(process.args[0]).toBe(command)
+            process.finish(0, lines)
+            answered += 1
+          })
+        let answered = 0
+        const inRepository = (command: string, lines: OutputLine[] = []) =>
+          Effect.gen(function* () {
+            yield* answerNext("config")
+            yield* answerNext("ls-files")
+            yield* answerNext(command, lines)
+          })
+        yield* inRepository("rev-parse", [{ line: SHA, source: "stdout" }])
+        yield* answerNext("config")
+        yield* answerNext("ls-files")
+        yield* answerNext("diff", [
+          {
+            line: `:100644 100644 ${SHA} ${SHA} M\0a.txt\0` + "1\t1\ta.txt\0",
+            source: "stdout",
+          },
+        ])
+        yield* waitFor(() => spawner.processes.length === answered + 1)
+        const showing = spawner.processes[answered]!
+        yield* TestClock.adjust(60_000 - 1)
+        const before = diffing.pollUnsafe()
+        yield* TestClock.adjust(1)
+        yield* waitFor(() => diffing.pollUnsafe() !== undefined)
+        return {
+          args: showing.args.slice(0, 1),
+          before,
+          after: yield* Fiber.join(diffing),
+          killed: showing.killed(),
+        }
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+    expect(outcome.args).toEqual(["show"])
+    expect(outcome.before).toBeUndefined()
+    expect(outcome.killed).toBe(true)
+    expect(Result.isSuccess(outcome.after)).toBe(true)
+    if (Result.isSuccess(outcome.after))
+      expect(
+        outcome.after.success.map(({ path: at, originalContent }) => [at, originalContent]),
+      ).toEqual([["a.txt", undefined]])
+  })
+
   it("stops a git that writes, such as commit, at 10 minutes, and keeps it running past a minute", async () => {
     const outcome = await whileGitRuns(
       (client) => client.commit(os.tmpdir(), "a message"),
@@ -1623,16 +1745,19 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
 
   /**
    * `operation`, over a git that prints what `said` gives for its arguments
-   * (nothing, for the config and index reads that come first) and exits 0.
+   * (nothing, for the config and index reads that come first) and exits
+   * with `exitCode` (0 for those reads).
    */
   const printing = <A>(
     operation: (client: GitClientShape) => Effect.Effect<A, unknown>,
     said: (args: string[]) => OutputLine[],
+    exitCode = 0,
   ) => {
-    const spawner = makeRecordingSpawner((_command, args) => ({
-      lines: ["config", "ls-files"].includes(args[0]!) ? [] : said(args),
-      exitCode: 0,
-    }))
+    const spawner = makeRecordingSpawner((_command, args) =>
+      ["config", "ls-files"].includes(args[0]!)
+        ? { lines: [], exitCode: 0 }
+        : { lines: said(args), exitCode },
+    )
     return Effect.runPromise(
       Effect.gen(function* () {
         return yield* operation(yield* GitClient)
@@ -1662,29 +1787,111 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     ).toEqual(Result.succeed("a".repeat(65_535)))
   })
 
-  it("takes a status longer than an answer may be, and a commit's summary of up to 1,000,000 lines", async () => {
+  it("holds an answer of 1,000 lines, and stops one of 1,001, naming 1,000 lines", async () => {
+    const answered = (count: number) =>
+      printing(
+        (client) => client.getCurrentBranch(os.tmpdir()),
+        () => Array.from({ length: count }, () => line("main")),
+      )
+    expect(await answered(1_000)).toEqual(Result.succeed("main"))
+    expect(stoppedFor(await answered(1_001), "1,000 lines")).toBe(true)
+  })
+
+  it("stops a listing of more than 134,217,728 characters, its last line's break counted", async () => {
+    const listed = (characters: number) =>
+      printing(
+        (client) => client.status(os.tmpdir()),
+        () => [line("a".repeat(characters))],
+      )
+    expect(stoppedFor(await listed(134_217_728), "134,217,728 characters")).toBe(true)
+  })
+
+  it("counts a character as one however many bytes or UTF-16 units it takes, so 65,535 emoji are an answer", async () => {
+    const answered = (count: number, character: string) =>
+      printing(
+        (client) => client.getCurrentBranch(os.tmpdir()),
+        () => [line(character.repeat(count))],
+      )
+    expect(Result.isSuccess(await answered(65_535, "\u{1f600}"))).toBe(true)
+    expect(stoppedFor(await answered(65_536, "\u{1f600}"), "65,536 characters")).toBe(true)
+    expect(Result.isSuccess(await answered(65_535, "\u00e9"))).toBe(true)
+  })
+
+  it("takes a status longer than an answer may be, and a listing of up to 1,000,000 lines", async () => {
     const lists = await printing(
       (client) => client.status(os.tmpdir()),
       () => [line(`?? ${"a".repeat(100_000)}\0`)],
     )
     expect(lists).toEqual(Result.succeed([{ path: "a".repeat(100_000), status: "??" }]))
 
-    const summary = (count: number) => Array.from({ length: count }, () => line("create mode"))
+    const listing = (count: number) => Array.from({ length: count }, () => line("?? a\0"))
     expect(
-      await printing(
-        (client) => client.commit(os.tmpdir(), "a message"),
-        () => summary(1_000_000),
+      Result.isSuccess(
+        await printing(
+          (client) => client.status(os.tmpdir()),
+          () => listing(1_000_000),
+        ),
       ),
-    ).toEqual(Result.succeed(undefined))
+    ).toBe(true)
     expect(
       stoppedFor(
         await printing(
-          (client) => client.commit(os.tmpdir(), "a message"),
-          () => summary(1_000_001),
+          (client) => client.status(os.tmpdir()),
+          () => listing(1_000_001),
         ),
         "1,000,000 lines",
       ),
     ).toBe(true)
+  })
+
+  // git prints a commit's summary after it moves the branch, so a bound hit
+  // there would fail a call whose commit exists. Nothing reads the summary.
+  it.each([
+    ["commit", (client: GitClientShape) => client.commit(os.tmpdir(), "a message")],
+    ["stageAll", (client: GitClientShape) => client.stageAll(os.tmpdir())],
+  ])("takes what a git that writes prints, such as a %s's, of any length", async (_name, write) => {
+    const printed = Array.from({ length: 1_000_001 }, () => line("create mode"))
+    expect(await printing(write, () => printed)).toEqual(Result.succeed(undefined))
+  })
+
+  it("quotes the first and last lines of what a commit that failed printed, however many, as git's own failure", async () => {
+    const printed = Array.from({ length: 1_000_001 }, (_, at) => line(`printed ${at}`))
+    const outcome = await printing(
+      (client) => client.commit(os.tmpdir(), "a message"),
+      () => printed,
+      1,
+    )
+    const error = Result.isFailure(outcome) ? outcome.failure : undefined
+    expect(error).toBeInstanceOf(GitError)
+    if (!(error instanceof GitError)) return
+    expect(error.stoppedByRunbooks).not.toBe(true)
+    expect(error.exitCode).toBe(1)
+    expect(error.stderr).toContain("printed 0\n")
+    expect(error.stderr).toContain("printed 1000000")
+    expect(error.stderr).not.toContain("printed 500000")
+  })
+
+  it("gives the committed text of a file of 1,048,576 characters, its last line break counted, and none of one character more", async () => {
+    const SHA = "a".repeat(40)
+    const entriesFor = (length: number) =>
+      printing(
+        (client) => client.diff(os.tmpdir()),
+        (args) => {
+          if (args[0] === "rev-parse") return [line(SHA)]
+          if (args[0] === "diff")
+            return [line(`:100644 100644 ${SHA} ${SHA} M\0f.txt\0` + "1\t1\tf.txt\0")]
+          return [line("t".repeat(length))]
+        },
+      )
+    const shown = (outcome: Awaited<ReturnType<typeof entriesFor>>) =>
+      Result.isSuccess(outcome)
+        ? outcome.success.map(({ originalContent, originalTooLarge }) => [
+            originalContent?.length,
+            originalTooLarge,
+          ])
+        : outcome
+    expect(shown(await entriesFor(1_048_575))).toEqual([[1_048_575, undefined]])
+    expect(shown(await entriesFor(1_048_576))).toEqual([[undefined, true]])
   })
 
   it("gives no committed text for a file longer than 1,048,576 characters, and the text of the others, one longer than an answer too", async () => {

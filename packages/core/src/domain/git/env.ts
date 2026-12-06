@@ -107,6 +107,35 @@ const withSshOptions = (command: string) => {
 }
 
 /**
+ * The variables git takes a repository from, ahead of the folder it runs in
+ * (`man git`, "The Git Repository"): where its directory, work tree, common
+ * directory, index, objects and refs are, and the namespace its refs are
+ * under. git sets some of them for a hook, so a `runbooks` that a hook
+ * starts has them, naming the repository the hook runs in.
+ *
+ * Runbooks names the repository a git works in by the folder it runs it in:
+ * a clone's destination, a checkout the user chose, or an empty folder of
+ * its own where git works in none. With one of these set, git works in the
+ * repository it names instead. A git run in the empty folder would read that
+ * repository's config, run the credential helper it names, and take the
+ * rewrite of its `url.<base>.insteadOf`; one run in a clone's folder would
+ * stage and commit in the other repository.
+ *
+ * Left alone: GIT_CEILING_DIRECTORIES and GIT_DISCOVERY_ACROSS_FILESYSTEM
+ * only limit where git looks for a repository above its folder.
+ */
+const REPOSITORY_VARIABLES = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_REFERENCE_BACKEND",
+] as const
+
+/**
  * Environment for spawning `git` so it can never block on an interactive
  * prompt. Shared by the GitClient layer, the Electron IPC clone handler, and
  * the remote-source resolver — every place that shells out to git.
@@ -166,6 +195,9 @@ const withSshOptions = (command: string) => {
  * LC_MESSAGES=C makes git say its messages in English, which is what
  * gitFailureOf reads; withEnglishMessages says how.
  *
+ * It leaves out REPOSITORY_VARIABLES: the repository a git works in is the
+ * folder it runs in.
+ *
  * It also sets UNTRUSTED_REPO_CONFIG. A git that runs in a repository needs
  * gitSpawnEnvIn on top of this, which reads that repository's config.
  *
@@ -184,6 +216,7 @@ export const gitSpawnEnv = (
     GIT_ASKPASS: "",
     GIT_PROXY_COMMAND: "",
   }
+  for (const name of REPOSITORY_VARIABLES) delete env[name]
   env.GIT_HTTP_LOW_SPEED_LIMIT ||= "1"
   env.GIT_HTTP_LOW_SPEED_TIME ||= String(STALL_SECONDS)
   const { GIT_SSH_COMMAND, GIT_SSH } = env

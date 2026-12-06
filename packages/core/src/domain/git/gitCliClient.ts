@@ -30,8 +30,10 @@ import type {
   CommitOptions,
 } from "../../services/GitClient.ts"
 import {
+  characterCount,
   collectOutput,
   drainOutput,
+  drainQuoted,
   type OutputBounds,
   ProcessSpawner,
   type ProcessSpawnerShape,
@@ -377,8 +379,10 @@ function repoEnv(deps: Deps, cwd: string) {
  * runs (the ls-remote of a URL, a read of the user's config). In the
  * process's own folder, which is the shell's when `runbooks open` is run in
  * a checkout, git would read that checkout's config, and run the credential
- * helper it names. Fails with a SpawnError when the folder can't be made,
- * since git can't start without one.
+ * helper it names. So would a repository the process's environment names
+ * (GIT_DIR, which git sets for a hook): gitSpawnEnv leaves those out. Fails
+ * with a SpawnError when the folder can't be made, since git can't start
+ * without one.
  */
 const emptyFolder = (deps: Deps) =>
   Effect.acquireRelease(
@@ -393,8 +397,12 @@ const emptyFolder = (deps: Deps) =>
 interface GitLimits {
   /** How long git may run, or undefined where the caller's own deadline holds. */
   readonly deadlineMs: number | undefined
-  /** How much of its stdout is held. */
-  readonly stdout: OutputBounds
+  /**
+   * How much of its stdout is held, as an answer. Undefined where none of it
+   * is one: only a failure quotes it (drainQuoted), so no amount of it fails
+   * the call.
+   */
+  readonly stdout: OutputBounds | undefined
 }
 
 /** A git that answers a question about the repository: refs, config, a remote's URL. */
@@ -406,8 +414,12 @@ const LISTING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS, stdout: GIT_LISTI
 /** A git that gives one file's committed text. */
 const SHOWING: GitLimits = { deadlineMs: GIT_READ_DEADLINE_MS, stdout: GIT_FILE_BOUNDS }
 
-/** A git that writes the index or objects, and names the files it did. */
-const WRITING: GitLimits = { deadlineMs: GIT_WRITE_DEADLINE_MS, stdout: GIT_LISTING_BOUNDS }
+/**
+ * A git that writes the index or objects. Nothing reads what it prints, and a
+ * commit prints its summary, which names each file it adds, after it moves
+ * the branch: a bound there would fail a call whose commit exists.
+ */
+const WRITING: GitLimits = { deadlineMs: GIT_WRITE_DEADLINE_MS, stdout: undefined }
 
 /**
  * A git that talks to a remote, in a call that has its own deadline
@@ -429,8 +441,8 @@ const durationText = (ms: number): string =>
  * Fails with GitError if the exit code is non-zero, and with a GitError
  * Runbooks stopped (`stoppedByRunbooks`), git killed, if it runs past
  * `limits.deadlineMs`, and with OutputTooLarge, git killed, if it prints past
- * `limits.stdout`: a caller that takes that for an answer of its own uses
- * this, and the rest use runGit.
+ * `limits.stdout` (none where that is undefined): a caller that takes that
+ * for an answer of its own uses this, and the rest use runGit.
  *
  * `env` overrides the spawn environment; defaults to `repoEnv(deps, cwd)`.
  * Callers that need extra variables (e.g. a fallback committer identity, a
@@ -453,7 +465,9 @@ function gitOutput(
     })
     // stderr as a failure quotes it: a remote's `remote:` lines reach it,
     // as many as the remote sends.
-    const { stdout, stderr } = yield* drainOutput(stdoutWithin(proc.output, limits.stdout))
+    const { stdout, stderr } = yield* limits.stdout === undefined
+      ? drainQuoted(proc.output)
+      : drainOutput(stdoutWithin(proc.output, limits.stdout))
     const code = yield* proc.exitCode
 
     if (code !== 0) {
@@ -462,7 +476,9 @@ function gitOutput(
       // stdout so the real reason surfaces instead of a bare "exit 1".
       return yield* new GitError({
         command: `git ${args.join(" ")}`,
-        stderr: stderr.join("\n") || quoteLines(stdout).join("\n"),
+        stderr:
+          stderr.join("\n") ||
+          (limits.stdout === undefined ? stdout : quoteLines(stdout)).join("\n"),
         exitCode: code,
       })
     }
@@ -892,7 +908,7 @@ function makeGitClient(deps: Deps): GitClientShape {
             )
             let listed = 0
             const bounded = Stream.mapEffect(proc.output, (piece) => {
-              if (piece.source === "stdout") listed += piece.line.length
+              if (piece.source === "stdout") listed += characterCount(piece.line)
               return listed > REF_LIST_MAX_CHARS
                 ? Effect.fail(
                     stoppedListing(
