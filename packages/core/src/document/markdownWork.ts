@@ -62,9 +62,8 @@ function listMarkerLength(text: string, at: number): number {
 }
 
 /**
- * How many `>` markers of quotes start `text`, each with the space after it
- * and any before it, no more than `most`; and where the text after them
- * starts.
+ * How many `>` markers of quotes start `text`, each with the spaces and tabs
+ * before it, no more than `most`; and where the text after them starts.
  */
 function quoteMarkers(
   text: string,
@@ -75,8 +74,7 @@ function quoteMarkers(
   for (let at = 0; depth < most; depth++) {
     while (text[at] === " " || text[at] === "\t") at++
     if (text[at] !== ">") break
-    at += text[at + 1] === " " ? 2 : 1
-    end = at
+    end = ++at
   }
   return { depth, end }
 }
