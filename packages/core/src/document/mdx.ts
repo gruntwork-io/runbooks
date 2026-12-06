@@ -12,6 +12,7 @@ import { type Processor, unified } from "unified"
 import type { Position } from "./configError.ts"
 import { expressionReader } from "./expressionWork.ts"
 import { markedInvisible } from "./invisible.ts"
+import { type TooMuchMarkdown, tooMuchMarkdown } from "./markdownWork.ts"
 
 /** The fields of the MDX mdast nodes the parser reads (mdast, mdast-util-mdx-jsx, mdast-util-mdx-expression). */
 export interface MdxNode {
@@ -45,6 +46,12 @@ export type PropValue =
   | ReadonlyArray<PropValue>
   | { readonly [key: string]: PropValue }
 
+/** What a runbook holds that would take too long to read, and where it passes the limit. */
+export interface TooSlow {
+  readonly of: "expressions" | TooMuchMarkdown["of"]
+  readonly at: Position
+}
+
 /** Where MDX that does not parse goes wrong, and why. */
 export interface SyntaxProblem {
   readonly reason: string
@@ -53,16 +60,19 @@ export interface SyntaxProblem {
 
 /**
  * The tree of `source`; or its first part, in document order, more than
- * `MAX_NESTING` levels deep; or where its expressions took more to read
- * than `MAX_EXPRESSION_WORK` allows; or why it does not parse.
+ * `MAX_NESTING` levels deep; or where it holds more than reads in a
+ * reasonable time (`MAX_EXPRESSION_WORK`, `MAX_LIST_ITEMS`,
+ * `MAX_INLINE_MARKS`); or why it does not parse.
  */
 export function parseMdx(
   source: string,
 ):
   | { readonly tree: MdxNode }
   | { readonly tooDeep: MdxNode }
-  | { readonly tooSlow: Position }
+  | { readonly tooSlow: TooSlow }
   | { readonly problem: SyntaxProblem } {
+  const crowded = tooMuchMarkdown(source)
+  if (crowded !== undefined) return { tooSlow: crowded }
   const reading = expressionReader()
   const processor = unified()
     .use(remarkParse)
@@ -73,11 +83,13 @@ export function parseMdx(
   try {
     const tree = processor.parse(source) as MdxNode
     const unread = reading.unreadAt()
-    return unread === undefined ? { tree } : { tooSlow: unread }
+    return unread === undefined ? { tree } : { tooSlow: { of: "expressions", at: unread } }
   } catch (error) {
     if (error instanceof TooDeep) return { tooDeep: error.node }
     const unread = reading.unreadAt()
-    return unread === undefined ? { problem: syntaxProblem(error) } : { tooSlow: unread }
+    return unread === undefined
+      ? { problem: syntaxProblem(error) }
+      : { tooSlow: { of: "expressions", at: unread } }
   }
 }
 

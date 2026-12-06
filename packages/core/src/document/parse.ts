@@ -71,6 +71,7 @@ import {
   type WrittenReference,
 } from "./graph.ts"
 import { said } from "../domain/boilerplate/said.ts"
+import { bugInRunbooksError } from "../errors/bug.ts"
 import { refusals } from "./literalOnly.ts"
 import {
   attributeValue,
@@ -80,7 +81,9 @@ import {
   parseMdx,
   type PropValue,
   splitFrontMatter,
+  type TooSlow,
 } from "./mdx.ts"
+import { MAX_INLINE_MARKS, MAX_LIST_ITEMS } from "./markdownWork.ts"
 import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
@@ -476,11 +479,14 @@ class Parse {
     }
 
     if ("tooSlow" in parsed) {
+      const slow = tooSlow(parsed.tooSlow.of)
       this.error(
         "tooSlow",
-        "The `{...}` expressions in this runbook take too long to read, and this is where the reading stopped. MDX reads an expression over again at each closing brace, so a long one that holds many takes longer than a runbook may. Shorten it, or move its values into a file a block names.",
-        { start: parsed.tooSlow, end: parsed.tooSlow },
-        { expected: `expressions that take under half a second to read, between them` },
+        slow.message,
+        { start: parsed.tooSlow.at, end: parsed.tooSlow.at },
+        {
+          expected: slow.expected,
+        },
       )
       this.stopped = this.invalid()
       return []
@@ -2241,6 +2247,33 @@ function keyOffset(doc: Document, name: string): number {
   if (!isMap(doc.contents)) return 0
   const pair = doc.contents.items.find(({ key }) => isScalar(key) && key.value === name)
   return isScalar(pair?.key) ? (pair.key.range?.[0] ?? 0) : 0
+}
+
+/** The message and `expected` of the `tooSlow` error for what the runbook holds too much of. */
+function tooSlow(of: TooSlow["of"]): { readonly message: string; readonly expected: string } {
+  const most = (limit: number) => limit.toLocaleString("en-US")
+  switch (of) {
+    case "expressions":
+      return {
+        message:
+          "The `{...}` expressions in this runbook take too long to read, and this is where the reading stopped. MDX reads an expression over again at each closing brace, so a long one that holds many takes longer than a runbook may. Shorten it, or move its values into a file a block names.",
+        expected: "expressions that take under half a second to read, between them",
+      }
+    case "listItems":
+      return {
+        message: `A runbook may hold at most ${most(MAX_LIST_ITEMS)} list items, as reading a list takes time that grows with the square of its length, and this is the ${most(MAX_LIST_ITEMS + 1)}st. Shorten the lists, or split the runbook.`,
+        expected: `at most ${most(MAX_LIST_ITEMS)} list items`,
+      }
+    case "marks":
+      return {
+        message: `A runbook may hold at most ${most(MAX_INLINE_MARKS)} of the characters \`[\`, \`*\`, \`~\`, \`|\` and \`_\` that make links, emphasis and tables, not counting an \`_\` inside a word, as reading them takes time that grows with the square of their number, and this is the ${most(MAX_INLINE_MARKS + 1)}st. Shorten the text, or split the runbook.`,
+        expected: `at most ${most(MAX_INLINE_MARKS)} link, emphasis and table characters`,
+      }
+    default: {
+      const unhandled: never = of
+      throw bugInRunbooksError(`no tooSlow message for ${String(unhandled)}`)
+    }
+  }
 }
 
 const LINE_ONE: Span = { start: { line: 1, column: 1 }, end: { line: 1, column: 1 } }
