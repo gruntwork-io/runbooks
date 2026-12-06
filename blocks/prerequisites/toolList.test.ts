@@ -341,3 +341,41 @@ describe("what a tool list declares and runs", () => {
     )
   })
 })
+
+// A tool's name, and each key a list or a tool names that it doesn't take, is
+// the runbook's own text, quoted back to the author in a message that
+// `runbooks validate` prints: each is quoted through `said`, so no character
+// a terminal acts on or a reader doesn't see reaches it, and a name of
+// 200,000 characters doesn't fill it.
+describe("a name or key a tool list quotes", () => {
+  const RLO = "\u202E"
+  const messages = (data: unknown) => problems(data).map(([, message]) => message)
+
+  it("marks a name that isn't a command name, and the name beside each other problem of the tool", () => {
+    expect(
+      messages({
+        tools: [{ name: `a/b${RLO}`, description: 1, version: 1.1, versionArgs: 5, optional: "x" }],
+      }),
+    ).toEqual([
+      '"a/b<U+202E>" isn\'t a command name. Use the name you\'d type to run it, such as "tofu", not a path',
+      '"a/b<U+202E>": `description` must be text',
+      '"a/b<U+202E>": `optional` must be true or false',
+      '"a/b<U+202E>": quote the version, as in version: ">= 1.6". YAML reads an unquoted 1.10 as the number 1.1',
+      '"a/b<U+202E>": `versionArgs` must be a list of arguments, such as [version, --client]',
+    ])
+  })
+
+  it("marks a key a tool or the list doesn't take, and the tool's name beside it", () => {
+    expect(messages({ tools: [{ name: "git", [`ke${RLO}y`]: 1 }] })).toEqual([
+      `"git" has an unknown key "ke<U+202E>y". A tool can have name, description, version, versionArgs, install, optional`,
+    ])
+    expect(messages({ [`ke${RLO}y`]: 1, tools: ["git"] })).toEqual([
+      'unknown key "ke<U+202E>y": the YAML has only a `tools:` list',
+    ])
+  })
+
+  it("cuts a name of 200,000 characters", () => {
+    const [message] = messages({ tools: [`${"x/".repeat(100_000)}`] })
+    expect(message?.length).toBeLessThan(300)
+  })
+})

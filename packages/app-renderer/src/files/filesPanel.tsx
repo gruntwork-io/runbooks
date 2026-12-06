@@ -42,13 +42,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import type {
-  EngineClient,
-  GeneratedFiles,
-  GeneratedReview,
-  Repository,
-  ReviewedFile,
-  SessionId,
+import {
+  type EngineClient,
+  type GeneratedFiles,
+  type GeneratedReview,
+  markedOneLine,
+  type Repository,
+  type ReviewedFile,
+  type SessionId,
 } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "../find/matches.ts"
 import { FollowingContext } from "../following.ts"
@@ -592,5 +593,12 @@ function Generated({
   )
 }
 
-/** The id of a generated file's card, which a tree item scrolls to. */
-const cardId = (path: string) => `generated-file-${path}`
+/**
+ * The id of a generated file's card, which a tree item scrolls to. An id is
+ * never drawn, so none needs a mark for a reader, and one keeps its text as
+ * it is (a form's `${id}-${name}`) unless the page needs more of it. This one
+ * writes the path as one line (`markedOneLine`): the guard
+ * (scripts/author-text) reads each attribute for a character no one sees, and
+ * a path may hold a tab or a line break, which an id can't.
+ */
+const cardId = (path: string) => `generated-file-${markedOneLine(path)}`

@@ -78,7 +78,7 @@ import {
   type PropValue,
   splitFrontMatter,
 } from "./mdx.ts"
-import { saidPath } from "../domain/boilerplate/said.ts"
+import { saidBlock, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
 import {
@@ -365,11 +365,17 @@ type Walked = Omit<NodeFields, "files"> & GraphBlock
 class Parse {
   /** Every error, the runbook's and the blocks': it lists the first `MAX_ERRORS`. */
   private readonly found: FoundErrors
-  private readonly warnings: ConfigWarning[] = []
+  private warnings: ConfigWarning[] = []
   /** The warnings a source did not build, by code (`warnEach`). */
   private readonly unbuilt = new Map<ConfigWarningCode, number>()
-  /** The references of each script file, by its path: the file is the same text for every block that names it. */
+  /**
+   * The references of each script file, by its path: the file is the same
+   * text for every block that names it. Once the files' warnings are all
+   * built (`builtForFiles`), only how many references a file holds.
+   */
   private readonly scanned = new Map<string, Reads<ScriptReference>>()
+  /** How many warnings the references in script files have built so far, for every file and every block that names one. */
+  private builtForFiles = 0
   /**
    * How to find a warning's suggestion, for one whose search is costly: it
    * runs only if the document lists the warning (`listed`), so a warning
@@ -549,13 +555,12 @@ class Parse {
         this.error(code, message, span, more)
       },
     )
-    const kept = this.warnings.filter(
+    this.warnings = this.warnings.filter(
       (warning) =>
         warning.code !== "deprecatedProp" ||
         warning.location.prop === undefined ||
         !refused.has(placeOf(warning.location.prop, warning.location.span)),
     )
-    this.warnings.splice(0, this.warnings.length, ...kept)
     if (this.found.refuses()) return this.invalid()
     this.envNameConflicts(blocks, edges)
     this.unknownFields(blocks, texts)
@@ -762,7 +767,10 @@ class Parse {
   /** A path the loader did not find, read, or keep whole inside the runbook's folder. */
   private badFile(named: NamedFile, fact: BadFileFact | undefined): void {
     const { where, prop } = named
-    const block = where.id === undefined ? `<${where.tag}>` : `<${where.tag} id="${where.id}">`
+    const block = blockName({
+      tag: where.tag,
+      ...(where.id === undefined ? {} : { idAsWritten: where.id }),
+    })
     const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${saidPath(named.path)}`
     const message = `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
@@ -818,8 +826,14 @@ class Parse {
   private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
     for (const { path: relative, text } of texts) {
       const reads = this.scanned.get(relative) ?? firstReads(scriptReferences(text))
-      this.scanned.set(relative, reads)
-      this.warnEach("referenceInScript", reads, (reference) =>
+      const own = this.withinFilesLimit(reads)
+      this.scanned.set(
+        relative,
+        this.builtForFiles < MAX_BUILT_PER_SOURCE
+          ? reads
+          : { first: [], more: reads.more + reads.first.length },
+      )
+      this.warnEach("referenceInScript", own, (reference) =>
         this.warn(
           "referenceInScript",
           referenceInScript(named.where, reference),
@@ -831,6 +845,19 @@ class Parse {
         ),
       )
     }
+  }
+
+  /**
+   * The part of a script file's `reads` that its warnings may still be
+   * built for. All the script files of a runbook are one source, whatever
+   * their number and the number of blocks that name them: they share its
+   * `MAX_BUILT_PER_SOURCE` warnings, the first blocks in the document
+   * building them, and the references of the rest count as not built.
+   */
+  private withinFilesLimit(reads: Reads<ScriptReference>): Reads<ScriptReference> {
+    const first = reads.first.slice(0, Math.max(0, MAX_BUILT_PER_SOURCE - this.builtForFiles))
+    this.builtForFiles += first.length
+    return { first, more: reads.more + reads.first.length - first.length }
   }
 
   /**
@@ -908,7 +935,7 @@ class Parse {
       location: {
         file: file ?? this.options.file,
         span,
-        ...(block ? { block } : {}),
+        ...(block ? { block: saidBlock(block) } : {}),
         ...(prop !== undefined ? { prop } : {}),
       },
       ...detail,
@@ -933,7 +960,7 @@ class Parse {
       location: {
         file: file ?? this.options.file,
         span,
-        ...(block === undefined ? {} : { block }),
+        ...(block === undefined ? {} : { block: saidBlock(block) }),
         ...(prop === undefined ? {} : { prop }),
       },
       ...(typeof suggestion === "string" ? { suggestion } : {}),
@@ -1055,7 +1082,7 @@ class Parse {
     if (resolved === undefined) {
       this.error(
         "unknownBlock",
-        `This runbook uses <${tag}>, a block that Runbooks ${this.options.appVersion} doesn't have. If a later version of Runbooks added it, update Runbooks to use this runbook. Otherwise, check its name.`,
+        `This runbook uses <${said(tag)}>, a block that Runbooks ${this.options.appVersion} doesn't have. If a later version of Runbooks added it, update Runbooks to use this runbook. Otherwise, check its name.`,
         span,
         {
           block: { tag },
@@ -1133,7 +1160,7 @@ class Parse {
         const suggestion = nearest(key, known)
         this.warn(
           "unknownProp",
-          `<${tag}> has no \`${key}\` prop, so it is ignored.`,
+          `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
           prop.span,
           where,
           key,
@@ -1354,8 +1381,8 @@ class Parse {
       const idValue = id === undefined ? undefined : attributeValue(id.value)
       const name =
         typeof idValue === "string" && Option.isSome(blockIdOf(idValue))
-          ? `<${inner.name} id="${idValue}">`
-          : `<${inner.name}>`
+          ? `<${said(inner.name ?? "")} id="${said(idValue)}">`
+          : `<${said(inner.name ?? "")}>`
       this.error(
         "badChildren",
         `<${where.tag}> ${reads}, so ${name} in it never appears or runs. Move it out of <${where.tag}>.`,
@@ -1392,7 +1419,7 @@ class Parse {
       if (value === undefined) {
         this.error(
           "badProp",
-          `the \`${attribute.name}\` prop of <${tag}> holds a regular expression or a bigint, which no block takes.`,
+          `the \`${said(attribute.name)}\` prop of <${tag}> holds a regular expression or a bigint, which no block takes.`,
           span,
           { block: { tag }, prop: attribute.name, index },
         )
@@ -1732,7 +1759,8 @@ class Parse {
       const keys = path.map((segment) => (typeof segment === "object" ? segment.key : segment))
       const [head, ...rest] = keys.map(String)
       const prop = head ?? ""
-      const at = rest.length > 0 ? ` (at ${rest.join(".")})` : ""
+      // Each key is the author's: an env name, a key under a field.
+      const at = rest.length > 0 ? ` (at ${rest.map(said).join(".")})` : ""
       // In YAML children, each problem is an error of its own, at its own line.
       if (prop === childrenProp && yaml !== undefined && !skip.has(prop)) {
         const offset = nodeAt(yaml.doc.contents, keys.slice(1))?.range?.[0] ?? 0
@@ -1801,8 +1829,8 @@ class Parse {
       this.error(
         "duplicateId",
         same
-          ? `<${earlier.tag}> on line ${line} already has the id "${node.idAsWritten}". Each block needs its own id.`
-          : `"${node.idAsWritten}" is the same id as "${earlier.idAsWritten}" on line ${line}: a hyphen and an underscore are the same in an id. Each block needs its own id.`,
+          ? `<${earlier.tag}> on line ${line} already has the id "${said(node.idAsWritten ?? "")}". Each block needs its own id.`
+          : `"${said(node.idAsWritten ?? "")}" is the same id as "${said(earlier.idAsWritten ?? "")}" on line ${line}: a hyphen and an underscore are the same in an id. Each block needs its own id.`,
         node.span,
         {
           block: { tag: node.tag, ...(node.idAsWritten ? { id: node.idAsWritten } : {}) },

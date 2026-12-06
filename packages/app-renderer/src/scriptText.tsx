@@ -15,6 +15,12 @@
  * of the text isn't drawn, and the text says so: the page stays small
  * whatever a script holds, and nothing past it is drawn raw.
  *
+ * A text drawn in colours (`classed`, a Files card's syntax tokens) has
+ * its marks as any text has: each run is the one it would be in the whole
+ * text, with the line and column it has there, wherever the colours split
+ * it. A mark stands between the coloured parts of the text, which keep
+ * their classes on either side of it, so no element is inside another.
+ *
  * A script in a box to copy (`ScriptCode`, instruction mode's command)
  * is drawn so, and a copy of any of it puts the script's own characters on
  * the clipboard, not the marks: the person pastes what a run would run,
@@ -30,6 +36,9 @@ const LINE_BREAK = /[\t\n\r]/u
 
 /** The class of the note where a text stops past its marks (app.css). */
 const CUT_CLASS = "next-run-cut"
+
+/** A part of a text and the classes it is drawn in: a Files card's syntax token. */
+type ClassedRun = readonly [classes: string, run: string]
 
 /** A run of one invisible character: where it starts and ends, and where a person finds it. */
 interface Run {
@@ -72,21 +81,79 @@ function Mark({ run }: { readonly run: Run }) {
 export function ScriptText({
   text,
   oneLine = false,
+  classed,
 }: {
   readonly text: string
   /** Text meant as one line: its line breaks and tabs are marked too. */
   readonly oneLine?: boolean
+  /**
+   * The text in parts, each drawn in a span with its classes, none for the
+   * classes "": the parts, joined, are `text`. Parts that aren't, are not
+   * drawn: `text` is, with no classes.
+   */
+  readonly classed?: ReadonlyArray<ClassedRun> | undefined
 }): ReactNode {
-  return marked(text, oneLine)
+  return marked(text, oneLine, classed)
+}
+
+/**
+ * Pushes onto a drawing the part of `text` from `from` to `to`, which
+ * `classed` draws in spans; plain, the part is one text. It is asked for
+ * the parts in the text's order.
+ */
+function partDrawer(
+  text: string,
+  classed: ReadonlyArray<ClassedRun> | undefined,
+): (drawn: ReactNode[], from: number, to: number) => void {
+  if (
+    classed === undefined ||
+    classed.reduce((sum, [, run]) => sum + run.length, 0) !== text.length
+  )
+    return (drawn, from, to) => {
+      drawn.push(text.slice(from, to))
+    }
+  // The run the next part starts in, and where that run starts in the text.
+  let index = 0
+  let start = 0
+  return (drawn, from, to) => {
+    let at = from
+    while (at < to) {
+      const current = classed[index]
+      if (current === undefined) throw new Error(`The runs end at ${start}, before ${to}.`)
+      const [classes, run] = current
+      if (start + run.length <= at) {
+        start += run.length
+        index++
+        continue
+      }
+      const stop = Math.min(to, start + run.length)
+      const part = run.slice(at - start, stop - start)
+      drawn.push(
+        classes === "" ? (
+          part
+        ) : (
+          <span key={`part-${at}`} className={classes}>
+            {part}
+          </span>
+        ),
+      )
+      at = stop
+    }
+  }
 }
 
 /** `text`, drawn as `ScriptText` draws it: one pass, a plain function, which the compiler leaves as it is. */
-function marked(text: string, oneLine: boolean): ReactNode {
+function marked(
+  text: string,
+  oneLine: boolean,
+  classed: ReadonlyArray<ClassedRun> | undefined,
+): ReactNode {
   const scan = new RegExp(
     oneLine ? `${INVISIBLE_CHARACTER.source}|${LINE_BREAK.source}` : INVISIBLE_CHARACTER.source,
     "gu",
   )
   const drawn: ReactNode[] = []
+  const draw = partDrawer(text, classed)
   // Where the text not yet drawn starts, and the run of one character not yet marked.
   let from = 0
   let run: Run | undefined
@@ -96,7 +163,8 @@ function marked(text: string, oneLine: boolean): ReactNode {
   let lineStart = 0
   let nextBreak = text.indexOf("\n")
   const mark = (done: Run) => {
-    drawn.push(text.slice(from, done.at), <Mark key={done.at} run={done} />)
+    draw(drawn, from, done.at)
+    drawn.push(<Mark key={done.at} run={done} />)
     from = done.end
     marks++
   }
@@ -110,10 +178,10 @@ function marked(text: string, oneLine: boolean): ReactNode {
     }
     if (run !== undefined) mark(run)
     if (marks === MAX_MARKS) {
+      draw(drawn, from, found.index)
       drawn.push(
-        text.slice(from, found.index),
         <span key="cut" className={CUT_CLASS}>
-          {`[The rest isn't drawn: it holds more invisible characters than the window marks, ${COUNT.format(MAX_MARKS)}. A run runs all of it.]`}
+          {`[The rest isn't drawn: it holds more invisible characters than the window marks, ${COUNT.format(MAX_MARKS)}. The text itself is whole.]`}
         </span>,
       )
       return drawn
@@ -127,9 +195,9 @@ function marked(text: string, oneLine: boolean): ReactNode {
       ? { at: found.index, end, codePoint, count: 1, line: undefined, column: found.index + 1 }
       : { at: found.index, end, codePoint, count: 1, line, column: found.index - lineStart + 1 }
   }
-  if (run === undefined) return text
-  mark(run)
-  drawn.push(text.slice(from))
+  if (run === undefined && classed === undefined) return text
+  if (run !== undefined) mark(run)
+  draw(drawn, from, text.length)
   return drawn
 }
 

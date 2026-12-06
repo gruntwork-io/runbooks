@@ -2664,9 +2664,10 @@ export const ActResult = Schema.Union([
   Schema.TaggedStruct("NotOffered", {
     field: Schema.Literals(["method", "level", "id"]),
     /**
-     * What the action named in `field`. Null for an `id` typed at a level
-     * that takes one, which `message` is set for: the text is not echoed,
-     * as it may be a token pasted by mistake.
+     * What the action named in `field`: its first 1,024 characters, each
+     * invisible one marked, and "…" if there was more. Null for an `id`
+     * typed at a level that takes one, which `message` is set for: the text
+     * is not echoed, as it may be a token pasted by mistake.
      */
     value: Schema.NullOr(Schema.String),
     offered: Schema.Array(Schema.String),

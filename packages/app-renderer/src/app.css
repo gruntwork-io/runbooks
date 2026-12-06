@@ -1343,6 +1343,9 @@
   .block .form-error {
     @apply m-0 text-sm text-destructive;
   }
+  .block .form-value-note {
+    @apply m-0 text-sm break-words text-muted-foreground;
+  }
   /* A field whose options or default read outputs from an earlier run says so, as today's does (earlierRun.tsx). */
   .block .form-earlier-run {
     @apply m-0 text-xs text-warning-foreground;

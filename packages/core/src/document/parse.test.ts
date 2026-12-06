@@ -1152,10 +1152,10 @@ describe("parseRunbook", () => {
               : [],
       }),
     }
-    const found = (text: string): FileFact => ({
+    const found = (text: string, path = "scripts/use.sh"): FileFact => ({
       _tag: "Found",
       hash: toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`),
-      texts: [{ path: "scripts/use.sh", text, bytes: Buffer.from(text), mode: 0o644 }],
+      texts: [{ path, text, bytes: Buffer.from(text), mode: 0o644 }],
     })
     const withScripts = (source: string, script?: string) =>
       parseRunbook(
@@ -1555,9 +1555,177 @@ describe("parseRunbook", () => {
         read.mockRestore()
       }
     })
+
+    /** `count` blocks that name `scripts/use.sh`, one per paragraph. */
+    const namingTheFile = (count: number) =>
+      Array.from({ length: count }, (_, n) => `<Sh id="b${n}" path="scripts/use.sh" />`).join(
+        "\n\n",
+      )
+
+    // What a file costs must not grow with the blocks that name it: 6,000
+    // blocks naming a MiB of references built 606,000 warnings, about 1.3 GB,
+    // that the document never lists.
+    it("builds no more warnings for a script file than it lists, however many blocks name it, and counts the rest", () => {
+      const blocks = 40
+      const built = warningsBuilt(() =>
+        withScripts(namingTheFile(blocks), "{{ .inputs.a }}\n".repeat(150)),
+      )
+      // Those it lists, the one past them that places the count, and the count itself.
+      expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
+      const warnings = warningsOf(built.result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${blocks * 150 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    })
+
+    /**
+     * A runbook of `files` blocks, each naming a script file of its own, of
+     * `references` references each. The files are `scripts/f00000.sh` and
+     * on, so they sort as the blocks that name them are written.
+     */
+    const namingFiles = (files: number, references: number) => {
+      const text = "{{ .inputs.a }}\n".repeat(references)
+      const paths = Array.from(
+        { length: files },
+        (_, n) => `scripts/f${String(n).padStart(5, "0")}.sh`,
+      )
+      return parseRunbook(
+        paths.map((path, n) => `<Sh id="b${n}" path="${path}" />`).join("\n\n"),
+        SCRIPT_REGISTRY,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+        new Map(paths.map((path) => [toPath(path), found(text, path)])),
+      )
+    }
+
+    // The files a runbook names are as many as it has blocks, and each holds references of its own:
+    // 1,000 files of 101 built 101,000 warnings that the document never lists.
+    it("builds no more warnings for the script files of a runbook than it lists, however many files there are, and counts the rest", () => {
+      const [files, references] = [1_000, 101]
+      const built = warningsBuilt(() => namingFiles(files, references))
+      // Those it lists, the one past them that places the count, and the count itself.
+      expect(built.count).toBeLessThanOrEqual(MAX_WARNINGS + 2)
+      const warnings = warningsOf(built.result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${files * references - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+      // The first references of the first file, in the order they are written.
+      const listed = warnings.slice(0, MAX_WARNINGS)
+      expect(listed.map(({ location }) => location.file)).toEqual(
+        Array.from({ length: MAX_WARNINGS }, () => "demo/scripts/f00000.sh"),
+      )
+      expect(listed.map(({ location }) => location.span.start.line)).toEqual(
+        Array.from({ length: MAX_WARNINGS }, (_, n) => n + 1),
+      )
+      // The count is placed at the first reference not listed.
+      expect(warnings.at(-1)?.location).toMatchObject({
+        file: "demo/scripts/f00000.sh",
+        span: { start: { line: MAX_WARNINGS + 1 } },
+      })
+    })
+
+    // A runbook file is read before it is trusted, and each `<Sh path="…" />` in it names a file of
+    // its own: 10,000 of them, of 101 references each, are a million warnings to filter.
+    it("parses a runbook that names 10,000 script files of 101 references each", () => {
+      const files = 10_000
+      const result = namingFiles(files, 101)
+      expect(result._tag).toBe("Parsed")
+      const warnings = warningsOf(result)
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${files * 101 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    }, 60_000)
+
+    it("warns for the first blocks that name a file, and counts the references of the rest", () => {
+      // Three references a block: the 34th block holds the 101st, the last one built.
+      const blocks = 40
+      const warnings = warningsOf(withScripts(namingTheFile(blocks), "{{ .inputs.a }}\n".repeat(3)))
+      expect(warnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(warnings.at(-1)?.message).toBe(
+        `And ${blocks * 3 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+      )
+    })
   })
 
   describe("which errors refuse the runbook", () => {
+    // What a reference names is written by the author, of any length: each name a message
+    // quotes is cut and marked, as a block's id is.
+    it("quotes at most 60 characters of each name a reference that has no block, or no output, is refused with", () => {
+      const name = "n".repeat(100_000)
+      const key = "k".repeat(100_000)
+      const cut = (letter: string) => `${letter.repeat(60)}…`
+      const refused = (source: string) => {
+        const [error, ...rest] = errors(source)
+        expect(rest).toEqual([])
+        expect(error?.message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+        return error?.message ?? ""
+      }
+      expect(refused(`<Run id="a" command="ls" dependsOn={["${name}"]} />`)).toContain(
+        `names "${cut("n")}"`,
+      )
+      const missing = refused(`<Run id="a" command="echo {{ .outputs.${name}.${key} }}" />`)
+      expect(missing).toContain(`{{ .outputs.${cut("n")}.${cut("k")} }}`)
+      expect(missing).toContain(`no block has the id "${cut("n")}"`)
+      expect(
+        refused(
+          `<Run id="b" command="ls" />\n\n<Run id="a" command="echo {{ .outputs.b.${key} }}" />`,
+        ),
+      ).toContain(`doesn't declare \`${cut("k")}\``)
+      // A show condition names the output it reads in its own words.
+      const shown = refused(
+        `<Run id="a" command="ls" />\n\n<When of="a" key="${key}" is={["x"]}>shown</When>`,
+      )
+      expect(shown).toContain(`<When> reads a.${cut("k")}, and`)
+      expect(refused(`<When of="${name}" key="${key}" is={["x"]}>shown</When>`)).toContain(
+        `<When> reads ${cut("n")}.${cut("k")}, and no block has the id`,
+      )
+    })
+
+    // An id, a prop's name or a tag is the author's, of any length, and each message that names one
+    // quotes the start of it, as the messages about a reference do.
+    it("quotes at most 60 characters of an id, a prop's name or a tag the runbook gives, in the message that names it", () => {
+      const long = "x".repeat(80_000)
+      const cut = (name: string) => `${name.slice(0, 60)}…`
+      const only = (found: ReadonlyArray<ConfigError | ConfigWarning>, code: string) => {
+        const [first, ...rest] = found.filter((problem) => problem.code === code)
+        expect(rest).toEqual([])
+        expect(first?.message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+        return first?.message
+      }
+      const run = (named: string) => `<Run id="${named}" command="ls" />`
+      // The same id, and ids that differ only in a hyphen where the other has an underscore.
+      expect(only(errors(`${run(long)}\n\n${run(long)}`), "duplicateId")).toBe(
+        `<Run> on line 1 already has the id "${cut(long)}". Each block needs its own id.`,
+      )
+      expect(only(errors(`${run(`a-${long}`)}\n\n${run(`a_${long}`)}`), "duplicateId")).toBe(
+        `"${cut(`a_${long}`)}" is the same id as "${cut(`a-${long}`)}" on line 1: a hyphen and an underscore are the same in an id. Each block needs its own id.`,
+      )
+      expect(only(parsed(`<Run id="a" command="ls" ${long}="1" />`).warnings, "unknownProp")).toBe(
+        `<Run> has no \`${cut(long)}\` prop, so it is ignored.`,
+      )
+      const inSnippet = (inner: string) => `<Snippet>\n\`\`\`\nouter\n\`\`\`\n${inner}\n</Snippet>`
+      expect(only(errors(inSnippet(`<Note id="${long}" />`)), "badChildren")).toBe(
+        `<Snippet> reads only the code fence inside it, so <Note id="${cut(long)}"> in it never appears or runs. Move it out of <Snippet>.`,
+      )
+      expect(only(errors(inSnippet(`<U${long} id="b" />`)), "badChildren")).toBe(
+        `<Snippet> reads only the code fence inside it, so <${cut(`U${long}`)} id="b"> in it never appears or runs. Move it out of <Snippet>.`,
+      )
+      expect(only(errors(inSnippet(`<U${long} />`)), "badChildren")).toBe(
+        `<Snippet> reads only the code fence inside it, so <${cut(`U${long}`)}> in it never appears or runs. Move it out of <Snippet>.`,
+      )
+      expect(only(errors(`<U${long} id="a" />`), "unknownBlock")).toStartWith(
+        `This runbook uses <${cut(`U${long}`)}>, a block that Runbooks 0.31.0 doesn't have.`,
+      )
+      expect(only(errors(`<Run id="${long}" path="gone.sh" />`), "badFile")).toStartWith(
+        `\`path\` on <Run id="${cut(long)}"> names gone.sh`,
+      )
+      expect(only(errors(`<Run id="a" ${long}={/ls/} />`), "badProp")).toBe(
+        `the \`${cut(long)}\` prop of <Run> holds a regular expression or a bigint, which no block takes.`,
+      )
+    })
+
     it("opens a runbook whose errors are all in blocks, each on its block, and the others run", () => {
       const result = parse(
         [
@@ -1831,6 +1999,26 @@ describe("parseRunbook", () => {
         ["unknownProp", 1, "<Run> has no `comand` prop, so it is ignored."],
       ])
       expect(doc.warnings[0]?.suggestion).toBe("command")
+    })
+
+    // A location is what a client reads to find the block, in every warning
+    // and error the block has: a 100,000-character id a warning's location
+    // held whole would be held again in each of them.
+    it("holds at most 60 characters of a block's id in the location of its warnings and errors, as its message quotes it", () => {
+      const longId = "i".repeat(100_000)
+      const warned = parsed(`<Run id="${longId}" command="ls" comand="pwd" />`).warnings
+      expect(warned.map(({ code }) => code)).toEqual(["unknownProp"])
+      expect(warned[0]?.location.block).toEqual({ tag: "Run", id: `${"i".repeat(60)}…` })
+      const refused = errors(`<Run id="${longId}" command={5} />`)
+      expect(refused.map(({ code }) => code)).toEqual(["badProp"])
+      expect(refused[0]?.location.block).toEqual({ tag: "Run", id: `${"i".repeat(60)}…` })
+    })
+
+    it("holds at most 60 characters of the tag of a block the runbook has none of in the location of its error", () => {
+      const tag = "U".repeat(100_000)
+      const refused = errors(`<${tag} id="x" />`)
+      expect(refused.map(({ code }) => code)).toEqual(["unknownBlock"])
+      expect(refused[0]?.location.block?.tag).toBe(`${"U".repeat(60)}…`)
     })
 
     it("ignores a front matter title that isn't text, with a warning at its line", () => {
@@ -2918,5 +3106,35 @@ describe("what is wrong with a file in a folder a block names", () => {
     expect(fileProblem(folder, { _tag: "NotAFile", path: long })).toStartWith(
       `, and scripts/${"x".repeat(1_016)}… in it is neither`,
     )
+  })
+})
+
+// A name the author wrote reaches a configuration error as the place in a
+// prop where it is wrong, or as the character the MDX parser refuses. Each
+// is marked, so `runbooks validate` prints nothing a terminal would act on
+// and no one reads text that isn't there.
+describe("an author's name in a configuration error", () => {
+  const messagesOf = (source: string) => errors(source).map((error) => error.message)
+
+  it("marks a variable name in `env` that isn't one, and cuts it", () => {
+    expect(messagesOf('<Run id="a" env={{ "A\u202E": "x" }} />')).toEqual([
+      "the `env` prop of <Run>: not a variable name. Use letters, digits and underscores, and don't start with a digit (at A<U+202E>)",
+    ])
+    const [long] = messagesOf(`<Run id="a" env={{ "${"X".repeat(5_000)}-": "x" }} />`)
+    expect(long?.length).toBeLessThan(400)
+  })
+
+  it("marks a key in the path of a problem in a block's YAML", () => {
+    expect(
+      messagesOf(
+        '<Form id="f">\n```yaml\n- name: a\n  type: string\n  showWhen: { "B\u202E": 1 }\n```\n</Form>',
+      ),
+    ).toEqual(["The YAML in <Form> isn't valid: Expected array (at 0.showWhen.B<U+202E>)."])
+  })
+
+  it("marks the character the MDX parser refuses, where it quotes it", () => {
+    const [message] = messagesOf('<Run id="a" a\u202Eb="1" />')
+    expect(message).toStartWith("Unexpected character `[U+202E]` (U+202E) in attribute name")
+    expect(message).not.toMatch(/\u202E/u)
   })
 })

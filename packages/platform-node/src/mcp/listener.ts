@@ -29,6 +29,7 @@ import { pipeline } from "node:stream/promises"
 import type { ReadableStream as NodeReadableStream } from "node:stream/web"
 import { createMcpHandler, type McpHttpHandler } from "@modelcontextprotocol/server"
 import { Data, Effect, Schema, type Scope } from "effect"
+import { neverRejects } from "@runbooks/core/errors/bug"
 import type { EngineClient } from "@runbooks/core/protocol"
 import { AgentEndpoint, ENDPOINT_FILE, HEADERS_FILE, MCP_LIMITS, MCP_PATH } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
@@ -176,7 +177,7 @@ const serve = (options: ListenOptions) =>
       )
       server.listen(options.port, LOOPBACK, () => resume(Effect.succeed({ server, close })))
     }),
-    ({ close }) => Effect.promise(close),
+    ({ close }) => neverRejects("closing the MCP listener", () => close()),
   )
 
 /** Each endpoint file, removed. */

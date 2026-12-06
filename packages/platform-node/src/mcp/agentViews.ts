@@ -1,6 +1,6 @@
 /**
- * What an agent's tools give of a block's view data, where it differs from
- * what a window gets (`ViewDataView`):
+ * What an agent's tools give of a result, where it differs from what a
+ * window gets (`ViewDataView`):
  *
  * - A session's view (open_session, get_session) and its events
  *   (read_events) give each block's view data's state only, a `Read`
@@ -9,12 +9,15 @@
  *   would carry past MCP's bound on a result. get_block gives it whole.
  *   Their schemas alone say so: a tool encodes its result with its schema,
  *   which keeps only the keys the schema has.
- * - get_block and wait_for_block give it with each string in its data
- *   marked (`markedInvisible`): a block's data holds what it read as it
- *   is, such as a folder's name on disk, and a window marks it where it
- *   draws it. Marks make data longer: marked data past
- *   `LIMITS.maxViewDataChars` as JSON is `TooLarge`, as the engine keeps
- *   none past it.
+ * - Every tool gives each string of its result, and of its error, and each
+ *   key, with the characters a reader doesn't see written as code points
+ *   (`markedJson`): a runbook's own words, a log, a script, a field's name
+ *   and pattern, as well as a block's view data. An agent reads a tag
+ *   character (U+E0000 to U+E007F) that no person sees, and what it reads
+ *   it may act on. Marks make a result longer, so a result marked is
+ *   bounded after (`MCP_LIMITS.maxResultChars`), and view data past
+ *   `LIMITS.maxViewDataChars` as JSON, marked, is `TooLarge`, as the
+ *   engine keeps none past it.
  */
 import { Schema } from "effect"
 import { markedInvisible } from "@runbooks/core/document/invisible"
@@ -78,19 +81,33 @@ const AgentEventPage = EventPage.mapFields((fields) => ({
   ).check(Schema.isMaxLength(LIMITS.maxEventPage)),
 }))
 
-/** `data` with each string in it marked. Its keys are its block's schema's field names. */
-const markedData = (data: unknown): unknown => {
-  if (typeof data === "string") return markedInvisible(data)
-  if (Array.isArray(data)) return data.map(markedData)
-  if (typeof data === "object" && data !== null)
-    return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, markedData(value)]))
-  return data
+/**
+ * `json`, a tool's result or error as it encodes, with each string in it
+ * and each key marked (`markedInvisible`). A mark has no invisible
+ * character, so marking twice changes nothing. Two keys that mark alike,
+ * `a` with a zero-width space and `a[U+200B]` written out, stay two: the
+ * later one's name ends in ` (2)`.
+ */
+export const markedJson = (json: unknown): unknown => {
+  if (typeof json === "string") return markedInvisible(json)
+  if (Array.isArray(json)) return json.map(markedJson)
+  if (typeof json !== "object" || json === null) return json
+  const taken = new Set<string>()
+  return Object.fromEntries(
+    Object.entries(json).map(([key, value]) => {
+      const mark = markedInvisible(key)
+      let name = mark
+      for (let n = 2; taken.has(name); n++) name = `${mark} (${n})`
+      taken.add(name)
+      return [name, markedJson(value)]
+    }),
+  )
 }
 
 /** `viewData` with each string of its data marked, or `TooLarge` once marks take it past the bound. */
 const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
   if (viewData._tag !== "Read") return viewData
-  const data = markedData(viewData.data) as Schema.Json
+  const data = markedJson(viewData.data) as Schema.Json
   return JSON.stringify(data).length <= LIMITS.maxViewDataChars
     ? { _tag: "Read", data }
     : { _tag: "TooLarge" }

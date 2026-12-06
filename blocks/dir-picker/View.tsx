@@ -182,7 +182,7 @@ export function DirPickerView({
   // A listing for the pick, or for any later path, takes the pick's place.
   if (pick !== undefined && !waiting(pick, folders)) setPick(undefined)
   const { names, levels } = shownOf(folders, pick)
-  const labelOf = (index: number) => props.dirLabels?.[index] ?? `Level ${index + 1}`
+  const labelOf = (index: number) => markedOneLine(props.dirLabels?.[index] ?? `Level ${index + 1}`)
   const choose = (index: number, name: string) => {
     const path = pickedPath(names, index, name)
     setPick(pickOf(path, folders, pick))
@@ -206,7 +206,9 @@ export function DirPickerView({
       {caption || described ? (
         <div className="mt-3 border-t border-border pt-3">
           {caption ? (
-            <p className="mt-0 mb-0.5 text-sm font-semibold text-foreground">{props.pathLabel}</p>
+            <p className="mt-0 mb-0.5 text-sm font-semibold text-foreground">
+              {markedOneLine(props.pathLabel)}
+            </p>
           ) : null}
           {described ? (
             <p className="mt-0 mb-1.5 text-xs text-muted-foreground">

@@ -152,6 +152,8 @@ import {
   fieldLabel,
   type IconName,
   type Instruction,
+  markedInvisible,
+  markedOneLine,
   type NextRun,
   type OutputView,
   type QuestionView,
@@ -638,7 +640,7 @@ export function BlockFrame({
         </>
       )}
       {condition === undefined ? null : (
-        <p className="block-condition">{`Only when ${describeShowCondition(condition)}:`}</p>
+        <p className="block-condition">{`Only when ${markedOneLine(describeShowCondition(condition))}:`}</p>
       )}
       {view === undefined || approval === undefined ? null : (
         <ApprovalRequest
@@ -2057,9 +2059,11 @@ function OutputValue({
         <dd>
           <span
             className="block-output-value"
-            title={shown !== value || value.length > SHOWN_CHARS ? value : undefined}
+            title={
+              shown !== value || value.length > SHOWN_CHARS ? markedInvisible(value) : undefined
+            }
           >
-            {shown}
+            <ScriptText text={shown} />
           </span>
           <button
             type="button"

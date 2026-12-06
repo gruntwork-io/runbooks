@@ -9,7 +9,8 @@
  * title, and one assertion of its body that asserts what the old spec did,
  * as whole lines of code: `expect(`, `expect.poll(` or a call of a helper
  * of fixtures.ts's that ASSERTION_HELPERS allows, that the test makes
- * once, and the test not skipped or marked to fail. An item that says what
+ * once, and the test not skipped, marked to fail or left unrun by a test
+ * focused with `only`. An item that says what
  * a test in e2e/ does cites it the same way, not by a line number. Each
  * thing no test covers is one of three (`Uncovered`): a behaviour the
  * rebuild changes on purpose, which CHANGES names; work an open row of the
@@ -17,7 +18,7 @@
  * holds. The gate exits 1, naming each, while a spec has no counterpart in
  * e2e/, anything is left, or a credit or citation is stale (`faultOf`):
  * it is no assertion, its file can't be read as code, or its test is gone,
- * no longer makes it, makes it twice, or is skipped.
+ * no longer makes it, makes it twice, or is skipped or left unrun.
  * e2eSpecs.test.ts checks, with the unit tests, that the map names every
  * spec of the baseline's and only those, that each credit and citation
  * holds, in a spec `just app-test-e2e` runs, and that each row it cites is
@@ -35,8 +36,8 @@ import {
   faultsOf,
   linesAt,
   type Proof,
-  skipsOf,
   spanOf,
+  unrunOf,
 } from "./fakes.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -1671,9 +1672,9 @@ export function statementsOf(asserts: string): ReadonlyArray<string> {
  * Why a credit or citation doesn't hold, or undefined while it does: its
  * lines are not one assertion (`assertionCallOf`); its file can't be read as code
  * (`faultsOf`); its test is gone, or doesn't make the assertion, or makes
- * it more than once, so the credit doesn't say which; the test is skipped
- * or marked to fail (`skipsOf`); or the helper it calls is not one
- * fixtures.ts exports.
+ * it more than once, so the credit doesn't say which; the test is skipped,
+ * marked to fail or left unrun by a focused test (`unrunOf`); or the helper
+ * it calls is not one fixtures.ts exports.
  */
 export function faultOf(proof: Proof, textOf: (file: string) => string): string | undefined {
   const shown = `\`${proof.asserts.split("\n").join(" ")}\``
@@ -1690,8 +1691,8 @@ export function faultOf(proof: Proof, textOf: (file: string) => string): string 
   const times = linesAt(spanOf(code, span), proof.asserts).length
   if (times === 0) return `no longer asserts ${shown}`
   if (times > 1) return `asserts ${shown} ${times} times, so the credit doesn't say which`
-  const skips = skipsOf(code, span)
-  if (skips.length > 0) return `is skipped, or marked to fail: ${skips.join("; ")}`
+  const unrun = unrunOf(code, span)
+  if (unrun !== undefined) return unrun
   const helper = ASSERTION_HELPERS.find((name) => name === call)
   if (helper !== undefined && !definesHelper(textOf(FIXTURES), helper))
     return `calls ${helper}, which ${FIXTURES} doesn't export`
