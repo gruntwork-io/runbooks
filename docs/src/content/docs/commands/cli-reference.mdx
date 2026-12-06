@@ -77,7 +77,7 @@ Without `--app`, it opens and trusts each runbook you name, as you, before it se
 
 ## `runbooks open`
 
-Not built in this CLI yet. `runbooks open` and a bare `runbooks <source>` each exit 1 with `runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.` To open a runbook, do that. The flags below are the command's, for when it is built. [open](/commands/open/) covers the sources it will take.
+The `runbooks` command the app installs starts the app, which opens the runbook: `runbooks open <source>` and `runbooks <source>` do the same. This CLI, `runbooks-test` in a packaged app's `bin` folder or run from source, has no `open` yet: `runbooks open` and a bare `runbooks <source>` each exit 1 with `runbooks open is not built yet: start the Runbooks app with the runbook's path on its command line.` The flags below are the command's, for when this CLI builds it; the installed command passes them to the app, which reads `--watch` and `--disable-live-file-reload` and ignores the rest. [open](/commands/open/) covers the sources it takes.
 
 ```bash
 runbooks open [flags] [<source>]

@@ -28,6 +28,6 @@ When Runbooks itself runs `gh` or `glab`, to find a login for a sign-in block or
 
 ## The `--no-telemetry` flag
 
-`runbooks open` takes the `--no-telemetry` flag so existing launch commands keep working. It has no effect, because there is nothing to turn off. `runbooks open` isn't built yet, and the app itself ignores the flag (see [open](/commands/open/#until-runbooks-open-is-built)).
+`runbooks open` takes the `--no-telemetry` flag so existing launch commands keep working. It has no effect, because there is nothing to turn off. The installed `runbooks` command passes it to the app, which ignores it (see [open](/commands/open/#starting-the-app-without-the-runbooks-command)).
 
 Earlier versions also read the `RUNBOOKS_TELEMETRY_DISABLE` environment variable. This version doesn't read it, so it has no effect either.
