@@ -129,6 +129,8 @@ function asked(action: Approval["action"]): string {
       return "An AI agent asks to sign in here."
     case "ChooseTarget":
       return "An AI agent asks to choose what this login works on, such as an account or a role."
+    case "ChangeTarget":
+      return "An AI agent asks to change what this login works on, such as a tenant or a subscription."
     case "SignOut":
       return "An AI agent asks to sign out of this login."
     default: {
@@ -146,6 +148,7 @@ function consequence(action: Approval["action"]): string {
     case "Confirm":
     case "SignIn":
     case "ChooseTarget":
+    case "ChangeTarget":
       return "The blocks that use this login then run with your credentials, and can change real things, such as a repository or a cloud account."
     case "SignOut":
       return "The blocks that use this login can't run until someone signs in again."

@@ -1818,6 +1818,20 @@ export interface CredentialRequest {
    */
   readonly methodLooks?: { readonly [method: string]: MethodLook }
   /**
+   * The view offers a Ready block's person a button to change its first
+   * level after sign-in that the block does not pin (`Ready.change`). The
+   * engine takes a ChangeTarget at any such level whether it is set or not.
+   * False when absent.
+   */
+  readonly offersChange?: boolean
+  /**
+   * With `offersChange`, by level name, the identity kinds whose target at
+   * that level their login fixes (a service principal's tenant): a Ready
+   * block with such an identity has no button to change that level, though
+   * the engine still takes a ChangeTarget there. None when absent.
+   */
+  readonly changeFixedFor?: { readonly [level: string]: ReadonlyArray<string> }
+  /**
    * The levels the provider chooses before sign-in that the sign-in form
    * asks, by level name, each with the block's words for it, as today's
    * GitAuth asks its host above its tabs. The form asks such a level when

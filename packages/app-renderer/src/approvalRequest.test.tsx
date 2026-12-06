@@ -178,6 +178,7 @@ describe("an agent's request in its block's frame", () => {
     ["Confirm", "An AI agent asks to use the login found here."],
     ["SignIn", "An AI agent asks to sign in here."],
     ["ChooseTarget", "An AI agent asks to choose what this login works on"],
+    ["ChangeTarget", "An AI agent asks to change what this login works on, such as a tenant"],
     ["SignOut", "An AI agent asks to sign out of this login."],
   ])("says what a credential block's %s an agent asked for does", (action, said) => {
     page(viewOf({ approval: "a-1", action }, { class: "credential" }), {

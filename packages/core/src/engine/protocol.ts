@@ -875,7 +875,8 @@ export type LogPage = typeof LogPage.Type
 
 /**
  * The credential actions that wait, when an agent takes them, for approval:
- * those that use or forget a login. ChooseTarget waits only while the block
+ * those that use or forget a login. ChangeTarget takes the block out of
+ * Ready to list a level's targets with it. ChooseTarget waits only while the block
  * holds an identity (a target chosen after sign-in): before sign-in, as
  * GitAuth's provider and host, it chooses where to sign in and uses nothing.
  * An agent chooses only a target the level lists at a level that takes a
@@ -886,14 +887,18 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
   "Confirm",
   "SignIn",
   "ChooseTarget",
+  "ChangeTarget",
   "SignOut",
 ] as const satisfies ReadonlyArray<CredentialAction["_tag"]>
 
 /**
  * The other credential actions, which never wait: they start nothing on
- * the machine and use no login. None is in APPROVED_CREDENTIAL_ACTIONS. An
- * action in neither waits, and session.ts's approvedAction does not compile
- * until it is in one.
+ * the machine and take no login into use or leave one. Decline and Cancel
+ * give up what was offered. CheckAgain looks for a login again, in the
+ * block's sources, or on a Ready block reads the login it already has, as a
+ * run would, and changes neither it nor its target. None is in
+ * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
+ * approvedAction does not compile until it is in one.
  */
 export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
   "Decline",
@@ -907,8 +912,8 @@ export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
  * What an agent asked for that waits for the person to approve it in the
  * window, while `Settings.confirmAgentRuns` is on: a task's run, or one of
  * `APPROVED_CREDENTIAL_ACTIONS`. A form's Submit, and
- * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and use
- * no login, so none waits. A block has at most one: the same request again gives the same
+ * `NEVER_WAITING_CREDENTIAL_ACTIONS`, start nothing on the machine and
+ * choose no login to use or leave, so none waits. A block has at most one: the same request again gives the same
  * approval, and another credential action replaces it. While a run waits,
  * its block's actions hold `cancel`.
  *
@@ -2673,11 +2678,29 @@ export const ActResult = Schema.Union([
     offered: Schema.Array(Schema.String),
     /**
      * Why an `id` typed at a level that takes one (`typed`) is not offered:
-     * the provider's own words, or what the text breaks. Absent for any
-     * other refusal.
+     * the provider's own words, or what the text breaks; or why a level's
+     * targets could not be listed for a ChangeTarget, in the provider's
+     * words. Absent for any other refusal.
      */
     message: Schema.optionalKey(Schema.String),
   }),
+  /**
+   * A ChangeTarget, or a ChooseTarget on a Ready block, that could not list
+   * the targets at `level`: the provider failed, or did not answer. The
+   * block stays as it was. `message` is the provider's words, redacted of
+   * secrets, cut to a page and with each invisible character marked, as
+   * any of its words in a state.
+   */
+  Schema.TaggedStruct("ListingFailed", { level: Schema.String, message: Schema.String }),
+  /**
+   * A ChangeTarget, or a ChooseTarget on a Ready block, while a run that
+   * uses the block's login is running (`by`, the runs in the runbook's
+   * order): the target the login selects is not moved under a run. A first
+   * choice, before the block is Ready, is not refused so. Asked once the block's state takes the action
+   * and offers what it names, before an approval. Nothing changed; take it
+   * again once they end.
+   */
+  Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
   /**
    * An agent's SignIn or Confirm while a form the block's `inputsId` names
    * is not yet Submitted: its request was made from the form's starting

@@ -46,12 +46,32 @@
  *   id the level does not list is NotOffered, whatever the block's state,
  *   before any call about it. Text over MAX_TYPED_TARGET, or with
  *   a lone surrogate, is refused before any call. A NotOffered for a typed
- *   id never echoes it: it may be a token pasted by mistake. A Ready block
- *   lists the level first, in the action too, to tell an id it lists from
- *   one typed, and it stops only once the provider has answered with a
- *   target. A block that started over while the provider answered takes
- *   nothing it answered: the action is NotAllowed in the state the block
- *   is in then.
+ *   id never echoes it: it may be a token pasted by mistake. A ChooseTarget
+ *   on a Ready block lists the level first, as the picker does, to tell an
+ *   id it lists from one typed, and the block stops only once the provider
+ *   has answered with a target: then it is ChoosingTarget while the
+ *   provider selects, so no run starts with the login it is leaving. A
+ *   block that started over while the provider answered takes nothing it
+ *   answered: the action is NotAllowed in the state the block is in then.
+ * - ChangeTarget{level} takes a Ready block to ChoosingTarget at a level
+ *   after sign-in that the block does not pin: the provider lists the
+ *   level's targets, the one the block has is `current`, and nothing is
+ *   selected until one is chosen. The block is not Ready while it chooses,
+ *   so a block that needs its login waits. Cancel, there or at a later
+ *   level the choice goes on to, goes back to the Ready it was, with its
+ *   values and no call to the provider; Cancel of a first choice signs out.
+ *   A level the provider cannot list, for a ChangeTarget or a ChooseTarget
+ *   on a Ready block, leaves the block as it was: the action is
+ *   ListingFailed, with the provider's words, redacted, cut and marked
+ *   (`refusedWords`). A choice the provider refuses, or a next level it cannot list, leaves
+ *   the block at the level it was choosing, `lastError` saying why, with
+ *   the Ready it was still there for Cancel: unless the provider's `select`
+ *   had been called and did not refuse, when the target it holds is not
+ *   known and the block is signed out as for any other failed sign-in.
+ *   Cancel while the provider selects a choice waits for it, outside the
+ *   session's lock, so the block shows the target runs get: it is too
+ *   late (NotAllowed, in the state the block is in then) if the choice was
+ *   taken.
  * - A Ready credential is Expired from `EXPIRY_WARNING_MILLIS` before its
  *   expiry, which withdraws its values. Before then the engine refreshes it
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
@@ -68,6 +88,9 @@
  *   settings hold then, and keeps them while it is open: a change to
  *   either reopens nothing. CheckAgain opens it again if they have
  *   changed, as it does from Unavailable.
+ * - CheckAgain on a Ready block reads its login's values as a run does and
+ *   keeps the block as it is: a login the provider lost is found again, or
+ *   signs the block out. It looks in no source.
  * - CheckAgain reads the system's trust store again first, where the entry
  *   point reads it (`CredentialHost.rereadTrust`), in the call it starts,
  *   then compares the CA bundle: a CA certificate installed there since the
@@ -75,10 +98,15 @@
  *   bundle the read changed (`SystemTrust.caBundleFile`) is opened again
  *   with the new one.
  *
- * A provider call runs in a fiber of the session's scope, so closing the
- * session stops it, one at a time for each block. It moves the block only
- * if no action has come since it started; an action stops the block's
- * running call first.
+ * A provider call that moves the block runs in a fiber of the session's
+ * scope, so closing the session stops it, one at a time for each block. It
+ * moves the block only if no action has come since it started; an action
+ * stops the block's running call first. A call an action waits for, such as
+ * a listing, a typed target's check or CheckAgain's read of a Ready block's
+ * login, runs in the action's own fiber with the session's lock given up
+ * (`CredentialHost.unlocked`), so no other command waits for it. The action
+ * takes its answer only if the block is as it was and no run started with
+ * its login meanwhile.
  */
 import type { Duration } from "effect"
 import {
@@ -236,6 +264,17 @@ export interface CredentialHost {
   readonly rereadTrust: Effect.Effect<void>
   /** A resumed session's saved logins, by block. */
   readonly resuming: ReadonlyMap<BlockId, SavedCredential>
+  /**
+   * Runs `work` with the session's lock given up, and takes it back before
+   * it returns: a call that waits on the provider does not hold the other
+   * commands. What the caller read of the block before is read again after
+   * (`movedSince`).
+   */
+  readonly unlocked: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<A, E>
+  /** Each running task that takes the login of the credential block `block` (its env or git credential), in the runbook's order. */
+  readonly usersOf: (block: BlockId) => ReadonlyArray<BlockId>
+  /** Whether the session is closing or closed: nothing a call answered then is taken. */
+  readonly closing: () => boolean
 }
 
 /** A sign-in method's fields as a client sends them: every one redacted. */
@@ -270,7 +309,12 @@ interface Opened {
 /** What a ChoosingTarget is on its way to: a sign-in held until the levels before it are chosen, or Ready. */
 type Choosing =
   | { readonly _tag: "SignIn"; readonly method: string; readonly fields: Fields }
-  | { readonly _tag: "Accept"; readonly source: string }
+  | {
+      readonly _tag: "Accept"
+      readonly source: string
+      /** The Ready block a change of its target started from. Absent for a first choice. */
+      readonly from?: ToReady
+    }
 
 interface Credential {
   /**
@@ -291,6 +335,17 @@ interface Credential {
   turn: number
   /** What the ChoosingTarget the block is in goes on to. */
   choosing: Option.Option<Choosing>
+  /**
+   * The provider's `select` has answered for the call running, so the
+   * target it holds may no longer be the one the block's state shows.
+   * Reset when a call starts to take an identity (`accept`).
+   */
+  switched: boolean
+  /**
+   * Closed from the moment `start` runs a call that moves the block until
+   * its end is recorded (or the call is interrupted): open while none is.
+   */
+  settled: Latch.Latch
   /** Opened by the block's next move, so a watch waiting on its expiry looks again. */
   moved: Latch.Latch
   /** The block a detection source names that detection waits for, while it waits. */
@@ -559,6 +614,37 @@ const nextLevel = (
       !Object.hasOwn(pins, level.name),
   )
 
+/**
+ * The id `identity` has at `level`, null if it has none there at an optional
+ * level, when the levels before it in `chosen` are as `identity` has them;
+ * undefined if one is another target, or `identity` has none at `level`.
+ */
+function currentOf(
+  identity: Identity,
+  levels: ReadonlyArray<Level>,
+  chosen: Chosen,
+  level: Level,
+): string | null | undefined {
+  const changed = levels
+    .slice(0, levels.indexOf(level))
+    .some(
+      (earlier) =>
+        Object.hasOwn(chosen, earlier.name) &&
+        idOf(chosen[earlier.name]) !== idOf(identity.targets[earlier.name]),
+    )
+  if (changed) return undefined
+  return idOf(identity.targets[level.name]) ?? (level.optional === true ? null : undefined)
+}
+
+/** The targets `identity` has at the levels before `level`, which changing the target at `level` keeps. */
+const targetsBefore = (levels: ReadonlyArray<Level>, level: Level, identity: Identity): Chosen =>
+  Object.fromEntries(
+    levels.slice(0, levels.indexOf(level)).flatMap((earlier) => {
+      const target = identity.targets[earlier.name]
+      return target === undefined ? [] : [[earlier.name, target] as const]
+    }),
+  )
+
 /** Whether `text` has more than `most` code points, counting no further than one past it. */
 function longerThan(text: string, most: number): boolean {
   const codePoints = text[Symbol.iterator]()
@@ -581,8 +667,9 @@ function typedTextIssue(level: Level, text: string): string | undefined {
 /**
  * The states that take each action. An action's fields are checked after,
  * against what the state offers. CheckAgain also needs detection sources,
- * except from Unavailable, where it opens the provider again. It opens it
- * again from any state that takes it when the CA bundle or proxy changed.
+ * except from Unavailable, where it opens the provider again, and from
+ * Ready, which looks in no source. It opens the provider again from any
+ * other state that takes it when the CA bundle or proxy changed.
  */
 const TAKEN_IN: {
   readonly [A in CredentialAction["_tag"]]: ReadonlyArray<CredentialStateTag>
@@ -592,7 +679,8 @@ const TAKEN_IN: {
   SignIn: ["SignedOut", "RequirementNotMet", "Expired"],
   Cancel: ["Confirming", "SigningIn", "ChoosingTarget"],
   ChooseTarget: ["ChoosingTarget", "Ready"],
-  CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable"],
+  ChangeTarget: ["Ready"],
+  CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable", "Ready"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
 
@@ -604,7 +692,12 @@ function takes(
   request: CredentialRequest,
 ) {
   if (!TAKEN_IN[action].includes(state._tag)) return false
-  return action !== "CheckAgain" || state._tag === "Unavailable" || request.detect.length > 0
+  return (
+    action !== "CheckAgain" ||
+    state._tag === "Unavailable" ||
+    state._tag === "Ready" ||
+    request.detect.length > 0
+  )
 }
 
 /**
@@ -789,11 +882,14 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
         ...shownUnmet(next.unmet, secrets),
         ...(next.message === undefined ? {} : { message: words(next.message) }),
       }
+    case "ChoosingTarget":
+      return next.lastError === undefined
+        ? next
+        : { ...next, lastError: errorShown(next.lastError) }
     case "Detecting":
     case "Found":
     case "Confirming":
     case "SigningIn":
-    case "ChoosingTarget":
     case "Ready":
     case "Expired":
       return next
@@ -916,7 +1012,8 @@ export interface Credentials {
   ) => ActResult | undefined
   /**
    * Takes an action from a client, a caller of `origin`. Holds the session
-   * lock: a sign-out waits for the provider.
+   * lock, but for a call it waits for that `CredentialHost.unlocked` lets
+   * go of: a sign-out waits for the provider with it held.
    */
   readonly act: (
     index: number,
@@ -963,6 +1060,8 @@ export function makeCredentials(
     call: undefined,
     turn: 0,
     choosing: Option.none(),
+    switched: false,
+    settled: Latch.makeUnsafe(true),
     moved: Latch.makeUnsafe(false),
     waiting: undefined,
     choices: [],
@@ -1001,6 +1100,29 @@ export function makeCredentials(
     ...host.secrets.map((secret) => Redacted.value(secret)),
   ]
 
+  /**
+   * The level a Ready block's view offers a button to change, for a block
+   * whose request asks for one: the first level after sign-in it does not
+   * pin, unless the identity's login fixes it (`changeFixedFor`).
+   */
+  const changeOffered = (credential: Credential, identity: Identity): Pick<Ready, "change"> => {
+    const { request, opened } = credential
+    if (request?.offersChange !== true || Option.isNone(opened)) return {}
+    const level = opened.value.info.levels.find(
+      (candidate) =>
+        candidate.chosen === "afterSignIn" && !Object.hasOwn(request.pins, candidate.name),
+    )
+    if (level === undefined) return {}
+    const fixed = request.changeFixedFor
+    if (
+      fixed !== undefined &&
+      Object.hasOwn(fixed, level.name) &&
+      fixed[level.name]?.includes(identity.kind)
+    )
+      return {}
+    return { change: { level: level.name, label: level.label } }
+  }
+
   /** The one place a block's state changes, and where the provider's words in it are made fit to show. */
   const move = (credential: Credential, moved: Move, emit: (event: EngineEvent) => void) => {
     const next = providerWordsIn(moved, secretsOf(credential))
@@ -1015,9 +1137,13 @@ export function makeCredentials(
     credential.choosing = Option.none()
     host.store.delete(credential.slot.id)
     if (next._tag === "Ready") {
-      const { env, ...ready } = next
-      host.store.set(credential.slot.id, env)
-      state = ready
+      host.store.set(credential.slot.id, next.env)
+      state = {
+        _tag: "Ready",
+        identity: next.identity,
+        source: next.source,
+        ...changeOffered(credential, next.identity),
+      }
     } else if (next._tag === "ChoosingTarget") {
       const { toward, ...choosing } = next
       credential.choosing = Option.some(toward)
@@ -1090,10 +1216,20 @@ export function makeCredentials(
 
   /** Where an error from a call made in the block's state leaves it. */
   const afterError = (credential: Credential, error: CredentialError): Move => {
-    const { state, opened } = credential
+    const { state, opened, choosing } = credential
     const allowed = TRANSITIONS[state?._tag ?? "Detecting"]
     if (Option.isNone(opened) || (isUnavailable(error.kind) && allowed.includes("Unavailable")))
       return { _tag: "Unavailable", error }
+    // A choice that fails while the person changes a Ready block's target leaves the login it has,
+    // at the level it was choosing, unless the provider had already switched.
+    if (
+      state?._tag === "ChoosingTarget" &&
+      Option.isSome(choosing) &&
+      choosing.value._tag === "Accept" &&
+      choosing.value.from !== undefined &&
+      !credential.switched
+    )
+      return { ...state, lastError: error, toward: choosing.value }
     if (error.kind === "requirementNotMet" && allowed.includes("RequirementNotMet")) {
       const identity = state?._tag === "ChoosingTarget" ? state.identity : undefined
       return {
@@ -1138,6 +1274,8 @@ export function makeCredentials(
   ) =>
     Effect.gen(function* () {
       const turn = credential.turn
+      const settled = Latch.makeUnsafe(false)
+      credential.settled = settled
       const ended = call(turn).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause)
@@ -1145,6 +1283,7 @@ export function makeCredentials(
             : Effect.sync(() => afterError(credential, errorOf(cause))),
         ),
         Effect.flatMap((next) => record(credential, turn, next)),
+        Effect.ensuring(Effect.sync(() => settled.openUnsafe())),
         Effect.andThen(watch(credential, turn)),
       )
       credential.call = yield* Effect.forkIn(ended, host.scope, { startImmediately: true })
@@ -1296,6 +1435,7 @@ export function makeCredentials(
     identity: Identity,
     source: string,
     chosen: Chosen = identity.targets,
+    from?: ToReady,
   ): Effect.Effect<Move, CredentialError> =>
     Effect.gen(function* () {
       const { pins } = requestOf(credential)
@@ -1303,6 +1443,7 @@ export function makeCredentials(
       const optional = new Set(
         levels.flatMap((level) => (level.optional === true ? [level.name] : [])),
       )
+      credential.switched = false
       const picked: Record<string, Target | null> = Object.fromEntries(
         Object.entries(chosen).filter(([name, target]) => target !== null || optional.has(name)),
       )
@@ -1320,19 +1461,32 @@ export function makeCredentials(
         const options = yield* bounded(
           opened.provider.targets(level.name, parentOf(levels, level, picked, pins), Option.none()),
         )
+        const current =
+          from === undefined ? undefined : currentOf(from.identity, levels, picked, level)
         return {
           _tag: "ChoosingTarget",
           level,
           options,
           chosen: picked,
           identity,
-          toward: { _tag: "Accept", source },
+          ...(current === undefined ? {} : { current }),
+          toward: { _tag: "Accept", source, ...(from === undefined ? {} : { from }) },
         }
       }
       const changed = Object.entries(picked).some(
         ([name, target]) => idOf(identity.targets[name]) !== idOf(target),
       )
-      const selected = changed ? yield* bounded(opened.provider.select(idsOf(picked))) : identity
+      // From the call on, the provider may hold the new target: until it says it refused, or never answers.
+      if (changed) credential.switched = true
+      const selected = changed
+        ? yield* bounded(opened.provider.select(idsOf(picked))).pipe(
+            Effect.tapError((error) =>
+              Effect.sync(() => {
+                if (error.kind !== "timedOut") credential.switched = false
+              }),
+            ),
+          )
+        : identity
       const unmet = unmetPins(pins, selected)
       if (unmet.length > 0) return signedOut(credential, opened, pinMismatch(unmet, selected))
       const env = yield* bounded(opened.provider.env)
@@ -1664,11 +1818,13 @@ export function makeCredentials(
     field: Extract<ActResult, { _tag: "NotOffered" }>["field"],
     value: string | null,
     offered: ReadonlyArray<string>,
+    message?: string,
   ): ActResult => ({
     _tag: "NotOffered",
     field,
     value: value === null ? null : namedWord(value, MAX_TYPED_TARGET),
     offered,
+    ...(message === undefined ? {} : { message }),
   })
 
   const accepted: ActResult = { _tag: "Accepted" }
@@ -1745,9 +1901,19 @@ export function makeCredentials(
    */
   const movedSince = (credential: Credential, state: CredentialState): ActResult | undefined => {
     const now = at(credential.slot.index)
-    return now === credential && credential.state === state
+    return now === credential && credential.state === state && !host.closing()
       ? undefined
       : { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" }
+  }
+
+  /**
+   * The runs that use the login of a Ready block whose target is about to
+   * change, as an action's answer: one started while the provider answered,
+   * after the check the session made before the action.
+   */
+  const inUseNow = (credential: Credential): ActResult | undefined => {
+    const using = host.usersOf(credential.slot.id)
+    return Arr.isReadonlyArrayNonEmpty(using) ? { _tag: "InUse", by: using } : undefined
   }
 
   /**
@@ -1773,6 +1939,28 @@ export function makeCredentials(
         : { refused: notOffered("id", id, offered) }
     const option = state.options.find((candidate) => candidate.id === id)
     return option === undefined ? unlisted(state.level, id, offered, origin) : { option }
+  }
+
+  /** The level `name` after sign-in, which the block does not pin, that a Ready block may change; or the levels it may. */
+  const levelChangeable = (
+    credential: Credential,
+    opened: Opened,
+    name: string,
+  ): { readonly refused: ActResult } | { readonly level: Level } => {
+    const { pins } = requestOf(credential)
+    const changeable = opened.info.levels.filter(
+      (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
+    )
+    const level = changeable.find((candidate) => candidate.name === name)
+    return level === undefined
+      ? {
+          refused: notOffered(
+            "level",
+            name,
+            changeable.map((candidate) => candidate.name),
+          ),
+        }
+      : { level }
   }
 
   /**
@@ -1855,13 +2043,15 @@ export function makeCredentials(
           chosen = { ...chosen, [level.name]: pick.option }
           continue
         }
-        const named = yield* typedTarget(
-          opened,
-          level,
-          parentOf(opened.info.levels, level, chosen, pins),
-          pick.typed,
-          options.map((candidate) => candidate.id),
-          secretsOf(credential),
+        const named = yield* host.unlocked(
+          typedTarget(
+            opened,
+            level,
+            parentOf(opened.info.levels, level, chosen, pins),
+            pick.typed,
+            options.map((candidate) => candidate.id),
+            secretsOf(credential),
+          ),
         )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return { refused: moved }
@@ -1884,19 +2074,9 @@ export function makeCredentials(
     name: string,
     id: string | null,
   ): { readonly refused: ActResult } | { readonly level: Level } => {
-    const { pins } = requestOf(credential)
-    const changeable = opened.info.levels.filter(
-      (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
-    )
-    const level = changeable.find((candidate) => candidate.name === name)
-    if (level === undefined)
-      return {
-        refused: notOffered(
-          "level",
-          name,
-          changeable.map((candidate) => candidate.name),
-        ),
-      }
+    const named = levelChangeable(credential, opened, name)
+    if ("refused" in named) return named
+    const { level } = named
     if (id === null)
       return level.optional === true ? { level } : { refused: notOffered("id", id, []) }
     const issue = level.typed === undefined ? undefined : typedTextIssue(level, id)
@@ -1955,6 +2135,8 @@ export function makeCredentials(
         if (state._tag === "Ready")
           return refused(changeableLevel(credential, opened.value, action.level, action.id))
         return undefined
+      case "ChangeTarget":
+        return refused(levelChangeable(credential, opened.value, action.level))
       case "Confirm":
       case "Decline":
       case "Cancel":
@@ -1982,19 +2164,37 @@ export function makeCredentials(
       let option: Target | null
       if ("typed" in choice) {
         const { pins } = requestOf(credential)
-        const checked = yield* typedTarget(
-          opened,
-          state.level,
-          parentOf(opened.info.levels, state.level, state.chosen, pins),
-          choice.typed,
-          state.options.map((candidate) => candidate.id),
-          secretsOf(credential),
+        const checked = yield* host.unlocked(
+          typedTarget(
+            opened,
+            state.level,
+            parentOf(opened.info.levels, state.level, state.chosen, pins),
+            choice.typed,
+            state.options.map((candidate) => candidate.id),
+            secretsOf(credential),
+          ),
         )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
         if ("refused" in checked) return checked.refused
         option = checked.option
       } else option = choice.option
+      return yield* goOn(credential, opened, state, level, option)
+    })
+
+  /**
+   * Takes `option` at the level `level` that `state`, the block's, is
+   * choosing, and goes on to the next level, a sign-in or Ready. The block
+   * stays ChoosingTarget while the provider answers.
+   */
+  const goOn = (
+    credential: Credential,
+    opened: Opened,
+    state: ChoosingTarget,
+    level: string,
+    option: Target | null,
+  ) =>
+    Effect.gen(function* () {
       const chosen = { ...state.chosen, [level]: option }
       const choosing = credential.choosing
       yield* stop(credential)
@@ -2010,46 +2210,72 @@ export function makeCredentials(
           const { identity } = state
           if (identity === undefined)
             return yield* bugInRunbooks("a block chose a target after sign-in with no identity")
-          yield* start(credential, () => accept(credential, opened, identity, next.source, chosen))
+          yield* start(credential, () =>
+            accept(credential, opened, identity, next.source, chosen, next.from),
+          )
           return accepted
         }
       }
     })
 
   /**
-   * The target `id` names at a Ready block's level that takes a typed
-   * target, before the block moves: listed now, so an id the level lists is
-   * chosen as one listed, and any other the person typed is checked as
-   * typed; or why it is not offered, which the listing's error is too. A
-   * defect stays one, as in typedTarget.
+   * What the provider lists now at a Ready block's level, and the target the
+   * choice `id` names there, before the block moves: the listed one with
+   * that id, none for a null id, one the person typed at a level that
+   * takes them, which the provider checks as in typedTarget, or none for an
+   * id the level does not list, which is left to the picker; or why it is
+   * not offered, which the listing's error is too. A defect stays one.
    */
-  const listedOrTyped = (
+  const listedChoice = (
     opened: Opened,
     level: Level,
     parent: Option.Option<string>,
-    id: string,
+    id: string | null,
     origin: Origin,
     secrets: ReadonlyArray<string>,
-  ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
+  ): Effect.Effect<
+    | { readonly refused: ActResult }
+    | { readonly options: ReadonlyArray<Target>; readonly option: Target | null | undefined }
+  > =>
     Effect.gen(function* () {
       const listed = yield* Effect.result(
         bounded(opened.provider.targets(level.name, parent, Option.none())),
       )
       if (Result.isFailure(listed))
-        return typedRefused([], refusedWords(listed.failure.message, secrets))
-      const offered = listed.success.map((candidate) => candidate.id)
-      const option = listed.success.find((candidate) => candidate.id === id)
-      if (option !== undefined) return { option }
+        return {
+          refused: {
+            _tag: "ListingFailed",
+            level: level.name,
+            message: refusedWords(listed.failure.message, secrets),
+          },
+        }
+      const options = listed.success
+      if (id === null) return { options, option: null }
+      const option = options.find((candidate) => candidate.id === id)
+      if (option !== undefined) return { options, option }
+      if (level.typed === undefined) return { options, option: undefined }
+      const offered = options.map((candidate) => candidate.id)
       const choice = unlisted(level, id, offered, origin)
       if ("refused" in choice) return choice
-      return yield* typedTarget(opened, level, parent, choice.typed, offered, secrets)
+      const checked = yield* typedTarget(opened, level, parent, choice.typed, offered, secrets)
+      return "refused" in checked ? checked : { options, option: checked.option }
     })
+
+  /** `state` with the values the block holds while it is Ready: what Cancel goes back to. None if it holds none. */
+  const readyOf = (credential: Credential, state: Ready): ToReady | undefined => {
+    const env = host.store.get(credential.slot.id)
+    return env === undefined ? undefined : { ...state, env }
+  }
 
   /**
    * Chooses another target, or none, for a Ready block, at a level after
-   * sign-in it does not pin. At a level that takes a typed target, an id is
-   * checked before the block stops: a refusal, a defect or an interrupt
-   * leaves it Ready, its expiry watched and its values given to runs.
+   * sign-in it does not pin, as the picker would after ChangeTarget: the
+   * level is listed first, and an id it does not list opens the picker. The
+   * block stops being Ready only once the provider has listed, and a
+   * refusal, a defect or an interrupt before then leaves it Ready, its
+   * expiry watched and its values given to runs. Then it is ChoosingTarget
+   * while the provider selects, so no run starts with the login it is
+   * leaving.
    */
   const changeTarget = (
     credential: Credential,
@@ -2066,56 +2292,74 @@ export function makeCredentials(
       if ("refused" in changeable) return changeable.refused
       const { level } = changeable
       const { identity, source } = state
-      const before = Object.fromEntries(
-        levels.slice(0, levels.indexOf(level)).flatMap((earlier) => {
-          const target = identity.targets[earlier.name]
-          return target === undefined ? [] : [[earlier.name, target] as const]
-        }),
-      )
+      const before = targetsBefore(levels, level, identity)
       const parent = parentOf(levels, level, before, pins)
-      if (id !== null && level.typed !== undefined) {
-        const checked = yield* listedOrTyped(
-          opened,
-          level,
-          parent,
-          id,
-          origin,
-          secretsOf(credential),
-        )
-        const moved = movedSince(credential, state)
-        if (moved !== undefined) return moved
-        if ("refused" in checked) return checked.refused
-        yield* stop(credential)
-        yield* start(credential, () =>
-          accept(credential, opened, identity, source, { ...before, [level.name]: checked.option }),
-        )
-        return accepted
-      }
-      yield* stop(credential)
-      yield* start(credential, () =>
-        Effect.gen(function* () {
-          if (id === null)
-            return yield* accept(credential, opened, identity, source, {
-              ...before,
-              [level.name]: null,
-            })
-          const options = yield* bounded(opened.provider.targets(level.name, parent, Option.none()))
-          const option = options.find((candidate) => candidate.id === id)
-          if (option === undefined)
-            return {
-              _tag: "ChoosingTarget",
-              level,
-              options,
-              chosen: before,
-              identity,
-              toward: { _tag: "Accept", source },
-            } satisfies Move
-          return yield* accept(credential, opened, identity, source, {
-            ...before,
-            [level.name]: option,
-          })
-        }),
+      const from = readyOf(credential, state)
+      if (from === undefined)
+        return yield* bugInRunbooks(`${credential.slot.id} is Ready and holds no values`)
+      const listed = yield* host.unlocked(
+        listedChoice(opened, level, parent, id, origin, secretsOf(credential)),
       )
+      const moved = movedSince(credential, state)
+      if (moved !== undefined) return moved
+      if ("refused" in listed) return listed.refused
+      const using = inUseNow(credential)
+      if (using !== undefined) return using
+      const current = currentOf(identity, levels, before, level)
+      const picker = {
+        _tag: "ChoosingTarget",
+        level,
+        options: listed.options,
+        chosen: before,
+        identity,
+        ...(current === undefined ? {} : { current }),
+      } satisfies ChoosingTarget
+      yield* stop(credential)
+      yield* host.update((emit) =>
+        move(credential, { ...picker, toward: { _tag: "Accept", source, from } }, emit),
+      )
+      // An id the level does not list is for the person to choose at the picker.
+      if (listed.option === undefined) return accepted
+      return yield* goOn(credential, opened, picker, level.name, listed.option)
+    })
+
+  /**
+   * Lists the targets at the level `name` of a Ready block, and waits for
+   * the person to choose: the block is ChoosingTarget with the targets
+   * before the level kept and the one it has there marked. Nothing is
+   * selected until one is chosen; the Ready it was is kept for Cancel. A
+   * level the provider cannot list is ListingFailed, with its words, and the
+   * block stays Ready.
+   */
+  const changeLevel = (credential: Credential, opened: Opened, state: Ready, name: string) =>
+    Effect.gen(function* () {
+      const changeable = levelChangeable(credential, opened, name)
+      if ("refused" in changeable) return changeable.refused
+      const { level } = changeable
+      const from = readyOf(credential, state)
+      if (from === undefined)
+        return yield* bugInRunbooks(`${credential.slot.id} is Ready and holds no values`)
+      const { identity, source } = state
+      const before = targetsBefore(opened.info.levels, level, identity)
+      // Listed before the block stops: a provider that cannot list the level leaves it Ready, its
+      // values given to runs, as a typed target it cannot check does.
+      const listed = yield* host.unlocked(
+        Effect.result(accept(credential, opened, identity, source, before, from)),
+      )
+      const moved = movedSince(credential, state)
+      if (moved !== undefined) return moved
+      // A run may have started with the login while the provider listed.
+      const using = inUseNow(credential)
+      if (using !== undefined) return using
+      if (Result.isFailure(listed))
+        return {
+          _tag: "ListingFailed",
+          level: name,
+          message: refusedWords(listed.failure.message, secretsOf(credential)),
+        } satisfies ActResult
+      yield* stop(credential)
+      const next = listed.success
+      yield* host.update((emit) => move(credential, next, emit))
       return accepted
     })
 
@@ -2140,6 +2384,16 @@ export function makeCredentials(
         yield* closeOpened(credential)
     })
 
+  /** The Ready a change of the block's target started from, while it is choosing: what Cancel goes back to. */
+  const readyBefore = (credential: Credential): ToReady | undefined => {
+    const { state, choosing } = credential
+    return state?._tag === "ChoosingTarget" &&
+      Option.isSome(choosing) &&
+      choosing.value._tag === "Accept"
+      ? choosing.value.from
+      : undefined
+  }
+
   const checkAgain = (credential: Credential, open: OpenProvider) =>
     Effect.gen(function* () {
       yield* stop(credential)
@@ -2153,6 +2407,15 @@ export function makeCredentials(
       yield* detect(credential, open, reopenIfNetworkChanged(credential))
       return accepted
     })
+
+  /**
+   * CheckAgain on a Ready block: reads its values as a run does, so a login
+   * the provider lost is found again or the block moves on. It looks in no
+   * detection source and keeps the targets chosen; any other failure of the
+   * read leaves the block Ready.
+   */
+  const checkReady = (credential: Credential) =>
+    Effect.as(Effect.ignore(host.unlocked(readEnv(credential))), accepted)
 
   /**
    * Stops `credential`, which the block no longer is: no call it made
@@ -2183,6 +2446,53 @@ export function makeCredentials(
     new CredentialError({
       kind: "notSignedIn",
       message: `${credential.slot.id} is no longer signed in.`,
+    })
+
+  /**
+   * Reads the values a run gets from a Ready block, as a run does: the provider's `env`,
+   * where a login it lost is found again or the block moves on, and one near its expiry is Expired.
+   */
+  const readEnv = (credential: Credential) =>
+    Effect.suspend(() => {
+      const { state, opened, turn } = credential
+      if (state?._tag !== "Ready" || Option.isNone(opened))
+        return Effect.fail(noLongerReady(credential))
+      // A run's failure quotes the provider's words (env.ts, `credentialFailed`): as the state does.
+      return Effect.gen(function* () {
+        const env = yield* bounded(opened.value.provider.env).pipe(
+          Effect.catchIf(
+            (error) => error.kind === "notSignedIn" || error.kind === "expired",
+            (lost) => loginLost(credential, opened.value, state, turn, lost),
+          ),
+        )
+        const now = yield* Clock.currentTimeMillis
+        const given = yield* host.update((emit) => {
+          const current = credential.state
+          // Signed out, or moved on, while the provider answered.
+          if (credential.turn !== turn || current?._tag !== "Ready") return "gone" as const
+          const expiry = expiryOf(current.identity, env)
+          if (isExpiring(expiry, now)) {
+            move(
+              credential,
+              { _tag: "Expired", identity: withExpiry(current.identity, expiry) },
+              emit,
+            )
+            return "expiring" as const
+          }
+          const identity = withExpiry(current.identity, expiry)
+          if (sameExpiry(identity, current.identity)) host.store.set(credential.slot.id, env)
+          else move(credential, { _tag: "Ready", identity, source: current.source, env }, emit)
+          return "given" as const
+        })
+        switch (given) {
+          case "gone":
+            return yield* noLongerReady(credential)
+          case "expiring":
+            return yield* expiringError(credential.slot.id)
+          case "given":
+            return env
+        }
+      }).pipe(Effect.mapError((error) => shownError(error, secretsOf(credential))))
     })
 
   return {
@@ -2230,7 +2540,10 @@ export function makeCredentials(
         const credential = at(index)
         const refused = refusalOf(credential, action, origin)
         if (refused !== undefined) return refused
-        if (action._tag === "CheckAgain") return yield* checkAgain(credential, open)
+        if (action._tag === "CheckAgain")
+          return credential.state?._tag === "Ready"
+            ? yield* checkReady(credential)
+            : yield* checkAgain(credential, open)
         const { state, opened } = credential
         // `refusalOf` takes no other action in a block with no state. Every state but
         // Unavailable was reached with the provider open, and Unavailable takes CheckAgain alone.
@@ -2291,17 +2604,38 @@ export function makeCredentials(
                 origin,
               )
             break
-          case "Cancel":
+          case "ChangeTarget":
+            if (state._tag === "Ready")
+              return yield* changeLevel(credential, provider, state, action.level)
+            break
+          case "Cancel": {
             // Stopping the check can stop a plugin that held the found login in memory
             // (credential/plugin.ts retires a session whose call is given up), so the block
             // looks for the login again, as CheckAgain does, rather than offering it as found.
             if (state._tag === "Confirming") return yield* checkAgain(credential, open)
+            // A change of a Ready block's target selected nothing yet: Cancel goes back to the Ready it was.
+            let back = readyBefore(credential)
+            if (back !== undefined && credential.switched) {
+              // The provider may hold the choice it is selecting already, so the block's end of it says what
+              // runs get. Cancel waits for it, and comes too late if the choice was taken.
+              yield* host.unlocked(credential.settled.await)
+              const now = at(credential.slot.index)
+              back = now === credential && !host.closing() ? readyBefore(credential) : undefined
+              if (back === undefined)
+                return { _tag: "NotAllowed", state: now.state?._tag ?? "Blocked" } as const
+            }
+            if (back !== undefined) {
+              yield* stop(credential)
+              yield* start(credential, () => Effect.succeed(back))
+              return accepted
+            }
             yield* signOut(
               credential,
               provider,
               new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
             )
             return accepted
+          }
           case "SignOut":
             yield* signOut(credential, provider, undefined)
             return accepted
@@ -2311,52 +2645,7 @@ export function makeCredentials(
         )
       }),
 
-    handle: (index) => {
-      const credential = at(index)
-      return {
-        env: Effect.suspend(() => {
-          const { state, opened, turn } = credential
-          if (state?._tag !== "Ready" || Option.isNone(opened))
-            return Effect.fail(noLongerReady(credential))
-          // A run's failure quotes the provider's words (env.ts, `credentialFailed`): as the state does.
-          return Effect.gen(function* () {
-            const env = yield* bounded(opened.value.provider.env).pipe(
-              Effect.catchIf(
-                (error) => error.kind === "notSignedIn" || error.kind === "expired",
-                (lost) => loginLost(credential, opened.value, state, turn, lost),
-              ),
-            )
-            const now = yield* Clock.currentTimeMillis
-            const given = yield* host.update((emit) => {
-              const current = credential.state
-              // Signed out, or moved on, while the provider answered.
-              if (credential.turn !== turn || current?._tag !== "Ready") return "gone" as const
-              const expiry = expiryOf(current.identity, env)
-              if (isExpiring(expiry, now)) {
-                move(
-                  credential,
-                  { _tag: "Expired", identity: withExpiry(current.identity, expiry) },
-                  emit,
-                )
-                return "expiring" as const
-              }
-              const identity = withExpiry(current.identity, expiry)
-              if (sameExpiry(identity, current.identity)) host.store.set(credential.slot.id, env)
-              else move(credential, { _tag: "Ready", identity, source: current.source, env }, emit)
-              return "given" as const
-            })
-            switch (given) {
-              case "gone":
-                return yield* noLongerReady(credential)
-              case "expiring":
-                return yield* expiringError(credential.slot.id)
-              case "given":
-                return env
-            }
-          }).pipe(Effect.mapError((error) => shownError(error, secretsOf(credential))))
-        }),
-      }
-    },
+    handle: (index) => ({ env: readEnv(at(index)) }),
 
     reload: (next, kept) => {
       const before = new Map(Array.from(credentials.values(), (c) => [c.slot.id, c] as const))

@@ -1089,6 +1089,126 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["ChooseTarget role ReadOnly", "ChooseTarget role null"])
   })
 
+  describe("changing a ready block's target", () => {
+    const TENANTS = [
+      { id: "00000000-0000-0000-0000-0000000c0501", name: "Fake Contoso" },
+      { id: "00000000-0000-0000-0000-0000000fab01", name: "Fake Fabrikam" },
+    ]
+    const TENANT = { name: "tenant", label: "Tenant", chosen: "afterSignIn" }
+    const CHOOSING = {
+      _tag: "ChoosingTarget",
+      level: TENANT,
+      options: TENANTS,
+      chosen: {},
+      identity: IDENTITY,
+    }
+
+    it("puts Change tenant beside Sign out on a Ready block that names the tenant as its level, and sends ChangeTarget for it", async () => {
+      const sent = drawn({
+        _tag: "Ready",
+        identity: IDENTITY,
+        source: "env",
+        change: { level: "tenant", label: "Tenant" },
+      })
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+        "Change tenant",
+        "Sign out",
+      ])
+      await click("Change tenant")
+      expect(sent).toEqual([
+        { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "tenant" } },
+      ])
+    })
+
+    it("says Change subscription when the subscription is the level, and draws no change button for a block that names none", async () => {
+      drawn({
+        _tag: "Ready",
+        identity: IDENTITY,
+        source: "env",
+        change: { level: "subscription", label: "Subscription" },
+      })
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+        "Change subscription",
+        "Sign out",
+      ])
+      cleanup()
+      drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Sign out"])
+    })
+
+    it("moves the focus into the picker a change opens, and back to the Change button where Cancel closes it", async () => {
+      const READY = {
+        _tag: "Ready",
+        identity: IDENTITY,
+        source: "env",
+        change: { level: "tenant", label: "Tenant" },
+      }
+      const { move } = lived(READY)
+      await click("Change tenant")
+      move({ ...CHOOSING, current: TENANTS[0]!.id })
+      expect(document.activeElement).toBe(screen.getByRole("group", { name: "Choose the Tenant" }))
+      // Another choice at the same level, or the picker saying why it did not go through, keeps the focus where it is.
+      const first = screen.getAllByRole("button")[0] ?? null
+      first?.focus()
+      move({
+        ...CHOOSING,
+        current: TENANTS[0]!.id,
+        lastError: { _tag: "CredentialError", kind: "accessDenied", message: "No." },
+      })
+      expect(document.activeElement).toBe(first)
+      move(READY)
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change tenant" }))
+    })
+
+    it("takes the focus nowhere when the block signs out instead of going back", () => {
+      const { move } = lived({
+        ...CHOOSING,
+        current: TENANTS[0]!.id,
+      })
+      move({ _tag: "SignedOut", methods: METHODS })
+      expect(document.activeElement).toBe(document.body)
+    })
+
+    it("marks the target the block has among the options, by its name and ID, and None when it has none", async () => {
+      drawn({ ...CHOOSING, current: TENANTS[0]!.id })
+      const picker = screen.getByRole("group", { name: "Choose the Tenant" })
+      const buttons = Array.from(picker.querySelectorAll("button"))
+      expect(buttons.map((b) => b.textContent)).toEqual([
+        `Fake Contoso (${TENANTS[0]!.id}) current`,
+        `Fake Fabrikam (${TENANTS[1]!.id})`,
+      ])
+      expect(buttons.map((b) => b.getAttribute("aria-current"))).toEqual(["true", null])
+      cleanup()
+
+      drawn({
+        ...CHOOSING,
+        level: {
+          name: "subscription",
+          label: "Subscription",
+          chosen: "afterSignIn",
+          optional: true,
+        },
+        options: [{ id: "sub-1", name: "Management" }],
+        current: null,
+      })
+      const none = Array.from(
+        screen.getByRole("group", { name: "Choose the Subscription" }).querySelectorAll("button"),
+      )
+      expect(none.map((b) => b.getAttribute("aria-current"))).toEqual([null, "true"])
+      expect(none.map((b) => b.textContent)).toEqual(["Management (sub-1)", "None current"])
+    })
+
+    it("marks nothing when the block is choosing for the first time, and Cancel gives the change up", async () => {
+      const sent = drawn(CHOOSING)
+      const picker = screen.getByRole("group", { name: "Choose the Tenant" })
+      expect(
+        Array.from(picker.querySelectorAll("button")).map((b) => b.getAttribute("aria-current")),
+      ).toEqual([null, null])
+      await click("Cancel")
+      expect(actions(sent)).toEqual(["Cancel"])
+    })
+  })
+
   describe("at a level that takes a typed target", () => {
     const HOST = {
       _tag: "ChoosingTarget",
@@ -1328,6 +1448,25 @@ describe("the common auth view", () => {
       cleanup()
       drawn(signedOut(MEGABYTE))
       expect(screen.getByRole("alert").textContent).toBe(`Not signed in: ${PAGE(NOTE)}`)
+    })
+
+    it("draws why a change of target did not go through in the picker's alert as plain text, marked and cut to a page", () => {
+      const choosing = (message: string) => ({
+        _tag: "ChoosingTarget",
+        level: { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
+        options: [{ id: "tenant-1", name: "Fake Contoso" }],
+        chosen: {},
+        identity: IDENTITY,
+        current: "tenant-1",
+        lastError: { _tag: "CredentialError", kind: "accessDenied", message },
+      })
+      drawn(choosing(HOSTILE))
+      expectDrawn(screen.getByRole("alert"), "Not changed: ", "")
+      // The picker stays, for another choice or Cancel.
+      expect(screen.getByRole("group", { name: "Choose the Tenant" })).toBeTruthy()
+      cleanup()
+      drawn(choosing(MEGABYTE))
+      expect(screen.getByRole("alert").textContent).toBe(`Not changed: ${PAGE(NOTE)}`)
     })
 
     it("draws an unavailable block's error in its alert as plain text, marked and cut to a page", () => {

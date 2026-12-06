@@ -2464,6 +2464,14 @@ function approvedAction(
     : undefined
 }
 
+/**
+ * Whether `action` taken in `state` moves what a Ready block's login
+ * selects: a ChangeTarget, or a ChooseTarget of a Ready block's. A first
+ * choice, before the block is Ready, does not.
+ */
+const movesReadyTarget = (action: CredentialAction, state: CredentialState | undefined): boolean =>
+  state?._tag === "Ready" && (action._tag === "ChangeTarget" || action._tag === "ChooseTarget")
+
 export interface Session {
   readonly id: SessionId
   /** What the person calls the session now (`SessionSummary.name`). */
@@ -3620,6 +3628,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         (pass.running ??= Array.from(records.values())
           .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
           .sort((a, b) => a.slot.index - b.slot.index)),
+    )
+
+  /**
+   * Each running task that takes the login of the credential block `target`
+   * (its env, or its git credential), in the runbook's order. A credential
+   * block's target is not changed under them.
+   */
+  const usersRunning = (target: Slot): ReadonlyArray<BlockId> =>
+    runningNow().flatMap(({ slot }) =>
+      slot.waits.some(
+        ({ target: waited, blocker }) =>
+          waited === target.index &&
+          (blocker.capability === "env" || blocker.capability === "git-credential"),
+      )
+        ? [slot.id]
+        : [],
     )
 
   /**
@@ -5250,6 +5274,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const store = makeCredentialStore(credentialSlots.map((slot) => slot.id))
   const credentials = makeCredentials(credentialSlots, {
     update,
+    unlocked: (work) =>
+      Effect.acquireUseRelease(
+        lock.release(1),
+        () => work,
+        () => lock.take(1),
+      ),
+    usersOf: (block) => {
+      const slot = slots.find((candidate) => candidate.id === block)
+      return slot === undefined ? [] : usersRunning(slot)
+    },
+    closing,
     sourceRun: sourceRunOf,
     sourceEnded: (block) =>
       Effect.scoped(
@@ -5398,14 +5433,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * and would start now as it would have then. A task's: the same run, the
    * same values read, the same env and outputs from the blocks it takes
    * them from, and nothing keeping it from starting. A credential block's:
-   * the same state, which took the action when it was asked.
+   * the same state, which took the action when it was asked, and for a
+   * change of a Ready block's target no run that uses the login running
+   * (`InUse`).
    */
   const holds = ({ slot, asked }: Pending): boolean => {
     switch (asked._tag) {
       case "run":
         return runHolds(slot, asked)
       case "act":
-        return credentials.stateOf(slot.index) === asked.state
+        return (
+          credentials.stateOf(slot.index) === asked.state &&
+          (!movesReadyTarget(asked.action, asked.state) || usersRunning(slot).length === 0)
+        )
     }
   }
 
@@ -7424,6 +7464,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
           const untaken = credentials.refusal(slot.index, action, origin)
           if (untaken !== undefined) return untaken
+          // A Ready block's target is not changed under a run that uses its login.
+          if (movesReadyTarget(action, credentials.stateOf(slot.index))) {
+            const using = usersRunning(slot)
+            if (Arr.isReadonlyArrayNonEmpty(using)) return { _tag: "InUse", by: using } as const
+          }
           // Its request was made from a form's starting values the agent may not have seen.
           const unsubmitted =
             action._tag === "SignIn" || action._tag === "Confirm"
