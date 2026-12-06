@@ -84,6 +84,7 @@ describe("AzureAuth's request", () => {
       defaultMethod: Option.some("cli"),
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
       methodLooks: expect.any(Object),
+      levelFields: { tenant: "tenantId" },
       offersChange: true,
       changeFixedFor: { tenant: ["servicePrincipal"] },
     })
