@@ -13,7 +13,7 @@ Run [`runbooks validate`](/commands/cli-reference/#runbooks-validate) on your ru
 runbooks validate ./...
 ```
 
-A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and in a [runbook test](/authoring/testing/) the step of a block with an error ends in `config_error`.
+A configuration error stops one block: the runbook opens, and the block shows the error in its place and can't run. A few errors refuse the whole runbook, such as a `<style>` element. A warning names something that still runs but may not do what you meant, such as a prop `envFrom` replaces, and what to write instead. The app shows both in the runbook, and in a [runbook test](/authoring/testing/) the step of a block with an error ends in `config_error`. A runbook lists its first 100 errors, in file order, and one more that counts the rest: fix those, then run `runbooks validate` again.
 
 `runbooks validate` reports most changes, but these change what a runbook does with no error and no warning:
 
@@ -386,6 +386,7 @@ See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/google
 - They need `title`, and their token reaches only the blocks that name them in `envFrom`, or a `<GitClone>`'s or pull request block's `gitAuthId`. A `<GitClone>` of a private repository needs one of those too: earlier versions used the session's token.
 - Another sign-in block is no longer a detection source. A `{ block }` source that names a GitAuth is a configuration error. Drop the second block, and name the first where the second was named.
 - The host list holds the public host, the environment's and gh's or glab's hosts, and **Other instance…**, for GitHub too. It no longer remembers hosts used before. **Other instance…** refuses a GitLab instance typed with `http://`: pin one with `instanceUrl` and set `allowPlainHttp`.
+- A token typed while one host shows is cleared when the host changes, and that includes an edit to **GitLab Instance URL** or to the host typed for **Other instance…**. Type the host first, then the token. Earlier versions kept the token and sent it to the host typed after it.
 - A `host` or `instanceUrl` the URL parser reads as another host, such as a number, or over DNS's length limits, is a configuration error.
 - A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`: the token goes to it unencrypted. Earlier versions sent it with nothing in the runbook saying so. `allowPlainHttp` where it would allow nothing is a configuration error too: on a block that pins no GitLab instance, such as `<GitHubAuth>`, or beside one written over `https://`.
 - A GitLab host variable over `http://` in the environment (`GITLAB_HOST`, `GITLAB_URI` or `GL_HOST`, or one under an `env` source's `prefix`) gives no token, whatever the block pins. Earlier versions checked the environment's token at `https://` on that host. A `GITLAB_HOST` over `http://` in a `{ block }` source's outputs gives none either, unless the block pins that instance with `instanceUrl` and `allowPlainHttp`.
@@ -501,3 +502,4 @@ See [Admonition](/authoring/blocks/admonition/).
 - A remote runbook's repository doesn't open when its clone takes over 10 minutes, or holds over 2 GiB, over 100,000 files and folders, or a path longer than the system opens. Earlier versions set no limit.
 - A prop a block doesn't take shows a warning. Earlier versions ignored it without one.
 - Earlier versions let you enter by hand an output a block's environment variable waits for, in place of its chip, and reset it. This version doesn't yet.
+- Earlier versions showed **Copy code** over a fenced code block in a runbook's text when you pointed at it. This version doesn't: select the code and copy it.

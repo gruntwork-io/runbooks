@@ -27,6 +27,9 @@ import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "admonition", "testdata", name))
 
+/** How long a confirmed note waits and fades (blocks/admonition/View.tsx: 250 and 1000), and half a second more. */
+const AFTER_FADE_MS = 250 + 1000 + 500
+
 /** The note of the block with id `id`. */
 const noteOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`).getByRole("note")
 
@@ -214,6 +217,32 @@ test.describe("Admonition in the window", () => {
 
     const again = await launch({ args: [runbook] })
     await expect(noteOf(again.page, "welcome")).toBeVisible()
+  })
+
+  test("permanent-hide: a hide the settings file cannot keep leaves the note drawn, saying so", async ({
+    launch,
+    userDataDir,
+  }) => {
+    // A newer version of Runbooks wrote the file, so this one changes nothing in it.
+    const file = path.join(userDataDir, "settings.json")
+    const newer = `${JSON.stringify({ version: 99, settings: {} })}\n`
+    fs.writeFileSync(file, newer)
+    const { page } = await launch({ args: [testdata("permanent-hide")] })
+    const welcome = noteOf(page, "welcome")
+    await welcome.getByRole("checkbox", { name: "Don't show me this again" }).check()
+    await welcome.getByRole("button", { name: "I've read the introduction" }).click()
+    await expect(welcome.getByRole("status")).toContainText(
+      "Runbooks could not keep this note hidden, so it shows again next time. A newer version of Runbooks wrote its settings file",
+    )
+    await expect(welcome).toContainText("This is your first time running this runbook.")
+    await expect(welcome).not.toHaveClass(/\bopacity-0\b/)
+    // A confirmed note that is hidden waits a quarter of a second, fades for a
+    // second and is gone. This one is still there once all of that is over.
+    await page.waitForTimeout(AFTER_FADE_MS)
+    await expect(welcome).toBeVisible()
+    await expect(welcome).not.toHaveClass(/\bopacity-0\b/)
+    await expect(welcome.getByRole("status")).toBeVisible()
+    expect(fs.readFileSync(file, "utf8")).toBe(newer)
   })
 
   test("misconfigured: the error in the note's place, in the frame, and the runbook's other notes", async ({

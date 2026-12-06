@@ -30,6 +30,7 @@ import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
+import { makeNotKeptStore } from "./hidden.ts"
 
 // The window's modules load in a page, as in the app: some of what they
 // import decides as it loads whether there is one (testDom.ts).
@@ -536,7 +537,7 @@ describe("a block's frame", () => {
           ],
         }),
       ),
-      hide: (runbook, key) => Effect.sync(() => asked.push(`${key} in ${runbook}`)),
+      hide: (key) => Effect.sync(() => asked.push(key)),
     }
     const shown = renderToStaticMarkup(
       <ViewsContext value={{ Example: Hides }}>
@@ -553,7 +554,7 @@ describe("a block's frame", () => {
       </ViewsContext>,
     )
     expect(shown).toContain("<p>welcome true, intro false</p>")
-    expect(asked).toEqual([`billing in ${RUNBOOK}`])
+    expect(asked).toEqual(["billing"])
   })
 })
 
@@ -734,6 +735,7 @@ const followingViews = (...views: BlockView[]): Following => {
     forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
@@ -4266,6 +4268,7 @@ describe("a block's frame, following the engine", () => {
           forgetTrust: () => Effect.void,
           reload: () => Effect.void,
           hide: () => Effect.void,
+          notKept: makeNotKeptStore(),
           keepWidth: () => Effect.void,
           pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
           lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),

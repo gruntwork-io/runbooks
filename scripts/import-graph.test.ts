@@ -9,9 +9,8 @@
  * type from one, so a block is added or removed as one folder.
  *
  * A window or kit test file installs its page (test-dom.ts) before it
- * loads what decides, as it loads, whether there is one: bun runs every
- * test file in one global, so what loaded without a page in one file has
- * none in the files after it.
+ * loads what decides, as it loads, whether there is one: what loaded
+ * without a page has none for the rest of the file.
  *
  * The core and the blocks reach the OS only through the services the
  * platform gives them, so each of their files loads only modules from
@@ -205,6 +204,7 @@ const CORE_MAY_LOAD: Readonly<Record<string, string>> = {
   "node:path": "path arithmetic on strings",
   "node:crypto": "hashing, and random bytes for ids",
   yaml: "parses and prints YAML text in memory",
+  re2js: "matches a regular expression against text in memory, in time in proportion to the text",
   unified: "runs the Markdown parser's plugins over text in memory",
   "remark-parse": "parses Markdown text in memory",
   "remark-mdx": "parses MDX text in memory",

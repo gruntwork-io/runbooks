@@ -3,11 +3,13 @@ import { Effect, Exit, Schema, Scope } from "effect"
 import {
   BlockView,
   DocumentView,
+  LIMITS,
   markedOneLine,
   SessionId,
   Settings,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
+import type { Colourer } from "./colourer.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
@@ -17,6 +19,7 @@ import { installDom } from "../testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { FilesSplit } = await import("./filesPanel.tsx")
+const { ColourerContext, makeWindowColourer } = await import("./syntax.tsx")
 const { lineCount } = await import("./fileCard.tsx")
 const { sizeText } = await import("./words.ts")
 const { act, cleanup, fireEvent, render, screen, waitFor, within } =
@@ -64,6 +67,9 @@ const OPENED = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
+/** The window's colourer, one worker for the file's tests, as the window's has for its life. */
+const windowColourer = makeWindowColourer()
+
 const scopes: Scope.Closeable[] = []
 const stops: Array<() => void> = []
 afterEach(async () => {
@@ -90,6 +96,8 @@ interface Main {
   /** What `ReviewGeneratedFiles` answers, given its files: by default, done. */
   review?: (files: unknown) => unknown
   settings?: Record<string, unknown>
+  /** What colours the cards' text: the window's, over a worker, by default. */
+  colourer?: Colourer
 }
 
 /** The split around a pane, following a main that answers as `given` says. */
@@ -143,9 +151,11 @@ const shown = async (given: Main = {}) => {
   const following: Following = { ...followed, live }
   const { container } = render(
     <FollowingContext value={following}>
-      <FilesSplit engine={engine} session={SESSION}>
-        <main className="app-main">The runbook</main>
-      </FilesSplit>
+      <ColourerContext value={given.colourer ?? windowColourer}>
+        <FilesSplit engine={engine} session={SESSION}>
+          <main className="app-main">The runbook</main>
+        </FilesSplit>
+      </ColourerContext>
     </FollowingContext>,
   )
   const split = container.querySelector<HTMLElement>(".files-split")
@@ -260,7 +270,7 @@ describe("the Files panel", () => {
       generated: {
         folder: FOLDER,
         files: [
-          text("a.sh", "echo \u202Ehi\u200B\n"),
+          text("a.txt", "echo \u202Ehi\u200B\n"),
           {
             ...text("b.sh", ""),
             content: { _tag: "Unreadable", reason: "No such file: b\u202E.sh" },
@@ -268,7 +278,7 @@ describe("the Files panel", () => {
         ],
       },
     })
-    const card = await screen.findByTestId("code-file-a.sh")
+    const card = await screen.findByTestId("code-file-a.txt")
     expect(
       Array.from(card.querySelectorAll("mark.next-run-invisible"), (mark) => mark.textContent),
     ).toEqual(["U+202E", "U+200B"])
@@ -682,6 +692,15 @@ describe("the Files panel's repository", () => {
     )
     expect(mainTf.getAttribute("aria-selected")).toBe("true")
     expect(screen.getByTestId("code-file-main.tf").textContent).toContain("3 lines")
+    // Coloured, as a generated file's card is, once its worker answers.
+    await waitFor(() =>
+      expect(
+        Array.from(
+          screen.getByTestId("code-file-main.tf").querySelectorAll(".files-text .token.string"),
+          (token) => token.textContent,
+        ),
+      ).toEqual(['"us-east-1"']),
+    )
 
     const modules = screen.getByRole("treeitem", { name: "modules" })
     await userEvent.click(modules)
@@ -1613,6 +1632,671 @@ describe("the divider's saves", () => {
     await engine.changeElsewhere(laid.main, 450)
     expect(engine.holds()).toBe(450)
     expect(laid.shownWidth()).toBe("450px")
+  })
+})
+
+describe("a card's syntax colours", () => {
+  const HCL = [
+    "# The VPC module, pinned",
+    "terraform {",
+    '  source = "git::git@github.com:acme/modules.git//vpc?ref=v1.2.0"',
+    "}",
+    "",
+    "inputs = {",
+    '  name    = "main"',
+    "  num_azs = 3",
+    "  enabled = true",
+    "}",
+    "",
+  ].join("\n")
+  const YAML = "# The app's settings\nname: main\nport: 8080\ndebug: false\n"
+  /** The most characters a card colours, as the docs say. */
+  const MAX_CHARS = 8192
+  /** The longest line a card colours, as the docs say. */
+  const MAX_LINE = 1000
+  /** The most characters the generated files' cards colour in all, as the docs say. */
+  const BUDGET = 32 * 1024
+  /** One line of HCL of exactly `length` characters, a long run in a string. */
+  const longLine = (length: number) => `v = "${"QUJD".repeat(length).slice(0, length - 6)}"`
+  /** `length` characters of HCL, in its short lines. */
+  const hclOf = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
+  /** Until no card waits for its colours: they come from a worker. */
+  const colours = () =>
+    waitFor(
+      () =>
+        expect(document.querySelectorAll('.files-text[data-colour="colouring"]')).toHaveLength(0),
+      { timeout: 5000 },
+    )
+  /** The text of each token of `kind` in a file's card, in order. */
+  const tokens = (path: string, kind = "token") =>
+    Array.from(
+      screen.getByTestId(`code-file-${path}`).querySelectorAll(`.files-text .token.${kind}`),
+      (token) => token.textContent,
+    )
+
+  it("colours an HCL and a YAML file by its language, as today's, and keeps its text as it is", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [text("live/terragrunt.hcl", HCL), text("app.yml", YAML)],
+      },
+    })
+    await screen.findByTestId("code-file-live/terragrunt.hcl")
+    await colours()
+    expect(tokens("live/terragrunt.hcl", "comment")).toEqual(["# The VPC module, pinned"])
+    expect(tokens("live/terragrunt.hcl", "string")).toEqual([
+      '"git::git@github.com:acme/modules.git//vpc?ref=v1.2.0"',
+      '"main"',
+    ])
+    expect(tokens("live/terragrunt.hcl", "number")).toEqual(["3"])
+    expect(tokens("live/terragrunt.hcl", "boolean")).toEqual(["true"])
+    expect(tokens("app.yml", "comment")).toEqual(["# The app's settings"])
+    expect(tokens("app.yml", "number")).toEqual(["8080"])
+    // The numbers stay the stylesheet's, and a copy gives the file.
+    const code = screen.getByTestId("code-file-live/terragrunt.hcl").querySelector("code")
+    expect(code?.dataset.numbers?.split("\n")).toHaveLength(10)
+    expect(code?.textContent).toBe(HCL)
+    // Each element is a token, by its classes, with no style of its own: the
+    // stylesheet colours it. The text between tokens is no element.
+    const shownText = code?.querySelector(".files-text")
+    expect(
+      Array.from(shownText?.querySelectorAll("*") ?? [], (element) => element.className).filter(
+        (name) => !name.startsWith("token "),
+      ),
+    ).toEqual([])
+    expect(shownText?.querySelectorAll("[style]")).toHaveLength(0)
+    expect(
+      Array.from(shownText?.childNodes ?? [], (node) => [node.nodeName, node.textContent]).slice(
+        0,
+        4,
+      ),
+    ).toEqual([
+      ["SPAN", "# The VPC module, pinned"],
+      ["#text", "\n"],
+      ["SPAN", "terraform"],
+      ["#text", " "],
+    ])
+  })
+
+  it("colours each language runbooks generate, by the file's extension as today's reads it", async () => {
+    // Each file, and a token only its language's grammar gives it.
+    const coloured: Record<string, readonly [string, string, ReadonlyArray<string>]> = {
+      "main.tf": ["terraform {}\n", "keyword", ["terraform"]],
+      "prod.tfvars": ['region = "us-east-1"\n', "property", ["region"]],
+      "state.tfstate": ['{"version": 4}\n', "property", ['"version"']],
+      "data.json": ['{"a": 1}\n', "property", ['"a"']],
+      "k8s/deploy.yaml": ["replicas: 2\n", "key", ["replicas"]],
+      "run.sh": ['echo "hi"\n', "builtin", ["echo"]],
+      // Today's reads `prod.env`'s extension as `.env`; a bare `.env` has none.
+      "prod.env": ['export A="1"\n', "assign-left", ["A"]],
+      "NOTES.MD": ["# Notes\n", "title", ["#", " Notes"]],
+      "index.ts": ["let a: string = 1\n", "builtin", ["string"]],
+      "main.go": ["package main\n", "keyword", ["package"]],
+      "app.py": ["def f(): pass\n", "keyword", ["def", "pass"]],
+      // Today's reads these as JSON too, when the name has a stem.
+      "web.eslintrc": ['{"root": true}\n', "property", ['"root"']],
+      "web.prettierrc": ['{"semi": false}\n', "property", ['"semi"']],
+      "web.babelrc": ['{"presets": []}\n', "property", ['"presets"']],
+      "base.tsconfig": ['{"files": []}\n', "property", ['"files"']],
+      "base.jsconfig": ['{"include": []}\n', "property", ['"include"']],
+      "app.package": ['{"name": "app"}\n', "property", ['"name"']],
+    }
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: Object.entries(coloured).map(([path, [body]]) => text(path, body)),
+      },
+    })
+    await screen.findByTestId("code-file-main.tf")
+    await colours()
+    for (const [path, [, kind, want]] of Object.entries(coloured))
+      expect([path, tokens(path, kind)]).toEqual([path, [...want]])
+  })
+
+  /** Each token in a file's card, in order: its classes and its text. */
+  const drawnTokens = (path: string) =>
+    Array.from(
+      screen.getByTestId(`code-file-${path}`).querySelectorAll(".files-text .token"),
+      (token) => [token.className, token.textContent],
+    )
+
+  it("colours .tofu as HCL, and .bash, .zsh and .fish as shell, each token as that grammar gives it", async () => {
+    const hcl = [
+      ["token keyword", "terraform"],
+      ["token punctuation", "{"],
+      ["token property", "required_version"],
+      ["token punctuation", "="],
+      ["token string", '"1.6"'],
+      ["token punctuation", "}"],
+    ]
+    // Only shell's grammar takes `echo` for a builtin, and a class name too.
+    const shell = [
+      ["token builtin class-name", "echo"],
+      ["token string", '"hi"'],
+    ]
+    const echo = 'echo "hi"\n'
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          text("main.tofu", 'terraform {\n  required_version = "1.6"\n}\n'),
+          text("run.bash", echo),
+          text("run.zsh", echo),
+          text("run.fish", echo),
+        ],
+      },
+    })
+    await screen.findByTestId("code-file-main.tofu")
+    await colours()
+    expect(drawnTokens("main.tofu")).toEqual(hcl)
+    for (const path of ["run.bash", "run.zsh", "run.fish"])
+      expect([path, drawnTokens(path)]).toEqual([path, shell])
+  })
+
+  it("colours each of the JSON extensions as JSON: a null, and a colon, which HCL's grammar doesn't give", async () => {
+    // HCL colours `"a"` as a property too, but not the colon or the null.
+    const json = [
+      ["token punctuation", "{"],
+      ["token property", '"a"'],
+      ["token operator", ":"],
+      ["token null keyword", "null"],
+      ["token punctuation", "}"],
+    ]
+    const paths = [
+      "a.json",
+      "a.tfstate",
+      "web.eslintrc",
+      "web.prettierrc",
+      "web.babelrc",
+      "base.tsconfig",
+      "base.jsconfig",
+      "app.package",
+    ]
+    await shown({
+      generated: { folder: FOLDER, files: paths.map((path) => text(path, '{"a": null}\n')) },
+    })
+    await screen.findByTestId("code-file-a.json")
+    await colours()
+    for (const path of paths) expect([path, drawnTokens(path)]).toEqual([path, json])
+  })
+
+  it("shows a file in no language it colours as plain text, as one text", async () => {
+    const plain = {
+      ".gitignore": "dist/\n",
+      "notes.txt": "a: 1\n",
+      Dockerfile: "FROM alpine\n",
+      "app.tsx": "const a = <b />\n",
+      "page.mdx": "# Page\n",
+      ".env": "A=1\n",
+      ".eslintrc": '{"root": true}\n',
+      // The extension is the file name's, not the path's.
+      "config/.env": "A=1\n",
+      "config/.json": '{"a": 1}\n',
+      "dir.json/file": '{"a": 1}\n',
+    }
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: Object.entries(plain).map(([path, body]) => text(path, body)),
+      },
+    })
+    await screen.findByTestId("code-file-notes.txt")
+    await colours()
+    for (const [path, body] of Object.entries(plain)) {
+      const shownText = screen.getByTestId(`code-file-${path}`).querySelector(".files-text")
+      expect([path, shownText?.childNodes.length, shownText?.textContent]).toEqual([path, 1, body])
+    }
+  })
+
+  it("colours a text at its limit, and shows a longer one plain, as the docs say", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [text("at.tf", hclOf(MAX_CHARS)), text("past.tf", hclOf(MAX_CHARS + 1))],
+      },
+    })
+    await screen.findByTestId("code-file-past.tf")
+    await colours()
+    expect(tokens("at.tf").length).toBeGreaterThan(0)
+    expect(tokens("past.tf")).toEqual([])
+  })
+
+  it("counts its limit in characters, as the docs do, not bytes", async () => {
+    const line = "# café, naïve, über\n"
+    const atLimit = line.repeat(Math.ceil(MAX_CHARS / line.length)).slice(0, MAX_CHARS)
+    expect(new TextEncoder().encode(atLimit).length).toBeGreaterThan(MAX_CHARS)
+    await shown({ generated: { folder: FOLDER, files: [text("accents.tf", atLimit)] } })
+    await screen.findByTestId("code-file-accents.tf")
+    await colours()
+    expect(tokens("accents.tf", "comment").length).toBeGreaterThan(0)
+  })
+
+  it("shows a text with a line longer than its limit plain, as the docs say", async () => {
+    // A long run in a line costs Prism the square of its length.
+    expect(longLine(MAX_LINE)).toHaveLength(MAX_LINE)
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          text("at.tf", `${HCL}${longLine(MAX_LINE)}\n`),
+          text("past.tf", `${HCL}${longLine(MAX_LINE + 1)}\n`),
+        ],
+      },
+    })
+    await screen.findByTestId("code-file-past.tf")
+    await colours()
+    expect(tokens("at.tf", "comment")).toEqual(["# The VPC module, pinned"])
+    expect(tokens("past.tf")).toEqual([])
+  })
+
+  it("counts a last line with no newline after it as any other: at its limit it colours, one past it shows plain", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          text("at.tf", HCL + longLine(MAX_LINE)),
+          text("past.tf", HCL + longLine(MAX_LINE + 1)),
+        ],
+      },
+    })
+    await screen.findByTestId("code-file-past.tf")
+    await colours()
+    expect(tokens("at.tf", "comment")).toEqual(["# The VPC module, pinned"])
+    expect(tokens("past.tf")).toEqual([])
+  })
+
+  it("colours the open cards to a total of characters, in the panel's order, skipping a card that would pass it", async () => {
+    // To 32,576 characters; then a card that would pass the total; then
+    // one that reaches it exactly; then one a character past it.
+    const sizes = [
+      ["1.tf", MAX_CHARS],
+      ["2.tf", MAX_CHARS],
+      ["3.tf", MAX_CHARS],
+      ["4.tf", 8000],
+      ["5.tf", MAX_CHARS],
+      ["6.tf", 192],
+      ["7.tf", 1],
+    ] as const
+    expect(3 * MAX_CHARS + 8000 + 192).toBe(BUDGET)
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          // Plain, so it counts for nothing.
+          text("0-notes.txt", hclOf(MAX_CHARS)),
+          ...sizes.map(([path, size]) => text(path, hclOf(size))),
+        ],
+      },
+    })
+    await screen.findByTestId("code-file-7.tf")
+    await colours()
+    expect(sizes.map(([path]) => [path, tokens(path).length > 0])).toEqual([
+      ["1.tf", true],
+      ["2.tf", true],
+      ["3.tf", true],
+      ["4.tf", true],
+      ["5.tf", false],
+      ["6.tf", true],
+      ["7.tf", false],
+    ])
+  })
+
+  it("counts a folded card for nothing: one opened past folded ones that would pass the total colours", async () => {
+    const big = ["1.tf", "2.tf", "3.tf", "4.tf", "5.tf"]
+    await shown({
+      generated: {
+        folder: FOLDER,
+        // More than 25 files: every card starts folded.
+        files: [
+          ...big.map((path) => text(path, hclOf(MAX_CHARS))),
+          text("6.tf", HCL),
+          ...Array.from({ length: 20 }, (_, i) => text(`pad-${i}.txt`, "pad\n")),
+        ],
+      },
+    })
+    const open = async (path: string) => {
+      const card = await screen.findByTestId(`code-file-${path}`)
+      await userEvent.click(within(card).getByRole("button", { name: path }))
+      await colours()
+    }
+    await open("6.tf")
+    expect(tokens("6.tf").length).toBeGreaterThan(0)
+    // Opened next, the last card at the limit colours too: both are within the total.
+    await open("5.tf")
+    expect(tokens("5.tf").length).toBeGreaterThan(0)
+    expect(tokens("6.tf").length).toBeGreaterThan(0)
+  })
+
+  it("shows the largest file the engine gives as plain text", async () => {
+    const big = HCL.repeat(Math.ceil(LIMITS.maxGeneratedFileBytes / HCL.length)).slice(
+      0,
+      LIMITS.maxGeneratedFileBytes,
+    )
+    await shown({ generated: { folder: FOLDER, files: [text("big.tf", big)] } })
+    await screen.findByTestId("code-file-big.tf")
+    await colours()
+    expect(tokens("big.tf")).toEqual([])
+    expect(screen.getByTestId("code-file-big.tf").querySelector(".files-text")?.textContent).toBe(
+      big,
+    )
+  })
+})
+
+describe("colouring a card off the window's thread", () => {
+  /** The most characters a card colours, as the docs say. */
+  const MAX_CHARS = 8192
+  /** The most time a card's colours take before it shows plain, as the docs say. */
+  const CARD_TIME = 1000
+  /** How soon the window answers a click, at most. */
+  const ANSWERS_IN = 100
+  /** `size` characters of `line` on each line. */
+  const linesOf = (line: string, size: number) =>
+    `${line}\n`.repeat(Math.ceil(size / (line.length + 1))).slice(0, size)
+  /**
+   * Texts within a card's limits that Prism takes seconds on: its time on
+   * them grows with about the cube of their length.
+   */
+  const SLOW: Record<string, string> = {
+    "slow.md": linesOf("~*~", MAX_CHARS),
+    "slow.sh": linesOf("'`", MAX_CHARS),
+  }
+  /** A Terragrunt unit's file. */
+  const TERRAGRUNT = [
+    'include "root" {',
+    "  path = find_in_parent_folders()",
+    "}",
+    "",
+    "terraform {",
+    '  source = "git::git@github.com:acme/modules.git//vpc?ref=v1.2.0"',
+    "}",
+    "",
+    "inputs = {",
+    '  name    = "main"',
+    '  cidr    = "10.0.0.0/16"',
+    "  num_azs = 3",
+    "}",
+    "",
+  ].join("\n")
+  /** A module's main.tf. */
+  const MAIN_TF = [
+    'variable "name" {',
+    "  type = string",
+    "}",
+    "",
+    'resource "aws_vpc" "main" {',
+    "  cidr_block           = var.cidr",
+    "  enable_dns_hostnames = true",
+    "  tags = {",
+    "    Name = var.name",
+    "  }",
+    "}",
+    "",
+    'output "vpc_id" {',
+    "  value = aws_vpc.main.id",
+    "}",
+    "",
+  ].join("\n")
+  /** Files as runbooks generate them, one in each language a card colours. */
+  const REAL: Record<string, string> = {
+    "live/terragrunt.hcl": TERRAGRUNT,
+    "modules/vpc/main.tf": MAIN_TF,
+    "k8s/deploy.yaml": [
+      "apiVersion: apps/v1",
+      "kind: Deployment",
+      "metadata:",
+      "  name: web",
+      "  labels: { app: web }",
+      "spec:",
+      "  replicas: 2",
+      "  template:",
+      "    spec:",
+      "      containers:",
+      "        - name: web",
+      '          image: "nginx:1.27"',
+      "          ports:",
+      "            - containerPort: 8080 # the app's",
+      "",
+    ].join("\n"),
+    "package.json": `${JSON.stringify(
+      {
+        name: "web",
+        version: "1.0.0",
+        private: true,
+        scripts: { build: "tsc -b", test: "bun test" },
+        dependencies: { react: "^19.0.0" },
+      },
+      null,
+      2,
+    )}\n`,
+    "scripts/deploy.sh": [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "",
+      '# Deploys the stack named by $1, or "dev".',
+      'stack="${1:-dev}"',
+      'if [[ ! -d "stacks/$stack" ]]; then',
+      '  echo "No stack $stack" >&2',
+      "  exit 1",
+      "fi",
+      'cd "stacks/$stack" && terragrunt apply --non-interactive',
+      "",
+    ].join("\n"),
+    "README.md": [
+      "# Web",
+      "",
+      "The **web** service, as the [runbook](./runbook.mdx) set it up.",
+      "",
+      "- Build it: `bun run build`",
+      "- Deploy it: `./scripts/deploy.sh prod`",
+      "",
+      "```bash",
+      "bun install",
+      "```",
+      "",
+    ].join("\n"),
+    "src/index.ts": [
+      'import { serve } from "bun"',
+      "",
+      "/** The port the service listens on. */",
+      "const PORT = Number(process.env.PORT ?? 8080)",
+      "",
+      "export function handler(request: Request): Response {",
+      "  const url = new URL(request.url)",
+      "  return new Response(`Hello from ${url.pathname}`, { status: 200 })",
+      "}",
+      "",
+      "serve({ port: PORT, fetch: handler })",
+      "",
+    ].join("\n"),
+    "cmd/main.go": [
+      "package main",
+      "",
+      "import (",
+      '\t"fmt"',
+      '\t"os"',
+      ")",
+      "",
+      "// main greets whoever the first argument names.",
+      "func main() {",
+      '\tname := "world"',
+      "\tif len(os.Args) > 1 {",
+      "\t\tname = os.Args[1]",
+      "\t}",
+      '\tfmt.Printf("Hello, %s!\\n", name)',
+      "}",
+      "",
+    ].join("\n"),
+    "tools/report.py": [
+      "import json",
+      "import sys",
+      "",
+      "",
+      "def main(path: str) -> int:",
+      '    """Prints the stack outputs in a file."""',
+      "    with open(path) as f:",
+      "        outputs = json.load(f)",
+      "    for name, value in sorted(outputs.items()):",
+      '        print(f"{name}: {value}")',
+      "    return 0",
+      "",
+      "",
+      'if __name__ == "__main__":',
+      "    sys.exit(main(sys.argv[1]))",
+      "",
+    ].join("\n"),
+  }
+
+  /** A file's card's text. */
+  const shownText = (path: string) => {
+    const found = screen.getByTestId(`code-file-${path}`).querySelector<HTMLElement>(".files-text")
+    if (found === null) throw new Error(`no text in ${path}'s card`)
+    return found
+  }
+  const tokenCount = (path: string) => shownText(path).querySelectorAll(".token").length
+
+  /**
+   * From now, the longest the window's thread goes without running a timer:
+   * the most a click would wait for the window to answer.
+   */
+  const heartbeat = () => {
+    let last = performance.now()
+    let longest = 0
+    const beat = setInterval(() => {
+      const now = performance.now()
+      longest = Math.max(longest, now - last)
+      last = now
+    }, 5)
+    return {
+      longest: () => Math.max(longest, performance.now() - last),
+      stop: () => clearInterval(beat),
+    }
+  }
+
+  /** A block writes `paths` into the generated folder, so the panel reads it again. */
+  const wrote = (live: Awaited<ReturnType<typeof shown>>["live"], paths: ReadonlyArray<string>) =>
+    act(() =>
+      live.set({
+        blocks: new Map([
+          [
+            "app",
+            Schema.decodeUnknownSync(BlockView)({
+              block: "app",
+              tag: "Example",
+              class: "task",
+              status: { _tag: "Running" },
+              actions: ["run"],
+              outputs: {},
+              files: paths.map((path) => ({ path: `${FOLDER}/${path}`, change: "created" })),
+            }),
+          ],
+        ]),
+      }),
+    )
+
+  for (const [path, body] of Object.entries(SLOW))
+    it(`keeps the window answering while it colours ${path}, which Prism takes seconds on, and shows it plain past a card's time`, async () => {
+      const generated = { folder: FOLDER, files: [text("first.tf", MAIN_TF)] }
+      const { live } = await shown({ generated })
+      await waitFor(() => expect(tokenCount("first.tf")).toBeGreaterThan(0))
+      const beat = heartbeat()
+      generated.files = [...generated.files, text(path, body), text("next.tf", TERRAGRUNT)]
+      wrote(live, [path, "next.tf"])
+      await screen.findByTestId(`code-file-${path}`)
+      const shownAt = performance.now()
+      try {
+        // The card shows its text at once, plain, while its colours are found.
+        expect(beat.longest()).toBeLessThan(ANSWERS_IN)
+        expect(shownText(path).textContent).toBe(body)
+        expect(shownText(path).dataset.colour).toBe("colouring")
+        // A click on the tree is handled at once.
+        const clicked = performance.now()
+        await userEvent.click(screen.getByRole("treeitem", { name: "first.tf" }))
+        expect(
+          screen.getByRole("treeitem", { name: "first.tf" }).getAttribute("aria-selected"),
+        ).toBe("true")
+        expect(performance.now() - clicked).toBeLessThan(ANSWERS_IN)
+        expect(shownText(path).dataset.colour).toBe("colouring")
+        // Past a card's time, it stays plain, and the card after it colours.
+        await waitFor(() => expect(shownText(path).dataset.colour).toBe("plain"), {
+          timeout: 2 * CARD_TIME,
+        })
+        expect(performance.now() - shownAt).toBeGreaterThan(CARD_TIME - ANSWERS_IN)
+        expect([tokenCount(path), shownText(path).textContent]).toEqual([0, body])
+        await waitFor(() => expect(shownText("next.tf").dataset.colour).toBe("coloured"), {
+          timeout: CARD_TIME,
+        })
+        expect(beat.longest()).toBeLessThan(ANSWERS_IN)
+      } finally {
+        beat.stop()
+      }
+    }, 10_000)
+
+  it("shows a file written again as it is now, plain, until its new colours come", async () => {
+    const generated = { folder: FOLDER, files: [text("main.tf", MAIN_TF)] }
+    const { live } = await shown({ generated })
+    await waitFor(() => expect(shownText("main.tf").dataset.colour).toBe("coloured"))
+    // Each way the card shows the file from here: how it stands, and which text.
+    const seen: string[] = []
+    const card = screen.getByTestId("code-file-main.tf")
+    const look = () => {
+      const now = `${shownText("main.tf").dataset.colour}: ${shownText("main.tf").textContent === MAIN_TF ? "as it was" : "as it is"}`
+      if (seen.at(-1) !== now) seen.push(now)
+    }
+    const watching = new MutationObserver(look)
+    watching.observe(card, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    })
+    generated.files = [text("main.tf", TERRAGRUNT)]
+    wrote(live, ["main.tf"])
+    await waitFor(() => expect(seen.at(-1)).toBe("coloured: as it is"))
+    watching.disconnect()
+    expect(seen).toEqual(["colouring: as it is", "coloured: as it is"])
+    expect(shownText("main.tf").textContent).toBe(TERRAGRUNT)
+    expect(shownText("main.tf").querySelector(".token")?.textContent).toBe('"root"')
+  })
+
+  it("asks for the cards of one read of the generated files as one page, which shares a page's time, and for a card of the next read as another", async () => {
+    const asked: Array<{ readonly page: object; readonly text: string }> = []
+    // A colourer that leaves every card plain, and notes what each asked.
+    const colourer: Colourer = {
+      colour: (page, body, _language, answer) => {
+        asked.push({ page, text: body })
+        queueMicrotask(() => answer(undefined))
+        return () => {}
+      },
+    }
+    const generated = {
+      folder: FOLDER,
+      files: [text("first.tf", MAIN_TF), text("second.hcl", TERRAGRUNT)],
+    }
+    const { live } = await shown({ generated, colourer })
+    await waitFor(() => expect(asked.map((ask) => ask.text)).toEqual([MAIN_TF, TERRAGRUNT]))
+    expect(asked[0]?.page).toBe(asked[1]?.page)
+    // The second file is written again: only its card asks, over the next read.
+    generated.files = [text("first.tf", MAIN_TF), text("second.hcl", MAIN_TF)]
+    wrote(live, ["second.hcl"])
+    await waitFor(() => expect(asked).toHaveLength(3))
+    expect(asked[2]?.text).toBe(MAIN_TF)
+    expect(asked[2]?.page).not.toBe(asked[0]?.page)
+  })
+
+  it("colours files as runbooks generate them, each within a card's time", async () => {
+    const asked = performance.now()
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: Object.entries(REAL).map(([path, body]) => text(path, body)),
+      },
+    })
+    for (const [path, body] of Object.entries(REAL)) {
+      await waitFor(() => expect(tokenCount(path)).toBeGreaterThan(0), { timeout: CARD_TIME })
+      expect(shownText(path).textContent).toBe(body)
+    }
+    // One after another, in a worker that starts for the first.
+    expect(performance.now() - asked).toBeLessThan(CARD_TIME)
   })
 })
 
