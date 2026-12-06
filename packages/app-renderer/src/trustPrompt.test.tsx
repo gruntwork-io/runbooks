@@ -217,6 +217,20 @@ describe("the trust prompt", () => {
     expect(asked).toBe(1)
   })
 
+  it("disables its button while the engine is asked, so the ask can't be sent twice", () => {
+    render(pageOf([COMMAND], { trusting: { asking: true } }))
+    expect(
+      (screen.getByRole("button", { name: "I trust this runbook" }) as HTMLButtonElement).disabled,
+    ).toBe(true)
+  })
+
+  it("leaves its button enabled when the engine is not being asked", () => {
+    render(pageOf([COMMAND]))
+    expect(
+      (screen.getByRole("button", { name: "I trust this runbook" }) as HTMLButtonElement).disabled,
+    ).toBe(false)
+  })
+
   it("offers to trust the runbook until it changes, unchecked each time it shows: the button trusts it so only once checked", async () => {
     const user = userEvent.setup()
     const asked: boolean[] = []

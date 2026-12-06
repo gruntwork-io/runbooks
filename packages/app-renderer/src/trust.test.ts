@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Logger, Queue, Schema } from "effect"
+import { Effect, Fiber, Logger, Queue, Schema } from "effect"
 import { DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
@@ -149,6 +149,32 @@ describe("the window asking the engine to trust the session", () => {
     )
     expect(sent).toEqual([{ session: SESSION, hash: SHOWN }])
     expect(kept).toEqual([{}])
+  })
+
+  it("keeps that it is asking until the engine answers, and sends no second ask meanwhile", async () => {
+    const answers: Array<(value: unknown) => void> = []
+    const main = untrusted((tag) =>
+      tag === "TrustSession"
+        ? new Promise((resolve) => {
+            answers.push(resolve)
+          })
+        : undefined,
+    )
+    const seen = await followed(main, (following) =>
+      Effect.gen(function* () {
+        const first = yield* Effect.forkChild(following.trust(false))
+        yield* Effect.sleep("20 millis")
+        const keptWhileAsking = following.trusting.get()
+        const second = yield* Effect.forkChild(following.trust(false))
+        yield* Effect.sleep("20 millis")
+        const sent = sentTo(main).length
+        for (const answer of answers) answer({ _tag: "Trusted" })
+        yield* Fiber.join(first)
+        yield* Fiber.join(second)
+        return { keptWhileAsking, sent, keptAfter: following.trusting.get() }
+      }),
+    )
+    expect(seen).toEqual({ keptWhileAsking: { asking: true }, sent: 1, keptAfter: {} })
   })
 
   it("trusts the runbook until it changes only when the person checked the box: `remember` is sent then, and only then", async () => {
