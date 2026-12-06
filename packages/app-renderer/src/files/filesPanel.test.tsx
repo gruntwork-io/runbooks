@@ -1980,6 +1980,41 @@ describe("a card's syntax colours", () => {
       big,
     )
   })
+
+  it("draws each hidden character in a coloured text as a mark that says where it is in the file, and keeps the colours around it", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [text("hidden.tf", 'name =\u200B "a\u202Eb" # note\u200B\u200B\nnum = 3\u2066\n')],
+      },
+    })
+    await screen.findByTestId("code-file-hidden.tf")
+    await colours()
+    const card = screen.getByTestId("code-file-hidden.tf")
+    expect(card.querySelector('.files-text[data-colour="coloured"]')).not.toBeNull()
+    const drawnMarks = Array.from(card.querySelectorAll("mark.next-run-invisible"))
+    expect(drawnMarks.map((mark) => mark.textContent)).toEqual([
+      "U+200B",
+      "U+202E",
+      "U+200B ×2",
+      "U+2066",
+    ])
+    // Where a person finds each in the file, not in the token it sits in.
+    expect(drawnMarks.map((mark) => mark.getAttribute("title"))).toEqual([
+      "An invisible character, U+200B, at line 1, column 7",
+      "An invisible character, U+202E, at line 1, column 11",
+      "2 invisible characters, each U+200B, from line 1, column 21",
+      "An invisible character, U+2066, at line 2, column 8",
+    ])
+    // The string and the comment stay coloured around their marks.
+    expect(tokens("hidden.tf", "string").join("")).toBe('"ab"')
+    expect(tokens("hidden.tf", "comment").join("")).toBe("# note")
+    expect(tokens("hidden.tf", "number")).toEqual(["3"])
+    expect(card.querySelector(".files-text")?.textContent).toBe(
+      'name =U+200B "aU+202Eb" # noteU+200B ×2\nnum = 3U+2066\n',
+    )
+    expect(document.body.innerHTML).not.toMatch(/[\u200B\u202E\u2066]/u)
+  })
 })
 
 describe("colouring a card off the window's thread", () => {
