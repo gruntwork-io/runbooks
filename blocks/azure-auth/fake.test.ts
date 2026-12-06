@@ -101,3 +101,75 @@ describe("the Azure fake's refusal of detection sources", () => {
     )
   })
 })
+
+describe("the Azure fake's refusal of a sign-in's fields", () => {
+  const CLIENT = "00000000-0000-0000-0000-0000000a9901"
+  const TENANT = "00000000-0000-0000-0000-0000000c0501"
+  const sp = (fields: { readonly [name: string]: string }) =>
+    refused(openFake(AZURE_FAKE).then(({ session }) => session.signIn("service_principal", fields)))
+  const signIn = (message: string) => invalid(`signIn: ${message}`)
+
+  it("names every field its method lacks, sorted, with the method's own, ahead of anything else", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    expect(await refused(session.signIn("cli", { bbb: "2", aaa: "1" }))).toEqual(
+      signIn("the cli method has no field aaa, bbb; its fields are tenantId"),
+    )
+    expect(await refused(session.signIn("device_code", { aaa: "1" }))).toEqual(
+      signIn("the device_code method has no field aaa; its fields are tenantId"),
+    )
+    expect(await sp({ zz: "1", clientId: "x" })).toEqual(
+      signIn(
+        "the service_principal method has no field zz; its fields are clientId, tenantId, clientSecret, clientCertificatePath, federatedToken",
+      ),
+    )
+  })
+
+  it("refuses a tenant that is neither a GUID nor a domain, without the white space around it", async () => {
+    const { session } = await openFake(AZURE_FAKE)
+    const bad = (shown: string) => signIn(`fields.tenantId ${NOT_A_TENANT}, not ${shown}`)
+    expect(await refused(session.signIn("cli", { tenantId: " bad tenant " }))).toEqual(
+      bad('"bad tenant"'),
+    )
+    expect(await refused(session.signIn("device_code", { tenantId: "bad" }))).toEqual(bad('"bad"'))
+    // It leads the other problems of a service principal, which are named together.
+    expect(await sp({ clientId: "x", tenantId: " x y ", clientSecret: "s" })).toEqual(bad('"x y"'))
+  })
+
+  it("names what a service principal lacks all at once: its client, its tenant, and a secret, certificate or token", async () => {
+    const lacks = signIn(
+      "fields.clientId is required; fields.tenantId is required for a service principal; a service principal needs fields.clientSecret, fields.clientCertificatePath or fields.federatedToken",
+    )
+    expect(await sp({})).toEqual(lacks)
+    expect(await sp({ clientId: " ", tenantId: " ", clientSecret: " " })).toEqual(lacks)
+    expect(await sp({ clientId: " x ", clientSecret: "s" })).toEqual(
+      signIn(
+        `fields.clientId must be the app's client ID, a GUID, not "x"; fields.tenantId is required for a service principal`,
+      ),
+    )
+  })
+
+  it("takes only one of a secret, a certificate and a federated token, and a certificate that is a PEM file's absolute path", async () => {
+    const both = signIn(
+      "fill in only one of fields.clientSecret, fields.clientCertificatePath and fields.federatedToken",
+    )
+    const base = { clientId: CLIENT, tenantId: TENANT }
+    expect(await sp({ ...base, clientSecret: "s", federatedToken: "t" })).toEqual(both)
+    expect(
+      await sp({
+        ...base,
+        clientSecret: "s",
+        federatedToken: "t",
+        clientCertificatePath: "/c.pem",
+      }),
+    ).toEqual(both)
+    expect(await sp({ ...base, clientCertificatePath: " rel.pem " })).toEqual(
+      signIn("fields.clientCertificatePath must be an absolute path, not rel.pem"),
+    )
+    for (const path of ["/a/b.P12", "b.pfx"])
+      expect(await sp({ ...base, clientCertificatePath: path })).toEqual(
+        signIn(
+          `fields.clientCertificatePath: The Azure CLI takes a PEM certificate, not ${path}. Convert it with openssl pkcs12 -in <file> -out <file>.pem -nodes.`,
+        ),
+      )
+  })
+})
