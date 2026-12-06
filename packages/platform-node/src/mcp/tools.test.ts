@@ -1830,10 +1830,11 @@ describe("the MCP tools", () => {
   })
 
   it("gives an agent each block's description as text, never as the tree a window draws, so a runbook of long descriptions that read a value still opens", async () => {
-    // 120 forms, each with 978 characters of emphasis and a reference in its description: a tree of each is 22 KB, 2.6 MB in all.
+    // 120 forms, each with 978 characters of inline code and a reference in its description:
+    // code spans, as no mark a runbook may hold only 3,000 of, and a tree of each over 10 KB.
     const forms = Array.from({ length: 120 }, (_, at) =>
       [
-        `<Form id="f${at}" description="${"*a* ".repeat(240)}{{ .inputs.name }}">`,
+        `<Form id="f${at}" description="${"`a` ".repeat(240)}{{ .inputs.name }}">`,
         "```yaml",
         "- name: name",
         "  type: string",
@@ -1862,7 +1863,7 @@ describe("the MCP tools", () => {
         expect([name, got.text.length < MCP_LIMITS.maxResultChars / 4]).toEqual([name, true])
       }
       const shown = (await call(mcp, "get_session", { session })).structured?.result.shown
-      expect(shown?.[0]?.description).toBe(`${"*a* ".repeat(240)}Grace`)
+      expect(shown?.[0]?.description).toBe(`${"`a` ".repeat(240)}Grace`)
       const { tools } = await mcp.listTools()
       for (const name of ["open_session", "get_session", "read_events", "get_document"])
         expect([
