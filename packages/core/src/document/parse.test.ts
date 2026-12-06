@@ -1981,33 +1981,41 @@ describe("parseRunbook", () => {
       /** A line of each of `count` reads of an input, by its own name, from `first`. */
       const inputs = (count: number, first = 0) =>
         Array.from({ length: count }, (_, index) => `{{ .inputs.f${first + index} }}`).join("\n")
-      /** The block `t`'s node: its inputs, and the errors it carries. */
-      const nodeOf = (text: string | ReadonlyArray<string>, source?: string) => {
-        const texts = (typeof text === "string" ? [text] : text).map((each, index) => ({
-          path: `files/t${index}.txt`,
-          text: each,
-          bytes: Buffer.from(each),
-          mode: 0o644,
-        }))
+      /** Each of `files` is a folder the runbook names, with a file for each of its texts. */
+      const parsedWith = (
+        files: Readonly<Record<string, ReadonlyArray<string>>>,
+        source: string,
+        registry: Parameters<typeof parseRunbook>[1] = TOY_REGISTRY,
+      ) => {
         const result = parseRunbook(
-          source ?? '<Run id="t" path="files" />',
-          TOY_REGISTRY,
+          source,
+          registry,
           { file: "demo/runbook.mdx", appVersion: "0.31.0" },
-          new Map([
-            [
-              toPath("files"),
+          new Map(
+            Object.entries(files).map(([folder, texts]) => [
+              toPath(folder),
               {
                 _tag: "Found",
-                hash: toHash(`sha256:${createHash("sha256").update("files").digest("hex")}`),
-                texts,
+                hash: toHash(`sha256:${createHash("sha256").update(folder).digest("hex")}`),
+                texts: texts.map((text, index) => ({
+                  path: `${folder}/t${index}.txt`,
+                  text,
+                  bytes: Buffer.from(text),
+                  mode: 0o644,
+                })),
               },
-            ],
-          ]),
+            ]),
+          ),
         )
         if (result._tag === "Invalid") throw new Error("refused")
-        const [node] = result.document.blocks
+        return { blocks: result.document.blocks, listed: configErrors(result) }
+      }
+      /** The block `t`'s node, for the one folder `files` it names, and the errors listed. */
+      const nodeOf = (text: ReadonlyArray<string>, source = '<Run id="t" path="files" />') => {
+        const { blocks, listed } = parsedWith({ files: text }, source)
+        const [node] = blocks
         if (node === undefined) throw new Error("no block")
-        return { node, listed: configErrors(result) }
+        return { node, listed }
       }
 
       it("reads a block's files up to the most it may, each input once", () => {
@@ -2028,19 +2036,43 @@ describe("parseRunbook", () => {
         expect(node._tag).toBe("Misconfigured")
       })
 
-      it("refuses it once, however many of the block's files pass the limit", () => {
+      it("refuses it once, however many of the files in a folder it names pass the limit", () => {
         const { listed } = nodeOf([inputs(MOST), inputs(5, MOST), inputs(5, MOST + 5)])
         expect(listed.map((error) => error.code)).toEqual(["badFile"])
       })
 
+      // A block names each of its paths as its own, and reads them one after another.
+      it("refuses it once, however many of the paths it names pass the limit", () => {
+        // Run, which also names the paths in its `args`.
+        const Three = defineTask({
+          ...TOY_REGISTRY.Run,
+          name: "Three",
+          runbookFiles: (p) =>
+            [p.path, ...(p.args ?? [])].flatMap((path) =>
+              path === undefined ? [] : [toPath(path)],
+            ),
+        })
+        const { blocks, listed } = parsedWith(
+          { a: [inputs(MOST)], b: [inputs(5, MOST)], c: [inputs(5, MOST + 5)] },
+          '<Three id="t" path="a" args={["b", "c"]} />',
+          { ...TOY_REGISTRY, Three },
+        )
+        // Where it passes the limit, in the second path, and none after.
+        expect(listed.map((error) => error.code)).toEqual(["badFile"])
+        expect(listed[0]?.message).toContain("b/t0.txt")
+        expect(blocks[0]?.inputs).toHaveLength(MOST)
+      })
+
       it("counts the inputs of each block alone, and the inputs its props read among them", () => {
+        // `t` reads MOST inputs in its files, and `u` the same MOST and `p0` in its props.
         const source = [
           `<Run id="t" path="files" />`,
-          `<Run id="u" command="{{ .inputs.f0 }}" path="files" />`,
+          `<Run id="u" command="{{ .inputs.p0 }}" path="files" />`,
         ].join("\n\n")
-        const { listed } = nodeOf(inputs(MOST), source)
-        // `t` reads MOST inputs, and `u` reads the same MOST, `f0` among them.
-        expect(listed).toEqual([])
+        const { listed } = parsedWith({ files: [inputs(MOST)] }, source)
+        expect(listed.map((error) => [error.code, error.location.block?.id])).toEqual([
+          ["badFile", "u"],
+        ])
       })
     })
 
