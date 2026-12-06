@@ -691,6 +691,30 @@ describe("Template's contract", () => {
     )
   })
 
+  it("quotes the name of a file that reads a key of a field that isn't a map as a path is quoted: marked, and cut at 1,024 characters", async () => {
+    const odd = "templates/vpc/a\u202Eb\nc.tf"
+    const long = `templates/vpc/${"n".repeat(2_000)}.tf`
+    for (const [file, quoted] of [
+      [odd, "templates/vpc/a<U+202E>b<U+000A>c.tf"],
+      [long, `templates/vpc/${"n".repeat(1_024 - "templates/vpc/".length)}…`],
+    ] as const) {
+      const errors = await withSession(
+        '<Template id="vpc" path="templates/vpc" />',
+        (s) =>
+          Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml": VPC_CONFIG,
+            [file]: 'env = "{{ .inputs.Environment.name }}"\n',
+          },
+        },
+      )
+      expect(errors.map((e) => e.code)).toEqual(["badProp"])
+      const start = `${quoted}, a file <Template id="vpc"> names, reads`
+      expect(errors[0]?.message.slice(0, start.length)).toBe(start)
+    }
+  })
+
   it("reports a key of a field that isn't a map once, where it is first written: the first file by name, its first line", async () => {
     const errors = await withSession(
       '<Template id="vpc" path="templates/vpc" />',

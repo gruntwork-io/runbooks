@@ -109,6 +109,7 @@ import {
   providerEnvironment,
   withLiveEnvironment,
 } from "./env.ts"
+import { saidPath } from "../domain/boilerplate/said.ts"
 import { readRepositoryChanges } from "../domain/files/changes.ts"
 import {
   readRepositoryFile,
@@ -814,11 +815,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           loadRunbook(file, registry, { appVersion }).pipe(
             Effect.provideContext(fileSystem),
             Effect.catchTags({
-              FileNotFoundError: () => unreadable(file, `There is no file at ${file}.`),
+              FileNotFoundError: () => unreadable(file, `There is no file at ${saidPath(file)}.`),
               FileReadError: ({ cause }) =>
                 unreadable(
                   file,
-                  `${file} could not be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+                  `${saidPath(file)} could not be read: ${cause instanceof Error ? cause.message : String(cause)}`,
                 ),
             }),
           )
@@ -1047,7 +1048,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           launchedFrom: Option.Option<string>,
         ) {
           // A transport decodes the payload; an in-process caller may not.
-          if (!isAbsolute(file)) return yield* unreadable(file, `${file} is not an absolute path.`)
+          if (!isAbsolute(file))
+            return yield* unreadable(file, `${saidPath(file)} is not an absolute path.`)
           const result = yield* load(file)
           if (result._tag === "Invalid")
             return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const

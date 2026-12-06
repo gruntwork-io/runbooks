@@ -1,15 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test"
-import {
-  DateTime,
-  Deferred,
-  Effect,
-  Fiber,
-  type Layer,
-  Option,
-  Redacted,
-  Schema,
-  Stream,
-} from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   type BlockClass,
@@ -39,10 +29,12 @@ import {
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
-import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import * as showWhenModule from "../domain/boilerplate/showWhen.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
+import { FileReadError } from "../errors/index.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 import { Engine } from "./engine.ts"
 import {
   type Approval,
@@ -283,6 +275,8 @@ const withEngine = <A, E>(
   settings: SettingsChange = {},
   /** The credential providers: none, so a sign-in block's provider fails to open, by default. */
   providers: Layer.Layer<CredentialProviders> = testCredentialProviders({}, []),
+  /** The file system: one that holds the runbook, by default. */
+  fileSystem: Layer.Layer<FileSystem> = makeTestFileSystem({ [RUNBOOK]: runbook }),
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
@@ -300,7 +294,7 @@ const withEngine = <A, E>(
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database })),
-      Effect.provide(makeTestFileSystem({ [RUNBOOK]: runbook })),
+      Effect.provide(fileSystem),
       Effect.provideService(Caller, { origin }),
     ),
   )
@@ -1776,6 +1770,52 @@ describe("Engine", () => {
           "RunbookUnreadable",
         )
       }),
+    )
+  })
+
+  // The path an open names is a client's, of any length and any characters: what the refusal says of
+  // it quotes it as a path is quoted, marked and cut at 1,024 characters.
+  it("quotes the path of a runbook it can't open as a path is quoted: marked, and cut at 1,024 characters", async () => {
+    const [relative, missing, unread] = [
+      `${"r".repeat(2_000)}.mdx`,
+      `/rb/${"m".repeat(2_000)}.mdx`,
+      `/rb/${"u".repeat(2_000)}.mdx`,
+    ]
+    const denied = Layer.succeed(FileSystem, {
+      ...testFileSystem({ [RUNBOOK]: "" }),
+      readFileUpTo: (path: string) =>
+        Effect.fail(new FileReadError({ path, cause: "permission denied" })),
+    })
+    const refused = (path: string) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const failed = yield* Effect.flip(engine.openSession({ path }))
+        return failed._tag === "RunbookUnreadable" ? failed.message : failed._tag
+      })
+    await withEngine(
+      "",
+      {},
+      Effect.gen(function* () {
+        expect(yield* refused(relative)).toBe(`${"r".repeat(1_024)}… is not an absolute path.`)
+        expect(yield* refused(missing)).toBe(`There is no file at /rb/${"m".repeat(1_020)}….`)
+        expect(yield* refused("/rb/gone\u202E.mdx")).toBe(
+          "There is no file at /rb/gone<U+202E>.mdx.",
+        )
+      }),
+    )
+    await withEngine(
+      "",
+      {},
+      Effect.gen(function* () {
+        expect(yield* refused(unread)).toBe(
+          `/rb/${"u".repeat(1_020)}… could not be read: permission denied`,
+        )
+      }),
+      "person",
+      undefined,
+      {},
+      undefined,
+      denied,
     )
   })
 
@@ -3829,6 +3869,8 @@ describe("Engine values", () => {
         expect(message).toContain(
           `Read {{ .inputs.${cut("n")} }}, or make ${cut("n")} a map field.`,
         )
+        // And so is the id the error's location holds.
+        expect(errors[0]?.location.block?.id).toBe(cut("r"))
       }),
     )
   })

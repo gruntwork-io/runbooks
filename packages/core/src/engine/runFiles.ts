@@ -29,6 +29,7 @@ import path from "node:path"
 import { Data, Effect, Redacted, type Scope, Stream } from "effect"
 import { TaskFailed } from "@runbooks/blocks-core/contract"
 import { envNameProblem } from "../document/envName.ts"
+import { saidPath } from "../domain/boilerplate/said.ts"
 import { gitFolderPartReal } from "../domain/git/git-folder.ts"
 import { FileSystem, type WalkEntry } from "../services/FileSystem.ts"
 import { utf8Bytes, variableBytes } from "./env.ts"
@@ -314,27 +315,28 @@ export const copyGenerated = (
     const copy = (entry: WalkEntry) =>
       Effect.gen(function* () {
         const to = path.join(generated, entry.relativePath)
+        const named = saidPath(entry.relativePath)
         if (!entry.isFile && !entry.isDirectory) {
           if (links.length < LIMITS.maxRunFiles) links.push(entry.relativePath)
           return
         }
         if (!(yield* fs.isContainedInReal(to, generated)))
           return yield* new TaskFailed({
-            message: `Runbooks did not copy ${entry.relativePath} from $GENERATED_FILES: its place in the generated folder leads outside it.`,
+            message: `Runbooks did not copy ${named} from $GENERATED_FILES: its place in the generated folder leads outside it.`,
           })
         // A file named into `.git`, or led there by a link a repository cloned into the folder holds.
         const intoGit = yield* gitFolderPartReal(fs, to, generated).pipe(
           Effect.catchTag("FileReadError", () =>
             Effect.fail(
               new TaskFailed({
-                message: `Runbooks did not copy ${entry.relativePath} from $GENERATED_FILES: it could not follow the symbolic links in its place in the generated folder.`,
+                message: `Runbooks did not copy ${named} from $GENERATED_FILES: it could not follow the symbolic links in its place in the generated folder.`,
               }),
             ),
           ),
         )
         if (intoGit !== undefined)
           return yield* new TaskFailed({
-            message: `Runbooks did not copy ${entry.relativePath} from $GENERATED_FILES: it would be written into ${intoGit}, which git reads as a repository's own folder.`,
+            message: `Runbooks did not copy ${named} from $GENERATED_FILES: it would be written into ${intoGit}, which git reads as a repository's own folder.`,
           })
         if (entry.isDirectory) return yield* fs.mkdir(to, { recursive: true })
         const existed = yield* fs.exists(to)
@@ -348,7 +350,7 @@ export const copyGenerated = (
           FileWriteError: () =>
             Effect.fail(
               new TaskFailed({
-                message: `Runbooks could not copy ${entry.relativePath} from $GENERATED_FILES into the generated folder.`,
+                message: `Runbooks could not copy ${saidPath(entry.relativePath)} from $GENERATED_FILES into the generated folder.`,
               }),
             ),
         }),
