@@ -154,7 +154,10 @@ test.describe("GoogleAuth in the window", () => {
   test("sign-in: Google Sign-In asks for the project after it, and gcloud Config signs in with the configuration's", async ({
     launch,
   }) => {
-    const { page } = await launch({ args: [testdata("sign-in")], env: DEV_MODE })
+    const { page } = await launch({
+      args: [testdata("sign-in")],
+      env: { ...DEV_MODE, GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
+    })
     await trust(page)
     const browser = blockOf(page, "browser")
 
@@ -181,7 +184,7 @@ test.describe("GoogleAuth in the window", () => {
     // gcloudConfiguration fills in the tab; the configuration comes with its project.
     const gcloud = blockOf(page, "gcloud")
     await expect(gcloud.getByRole("tab", { selected: true })).toHaveText("gcloud Config")
-    await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveValue("fake-dev")
+    await expect(gcloud.getByLabel(/^gcloud configuration/)).toHaveValue("dev")
     await gcloud.getByRole("button", { name: "Continue" }).click()
     await expect(gcloud.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "gcloud")).toHaveText([
@@ -208,11 +211,12 @@ test.describe("GoogleAuth in the window", () => {
 
     // The active configuration first, then none, then the rest: the first is shown, and signs in.
     await expect(field("active").locator("option")).toHaveText([
-      "fake-dev (active)",
+      "default (active)",
       "No configuration",
-      "default",
+      "dev",
+      'production (another account: "ops@example.com")',
     ])
-    await expect(field("active").locator("option:checked")).toHaveText("fake-dev (active)")
+    await expect(field("active").locator("option:checked")).toHaveText("default (active)")
     await signIn("active").click()
     await expect(blockOf(page, "active").getByText("Signed in.")).toBeVisible()
 
@@ -224,7 +228,7 @@ test.describe("GoogleAuth in the window", () => {
     await expect(field("missing").locator("option:checked")).toHaveText("prod")
     await signIn("missing").click()
     await expect(blockOf(page, "missing").getByRole("alert")).toContainText(
-      "gcloud has no configuration prod; its configurations are default, fake-dev",
+      "gcloud has no configuration prod; its configurations are default, dev, production",
     )
   })
 
@@ -240,7 +244,12 @@ test.describe("GoogleAuth in the window", () => {
     const active = blockOf(page, "active")
     const field = active.getByLabel(/^gcloud configuration/)
 
-    await expect(field.locator("option")).toHaveText(["No configuration", "default", "fake-dev"])
+    await expect(field.locator("option")).toHaveText([
+      "No configuration",
+      "default",
+      "dev",
+      'production (another account: "ops@example.com")',
+    ])
     await expect(field.locator("option:checked")).toHaveText("No configuration")
     // It can't be chosen again once shown, so signing in says it, as shown, not as a blank field does.
     await active.getByRole("button", { name: "Continue" }).click()
@@ -290,7 +299,11 @@ test.describe("GoogleAuth in the window", () => {
   }) => {
     const { page } = await launch({
       args: [testdata("values")],
-      env: { ...DEV_MODE, GOOGLE_CREDENTIALS: KEY },
+      env: {
+        ...DEV_MODE,
+        GOOGLE_CREDENTIALS: KEY,
+        GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json",
+      },
     })
     await expectCleanRunbook(page)
     await trust(page)

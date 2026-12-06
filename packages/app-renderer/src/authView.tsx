@@ -93,6 +93,8 @@ import {
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   type BlockView,
+  canSignInWith,
+  MAX_FORM_TARGETS,
   MAX_TYPED_TARGET,
   markedOneLine,
   providerWords,
@@ -221,6 +223,13 @@ export function AuthView({
             <p className="form-error" role="alert">
               {"Not signed in: "}
               <ProviderText text={state.lastError.message} />
+            </p>
+          )}
+          {state.lastError?.interaction?.name === undefined ? null : (
+            <p className="block-status">
+              {"Sign in to "}
+              <ProviderText text={state.lastError.interaction.name} />
+              {" below."}
             </p>
           )}
           {reloads && state.nothingFound !== true ? null : (
@@ -509,10 +518,26 @@ function Buttons({
   )
 }
 
+/** A level offering more targets than this has a search, which narrows them by name or id. */
+const SEARCH_FROM = 8
+
+/** Whether `target`'s name or id holds `query`, as typed: any case, no surrounding space. */
+const matchesQuery = (target: { readonly id: string; readonly name: string }, query: string) => {
+  const wanted = query.trim().toLowerCase()
+  return (
+    wanted === "" ||
+    target.name.toLowerCase().includes(wanted) ||
+    target.id.toLowerCase().includes(wanted)
+  )
+}
+
 /**
  * The targets the engine offers at one level, a button each, None at an
  * optional level, and last, at a level that takes a typed target, its
- * label, which opens a field to type one in. What the engine answers for a
+ * label, which opens a field to type one in. A level offering more than
+ * `SEARCH_FROM` has a search above them, which narrows them by name or id
+ * as today's SSO account and role pickers did, and the buttons drawn are
+ * at most `MAX_FORM_TARGETS`, with a line saying how many more match. What the engine answers for a
  * typed one shows at the field until the person edits it, and nothing once
  * it takes it: the block moves on. Escape closes the field.
  */
@@ -532,7 +557,10 @@ function Targets({
   const opener = useRef<HTMLButtonElement>(null)
   const [typing, setTyping] = useState(false)
   const [refused, setRefused] = useState<string>()
+  const [query, setQuery] = useState("")
   const { level } = state
+  const matching = state.options.filter((target) => matchesQuery(target, query))
+  const searchable = state.options.length > SEARCH_FROM
   // What the block has at this level now, when the person is changing it: its option, or None.
   const held =
     state.current === undefined || state.current === null
@@ -567,16 +595,33 @@ function Targets({
       className="auth-targets"
     >
       <p className="form-label">{`Choose the ${level.label}:`}</p>
+      {searchable ? (
+        <input
+          type="search"
+          className="auth-search"
+          aria-label={`Search the ${level.label}`}
+          placeholder={`Search the ${level.label}…`}
+          value={query}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+      ) : null}
+      {searchable && matching.length === 0 ? (
+        <p className="auth-more">{`No ${level.label} matches "${query.trim()}".`}</p>
+      ) : null}
       <Buttons
         buttons={[
-          ...state.options.map(
-            (target) =>
-              [
-                targetName(target),
-                choose(target.id),
-                <ScriptText key={target.id} text={targetName(target)} oneLine />,
-              ] as const,
-          ),
+          ...matching
+            .slice(0, MAX_FORM_TARGETS)
+            .map(
+              (target) =>
+                [
+                  targetName(target),
+                  choose(target.id),
+                  <ScriptText key={target.id} text={targetName(target)} oneLine />,
+                ] as const,
+            ),
           ...(level.optional === true ? [["None", choose(null)] as const] : []),
         ]}
         send={send}
@@ -597,6 +642,9 @@ function Targets({
           )
         }
       />
+      {matching.length > MAX_FORM_TARGETS ? (
+        <p className="auth-more">{`and ${matching.length - MAX_FORM_TARGETS} more: type to find one`}</p>
+      ) : null}
       {state.needsSignIn === undefined ? null : (
         <div className="auth-needs-sign-in">
           <p className="form-error" role="alert">
@@ -784,6 +832,9 @@ function MethodForm({
     return held !== ""
   }
   const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
+  // Why a method can't be used, or, for one that can, what its provider says is not set up yet.
+  const unusable = canSignInWith(method) ? undefined : method.unavailable
+  const note = canSignInWith(method) ? method.unavailable : undefined
   const ready =
     levels.ready &&
     method.fields.every((field) => !field.required || holds(field)) &&
@@ -853,6 +904,11 @@ function MethodForm({
           <CodeMarkdown tree={method.look.description} inline />
         </p>
       )}
+      {note === undefined ? null : (
+        <p className="auth-provider-words" role="note">
+          <ProviderText text={note.message} />
+        </p>
+      )}
       {levels.fields}
       {method.fields.map((field) => {
         const fallback = Object.hasOwn(method.defaults, field.name)
@@ -890,7 +946,7 @@ function MethodForm({
           className="form-description"
         >{`Give one of: ${group.map((name) => labelOf(method, name)).join(", ")}.`}</p>
       ))}
-      {method.unavailable === undefined ? (
+      {unusable === undefined ? (
         <div className="block-actions">
           <Button type="submit" className={FILLED} disabled={!ready}>
             {method.look?.submit ?? "Authenticate"}
@@ -899,7 +955,7 @@ function MethodForm({
       ) : (
         <p className="form-error">
           {`${method.label} can't be used: `}
-          <ProviderText text={method.unavailable.message} />
+          <ProviderText text={unusable.message} />
         </p>
       )}
       {method.look === undefined || method.look.help.length === 0 ? null : (

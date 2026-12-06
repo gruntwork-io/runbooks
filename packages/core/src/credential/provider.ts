@@ -63,8 +63,20 @@ export const Identity = Schema.Struct({
   kind: IdentityKind,
   /** The sign-in method that produced it, or the detection source's method. */
   method: Schema.String,
-  /** What is selected at each level, by level name: null at an optional level that has none. */
+  /**
+   * What is selected at each level, by level name: null at an optional
+   * level where the person chose none. A level the credentials have no
+   * target at is in `noTarget`, not here.
+   */
   targets: Schema.Record(Schema.String, Schema.NullOr(Target)),
+  /**
+   * The levels these credentials have no target at, settled: an IAM user has
+   * no role. A provider answers it as a null in `targets` at any level; the
+   * engine moves it from there to here for a level that is not optional,
+   * so no client draws a row for it, and never asks the provider to list
+   * the level. Absent from what a provider answers.
+   */
+  noTarget: Schema.optionalKey(Schema.Array(Schema.String)),
   expiresAt: Schema.optionalKey(Schema.DateTimeUtc),
   /** Shown with the identity, and never fatal: a region that is not enabled. */
   warnings: Schema.optionalKey(
@@ -127,7 +139,10 @@ export const Method = Schema.Struct({
   ),
   /**
    * Why the method cannot be used now: no `az` installed. The view still
-   * lists it, with this reason, and the engine refuses a sign-in with it.
+   * lists it, with this reason, and the engine refuses a sign-in with it,
+   * except for `notConfigured` on a method with a field to give, which the
+   * environment alone leaves unset (`canSignInWith`): the sign-in goes on,
+   * the reason is a note, and the provider refuses one still not set up.
    */
   unavailable: Schema.optionalKey(CredentialError),
 }).check(
@@ -330,7 +345,11 @@ export interface CredentialProvider {
     parent: Option.Option<string>,
     typed: Option.Option<string>,
   ) => Effect.Effect<ReadonlyArray<Target>, CredentialError>
-  /** The chosen target id at each level, by level name: null where an optional level has none. */
+  /**
+   * The chosen target id at each level, by level name: null where an
+   * optional level has none. The engine sends no null for a level that is
+   * not optional: a provider's null there settled it already.
+   */
   readonly select: (targets: {
     readonly [level: string]: string | null
   }) => Effect.Effect<Identity, CredentialError>

@@ -26,6 +26,7 @@ import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
+  type CredentialState,
   type CredentialStateTag,
   MAX_PROVIDER_WORDS,
   MAX_UNMET_NAME,
@@ -516,10 +517,56 @@ describe("detecting a credential", () => {
       { systemTrust },
     )
     expect(seenAtRead).toEqual([["open", "describe", "detect"]])
-    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "detect"])
+    // The provider is closed after the read, so the detection opens a new one.
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "open", "describe", "detect"])
   })
 
-  it("opens a provider again on CheckAgain when the trust store's read gave it a new CA bundle, and not when it gave the same", async () => {
+  it("describes the provider again on CheckAgain, so a choice it lists now shows, and a fresh provider answers the detection after", async () => {
+    let profiles = ["dev"]
+    const listing = (): ScriptedProvider => ({
+      info: {
+        ...CLOUD_INFO,
+        methods: [
+          {
+            name: "profile",
+            label: "Profile",
+            fields: [
+              {
+                name: "profile",
+                label: "Profile",
+                required: true,
+                secret: false,
+                choices: profiles.map((value) => ({ value, label: value })),
+              },
+            ],
+          },
+        ],
+      },
+    })
+    const listed = (state: CredentialState) =>
+      state._tag === "SignedOut"
+        ? state.methods.flatMap((method) =>
+            method.fields.flatMap((field) =>
+              !field.secret && field.choices !== undefined
+                ? [field.choices.map((choice) => choice.value)]
+                : [],
+            ),
+          )
+        : []
+    await withCloud('<CloudLogin id="cloud" />', { cloud: listing }, (rb) =>
+      Effect.gen(function* () {
+        expect(listed(yield* rb.until("cloud", "SignedOut"))).toEqual([["dev"]])
+        // A profile added since the block opened.
+        profiles = ["dev", "prod"]
+        expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "Detecting")
+        expect(listed(yield* rb.until("cloud", "SignedOut"))).toEqual([["dev", "prod"]])
+      }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "open", "describe", "detect"])
+  })
+
+  it("opens a provider again on each CheckAgain, with the CA bundle the trust store's read gave it", async () => {
     let file: string | undefined
     const systemTrust: SystemTrustShape = {
       // The first read finds a CA the store lacked at start.
@@ -547,6 +594,7 @@ describe("detecting a credential", () => {
     expect(networkOf("cloud")).toEqual([
       { caBundleFile: null, proxy: null },
       { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: null },
+      { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: null },
     ])
     expect(callsOf("cloud")).toEqual([
       "open",
@@ -555,6 +603,8 @@ describe("detecting a credential", () => {
       "open",
       "describe",
       "detect",
+      "open",
+      "describe",
       "detect",
     ])
   })
@@ -689,7 +739,7 @@ describe("detecting a credential", () => {
         expect(yield* rb.until("cloud", "Found")).toMatchObject({ identity: who("222") })
       }),
     )
-    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "detect"])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "open", "describe", "detect"])
   })
 
   // useGoogleAuth.test.ts
@@ -1463,7 +1513,16 @@ describe("confirming a found login", () => {
       "Confirming",
       "Ready",
     ])
-    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env", "detect", "env"])
+    expect(callsOf("cloud")).toEqual([
+      "open",
+      "describe",
+      "detect",
+      "env",
+      "open",
+      "describe",
+      "detect",
+      "env",
+    ])
   })
   it("looks for the login again on Cancel, so a plugin the cancelled check stopped finds it once more", async () => {
     // The fake plugin holds the login it found in memory, as the AWS, Google and Azure
@@ -1565,6 +1624,79 @@ describe("confirming a found login", () => {
       )
       expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Confirming", "SignedOut"])
     }
+  })
+
+  describe("a detection that fails with a target the person must sign in to", () => {
+    /** A provider whose detection fails with interactionRequired for the account `name`. */
+    const wantingAccount = (name: string) =>
+      cloud({
+        detect: () =>
+          Effect.fail(
+            credentialError("interactionRequired", "It wants multi-factor authentication.", {
+              interaction: { level: "account", id: "222222222222", name },
+            }),
+          ),
+      })
+
+    it("fills the field the block names for the level with the target's id, in each method that has it, in place of the block's default", async () => {
+      await withCloud(
+        '<CloudLogin id="cloud" levelFields={{ account: "startUrl" }} defaults={{ sso: { startUrl: "https://start.example/" } }} />',
+        { cloud: wantingAccount("Staging") },
+        (rb) =>
+          Effect.gen(function* () {
+            const state = yield* rb.until("cloud", "SignedOut")
+            expect(state).toMatchObject({
+              lastError: {
+                kind: "interactionRequired",
+                interaction: { level: "account", id: "222222222222", name: "Staging" },
+              },
+            })
+            expect(
+              state._tag === "SignedOut" &&
+                state.methods.map(({ name, defaults }) => [name, defaults]),
+            ).toEqual([
+              ["sso", { startUrl: "222222222222" }],
+              ["keys", {}],
+            ])
+          }),
+      )
+    })
+
+    it("fills nothing for a level the block names no field for, or a secret field", async () => {
+      for (const attributes of [
+        "",
+        ' levelFields={{ role: "startUrl" }}',
+        ' levelFields={{ account: "secretKey" }}',
+      ]) {
+        await withCloud(
+          `<CloudLogin id="cloud"${attributes} />`,
+          { cloud: wantingAccount("Staging") },
+          (rb) =>
+            Effect.gen(function* () {
+              const state = yield* rb.until("cloud", "SignedOut")
+              expect(
+                state._tag === "SignedOut" && state.methods.map(({ defaults }) => defaults),
+              ).toEqual([{}, {}])
+            }),
+        )
+      }
+    })
+
+    it("marks each invisible character in the target's name, and cuts it to 200 characters", async () => {
+      for (const [given, shown] of [
+        ["Stag\u202eing", "Stag[U+202E]ing"],
+        ["n".repeat(400_000), `${"n".repeat(199)}…`],
+      ] as const)
+        await withCloud(
+          '<CloudLogin id="cloud" levelFields={{ account: "startUrl" }} />',
+          { cloud: wantingAccount(given) },
+          (rb) =>
+            Effect.gen(function* () {
+              const state = yield* rb.until("cloud", "SignedOut")
+              expect(state._tag === "SignedOut" && state.lastError?.interaction?.name).toBe(shown)
+            }),
+        )
+    })
   })
 
   it("drops the end of a check that ignored the Cancel, which came after it started", async () => {
@@ -2931,6 +3063,35 @@ describe("signing in", () => {
     )
     expect(argsOf("cloud", "select")).toEqual([[{ account: "111", role: "ReadOnly" }]])
   })
+  it("keeps a Ready login whose provider refuses to list a level, and answers ListingFailed in the provider's words", async () => {
+    const words = "There is no role to choose for these credentials: their targets are fixed."
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          targets: () => Effect.fail(credentialError("invalidParams", words)),
+          select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(
+            yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" }),
+          ).toEqual({ _tag: "ListingFailed", level: "role", message: words })
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
+            _tag: "Ready",
+            identity: who("111"),
+          })
+          // Its values are still the runs'.
+          expect((yield* rb.outputs).cloud).toBeDefined()
+        }),
+    )
+    expect(movesOf("cloud")).toEqual(["Detecting", "Ready"])
+    expect(argsOf("cloud", "select")).toEqual([])
+  })
+
   describe("a target typed at a level that takes one", () => {
     const TYPED_HOST = {
       name: "host",
@@ -4728,18 +4889,71 @@ describe("a level with no target", () => {
     ])
   })
 
-  it("asks for a level that is not optional when the provider answers no target for it", async () => {
+  /** A provider whose login has no role, as an IAM user has none, and that refuses to list one. */
+  const withoutRole = (detected: Identity = who("111", null)) =>
+    cloud({
+      info: CLOUD_INFO,
+      detect: () => found(detected),
+      targets: () =>
+        Effect.fail(
+          credentialError("invalidParams", "There is no role to choose for these credentials."),
+        ),
+      select: (targets) => Effect.succeed(who(targets.account ?? "", null)),
+    })
+
+  /** The levels a block's identity draws a row for. */
+  const rowsOf = (state: CredentialState) =>
+    "identity" in state && state.identity !== undefined ? Object.keys(state.identity.targets) : []
+
+  it("settles a level that is not optional when the provider answers no target for it: Ready with no row for it, and the level never listed", async () => {
+    await withCloud('<CloudLogin id="cloud" account="111" />', { cloud: withoutRole() }, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "Ready")
+        expect(rowsOf(state)).toEqual(["account"])
+      }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("settles it for a login the person confirms, and shows it no row for it either", async () => {
+    await withCloud('<CloudLogin id="cloud" />', { cloud: withoutRole() }, (rb) =>
+      Effect.gen(function* () {
+        expect(rowsOf(yield* rb.until("cloud", "Found"))).toEqual(["account"])
+        yield* rb.act("cloud", { _tag: "Confirm" })
+        expect(rowsOf(yield* rb.until("cloud", "Ready"))).toEqual(["account"])
+      }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
+  })
+
+  it("refuses a pin at a level the login has no target at, naming the pin and saying the credentials have no such level, and selects nothing", async () => {
     await withCloud(
-      '<CloudLogin id="cloud" account="111" />',
-      { cloud: selecting(CLOUD_INFO, who("111", null)) },
+      '<CloudLogin id="cloud" account="111" role="Admin" />',
+      { cloud: withoutRole() },
       (rb) =>
         Effect.gen(function* () {
-          const choosing = yield* rb.until("cloud", "ChoosingTarget")
-          expect(choosing._tag === "ChoosingTarget" && choosing.chosen).toEqual({
-            account: { id: "111", name: "acct-111" },
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError).toMatchObject({
+            kind: "pinMismatch",
+            message:
+              "The block pins role Admin; these credentials have no role level (arn:cloud::111:role/none).",
           })
         }),
     )
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect"])
+  })
+
+  it("selects the levels it can, and never sends a null for one that is not optional", async () => {
+    const accountNotChosen: Identity = { ...who("111", null), targets: { role: null } }
+    await withCloud(
+      '<CloudLogin id="cloud" account="111" />',
+      { cloud: withoutRole(accountNotChosen) },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(rowsOf(yield* rb.until("cloud", "Ready"))).toEqual(["account"])
+        }),
+    )
+    expect(argsOf("cloud", "select")).toEqual([[{ account: "111" }]])
   })
 })
 
@@ -4908,6 +5122,132 @@ describe("a login that cannot be used", () => {
     )
     expect(movesOf("cloud")).toEqual(["Detecting", "SignedOut"])
     expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
+  /**
+   * A cloud provider whose `keys` method is unavailable for `kind`, with
+   * `fields` to type or none, and whose two methods both take a Region, which
+   * a block may give either. It takes keys only with an access key, and
+   * refuses the sign-in of any without, as a provider that wants one does.
+   */
+  const keysUnavailableFor = (kind: CredentialError["kind"], fields = true) =>
+    cloud({
+      info: {
+        ...CLOUD_INFO,
+        methods: CLOUD_INFO.methods.map((method) => ({
+          ...method,
+          fields:
+            method.name === "keys" && !fields
+              ? []
+              : [
+                  ...method.fields,
+                  { name: "region", label: "Region", required: false, secret: false },
+                ],
+          ...(method.name === "keys"
+            ? { unavailable: credentialError(kind, "The keys are not set up.") }
+            : {}),
+        })),
+      },
+      signIn: (_method, given) =>
+        Object.hasOwn(given, "accessKey")
+          ? Stream.make(signedIn(who("111")))
+          : Stream.fail(credentialError("invalidParams", "The keys are not set up: give them.")),
+    })
+
+  /**
+   * The `keys` method of a block with `defaults`, as the view draws it, what
+   * a sign-in with the `typed` fields answers, and the block after it.
+   */
+  const keysOf = (
+    kind: CredentialError["kind"],
+    defaults: string,
+    typed: Readonly<Record<string, string>> = {},
+    fields = true,
+  ) =>
+    withCloud(
+      `<CloudLogin id="cloud" detect={false} defaults={${defaults}} />`,
+      { cloud: keysUnavailableFor(kind, fields) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          const answer = yield* rb.act("cloud", {
+            _tag: "SignIn",
+            method: "keys",
+            fields: Object.fromEntries(
+              Object.entries(typed).map(([name, text]) => [name, Redacted.make(text)]),
+            ),
+          })
+          const after =
+            answer._tag === "Accepted"
+              ? yield* Effect.raceFirst(rb.until("cloud", "Ready"), rb.until("cloud", "SignedOut"))
+              : undefined
+          return {
+            keys:
+              state._tag === "SignedOut" ? state.methods.find((m) => m.name === "keys") : undefined,
+            answer,
+            after,
+          }
+        }),
+    )
+
+  it("offers a method its provider says is not configured when the block gives it a field of its own, with no note, and signs in with the block's fields", async () => {
+    const { keys, answer } = await keysOf(
+      "notConfigured",
+      '{ keys: { accessKey: "AKIA1", secretKey: "block-SECRET" } }',
+    )
+    expect(keys?.unavailable).toBeUndefined()
+    expect(answer).toEqual({ _tag: "Accepted" })
+    const [, fields] = argsOf("cloud", "signIn")[0] ?? []
+    const given = fields as Record<string, Redacted.Redacted<string>>
+    expect(Object.keys(given).sort()).toEqual(["accessKey", "secretKey"])
+  })
+
+  it("offers a method its provider says is not configured with its reason as a note when the block gives it nothing, an empty field of its own, or only a field every method has, and signs in with what the person types", async () => {
+    for (const defaults of [
+      "{}",
+      '{ keys: { region: "eu-west-1" } }',
+      '{ keys: { accessKey: "" } }',
+      '{ keys: { accessKey: "", secretKey: "", region: "eu-west-1" } }',
+    ]) {
+      const { keys, answer, after } = await keysOf("notConfigured", defaults, {
+        accessKey: "AKIA2",
+        secretKey: "typed-SECRET",
+      })
+      expect(keys?.unavailable).toMatchObject({
+        kind: "notConfigured",
+        message: "The keys are not set up.",
+      })
+      expect(answer).toEqual({ _tag: "Accepted" })
+      expect(after?._tag).toBe("Ready")
+      const [, fields] = argsOf("cloud", "signIn").at(-1) ?? []
+      const given = fields as Record<string, Redacted.Redacted<string>>
+      expect(Redacted.value(given.accessKey!)).toBe("AKIA2")
+    }
+  })
+
+  it("shows the provider's refusal, in its words, of a sign-in with a method not configured that is given nothing", async () => {
+    const { answer, after } = await keysOf("notConfigured", "{}")
+    expect(answer).toEqual({ _tag: "Accepted" })
+    expect(after).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "invalidParams", message: "The keys are not set up: give them." },
+    })
+  })
+
+  it("leaves a method unavailable for any other reason, whatever the block gives it or the person types", async () => {
+    for (const kind of ["toolMissing", "providerFailed", "accessDenied"] as const) {
+      const { keys, answer } = await keysOf(kind, '{ keys: { accessKey: "AKIA1" } }', {
+        accessKey: "AKIA2",
+      })
+      expect(keys?.unavailable).toMatchObject({ kind })
+      expect(answer).toMatchObject({ _tag: "NotOffered", field: "method", value: "keys" })
+    }
+  })
+
+  it("leaves a method not configured unavailable when it has no field to give, as a sign-in nobody can set up", async () => {
+    const { keys, answer } = await keysOf("notConfigured", "{}", {}, false)
+    expect(keys?.unavailable).toMatchObject({ kind: "notConfigured" })
+    expect(answer).toMatchObject({ _tag: "NotOffered", field: "method", value: "keys" })
   })
 
   it("does not default to an unavailable method", async () => {
@@ -7271,6 +7611,28 @@ describe("each block's own credential", () => {
     expect(Object.keys(given).sort()).toEqual(["accessKey", "secretKey"])
     expect(Redacted.value(given.accessKey!)).toBe("AKIAVISIBLE")
     expect(Redacted.value(given.secretKey!)).toBe("typed-SECRET")
+  })
+
+  it("gives its provider a secret field's default when the person types none, and shows it nowhere", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} defaults={{ keys: { accessKey: "AKIAVISIBLE", secretKey: "default-SECRET" } }} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields: {} })
+          yield* rb.until("cloud", "Ready")
+          expect(JSON.stringify(yield* rb.view("cloud"))).not.toContain("SECRET")
+        }),
+    )
+    const wire = JSON.stringify(
+      Schema.encodeSync(Schema.toCodecJson(Schema.Array(EventEnvelope)))(log),
+    )
+    expect(wire).not.toContain("SECRET")
+    const [, fields] = argsOf("cloud", "signIn")[0] ?? []
+    const given = fields as Record<string, Redacted.Redacted<string>>
+    expect(Object.keys(given).sort()).toEqual(["accessKey", "secretKey"])
+    expect(Redacted.value(given.secretKey!)).toBe("default-SECRET")
   })
 
   // aws-env.test.ts: there the provider's answer; here what the engine keeps of it.

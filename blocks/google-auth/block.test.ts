@@ -5,10 +5,20 @@ import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  type CredentialError,
+  defineTask,
+  endWithExitCode,
+} from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { fakeCredentialPlugin } from "@runbooks/core/credential/fake"
+import {
+  type FakeScript,
+  fakeCredentialPlugin,
+  fakeCredentialProviders,
+} from "@runbooks/core/credential/fake"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
+import { type CredentialProvider, CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -24,7 +34,7 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { type GoogleAuthProps, googleAuth, instruction, request } from "./block.ts"
-import { ADMIN_SCOPE, GOOGLE_FAKE } from "./fake.ts"
+import { ADMIN_SCOPE, GOOGLE_FAKE, type GcloudMachine, googleFake } from "./fake.ts"
 
 // GoogleAuth's request and instruction from its props, and the props the
 // parser refuses; then the block through the engine against the fake
@@ -104,6 +114,29 @@ describe("GoogleAuth's request", () => {
     expect(guide?.answer).toEndWith(
       "Organizations created on or after 3 May 2024 block new keys by default.",
     )
+  })
+
+  // The plugin reads a value with Rust's trim: U+0085 at an end goes, and U+FEFF stays.
+  it("trims each prop as Rust's trim does, as the plugin reads it: U+0085 at an end goes and U+FEFF stays", () => {
+    const asked = request(
+      props({
+        project: "\u0085p\u0085",
+        scopes: ["\u0085openid\u0085", "\ufeffemail", "\u0085"],
+        defaultRegion: "\u0085us-central1\u0085",
+        defaultZone: "\ufeffus-central1-a",
+        gcloudConfiguration: "\u0085dev",
+      }),
+    )
+    expect(asked.pins).toEqual({ project: "p" })
+    expect(asked.requirements).toEqual([{ kind: "scopes", scopes: ["openid", "\ufeffemail"] }])
+    expect(asked.settings).toEqual({
+      defaultRegion: "us-central1",
+      defaultZone: "\ufeffus-central1-a",
+    })
+    expect(asked.methodDefaults["gcloud"]).toEqual({
+      configuration: "dev",
+      defaultRegion: "us-central1",
+    })
   })
 
   it("picks each tab's Default Region with today's row that empties it, filled from defaultRegion", () => {
@@ -650,7 +683,12 @@ const mintKey = defineTask({
   instruction: () => [],
 })
 
-/** The names a run of it gets that a Google tool reads, the project it gets, and whether its key is the fake's. */
+/**
+ * The names a run of it gets that a Google tool reads, the project and
+ * account it gets, the region under each of its three names, joined by `|`,
+ * the gcloud configuration it gets, and whether the two variables that name
+ * the credentials file hold one path.
+ */
 const probe = defineTask({
   name: "Probe",
   since: "0.1.0",
@@ -664,7 +702,10 @@ const probe = defineTask({
   outputs: () => ({
     NAMES: { sensitive: false },
     PROJECT: { sensitive: false },
-    THE_FAKE_KEY: { sensitive: false },
+    ACCOUNT: { sensitive: false },
+    REGION: { sensitive: false },
+    CONFIGURATION: { sensitive: false },
+    ONE_FILE: { sensitive: false },
   }),
   run: (_, { env }) =>
     Stream.fromIterable([
@@ -683,8 +724,29 @@ const probe = defineTask({
       },
       {
         _tag: "Output",
-        key: "THE_FAKE_KEY",
-        value: String(Redacted.value(env["GOOGLE_CREDENTIALS"] ?? Redacted.make("")) === KEY),
+        key: "ACCOUNT",
+        value: Redacted.value(env["CLOUDSDK_CORE_ACCOUNT"] ?? Redacted.make("")),
+      },
+      {
+        _tag: "Output",
+        key: "REGION",
+        value: ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
+          .map((name) => Redacted.value(env[name] ?? Redacted.make("")))
+          .join("|"),
+      },
+      {
+        _tag: "Output",
+        key: "CONFIGURATION",
+        value: Redacted.value(env["CLOUDSDK_ACTIVE_CONFIG_NAME"] ?? Redacted.make("")),
+      },
+      {
+        _tag: "Output",
+        key: "ONE_FILE",
+        value: String(
+          Redacted.value(env["GOOGLE_APPLICATION_CREDENTIALS"] ?? Redacted.make("")) !== "" &&
+            Redacted.value(env["GOOGLE_APPLICATION_CREDENTIALS"] ?? Redacted.make("")) ===
+              Redacted.value(env["CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"] ?? Redacted.make("")),
+        ),
       },
     ] as const),
   instruction: () => [],
@@ -729,6 +791,7 @@ const trusted = <A>(
   runbook: string,
   use: (s: Opened) => Effect.Effect<A, unknown>,
   environment: Record<string, string> = {},
+  script: FakeScript = GOOGLE_FAKE,
 ): Promise<A> => {
   const calls: Array<Call> = []
   const started: Array<{ readonly [name: string]: string }> = []
@@ -737,7 +800,7 @@ const trusted = <A>(
       memoryPluginProcess("runbooks/fake", {
         "credential/google": (env) => {
           started.push(env)
-          return Effect.map(fakeCredentialPlugin(() => GOOGLE_FAKE)(env), (fake) => ({
+          return Effect.map(fakeCredentialPlugin(() => script)(env), (fake) => ({
             answer: (method, params, notify) => {
               calls.push({ method, params: params as Call["params"] })
               return fake.answer(method, params, notify)
@@ -849,6 +912,76 @@ const signInWithKey = (s: Opened, block: string) =>
     fields: { key: Redacted.make(KEY) },
   })
 
+/**
+ * What `use` answers of the fake Google provider (`script`, the fake's own
+ * by default) opened with `settings` and `environment`, or the message of
+ * the refusal that ends it first. The provider reads its settings at its
+ * first call, `describe`.
+ */
+const onGoogleFake = <A = string>(
+  config: {
+    readonly script?: FakeScript
+    readonly settings?: Record<string, string>
+    readonly environment?: Record<string, string>
+  },
+  use: (provider: CredentialProvider) => Effect.Effect<A, CredentialError>,
+): Promise<A | string> =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const providers = yield* CredentialProviders
+        const provider = yield* providers.open("google", {
+          stateDir: "/state/s1/google",
+          environment: new Map(
+            Object.entries(config.environment ?? {}).map(([name, text]) => [
+              name,
+              Redacted.make(text),
+            ]),
+          ),
+          caBundleFile: Option.none(),
+          proxy: Option.none(),
+          settings: config.settings ?? {},
+        })
+        return yield* use(provider)
+      }),
+    ).pipe(
+      Effect.match({ onFailure: (error) => error.message, onSuccess: (answer) => answer }),
+      Effect.provide(fakeCredentialProviders({ google: config.script ?? GOOGLE_FAKE })),
+      Effect.provide(Layer.succeed(FileSystem, testFileSystem({}, ["/state/s1/google"]))),
+    ),
+  )
+
+/** What a sign-in left: who is signed in, what they were warned of, and the region a run gets. */
+const signedInWith = (
+  method: string,
+  fields: Record<string, string>,
+  config: Parameters<typeof onGoogleFake>[0] = {},
+) =>
+  onGoogleFake(config, (provider) =>
+    Effect.gen(function* () {
+      yield* provider.describe
+      const events = yield* Stream.runCollect(
+        provider.signIn(
+          method,
+          Object.fromEntries(
+            Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+          ),
+          { pins: {}, requirements: [] },
+        ),
+      )
+      const identity = Array.from(events).flatMap((event) =>
+        event._tag === "SignedIn" ? [event.identity] : [],
+      )[0]
+      const env = yield* provider.env
+      const region = env.values.find((value) => value.name === "GOOGLE_CLOUD_REGION")
+      return {
+        principal: identity?.principal,
+        warnings: (identity?.warnings ?? []).map((warning) => warning.message),
+        region: region === undefined ? undefined : Redacted.value(region.value),
+      }
+    }),
+  )
+
 describe("GoogleAuth against the fake", () => {
   it("signs in with a typed service account key, which comes with its project, and no event, view or output holds the key", async () => {
     const { signedOut, ready, sent, document } = await trusted(
@@ -883,8 +1016,17 @@ describe("GoogleAuth against the fake", () => {
       },
     })
     expect(ready.status).toEqual({ _tag: "Done", outcome: "success" })
-    // Identity only: the project, not the key or the file that holds it.
-    expect(ready.outputs).toEqual(shown({ GOOGLE_CLOUD_PROJECT: "fake-project-prod" }))
+    // Identity only, as the plugin gives it: the project under its three names, the account and the
+    // credential's type, not the key or the file that holds it.
+    expect(ready.outputs).toEqual(
+      shown({
+        GOOGLE_CLOUD_PROJECT: "fake-project-prod",
+        CLOUDSDK_CORE_PROJECT: "fake-project-prod",
+        GOOGLE_PROJECT: "fake-project-prod",
+        CLOUDSDK_CORE_ACCOUNT: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
+        GOOGLE_AUTH_TYPE: "service_account",
+      }),
+    )
     // Its own title heads it, as the shared one did.
     expect(document.blocks[0]).toMatchObject({
       _tag: "Configured",
@@ -983,6 +1125,330 @@ describe("GoogleAuth against the fake", () => {
       expect(said.after.outputs).toMatchObject({ [name]: { _tag: "Shown", value: "europe-west1" } })
   })
 
+  it("gives a run the zone the block sets under its two names, and a user's login the type authorized_user, as the plugin does", async () => {
+    const { user, key } = await trusted(
+      [
+        '<GoogleAuth id="user" title="Sign in as a user" detectCredentials={["adc"]} project="fake-project-dev" defaultZone="europe-west1-b" />',
+        '<GoogleAuth id="key" title="Sign in with a key" detectCredentials={false} defaultZone="europe-west1-b" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const asUser = yield* once(s, "user", "Ready")
+          yield* once(s, "key", "SignedOut")
+          yield* signInWithKey(s, "key")
+          return { user: asUser, key: yield* once(s, "key", "Ready") }
+        }),
+    )
+    for (const view of [user, key])
+      expect(view.outputs).toMatchObject({
+        CLOUDSDK_COMPUTE_ZONE: { _tag: "Shown", value: "europe-west1-b" },
+        GOOGLE_ZONE: { _tag: "Shown", value: "europe-west1-b" },
+      })
+    expect(user.outputs).toMatchObject({
+      GOOGLE_AUTH_TYPE: { _tag: "Shown", value: "authorized_user" },
+    })
+    expect(key.outputs).toMatchObject({
+      GOOGLE_AUTH_TYPE: { _tag: "Shown", value: "service_account" },
+    })
+  })
+
+  describe("the OAuth client Google Sign-In needs", () => {
+    const NO_CLIENT =
+      "Google sign-in is not set up: it needs a Desktop app OAuth client. The block can give one, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file, or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET."
+    const MISSING_SECRET =
+      "Google issues a client secret with every Desktop app client, and a credential signed in without it can't be refreshed."
+    const BLOCK =
+      '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} />'
+    /**
+     * Google Sign-In of the block with `attributes`, signed in with `fields`
+     * typed into its tab, in `environment`: the tab as the window draws it,
+     * the engine's answer, the call the provider got, and the block after.
+     */
+    const throughOauth = (
+      attributes: string,
+      fields: Record<string, string> = {},
+      environment: Record<string, string> = {},
+    ) =>
+      trusted(
+        BLOCK.replace(" />", `${attributes} />`),
+        (s) =>
+          Effect.gen(function* () {
+            const signedOut = yield* once(s, "google", "SignedOut")
+            const answer = yield* act(s, "google", {
+              _tag: "SignIn",
+              method: "oauth",
+              fields: Object.fromEntries(
+                Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+              ),
+            })
+            const after =
+              answer._tag === "Accepted"
+                ? yield* viewWhen(
+                    s,
+                    "google",
+                    asCredential,
+                    (now) =>
+                      now.credential?._tag === "ChoosingTarget" ||
+                      (now.credential?._tag === "SignedOut" && "lastError" in now.credential),
+                  )
+                : undefined
+            return {
+              method: offeredMethods(signedOut).find((offered) => offered.name === "oauth"),
+              answer,
+              signIn: s.calls().find((call) => call.method === "signIn"),
+              after: after?.credential,
+            }
+          }),
+        environment,
+      )
+
+    it("offers the tab with why it is not set up, while the environment holds no client or half of one, and refuses a sign-in with none in the plugin's words", async () => {
+      for (const attributes of ["", ' defaultRegion="us-central1"']) {
+        const none = await throughOauth(attributes)
+        expect(none.method?.unavailable).toMatchObject({
+          kind: "notConfigured",
+          message: NO_CLIENT,
+        })
+        expect(none.answer).toEqual({ _tag: "Accepted" })
+        expect(none.after).toMatchObject({
+          _tag: "SignedOut",
+          lastError: { kind: "invalidParams", message: NO_CLIENT },
+        })
+      }
+      const half = await throughOauth("", {}, { GOOGLE_OAUTH_CLIENT_ID: "fake-client.example" })
+      const words = `GOOGLE_OAUTH_CLIENT_ID is set without GOOGLE_OAUTH_CLIENT_SECRET. ${MISSING_SECRET}`
+      expect(half.method?.unavailable).toMatchObject({ kind: "notConfigured", message: words })
+      expect(half.after).toMatchObject({
+        _tag: "SignedOut",
+        lastError: { kind: "invalidParams", message: words },
+      })
+    })
+
+    it("leaves the tab with no note once the environment names a client file, which configure does not read, or holds an id and a secret", async () => {
+      for (const environment of [
+        { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
+        {
+          GOOGLE_OAUTH_CLIENT_ID: "fake-client.example",
+          GOOGLE_OAUTH_CLIENT_SECRET: "fake-not-secret",
+        },
+      ]) {
+        const through = await throughOauth("", {}, environment)
+        expect(through.method?.unavailable).toBeUndefined()
+        expect(through.after?._tag).toBe("ChoosingTarget")
+      }
+    })
+
+    /** What the oauth tab says of why it can't sign in, or `available`, on a machine whose environment is `environment`. */
+    const tab = (environment: Record<string, string>) =>
+      onGoogleFake({ environment }, (provider) =>
+        Effect.map(
+          provider.describe,
+          (info) =>
+            info.methods.find((method) => method.name === "oauth")?.unavailable?.message ??
+            "available",
+        ),
+      )
+    const ID = "GOOGLE_OAUTH_CLIENT_ID"
+    const SECRET = "GOOGLE_OAUTH_CLIENT_SECRET"
+
+    it("reads a client variable that is only U+0085 as unset, as Rust's trim does", async () => {
+      expect(await tab({ GOOGLE_OAUTH_CLIENT_CREDENTIALS: "\u0085" })).toBe(NO_CLIENT)
+      expect(await tab({ [ID]: "\u0085", [SECRET]: "fake-not-secret" })).toBe(NO_CLIENT)
+      expect(await tab({ [ID]: "fake-client.example", [SECRET]: "\u0085" })).toBe(
+        `${ID} is set without ${SECRET}. ${MISSING_SECRET}`,
+      )
+    })
+
+    it("reads a client variable that is only U+FEFF as set, as Rust's trim does", async () => {
+      expect(await tab({ GOOGLE_OAUTH_CLIENT_CREDENTIALS: "\ufeff" })).toBe("available")
+      expect(await tab({ [ID]: "\ufeff", [SECRET]: "\ufeff" })).toBe("available")
+    })
+
+    const FILE = "/home/someone/fake-client.json"
+
+    it("reads a typed id and secret of only U+0085 as no client", async () => {
+      expect(await signedInWith("oauth", { clientId: "\u0085", clientSecret: "\u0085" })).toBe(
+        NO_CLIENT,
+      )
+    })
+
+    it("reads a typed id of only U+0085 beside a client file as the file alone", async () => {
+      expect(await signedInWith("oauth", { clientId: "\u0085", clientFile: FILE })).toMatchObject({
+        principal: "fake-user@example.com",
+      })
+    })
+
+    it("reads a typed client field of only U+FEFF as given, as Rust's trim does", async () => {
+      expect(await signedInWith("oauth", { clientId: "\ufeff", clientFile: FILE })).toBe(
+        "Give clientId and clientSecret, or clientFile, not both.",
+      )
+    })
+
+    it("signs in with the client the block gives, with none in the environment", async () => {
+      const file = await throughOauth(' oauthClientFile="/home/someone/fake-client.json"')
+      expect(file.method?.unavailable).toBeUndefined()
+      expect(file.answer._tag).not.toBe("NotOffered")
+      expect(file.signIn?.params["fields"]).toEqual({
+        clientFile: "/home/someone/fake-client.json",
+      })
+      const pair = await throughOauth(
+        ' oauthClientId="fake-client.example" oauthClientSecret="fake-not-secret"',
+      )
+      expect(pair.method?.unavailable).toBeUndefined()
+      expect(pair.signIn?.params["fields"]).toEqual({
+        clientId: "fake-client.example",
+        clientSecret: "fake-not-secret",
+      })
+    })
+
+    it("signs in with a client typed into the tab, when the block gives none and the environment holds none", async () => {
+      const file = await throughOauth("", { clientFile: "/home/someone/fake-client.json" })
+      expect(file.answer).toEqual({ _tag: "Accepted" })
+      expect(file.after?._tag).toBe("ChoosingTarget")
+      expect(file.signIn?.params["fields"]).toEqual({
+        clientFile: "/home/someone/fake-client.json",
+      })
+      const pair = await throughOauth("", {
+        clientId: "fake-client.example",
+        clientSecret: "fake-not-secret",
+      })
+      expect(pair.after?._tag).toBe("ChoosingTarget")
+      expect(pair.signIn?.params["fields"]).toEqual({
+        clientId: "fake-client.example",
+        clientSecret: "fake-not-secret",
+      })
+    })
+
+    it("refuses a typed client that is half of one, or a file with an id, in the plugin's words, with a client in the environment", async () => {
+      const refusal = (fields: Record<string, string>) =>
+        trusted(
+          BLOCK,
+          (s) =>
+            Effect.gen(function* () {
+              yield* once(s, "google", "SignedOut")
+              yield* act(s, "google", {
+                _tag: "SignIn",
+                method: "oauth",
+                fields: Object.fromEntries(
+                  Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+                ),
+              })
+              const refused = yield* viewWhen(
+                s,
+                "google",
+                asCredential,
+                (now) => now.credential?._tag === "SignedOut" && "lastError" in now.credential,
+              )
+              return refused.credential?._tag === "SignedOut"
+                ? refused.credential.lastError
+                : undefined
+            }),
+          { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
+        )
+      expect(await refusal({ clientId: "fake-client.example" })).toMatchObject({
+        kind: "invalidParams",
+        message: `clientId was given without clientSecret. ${MISSING_SECRET}`,
+      })
+      expect(await refusal({ clientSecret: "fake-not-secret" })).toMatchObject({
+        kind: "invalidParams",
+        message: "clientSecret was given without clientId.",
+      })
+      expect(
+        await refusal({ clientFile: "/home/someone/other.json", clientId: "fake-client.example" }),
+      ).toMatchObject({
+        kind: "invalidParams",
+        message: "Give clientId and clientSecret, or clientFile, not both.",
+      })
+    })
+
+    it("refuses a sign-in with no client at the plugin itself, as invalidParams", async () => {
+      const refused = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const providers = yield* CredentialProviders
+            const provider = yield* providers.open("google", {
+              stateDir: "/state/s1/google",
+              environment: new Map(),
+              caBundleFile: Option.none(),
+              proxy: Option.none(),
+              settings: {},
+            })
+            yield* provider.describe
+            return yield* Effect.flip(
+              Stream.runCollect(provider.signIn("oauth", {}, { pins: {}, requirements: [] })),
+            )
+          }),
+        ).pipe(
+          Effect.provide(fakeCredentialProviders({ google: GOOGLE_FAKE })),
+          Effect.provide(Layer.succeed(FileSystem, testFileSystem({}, ["/state/s1/google"]))),
+        ),
+      )
+      expect(refused).toMatchObject({ kind: "invalidParams", message: NO_CLIENT })
+    })
+  })
+
+  it("is Unavailable, in the plugin's words, when the region or zone the block sets is not a name, naming each, and takes a name it reads", async () => {
+    const stateOf = (attributes: string) =>
+      trusted(
+        `<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} ${attributes} />`,
+        (s) => viewWhen(s, "google", asCredential, (view) => view.credential?._tag !== "Detecting"),
+      )
+    const rule =
+      "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
+    expect((await stateOf('defaultRegion="US Central"')).credential).toMatchObject({
+      _tag: "Unavailable",
+      error: {
+        kind: "invalidParams",
+        message: `settings.defaultRegion must be a Google Cloud region, such as us-central1: ${rule}`,
+      },
+    })
+    expect(
+      (await stateOf('defaultRegion="US Central" defaultZone="us-central1-"')).credential,
+    ).toMatchObject({
+      _tag: "Unavailable",
+      error: {
+        message: `settings.defaultRegion must be a Google Cloud region, such as us-central1: ${rule}; settings.defaultZone must be a Google Cloud zone, such as us-central1-a: ${rule}`,
+      },
+    })
+    expect(
+      (await stateOf('defaultRegion="us-central1" defaultZone="us-central1-a"')).credential?._tag,
+    ).toBe("SignedOut")
+  })
+
+  it("refuses a Default Region the person types that is not a name, in the plugin's words, and takes an empty one", async () => {
+    const rule =
+      "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
+    const signIn = (region: string) =>
+      trusted(
+        '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} />',
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "google", "SignedOut")
+            yield* act(s, "google", {
+              _tag: "SignIn",
+              method: "service_account",
+              fields: { key: Redacted.make(KEY), defaultRegion: Redacted.make(region) },
+            })
+            return yield* viewWhen(
+              s,
+              "google",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" ||
+                (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+            )
+          }),
+      )
+    expect((await signIn("Europe West")).credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "invalidParams",
+        message: `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${rule}`,
+      },
+    })
+    expect((await signIn("")).credential?._tag).toBe("Ready")
+  })
+
   it("gives a run that names it in envFrom its key, the key's file and its project, and no run the machine's Google names", async () => {
     const machine = {
       GOOGLE_CREDENTIALS: "fake-machine-key",
@@ -1010,21 +1476,185 @@ describe("GoogleAuth against the fake", () => {
         }),
       machine,
     )
+    // The plugin's names for the key's file, the project and the account, and never GOOGLE_CREDENTIALS.
     expect(given.outputs).toEqual(
       shown({
-        NAMES:
-          "GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_PROJECT GOOGLE_CREDENTIALS GOOGLE_OAUTH_CLIENT_CREDENTIALS",
+        NAMES: [
+          "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
+          "CLOUDSDK_CORE_ACCOUNT",
+          "CLOUDSDK_CORE_PROJECT",
+          "GOOGLE_APPLICATION_CREDENTIALS",
+          "GOOGLE_CLOUD_PROJECT",
+          "GOOGLE_OAUTH_CLIENT_CREDENTIALS",
+          "GOOGLE_PROJECT",
+        ].join(" "),
         PROJECT: "fake-project-prod",
-        THE_FAKE_KEY: "true",
+        ACCOUNT: "fake-deployer@fake-project-prod.iam.gserviceaccount.com",
+        REGION: "||",
+        CONFIGURATION: "",
+        ONE_FILE: "true",
       }),
     )
     // The OAuth client is the operator's, which the plugin reads: no block declares it.
     expect(without.outputs).toEqual(
-      shown({ NAMES: "GOOGLE_OAUTH_CLIENT_CREDENTIALS", PROJECT: "", THE_FAKE_KEY: "false" }),
+      shown({
+        NAMES: "GOOGLE_OAUTH_CLIENT_CREDENTIALS",
+        PROJECT: "",
+        ACCOUNT: "",
+        REGION: "||",
+        CONFIGURATION: "",
+        ONE_FILE: "false",
+      }),
     )
     // The provider starts with the machine's own Google names, which detection reads, and the OAuth client.
     expect(started).toHaveLength(1)
     expect(started[0]).toMatchObject(machine)
+  })
+
+  it("gives a run the region the block sets under the plugin's three names, to a login it finds and to one that signs in with none typed, and gives the one the person typed instead, or none for an empty one", async () => {
+    const withRegion = (region: string | undefined) =>
+      trusted(
+        [
+          '<GoogleAuth id="found" title="Found" detectCredentials={[{ env: { prefix: "PROD_" } }]} project="fake-project-prod" defaultRegion="europe-west1" />',
+          '<GoogleAuth id="google" title="Typed" detectCredentials={false} defaultRegion="europe-west1" />',
+          '<Probe id="from_found" envFrom={["found"]} />',
+          '<Probe id="from_google" envFrom={["google"]} />',
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            yield* once(s, "google", "SignedOut")
+            yield* act(s, "google", {
+              _tag: "SignIn",
+              method: "service_account",
+              fields: {
+                key: Redacted.make(KEY),
+                ...(region === undefined ? {} : { defaultRegion: Redacted.make(region) }),
+              },
+            })
+            yield* once(s, "google", "Ready")
+            yield* once(s, "found", "Ready")
+            return {
+              found: (yield* ran(s, "from_found")).outputs["REGION"],
+              signedIn: (yield* ran(s, "from_google")).outputs["REGION"],
+            }
+          }),
+        { PROD_GOOGLE_CREDENTIALS: KEY },
+      )
+    const all = (region: string) =>
+      ({ _tag: "Shown", value: `${region}|${region}|${region}` }) as const
+    expect(await withRegion(undefined)).toEqual({
+      found: all("europe-west1"),
+      signedIn: all("europe-west1"),
+    })
+    expect(await withRegion("us-central1")).toEqual({
+      found: all("europe-west1"),
+      signedIn: all("us-central1"),
+    })
+    expect(await withRegion("")).toEqual({
+      found: all("europe-west1"),
+      signedIn: { _tag: "Shown", value: "||" } as const,
+    })
+  })
+
+  it("gives a run the gcloud configuration the plugin chose, and none for No configuration or a login that has none", async () => {
+    const ofRun = (environment: Record<string, string>) =>
+      trusted(
+        [
+          '<GoogleAuth id="typed" title="Typed" detectCredentials={false} />',
+          '<GoogleAuth id="none" title="No configuration" detectCredentials={false} />',
+          '<GoogleAuth id="active" title="Active" detectCredentials={false} />',
+          '<GoogleAuth id="gcloud" title="From gcloud" detectCredentials={["gcloud"]} project="fake-project-dev" />',
+          '<GoogleAuth id="found" title="Found" detectCredentials={[{ env: { prefix: "PROD_" } }]} project="fake-project-prod" />',
+          ...["typed", "none", "active", "gcloud", "found"].map(
+            (id) => `<Probe id="from_${id}" envFrom={["${id}"]} />`,
+          ),
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            for (const [id, configuration] of [
+              ["typed", "production"],
+              ["none", ""],
+            ] as const) {
+              yield* once(s, id, "SignedOut")
+              yield* act(s, id, {
+                _tag: "SignIn",
+                method: "gcloud",
+                fields: { configuration: Redacted.make(configuration) },
+              })
+            }
+            yield* once(s, "active", "SignedOut")
+            yield* act(s, "active", { _tag: "SignIn", method: "gcloud", fields: {} })
+            const configurations: Record<string, unknown> = {}
+            for (const id of ["typed", "none", "active", "gcloud", "found"]) {
+              yield* once(s, id, "Ready")
+              configurations[id] = (yield* ran(s, `from_${id}`)).outputs["CONFIGURATION"]
+            }
+            return configurations
+          }),
+        environment,
+      )
+    const shownConfiguration = (value: string) => ({ _tag: "Shown", value }) as const
+    // gcloud's active configuration is the one the machine's environment names.
+    expect(
+      await ofRun({
+        CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
+        PROD_GOOGLE_CREDENTIALS: KEY,
+        PROD_CLOUDSDK_ACTIVE_CONFIG_NAME: "dev",
+      }),
+    ).toEqual({
+      typed: shownConfiguration("production"),
+      none: shownConfiguration(""),
+      active: shownConfiguration("dev"),
+      gcloud: shownConfiguration("dev"),
+      found: shownConfiguration("dev"),
+    })
+    // Without one, it is default; and a source that names none gives none.
+    expect(await ofRun({ PROD_GOOGLE_CREDENTIALS: KEY })).toEqual({
+      typed: shownConfiguration("production"),
+      none: shownConfiguration(""),
+      active: shownConfiguration("default"),
+      gcloud: shownConfiguration("default"),
+      found: shownConfiguration(""),
+    })
+  })
+
+  it("gives a run a bearer token the login was found in, under both names the plugin gives it, and no credentials file", async () => {
+    const namesOf = (variable: string) =>
+      trusted(
+        [
+          '<GoogleAuth id="google" title="From a token" detectCredentials={["env"]} project="fake-project-dev" />',
+          '<Probe id="probe" envFrom={["google"]} />',
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            const found = yield* viewWhen(
+              s,
+              "google",
+              asCredential,
+              (view) => view.credential?._tag !== "Detecting",
+            )
+            if (found.credential?._tag === "Found") yield* act(s, "google", { _tag: "Confirm" })
+            else if (found.credential?._tag !== "Ready") return { state: found.credential?._tag }
+            yield* once(s, "google", "Ready")
+            return (yield* ran(s, "probe")).outputs
+          }),
+        { [variable]: "fake-google-access-0001" },
+      )
+    for (const variable of ["GOOGLE_OAUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN"])
+      expect(await namesOf(variable)).toMatchObject(
+        shown({
+          NAMES: [
+            "CLOUDSDK_AUTH_ACCESS_TOKEN",
+            "CLOUDSDK_CORE_ACCOUNT",
+            "CLOUDSDK_CORE_PROJECT",
+            "GOOGLE_CLOUD_PROJECT",
+            "GOOGLE_OAUTH_ACCESS_TOKEN",
+            "GOOGLE_PROJECT",
+          ].join(" "),
+          ACCOUNT: "fake-token@example.com",
+          ONE_FILE: "false",
+        }),
+      )
   })
 
   it("asks to confirm a login it finds in the environment, the Application Default Credentials or gcloud's configuration, and needs none when it pins the project the login comes with", async () => {
@@ -1220,35 +1850,38 @@ describe("GoogleAuth against the fake", () => {
         ? credential.methods.map((method) => method.defaults)
         : undefined
     }
-    const seen = await trusted(runbook, (s) =>
-      Effect.gen(function* () {
-        const before = defaultsOf(yield* once(s, "google", "SignedOut"))
-        const where = { session: s.session, block: blockId("where") }
-        yield* s.client.SetValues({
-          ...where,
-          values: { Project: "fake-project-dev", Region: "us-central1", Config: "dev" },
-        })
-        const typed = defaultsOf(yield* s.view("google"))
-        yield* s.client.RunBlock(where)
-        const after = defaultsOf(
-          yield* viewWhen(
-            s,
-            "google",
-            asCredential,
-            (view) => defaultsOf(view)?.[0]?.["project"] === "fake-project-dev",
-          ),
-        )
-        // Typed again, after a Submit, not yet submitted.
-        yield* s.client.SetValues({ ...where, values: { Project: "fake-project-prod" } })
-        const edited = defaultsOf(yield* s.view("google"))
-        yield* act(s, "google", { _tag: "SignIn", method: "oauth", fields: {} })
-        const ready = yield* once(s, "google", "Ready")
-        const configures = s
-          .calls()
-          .filter((call) => call.method === "configure")
-          .map((call) => call.params["settings"])
-        return { before, typed, after, edited, ready, configures }
-      }),
+    const seen = await trusted(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const before = defaultsOf(yield* once(s, "google", "SignedOut"))
+          const where = { session: s.session, block: blockId("where") }
+          yield* s.client.SetValues({
+            ...where,
+            values: { Project: "fake-project-dev", Region: "us-central1", Config: "dev" },
+          })
+          const typed = defaultsOf(yield* s.view("google"))
+          yield* s.client.RunBlock(where)
+          const after = defaultsOf(
+            yield* viewWhen(
+              s,
+              "google",
+              asCredential,
+              (view) => defaultsOf(view)?.[0]?.["project"] === "fake-project-dev",
+            ),
+          )
+          // Typed again, after a Submit, not yet submitted.
+          yield* s.client.SetValues({ ...where, values: { Project: "fake-project-prod" } })
+          const edited = defaultsOf(yield* s.view("google"))
+          yield* act(s, "google", { _tag: "SignIn", method: "oauth", fields: {} })
+          const ready = yield* once(s, "google", "Ready")
+          const configures = s
+            .calls()
+            .filter((call) => call.method === "configure")
+            .map((call) => call.params["settings"])
+          return { before, typed, after, edited, ready, configures }
+        }),
+      { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
     )
     // The region fills each tab's Default Region, and reaches the provider as its setting.
     expect(seen.before).toEqual([
@@ -1297,6 +1930,7 @@ describe("GoogleAuth against the fake", () => {
           const signIn = s.calls().find((call) => call.method === "signIn")
           return { signedOut, choosing, ready, signIn }
         }),
+      { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
     )
     expect(chosen.signedOut.credential).toMatchObject({
       _tag: "SignedOut",
@@ -1314,7 +1948,15 @@ describe("GoogleAuth against the fake", () => {
         { id: "fake-project-prod", name: "Fake Production" },
       ],
     })
-    expect(chosen.ready.outputs).toEqual(shown({ GOOGLE_CLOUD_PROJECT: "fake-project-dev" }))
+    expect(chosen.ready.outputs).toEqual(
+      shown({
+        GOOGLE_CLOUD_PROJECT: "fake-project-dev",
+        CLOUDSDK_CORE_PROJECT: "fake-project-dev",
+        GOOGLE_PROJECT: "fake-project-dev",
+        CLOUDSDK_CORE_ACCOUNT: "fake-user@example.com",
+        GOOGLE_AUTH_TYPE: "authorized_user",
+      }),
+    )
     expect(chosen.signIn?.params).toMatchObject({
       method: "oauth",
       fields: { clientFile: "/home/someone/fake-client.json" },
@@ -1361,7 +2003,15 @@ describe("GoogleAuth against the fake", () => {
       current: "fake-project-dev",
     })
     expect(seen.cancelled.credential).toEqual(seen.before.credential)
-    expect(seen.after.outputs).toEqual(shown({ GOOGLE_CLOUD_PROJECT: "fake-project-prod" }))
+    expect(seen.after.outputs).toEqual(
+      shown({
+        GOOGLE_CLOUD_PROJECT: "fake-project-prod",
+        CLOUDSDK_CORE_PROJECT: "fake-project-prod",
+        GOOGLE_PROJECT: "fake-project-prod",
+        CLOUDSDK_CORE_ACCOUNT: "fake-user@example.com",
+        GOOGLE_AUTH_TYPE: "authorized_user",
+      }),
+    )
   })
 
   it("shows only the tabs it offers, in its order, and without gcloud Config doesn't look for gcloud's own login", async () => {
@@ -1374,6 +2024,7 @@ describe("GoogleAuth against the fake", () => {
         Effect.gen(function* () {
           return { all: yield* once(s, "all", "Found"), two: yield* once(s, "two", "SignedOut") }
         }),
+      { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
     )
     expect(states.all.credential).toMatchObject({ _tag: "Found", source: "adc" })
     expect(offeredMethods(states.two).map((method) => method.name)).toEqual([
@@ -1412,6 +2063,550 @@ describe("GoogleAuth against the fake", () => {
   })
 })
 
+describe("a project Google won't let the account read", () => {
+  const LOCKED = "fake-google-locked-0001"
+  const FLAKY = "fake-google-flaky-0001"
+  /** The block detects a login in the environment, as a machine that holds `token` as GOOGLE_CREDENTIALS does. */
+  const detected = <A>(
+    token: string,
+    attributes: string,
+    use: (s: Opened) => Effect.Effect<A, unknown>,
+  ) =>
+    trusted(
+      `<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={["env"]}${attributes} />`,
+      use,
+      { GOOGLE_CREDENTIALS: token },
+    )
+  /** The block once it is Ready, or has gone back to signed out, which it does when it finds no login. */
+  const readyOrNot = (s: Opened) =>
+    viewWhen(
+      s,
+      "google",
+      asCredential,
+      (view) => view.credential?._tag === "Ready" || view.credential?._tag === "SignedOut",
+    )
+  const identityOf = (view: BlockView) => {
+    const { credential } = asCredential(view)
+    return credential?._tag === "Ready" ? credential.identity : undefined
+  }
+
+  it("uses the project a login comes with, and the card says the account can't read it", async () => {
+    const found = await detected(LOCKED, "", (s) =>
+      Effect.gen(function* () {
+        yield* viewWhen(
+          s,
+          "google",
+          asCredential,
+          (view) => view.credential?._tag === "Found" || view.credential?._tag === "SignedOut",
+        )
+        yield* act(s, "google", { _tag: "Confirm" })
+        return yield* readyOrNot(s)
+      }),
+    )
+    expect(identityOf(found)).toMatchObject({
+      principal: "fake-locked@example.com",
+      targets: { project: { id: "locked-9999" } },
+      warnings: [
+        {
+          message:
+            'fake-locked@example.com can\'t read project "locked-9999": commands that use it may be refused.',
+        },
+      ],
+    })
+    expect(found.outputs).toMatchObject({ GOOGLE_CLOUD_PROJECT: { value: "locked-9999" } })
+  })
+
+  it("refuses a login whose pinned project it can't read, naming the account and the project", async () => {
+    const refused = await detected(LOCKED, ' project="locked-9999"', readyOrNot)
+    expect(refused.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "pinMismatch",
+        message:
+          "The block uses project locked-9999, which fake-locked@example.com can't read. Sign in as an identity with access to it.",
+      },
+    })
+  })
+
+  it("gives no warning when Google answers that it can't say, and the project is still used", async () => {
+    const ready = await detected(FLAKY, ' project="flaky-9999"', readyOrNot)
+    expect(identityOf(ready)).toMatchObject({ targets: { project: { id: "flaky-9999" } } })
+    expect(identityOf(ready)?.warnings ?? []).toEqual([])
+  })
+
+  it("drops the warning once the person chooses another project", async () => {
+    const { before, after } = await detected(LOCKED, "", (s) =>
+      Effect.gen(function* () {
+        const found = yield* viewWhen(
+          s,
+          "google",
+          asCredential,
+          (view) => view.credential?._tag === "Found" || view.credential?._tag === "SignedOut",
+        )
+        expect(found.credential?._tag).toBe("Found")
+        yield* act(s, "google", { _tag: "Confirm" })
+        const ready = yield* readyOrNot(s)
+        expect(identityOf(ready)?.targets["project"]?.id).toBe("locked-9999")
+        yield* act(s, "google", { _tag: "ChooseTarget", level: "project", id: "fake-project-dev" })
+        const changed = yield* viewWhen(
+          s,
+          "google",
+          asCredential,
+          (view) => identityOf(view)?.targets["project"]?.id === "fake-project-dev",
+        )
+        return { before: ready, after: changed }
+      }),
+    )
+    expect(identityOf(before)?.warnings).toHaveLength(1)
+    expect(identityOf(after)?.warnings ?? []).toEqual([])
+  })
+})
+
+describe("gcloud Config, when gcloud's active configuration is gone", () => {
+  const BLOCK =
+    '<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} />'
+  /** Signs in with the gcloud tab, typing `fields`, on a machine whose environment is `environment`, choosing a project if asked. */
+  const throughGcloud = (fields: Record<string, string>, environment: Record<string, string>) =>
+    trusted(
+      BLOCK,
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", {
+            _tag: "SignIn",
+            method: "gcloud",
+            fields: Object.fromEntries(
+              Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+            ),
+          })
+          const next = yield* viewWhen(
+            s,
+            "google",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "Ready" || view.credential?._tag === "ChoosingTarget",
+          )
+          if (next.credential?._tag === "ChoosingTarget")
+            yield* act(s, "google", {
+              _tag: "ChooseTarget",
+              level: "project",
+              id: "fake-project-dev",
+            })
+          return yield* once(s, "google", "Ready")
+        }),
+      environment,
+    ).then((view) => (view.credential?._tag === "Ready" ? view.credential.identity : undefined))
+
+  const gone = (name: string) =>
+    `gcloud's active configuration "${name}" doesn't exist, so this sign-in uses the Application Default Credentials with no configuration.`
+
+  it("signs in with the Application Default Credentials alone, and warns, naming the configuration that is gone, whether the sign-in names none or No configuration, and the choice of a project keeps the warning", async () => {
+    for (const fields of [{}, { configuration: "" }]) {
+      const identity = await throughGcloud(fields, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })
+      expect(identity?.principal).toBe("fake-adc@example.com")
+      expect(identity?.warnings).toEqual([{ message: gone("gone") }])
+    }
+  })
+
+  const named = async (active: string) =>
+    (await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: active }))?.warnings
+
+  it("names the configuration as Rust's escape_debug shows it: a quote, an apostrophe, a backslash and a line break escaped, and an invisible character as \\u{hex}", async () => {
+    expect(await named("dev\nfoo")).toEqual([{ message: gone(String.raw`dev\nfoo`) }])
+    expect(await named('say "hi"')).toEqual([{ message: gone(String.raw`say \"hi\"`) }])
+    expect(await named("it's")).toEqual([{ message: gone(String.raw`it\'s`) }])
+    expect(await named("a\\b")).toEqual([{ message: gone(String.raw`a\\b`) }])
+    expect(await named("dev\u202efoo")).toEqual([{ message: gone(String.raw`dev\u{202e}foo`) }])
+  })
+
+  it("cuts the escaped text to 256 characters, and ends it with an ellipsis only when more is left, even in the middle of an escape", async () => {
+    expect(await named("n".repeat(256))).toEqual([{ message: gone("n".repeat(256)) }])
+    expect(await named("n".repeat(257))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
+    expect(await named("n".repeat(400))).toEqual([{ message: gone(`${"n".repeat(256)}…`) }])
+    // The mark escapes to \u{202e}: 4 of its 8 characters fit.
+    expect(await named(`${"a".repeat(252)}\u202e`)).toEqual([
+      { message: gone(`${"a".repeat(252)}${String.raw`\u{2`}…`) },
+    ])
+  })
+
+  it("warns of nothing when the active name is only whitespace, as it names none", async () => {
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "  \t " })
+    expect(identity?.principal).toBe("fake-gcloud@example.com")
+    expect(identity?.warnings ?? []).toEqual([])
+  })
+
+  // Rust's `str::trim` removes the characters with the Unicode White_Space
+  // property: U+0085 among them, U+FEFF not. JavaScript's `trim` does the reverse.
+  const WHITE_SPACE = [
+    "\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680",
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a",
+    "\u2028\u2029\u202f\u205f\u3000",
+  ].join("")
+
+  it("trims the active name of every character Rust's trim removes, from both ends", async () => {
+    expect(await named(`${WHITE_SPACE}gone${WHITE_SPACE}`)).toEqual([{ message: gone("gone") }])
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: WHITE_SPACE })
+    expect(identity?.principal).toBe("fake-gcloud@example.com")
+    expect(identity?.warnings ?? []).toEqual([])
+  })
+
+  it("trims U+0085 from the active name, alone or at either end, as Rust's trim does", async () => {
+    expect(await named("\u0085gone")).toEqual([{ message: gone("gone") }])
+    expect(await named("gone\u0085")).toEqual([{ message: gone("gone") }])
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "\u0085" })
+    expect(identity?.principal).toBe("fake-gcloud@example.com")
+    expect(identity?.warnings ?? []).toEqual([])
+  })
+
+  it("keeps U+FEFF in the active name, alone or at either end, as Rust's trim does", async () => {
+    expect(await named("\ufeffgone")).toEqual([{ message: gone(String.raw`\u{feff}gone`) }])
+    expect(await named("gone\ufeff")).toEqual([{ message: gone(String.raw`gone\u{feff}`) }])
+    expect(await named("\ufeff")).toEqual([{ message: gone(String.raw`\u{feff}`) }])
+  })
+
+  it("finds the active configuration under the name trimmed as Rust's trim does", async () => {
+    for (const active of ["\u0085default\u0085", "\u3000default\u00a0"]) {
+      const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: active })
+      expect(identity?.principal).toBe("fake-gcloud@example.com")
+      expect(identity?.warnings ?? []).toEqual([])
+    }
+    const identity = await throughGcloud({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "\ufeffdefault" })
+    expect(identity?.principal).toBe("fake-adc@example.com")
+    expect(identity?.warnings).toEqual([{ message: gone(String.raw`\u{feff}default`) }])
+  })
+
+  it("signs in as gcloud's configuration, with no warning, when the active one exists, or none is named, or the person names one", async () => {
+    for (const [fields, environment] of [
+      [{}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "default" }],
+      [{}, {}],
+      [{ configuration: "production" }, { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone-9999" }],
+    ] as const) {
+      const identity = await throughGcloud(fields, environment)
+      expect(identity?.principal).toBe("fake-gcloud@example.com")
+      expect(identity?.warnings ?? []).toEqual([])
+    }
+  })
+})
+
+describe("gcloud Config's list of configurations", () => {
+  const BLOCK =
+    '<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} />'
+  const ME = "fake-gcloud@example.com"
+  /** The machine of these tests: the credentials' account holds `default`, `other` is ana's, and `dev` has no account. */
+  const machine = (more: Partial<GcloudMachine> = {}): GcloudMachine => ({
+    configurations: [
+      { name: "default", account: ME },
+      { name: "other", account: "ana@example.com" },
+      { name: "dev" },
+    ],
+    adc: { kind: "user", account: ME },
+    ...more,
+  })
+  /** The choices of the gcloud tab's configuration field, as the window gets them, on `on` with `environment`. */
+  const choicesOn = (on: GcloudMachine, environment: Record<string, string> = {}) =>
+    trusted(BLOCK, (s) => once(s, "google", "SignedOut"), environment, googleFake(on)).then(
+      (view) =>
+        offeredMethods(view)
+          .find((method) => method.name === "gcloud")
+          ?.fields.find((field) => field.name === "configuration")
+          ?.choices?.map((choice) => [choice.value, choice.label]),
+    )
+  const ANA = String.raw`(another account: "ana@example.com")`
+
+  it("lists the active configuration first, then No configuration, then the rest sorted by name, marking one set up for another account", async () => {
+    expect(await choicesOn(machine())).toEqual([
+      ["default", "default (active)"],
+      ["", "No configuration"],
+      ["dev", "dev"],
+      ["other", `other ${ANA}`],
+    ])
+  })
+
+  it("sorts the rest by name in byte order, whatever order the machine holds them in, and the active one first wherever it falls", async () => {
+    const unsorted = machine({
+      configurations: ["zeta", "default", "alpha10", "beta", "alpha-2", "alpha"].map((name) => ({
+        name,
+      })),
+    })
+    const sorted = ["alpha", "alpha-2", "alpha10", "beta", "default", "zeta"]
+    for (const active of ["default", "beta", "zeta", "gone"]) {
+      const rest = sorted.filter((name) => name !== active)
+      expect(await choicesOn(unsorted, { CLOUDSDK_ACTIVE_CONFIG_NAME: active })).toEqual([
+        ...(active === "gone" ? [] : [[active, `${active} (active)`]]),
+        ["", "No configuration"],
+        ...rest.map((name) => [name, name]),
+      ])
+    }
+  })
+
+  it("marks the active configuration too, when it is set up for another account", async () => {
+    expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "other" })).toEqual([
+      ["other", String.raw`other (active, another account: "ana@example.com")`],
+      ["", "No configuration"],
+      ["default", "default"],
+      ["dev", "dev"],
+    ])
+  })
+
+  it("reads the active name trimmed as Rust's trim does: U+0085 removed, U+FEFF kept", async () => {
+    expect(
+      await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "\u0085other\u0085" }),
+    ).toEqual([
+      ["other", String.raw`other (active, another account: "ana@example.com")`],
+      ["", "No configuration"],
+      ["default", "default"],
+      ["dev", "dev"],
+    ])
+    expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "\ufeffother" })).toEqual([
+      ["", "No configuration"],
+      ["default", "default"],
+      ["dev", "dev"],
+      ["other", `other ${ANA}`],
+    ])
+  })
+
+  it("lists No configuration first when the active configuration is gone, and marks none active", async () => {
+    expect(await choicesOn(machine(), { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })).toEqual([
+      ["", "No configuration"],
+      ["default", "default"],
+      ["dev", "dev"],
+      ["other", `other ${ANA}`],
+    ])
+  })
+
+  it("reads an account of the same address in another case as the same account", async () => {
+    const same = machine({
+      configurations: [
+        { name: "default", account: "FAKE-Gcloud@Example.COM" },
+        { name: "dev", account: "ana@example.com" },
+      ],
+    })
+    expect(await choicesOn(same)).toEqual([
+      ["default", "default (active)"],
+      ["", "No configuration"],
+      ["dev", String.raw`dev (another account: "ana@example.com")`],
+    ])
+  })
+
+  it("marks none when the credentials are a service account's, or tokeninfo can't say whose they are", async () => {
+    for (const adc of [{ kind: "serviceAccount" }, { kind: "tokeninfoFails" }] as const)
+      expect(await choicesOn(machine({ adc }))).toEqual([
+        ["default", "default (active)"],
+        ["", "No configuration"],
+        ["dev", "dev"],
+        ["other", "other"],
+      ])
+  })
+
+  it("writes the account as the refusal does: quoted, escaped as Rust's escape_debug does, cut to 256 characters", async () => {
+    const odd = machine({
+      configurations: [
+        { name: "default", account: ME },
+        { name: "q", account: 'a"b\u202e@example.com' },
+        { name: "long", account: `${"n".repeat(300)}@example.com` },
+      ],
+    })
+    expect(await choicesOn(odd)).toEqual([
+      ["default", "default (active)"],
+      ["", "No configuration"],
+      ["long", `long (another account: "${"n".repeat(256)}…")`],
+      ["q", String.raw`q (another account: "a\"b\u{202e}@example.com")`],
+    ])
+  })
+})
+
+describe("the Google fake, reading a region or zone trimmed as Rust's trim does", () => {
+  const rule =
+    "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
+  /** `name` with U+0085 at either end, at its start, or alone: Rust's trim removes it. */
+  const trimmed = (name: string) => [`\u0085${name}\u0085`, `${name}\u0085`, "\u0085"]
+  /** `name` with U+FEFF at its start, at its end, or alone: Rust's trim keeps it. */
+  const kept = (name: string) => [`\ufeff${name}`, `${name}\ufeff`, "\ufeff"]
+  const SETTINGS = [
+    ["defaultRegion", "us-central1", "region, such as us-central1"],
+    ["defaultZone", "us-central1-a", "zone, such as us-central1-a"],
+  ] as const
+  /** The answer to a block's `setting` of `value`: accepted, or the plugin's refusal. */
+  const asSetting = (setting: string, value: string) =>
+    onGoogleFake({ settings: { [setting]: value } }, (provider) =>
+      Effect.as(provider.describe, "accepted"),
+    )
+  /** The answer to a sign-in with a Default Region of `region`: accepted, or the plugin's refusal. */
+  const asField = (region: string) =>
+    onGoogleFake({}, (provider) =>
+      Effect.gen(function* () {
+        yield* provider.describe
+        yield* Stream.runCollect(
+          provider.signIn(
+            "service_account",
+            { key: Redacted.make(KEY), defaultRegion: Redacted.make(region) },
+            { pins: {}, requirements: [] },
+          ),
+        )
+        return "accepted"
+      }),
+    )
+  const refusedField = `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${rule}`
+
+  it("takes a setting with U+0085 at either end, or alone, as the name or none", async () => {
+    for (const [setting, name] of SETTINGS)
+      for (const value of trimmed(name)) expect(await asSetting(setting, value)).toBe("accepted")
+  })
+
+  it("refuses a setting with U+FEFF at either end, or alone, as not a name", async () => {
+    for (const [setting, name, what] of SETTINGS)
+      for (const value of kept(name))
+        expect(await asSetting(setting, value)).toBe(
+          `settings.${setting} must be a Google Cloud ${what}: ${rule}`,
+        )
+  })
+
+  it("takes a Default Region with U+0085 at either end, or alone, as the name or none", async () => {
+    for (const value of trimmed("us-central1")) expect(await asField(value)).toBe("accepted")
+  })
+
+  it("refuses a Default Region with U+FEFF at either end, or alone, as not a name", async () => {
+    for (const value of kept("us-central1")) expect(await asField(value)).toBe(refusedField)
+  })
+})
+
+describe("the Google fake, reading the scopes a block requires as the plugin does", () => {
+  /** What detection in the Application Default Credentials, whose login has gcloud's default scopes, answers for `scopes`. */
+  const detectWith = (scopes: ReadonlyArray<string>) =>
+    onGoogleFake({}, (provider) =>
+      provider
+        .detect([{ kind: "named", name: "adc" }], {
+          pins: {},
+          requirements: [{ kind: "scopes", scopes }],
+        })
+        .pipe(
+          Effect.match({
+            onFailure: (error) => ({ kind: error.kind, unmet: error.unmet }),
+            onSuccess: (found) => (Option.isSome(found) ? found.value.source : "nothing"),
+          }),
+        ),
+    )
+  const EMAIL = "https://www.googleapis.com/auth/userinfo.email"
+
+  it("splits an entry on white space, as the plugin does, and takes the login that holds each scope in it", async () => {
+    expect(await detectWith([`openid ${EMAIL}`])).toBe("adc")
+    // A tab, a line break and a no-break space are white space to Rust; an entry of only white space asks for none.
+    expect(await detectWith([`openid\n\t${EMAIL}\u00a0`, " \u0085 "])).toBe("adc")
+  })
+
+  it("names only the scopes the login lacks, one by one, and keeps U+FEFF, which Rust's split leaves in a scope", async () => {
+    expect(await detectWith([`openid ${ADMIN_SCOPE}`])).toEqual({
+      kind: "requirementNotMet",
+      unmet: [{ kind: "scopes", scopes: [ADMIN_SCOPE] }],
+    })
+    expect(await detectWith(["openid\ufeff"])).toEqual({
+      kind: "requirementNotMet",
+      unmet: [{ kind: "scopes", scopes: ["openid\ufeff"] }],
+    })
+  })
+})
+
+describe("the Google fake, refusing a setting it hasn't", () => {
+  const hasNo = (names: string) =>
+    `settings has no ${names}; this plugin's settings are defaultRegion and defaultZone`
+  const notAnIdentifier = "(a name that is not an identifier)"
+  const asSettings = (settings: Record<string, string>) =>
+    onGoogleFake({ settings }, (provider) => Effect.as(provider.describe, "accepted"))
+
+  it("names each, sorted by byte, and shows only an identifier of 64 bytes or fewer", async () => {
+    expect(await asSettings({ zone: "a", cloud: "b" })).toBe(hasNo("cloud, zone"))
+    // The plugin lists each name it can't show: a list, not a set.
+    expect(await asSettings({ "a b": "x", "c d": "y", zone: "z" })).toBe(
+      hasNo(`${notAnIdentifier}, ${notAnIdentifier}, zone`),
+    )
+    expect(await asSettings({ [`n${"_".repeat(63)}`]: "x", [`n${"_".repeat(64)}`]: "y" })).toBe(
+      hasNo(`${notAnIdentifier}, n${"_".repeat(63)}`),
+    )
+  })
+
+  it("shows the empty name, which is an identifier of no bytes", async () => {
+    expect(await asSettings({ "": "x" })).toBe(hasNo(""))
+  })
+})
+
+describe("the Google fake, reading a sign-in's fields trimmed as Rust's trim does", () => {
+  const SERVICE_ACCOUNT = "fake-deployer@fake-project-prod.iam.gserviceaccount.com"
+  const STALE = { environment: { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" } }
+  /** The script with the Default Region a field every sign-in must give. */
+  const regionRequired: FakeScript = {
+    ...GOOGLE_FAKE,
+    methods: GOOGLE_FAKE.methods.map((method) => ({
+      ...method,
+      fields: method.fields.map((field) =>
+        field.name === "defaultRegion" ? { ...field, required: true } : field,
+      ),
+    })),
+  }
+
+  it("reads a key of only U+0085 as absent, so the sign-in gives neither key nor key file", async () => {
+    expect(await signedInWith("service_account", { key: "\u0085" })).toBe(
+      "Give exactly one of key, keyFile.",
+    )
+  })
+
+  it("uses a key with U+0085 at its ends without them", async () => {
+    expect(await signedInWith("service_account", { key: `\u0085${KEY}\u0085` })).toMatchObject({
+      principal: SERVICE_ACCOUNT,
+    })
+  })
+
+  it("gives a run the Default Region without U+0085 at its ends", async () => {
+    expect(
+      await signedInWith("service_account", {
+        key: KEY,
+        defaultRegion: "\u0085europe-west1\u0085",
+      }),
+    ).toMatchObject({ region: "europe-west1" })
+  })
+
+  it("gives a run no region for a Default Region of only U+0085", async () => {
+    expect(
+      await signedInWith("service_account", { key: KEY, defaultRegion: "\u0085" }),
+    ).toMatchObject({ principal: SERVICE_ACCOUNT, region: undefined })
+  })
+
+  it("reads a gcloud configuration of only U+0085 as none, so a stale active configuration warns", async () => {
+    expect(await signedInWith("gcloud", { configuration: "\u0085" }, STALE)).toMatchObject({
+      principal: "fake-adc@example.com",
+      warnings: [
+        `gcloud's active configuration "gone" doesn't exist, so this sign-in uses the Application Default Credentials with no configuration.`,
+      ],
+    })
+  })
+
+  it("takes a required field of only U+0085 as missing", async () => {
+    expect(
+      await signedInWith(
+        "service_account",
+        { key: KEY, defaultRegion: "\u0085" },
+        { script: regionRequired },
+      ),
+    ).toBe("Default Region is required.")
+  })
+
+  it("reads a field of only U+FEFF as given: a key, a configuration that names one, a required field", async () => {
+    expect(await signedInWith("service_account", { key: "\ufeff" })).toBe(
+      "The token is not one the fake knows.",
+    )
+    // Rust's trim keeps it, so it is a name, which gcloud would not accept.
+    expect(await signedInWith("gcloud", { configuration: "\ufeff" }, STALE)).toBe(
+      "The configuration field must be a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter.",
+    )
+    expect(
+      await signedInWith(
+        "service_account",
+        { key: KEY, defaultRegion: "\ufeff" },
+        { script: regionRequired },
+      ),
+    ).toMatch(/^The defaultRegion field must be empty or a Google Cloud region/)
+  })
+})
+
 /** The sign-in methods a SignedOut view offers. */
 const offeredMethods = (view: BlockView) => {
   const { credential } = asCredential(view)
@@ -1421,48 +2616,9 @@ const offeredMethods = (view: BlockView) => {
 describe("GoogleAuth's gcloud configuration, against the fake's machine", () => {
   const gcloudTab = (attributes = "") =>
     `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} ${attributes} />`
-  const NONE = { value: "", label: "No configuration" }
-  /** The fake machine's configurations: `fake-dev` is active unless the environment names one. */
-  const FAKE_DEV = { value: "fake-dev", label: "fake-dev" }
-  const DEFAULT = { value: "default", label: "default" }
-  const active = (choice: { readonly value: string }) => ({
-    ...choice,
-    label: `${choice.value} (active)`,
-  })
-  const choicesOf = (view: BlockView) =>
-    offeredMethods(view)
-      .find((method) => method.name === "gcloud")
-      ?.fields.find((field) => field.name === "configuration")?.choices
-
-  it("lists the configuration an absent field uses first, then none, then the rest sorted, and none first when the active one is missing or not a name gcloud takes", async () => {
-    const listed = (environment: Record<string, string>) =>
-      trusted(
-        gcloudTab(),
-        (s) => Effect.map(once(s, "google", "SignedOut"), choicesOf),
-        environment,
-      )
-    expect(await listed({})).toEqual([active(FAKE_DEV), NONE, DEFAULT])
-    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "default" })).toEqual([
-      active(DEFAULT),
-      NONE,
-      FAKE_DEV,
-    ])
-    // A blank variable names nothing, as gcloud reads it.
-    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: " " })).toEqual([
-      active(FAKE_DEV),
-      NONE,
-      DEFAULT,
-    ])
-    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" })).toEqual([NONE, DEFAULT, FAKE_DEV])
-    expect(await listed({ CLOUDSDK_ACTIVE_CONFIG_NAME: "Not A Name" })).toEqual([
-      NONE,
-      DEFAULT,
-      FAKE_DEV,
-    ])
-  })
 
   /** What the tab's sign-in with `fields` leaves: the view it comes to, and the fields the provider got. */
-  const signedInWith = (
+  const gcloudSignedIn = (
     fields: Record<string, string>,
     environment: Record<string, string> = {},
     attributes = "",
@@ -1497,60 +2653,46 @@ describe("GoogleAuth's gcloud configuration, against the fake's machine", () => 
 
   it("signs in with an untouched field, a configuration the machine has, and none present and empty", async () => {
     for (const fields of [{}, { configuration: "default" }, { configuration: "" }])
-      expect((await signedInWith(fields)).credential).toMatchObject({
+      expect((await gcloudSignedIn(fields)).credential).toMatchObject({
         _tag: "Ready",
         identity: { principal: "fake-gcloud@example.com" },
       })
   })
 
-  it("refuses an untouched field when the active configuration is missing, saying which and what the machine has, and signs in with none", async () => {
-    const missing = { CLOUDSDK_ACTIVE_CONFIG_NAME: "gone" }
-    expect((await signedInWith({}, missing)).credential).toMatchObject({
-      _tag: "SignedOut",
-      lastError: {
-        kind: "notSignedIn",
-        message:
-          "gcloud's active configuration gone doesn't exist; its configurations are default, fake-dev",
-      },
-    })
-    expect((await signedInWith({ configuration: "" }, missing)).credential).toMatchObject({
-      _tag: "Ready",
-    })
-    expect((await signedInWith({ configuration: "default" }, missing)).credential).toMatchObject({
-      _tag: "Ready",
-    })
-  })
-
   it("refuses a configuration a block names that the machine lacks, saying which and what the machine has", async () => {
-    const named = await signedInWith({}, {}, 'gcloudConfiguration="prod"')
+    const named = await gcloudSignedIn({}, {}, 'gcloudConfiguration="prod"')
     expect(named.sent).toEqual({ configuration: "prod" })
     expect(named.credential).toMatchObject({
       _tag: "SignedOut",
       lastError: {
         kind: "invalidParams",
-        message: "gcloud has no configuration prod; its configurations are default, fake-dev",
+        message:
+          "gcloud has no configuration prod; its configurations are default, dev, production",
       },
     })
     // One the machine has signs in.
-    expect((await signedInWith({}, {}, 'gcloudConfiguration="default"')).credential).toMatchObject({
+    expect(
+      (await gcloudSignedIn({}, {}, 'gcloudConfiguration="default"')).credential,
+    ).toMatchObject({
       _tag: "Ready",
     })
   })
 
-  it("refuses a name gcloud would not accept, as the field's or as the active configuration's", async () => {
+  it("refuses a name gcloud would not accept as the field's, one over 248 characters among them", async () => {
     const rule =
       "a gcloud configuration name: up to 248 lower case letters, digits and hyphens, starting with a letter"
-    expect((await signedInWith({ configuration: "Prod" })).credential).toMatchObject({
-      _tag: "SignedOut",
-      lastError: { kind: "invalidParams", message: `The configuration field must be ${rule}.` },
-    })
-    expect(
-      (await signedInWith({}, { CLOUDSDK_ACTIVE_CONFIG_NAME: "Not A Name" })).credential,
-    ).toMatchObject({
+    for (const name of ["Prod", "a".repeat(249)])
+      expect((await gcloudSignedIn({ configuration: name })).credential).toMatchObject({
+        _tag: "SignedOut",
+        lastError: { kind: "invalidParams", message: `The configuration field must be ${rule}.` },
+      })
+    // One of 248 is a name, which the machine lacks.
+    const longest = "a".repeat(248)
+    expect((await gcloudSignedIn({ configuration: longest })).credential).toMatchObject({
       _tag: "SignedOut",
       lastError: {
         kind: "invalidParams",
-        message: `gcloud's active configuration, from CLOUDSDK_ACTIVE_CONFIG_NAME or active_config, must be ${rule}.`,
+        message: `gcloud has no configuration ${longest}; its configurations are default, dev, production`,
       },
     })
   })

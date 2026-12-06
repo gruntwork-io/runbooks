@@ -140,6 +140,15 @@ export { providerWords } from "../credential/lifecycle.ts"
  */
 export { MAX_UNMET_NAME, signInFixes, unmetName, whyUnreached } from "../credential/lifecycle.ts"
 
+/** Whether a sign-in method may be used: the engine offers it, and the window draws its button. */
+export { canSignInWith } from "../credential/lifecycle.ts"
+
+/**
+ * The most targets a sign-in form lists at one level, and the most
+ * buttons the window draws for the targets of a level it asks after.
+ */
+export { MAX_FORM_TARGETS } from "../credential/lifecycle.ts"
+
 /**
  * The characters a window marks in a script it draws, by their code points,
  * and never draws: the rule a next run lists them with
@@ -2755,8 +2764,10 @@ export const ActResult = Schema.Union([
    * The action names a sign-in method, a level or a target the block does
    * not offer now, in its field `field`. Nothing changed. A null `id` is no
    * target, at a level that is not optional. A Ready block holds no list of
-   * a level's targets, so for an `id` it offers none, but at a level that
-   * takes a typed target, which it lists to check the id.
+   * a level's targets, so for an `id` it offers none: it lists the level to
+   * choose the id, and when the provider cannot, as AWS cannot for keys,
+   * whose account and role are fixed, the answer is `ListingFailed` and the
+   * block stays Ready.
    */
   Schema.TaggedStruct("NotOffered", {
     field: Schema.Literals(["method", "level", "id", "role"]),

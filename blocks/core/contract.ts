@@ -1815,7 +1815,10 @@ export interface CredentialRequest {
   readonly methods: Option.Option<Arr.NonEmptyReadonlyArray<string>>
   /** The method the view opens on, when the block offers it and it is available. */
   readonly defaultMethod: Option.Option<string>
-  /** Field defaults per sign-in method: sso: { startUrl, region }. */
+  /**
+   * Field defaults per sign-in method: sso: { startUrl, region }. A view
+   * shows none of a secret field's, and a sign-in sends it with the rest.
+   */
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
   /**
    * How the auth view draws each sign-in method, by method name: the
@@ -1824,6 +1827,15 @@ export interface CredentialRequest {
    * provider's labels alone.
    */
   readonly methodLooks?: { readonly [method: string]: MethodLook }
+  /**
+   * By level name, the sign-in field that takes the id of a target at that
+   * level, as AzureAuth's Tenant ID takes a tenant's. When a detection
+   * fails with the provider's `interactionRequired` for a target at the
+   * level, the block is signed out with that field filled in, in each method
+   * that has it, with the target's id: the person signs in to it there. Never
+   * sent to the provider. None when absent.
+   */
+  readonly levelFields?: { readonly [level: string]: string }
   /**
    * The view offers a Ready block's person a button to change its first
    * level after sign-in that the block does not pin (`Ready.change`). The

@@ -6,6 +6,7 @@ tests:
   # A test can't type a secret: with nothing to find, the blocks wait signed out.
   - name: signed out
     env:
+      AWS_ACCESS_KEY_ID: AKIAFAKE0001
       AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
     steps:
       - block: keys

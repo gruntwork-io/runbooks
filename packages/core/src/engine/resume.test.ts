@@ -23,6 +23,7 @@ import {
 import { TestClock } from "effect/testing"
 import {
   BlockId,
+  CredentialError,
   defineCredential,
   defineTask,
   endWithExitCode,
@@ -1825,17 +1826,19 @@ const CLOUD_ENV: CredentialEnv = {
   expiresAt: Option.none(),
 }
 
-/** A cloud provider that finds the login in what `finds` accepts, and gives `CLOUD_ENV`. */
-const cloud = (finds: (source: ResolvedSource) => boolean) => (): ScriptedProvider => ({
-  info: CLOUD_INFO,
-  env: Effect.succeed(CLOUD_ENV),
-  detect: (sources) =>
-    Effect.succeed(
-      Option.fromUndefinedOr(
-        sources.find(finds) === undefined ? undefined : { identity: WHO, source: "env" },
+/** A cloud provider that finds `identity` in what `finds` accepts, and gives `CLOUD_ENV`. */
+const cloud =
+  (finds: (source: ResolvedSource) => boolean, identity: Identity = WHO) =>
+  (): ScriptedProvider => ({
+    info: CLOUD_INFO,
+    env: Effect.succeed(CLOUD_ENV),
+    detect: (sources) =>
+      Effect.succeed(
+        Option.fromUndefinedOr(
+          sources.find(finds) === undefined ? undefined : { identity, source: "env" },
+        ),
       ),
-    ),
-})
+  })
 
 /** Finds the login in the environment, as on the first start. */
 const inEnvironment = cloud((source) => source.kind === "env")
@@ -1850,6 +1853,19 @@ const inSavedValues = cloud(
     source.values.CLOUD_ACCOUNT?.secret === false,
 )
 const findsNothing = cloud(() => false)
+
+/** A login at account 111 that has no role, as an IAM user has none, which its provider refuses to list one for. */
+const NO_ROLE: Identity = { ...WHO, targets: { account: WHO.targets.account!, role: null } }
+const withoutRole = (finds: (source: ResolvedSource) => boolean) => (): ScriptedProvider => ({
+  ...cloud(finds, NO_ROLE)(),
+  targets: () =>
+    Effect.fail(
+      new CredentialError({
+        kind: "invalidParams",
+        message: "There is no role to choose for these credentials.",
+      }),
+    ),
+})
 
 const PINNED = '<CloudLogin id="cloud" account="111" role="Admin" />'
 
@@ -3751,6 +3767,28 @@ describe("resuming a credential", () => {
     )
     expect(state).toMatchObject({ _tag: "Ready", source: "env", identity: WHO })
     expect(detectedIn(calls)).toEqual([["values"]])
+  })
+
+  it("brings a login that has no role back Ready once trusted, without listing a role", async () => {
+    const on = machine('<CloudLogin id="cloud" account="111" />')
+    await start(on, signedIn, {
+      providers: { cloud: withoutRole((source) => source.kind === "env") },
+    })
+
+    const calls: ProviderCall[] = []
+    const state = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.until("cloud", "Ready")),
+      {
+        providers: {
+          cloud: withoutRole((source) => source.kind === "values" && source.from === "cloud"),
+        },
+        calls,
+      },
+    )
+    expect(state).toMatchObject({ _tag: "Ready", source: "env" })
+    expect(detectedIn(calls)).toEqual([["values"]])
+    expect(calls.filter(({ method }) => method === "targets")).toEqual([])
   })
 
   it("reads a form as the session saved it once submitted, so an edit not submitted after a resume starts nothing over", async () => {

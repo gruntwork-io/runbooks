@@ -64,7 +64,7 @@ Each command gets one block's login from the *Sign in* chapter.
 <Command
   id="on_aws"
   envFrom={["aws"]}
-  command={`test "$AWS_SECRET_ACCESS_KEY" = "fake-aws-""secret-0001" || exit 7`}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = "fake-aws-""role-0001" || exit 7`}
 />
 
 <Command
@@ -76,7 +76,7 @@ Each command gets one block's login from the *Sign in* chapter.
 <Command
   id="on_google"
   envFrom={["google"]}
-  command={`test "$GOOGLE_CREDENTIALS" = "fake-google-""key-0001" || exit 7`}
+  command={`test "$CLOUDSDK_CORE_ACCOUNT" = fake-deployer@fake-project-prod.iam.gserviceaccount.com || exit 7`}
 />
 
 <Command

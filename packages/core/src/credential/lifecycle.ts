@@ -150,6 +150,18 @@ export const MethodView = Schema.Struct({
 export type MethodView = typeof MethodView.Type
 
 /**
+ * Whether a sign-in may use `method`: any its provider does not mark
+ * unavailable, and one it marks `notConfigured` that has a field to give,
+ * since the provider judges that by the environment alone, and the block's
+ * fields or the person's typing may set it up. Its `unavailable` is then a
+ * note on the method, and the provider refuses a sign-in still not set up.
+ * Any other kind, and a method with no field to give, cannot be used.
+ */
+export const canSignInWith = (method: Pick<MethodView, "fields" | "unavailable">): boolean =>
+  method.unavailable === undefined ||
+  (method.unavailable.kind === "notConfigured" && method.fields.length > 0)
+
+/**
  * Where a role's target stands: what a check last answered (`ReachStatus`),
  * `pending` while the id it reads has no value yet, `notNeeded` for an
  * optional role whose id is empty, `unchecked` before the first answer for
@@ -326,7 +338,7 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("ChoosingTarget", {
     level: Level,
     options: Schema.Array(Target),
-    /** Levels chosen so far, by level name: null where an optional level has none. */
+    /** Levels chosen so far, by level name: null where the level has none. */
     chosen: Schema.Record(Schema.String, Schema.NullOr(Target)),
     identity: Schema.optionalKey(Identity),
     /**
@@ -504,11 +516,13 @@ const decodeError = Schema.decodeSync(CredentialError)
 
 /**
  * `error` with the provider's words in place of its own: `message`, and
- * `unmet` and `unmetMore` when given; every other field as it was.
+ * `unmet`, `unmetMore` and `interaction` when given; every other field as it
+ * was.
  */
 export const withWords = (
   error: CredentialError,
-  words: Pick<CredentialError, "message"> & Partial<Pick<CredentialError, "unmet" | "unmetMore">>,
+  words: Pick<CredentialError, "message"> &
+    Partial<Pick<CredentialError, "unmet" | "unmetMore" | "interaction">>,
 ): CredentialError => decodeError({ ...encodeError(error), ...words })
 
 /** What a RequirementNotMet's status says in the engine's own words. */

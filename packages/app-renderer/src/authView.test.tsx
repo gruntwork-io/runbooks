@@ -239,6 +239,59 @@ describe("the common auth view", () => {
     expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
   })
 
+  it("draws why a method is not set up as a note beside it, keeps its button, and signs in with what is typed", async () => {
+    const NOT_SET_UP = {
+      name: "oauth",
+      label: "Google Sign-In",
+      fields: [{ name: "clientFile", label: "OAuth client file", required: false, secret: false }],
+      defaults: {},
+      unavailable: {
+        _tag: "CredentialError",
+        kind: "notConfigured",
+        message: "Google sign-in is not set up: it needs a Desktop app OAuth client.",
+      },
+    }
+    const sent = drawn({ _tag: "SignedOut", methods: [NOT_SET_UP], defaultMethod: "oauth" })
+    expect(screen.getByRole("note").textContent).toBe(
+      "Google sign-in is not set up: it needs a Desktop app OAuth client.",
+    )
+    expect(screen.queryByText(/can't be used/)).toBeNull()
+    await userEvent.setup().type(screen.getByLabelText(/OAuth client file/), "/home/me/client.json")
+    await click("Authenticate")
+    const [request] = sent
+    if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
+      throw new Error(`sent ${JSON.stringify(sent)}`)
+    expect(request.action.fields).toEqual({ clientFile: Redacted.make("/home/me/client.json") })
+  })
+
+  it("draws a field's choices as the provider gives them: each label as the text of an option, with its value", () => {
+    const CHOICES = [
+      { value: "other", label: String.raw`other (active, another account: "ana@example.com")` },
+      { value: "", label: "No configuration" },
+      { value: "dev", label: "dev" },
+    ]
+    const gcloud = {
+      name: "gcloud",
+      label: "gcloud Config",
+      fields: [
+        {
+          name: "configuration",
+          label: "gcloud configuration",
+          required: false,
+          secret: false,
+          choices: CHOICES,
+        },
+      ],
+      defaults: {},
+    }
+    drawn({ _tag: "SignedOut", methods: [gcloud], defaultMethod: "gcloud" })
+    const options = Array.from(
+      screen.getByLabelText(/^gcloud configuration/).querySelectorAll("option"),
+      (option) => [option.value, option.textContent],
+    )
+    expect(options).toEqual(CHOICES.map(({ value, label }) => [value, label]))
+  })
+
   it("sends what the person typed, the secret as a Redacted, and keeps no secret in the page", async () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()
@@ -1162,6 +1215,31 @@ describe("the common auth view", () => {
     expect(actions(sent)).toEqual(["CheckAgain"])
   })
 
+  it("names the target a failed detection wants the person to sign in to, each invisible character in its name marked, and names none the provider gives none", () => {
+    const wanting = (interaction: Record<string, unknown>) => ({
+      _tag: "SignedOut",
+      methods: METHODS,
+      lastError: {
+        _tag: "CredentialError",
+        kind: "interactionRequired",
+        message: "It wants multi-factor authentication.",
+        interaction,
+      },
+    })
+    const said = () =>
+      Array.from(document.querySelectorAll("p.block-status"), (line) => line.textContent)
+    drawn(wanting({ level: "tenant", id: "T-2", name: "Fake Fabrikam" }))
+    expect(said()).toEqual(["Sign in to Fake Fabrikam below."])
+    cleanup()
+    drawn(wanting({ level: "tenant", id: "T-2", name: "Fake\u202eFabrikam" }))
+    // The window draws a mark's brackets in its style sheet: the mark's text is the code point.
+    expect(said()).toEqual(["Sign in to FakeU+202EFabrikam below."])
+    expect(document.querySelector("p.block-status mark")?.textContent).toBe("U+202E")
+    cleanup()
+    drawn(wanting({ level: "tenant", id: "contoso.example" }))
+    expect(said()).toEqual([])
+  })
+
   it("shows a sign-in's page and code while it waits, and offers Cancel", async () => {
     const sent = drawn({
       _tag: "SigningIn",
@@ -1218,6 +1296,66 @@ describe("the common auth view", () => {
     await click("Read only (ReadOnly)")
     await click("None")
     expect(actions(sent)).toEqual(["ChooseTarget role ReadOnly", "ChooseTarget role null"])
+  })
+
+  describe("at a level with many targets", () => {
+    const accounts = (count: number) =>
+      Array.from({ length: count }, (_, at) => ({
+        id: String(100_000_000_000 + at),
+        name: at === 3 ? "Data platform" : `Account ${at}`,
+      }))
+    const ACCOUNTS = (count: number) => ({
+      _tag: "ChoosingTarget",
+      level: { name: "account", label: "AWS account", chosen: "afterSignIn" },
+      options: accounts(count),
+      chosen: {},
+    })
+    const names = () =>
+      Array.from(
+        screen.getByRole("group", { name: "Choose the AWS account" }).querySelectorAll("button"),
+        (b) => b.textContent,
+      )
+
+    it("offers no search for a few targets, and a search for more than eight", () => {
+      drawn(ACCOUNTS(8))
+      expect(screen.queryByRole("searchbox")).toBeNull()
+      cleanup()
+      drawn(ACCOUNTS(9))
+      expect(screen.getByRole("searchbox", { name: "Search the AWS account" })).toBeDefined()
+    })
+
+    it("narrows the targets to those whose name or id holds what is typed, and says when none does", async () => {
+      const sent = drawn(ACCOUNTS(40))
+      const user = userEvent.setup()
+      const search = screen.getByRole("searchbox", { name: "Search the AWS account" })
+      await user.type(search, "data PLAT")
+      expect(names()).toEqual(["Data platform (100000000003)"])
+      await user.clear(search)
+      await user.type(search, "100000000017")
+      expect(names()).toEqual(["Account 17 (100000000017)"])
+      await user.clear(search)
+      await user.type(search, "nothing like it")
+      expect(names()).toEqual([])
+      expect(screen.getByText('No AWS account matches "nothing like it".')).toBeDefined()
+      await user.clear(search)
+      await user.type(search, "platform")
+      await user.click(screen.getByRole("button", { name: "Data platform (100000000003)" }))
+      expect(actions(sent)).toEqual(["ChooseTarget account 100000000003"])
+    })
+
+    it("draws at most 100 targets, and says how many more match, which a narrower search brings", async () => {
+      drawn(ACCOUNTS(1_050))
+      expect(names()).toHaveLength(100)
+      expect(screen.getByText("and 950 more: type to find one")).toBeDefined()
+      const user = userEvent.setup()
+      await user.type(
+        screen.getByRole("searchbox", { name: "Search the AWS account" }),
+        "Account 10",
+      )
+      // Account 10, 100 to 109 and 1000 to 1049: 61 match, all drawn.
+      expect(names()).toHaveLength(61)
+      expect(screen.queryByText(/more: type to find one/)).toBeNull()
+    })
   })
 
   describe("changing a ready block's target", () => {

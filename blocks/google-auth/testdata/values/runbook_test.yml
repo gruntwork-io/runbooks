@@ -7,12 +7,18 @@ tests:
   - name: the form's project
     env:
       GOOGLE_CREDENTIALS: fake-google-key-0001
+      CLOUDSDK_ACTIVE_CONFIG_NAME: dev
+      TOKEN_GOOGLE_OAUTH_ACCESS_TOKEN: fake-google-access-0001
     steps:
       - block: where
         expect: success
       - block: google
         expect: success
       - block: deploy
+        expect: success
+      - block: bearer
+        expect: success
+      - block: deploy_token
         expect: success
   # Another project: the key can't reach it, so the block waits for the person to sign in.
   - name: another project

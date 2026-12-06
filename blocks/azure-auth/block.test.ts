@@ -61,6 +61,9 @@ const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, AzureAuth: azureAuth }
 
 const blockId = Schema.decodeSync(BlockId)
+/** A tenant's name in a list, as the plugin writes it with Azure's display name and domain: both, with a dot between. */
+const CONTOSO_NAME = "Fake Contoso · fakecontoso.onmicrosoft.com"
+const FABRIKAM_NAME = "Fake Fabrikam · fakefabrikam.onmicrosoft.com"
 const TITLE = { title: "Sign in to Azure" }
 /** Its props, decoded, with the title every AzureAuth must have. */
 const props = (p: object) => Schema.decodeUnknownSync(azureAuth.props)({ ...TITLE, ...p })
@@ -81,6 +84,7 @@ describe("AzureAuth's request", () => {
       defaultMethod: Option.some("cli"),
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
       methodLooks: expect.any(Object),
+      levelFields: { tenant: "tenantId" },
       offersChange: true,
       changeFixedFor: { tenant: ["servicePrincipal"] },
     })
@@ -268,6 +272,35 @@ describe("AzureAuth's request", () => {
       { kind: "roles", roles: [{ role: "Owner" }, { role: "Reader", scope: "/" }] },
     ])
     expect(asked.methodDefaults["cli"]).toEqual({ tenantId: "contoso.onmicrosoft.com" })
+  })
+
+  // The plugin reads a value with Rust's trim: U+0085 at an end goes, and U+FEFF stays.
+  it("trims each prop as Rust's trim does, as the plugin reads it: U+0085 at an end goes and U+FEFF stays", () => {
+    const asked = request(
+      props({
+        tenantId: "\u0085contoso.onmicrosoft.com\u0085",
+        subscriptionId: "\ufeffManagement",
+        requiredRoles: [
+          { role: "\u0085Owner\u0085", scope: "\ufeff/" },
+          { role: "Reader", scope: "\u0085" },
+        ],
+        cloud: "\u0085usgovernment\u0085",
+      }),
+    )
+    expect(asked.pins).toEqual({
+      tenant: "contoso.onmicrosoft.com",
+      subscription: "\ufeffManagement",
+    })
+    expect(asked.requirements).toEqual([
+      { kind: "roles", roles: [{ role: "Owner", scope: "\ufeff/" }, { role: "Reader" }] },
+    ])
+    expect(asked.settings).toEqual({ cloud: "usgovernment" })
+  })
+
+  it("refuses a cloud with U+FEFF at an end, which the plugin does not trim", () => {
+    expect(() => props({ cloud: "\ufeffpublic" })).toThrow(
+      'it is "public" or "usgovernment": the Azure cloud the block signs in to',
+    )
   })
 
   it("declares every name the Azure plugin may set for a run, a federated token's too, and publishes identity, no credential or its folder", () => {
@@ -2281,7 +2314,7 @@ describe("AzureAuth against the fake", () => {
         { id: MANAGEMENT, name: "Fake Management" },
         { id: WORKLOAD, name: "Fake Workload" },
       ],
-      chosen: { tenant: { id: CONTOSO, name: "Fake Contoso" } },
+      chosen: { tenant: { id: CONTOSO, name: CONTOSO_NAME } },
     })
     expect(ready.credential).toMatchObject({
       _tag: "Ready",
@@ -2289,7 +2322,7 @@ describe("AzureAuth against the fake", () => {
         principal: CLIENT_ID,
         method: "service_principal",
         targets: {
-          tenant: { id: CONTOSO, name: "Fake Contoso" },
+          tenant: { id: CONTOSO, name: CONTOSO_NAME },
           subscription: { id: WORKLOAD, name: "Fake Workload" },
         },
       },
@@ -2681,7 +2714,7 @@ describe("AzureAuth against the fake", () => {
       identity: {
         principal: "fake-user@contoso.example",
         targets: {
-          tenant: { id: CONTOSO, name: "Fake Contoso" },
+          tenant: { id: CONTOSO, name: CONTOSO_NAME },
           subscription: { id: MANAGEMENT, name: "Fake Management" },
         },
       },
@@ -2763,8 +2796,8 @@ describe("AzureAuth against the fake", () => {
     expect(chosen.tenant.credential).toMatchObject({
       level: { name: "tenant" },
       options: [
-        { id: CONTOSO, name: "Fake Contoso" },
-        { id: FABRIKAM, name: "Fake Fabrikam" },
+        { id: CONTOSO, name: CONTOSO_NAME },
+        { id: FABRIKAM, name: FABRIKAM_NAME },
       ],
     })
     // Only the subscriptions in the tenant it chose.
@@ -2916,8 +2949,8 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     expect(seen.picking.credential).toMatchObject({
       level: { name: "tenant" },
       options: [
-        { id: CONTOSO, name: "Fake Contoso" },
-        { id: FABRIKAM, name: "Fake Fabrikam" },
+        { id: CONTOSO, name: CONTOSO_NAME },
+        { id: FABRIKAM, name: FABRIKAM_NAME },
       ],
       current: CONTOSO,
     })
@@ -2981,6 +3014,69 @@ describe("AzureAuth's Change tenant, against the fake", () => {
       value: "tenant",
       offered: ["subscription"],
     })
+  })
+})
+
+describe("AzureAuth, when the login it detects is in a tenant that wants the person", () => {
+  /** A user whose az login is in Fake Fabrikam, which wants multi-factor authentication. */
+  const MFA = "fake-azure-mfa-0001"
+  const DETECTING = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} />'
+
+  it("is signed out with the plugin's refusal, naming the tenant it wants the person to sign in to", async () => {
+    const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
+      ARM_CLIENT_SECRET: MFA,
+    })
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "interactionRequired",
+        interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
+      },
+    })
+  })
+
+  it("fills in, and names no tenant by, the domain the block pins the tenant by, as the plugin names it", async () => {
+    const view = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="fakefabrikam.onmicrosoft.com" />`,
+      (s) => once(s, "azure", "SignedOut"),
+      { ARM_CLIENT_SECRET: MFA },
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "interactionRequired",
+        interaction: { level: "tenant", id: "fakefabrikam.onmicrosoft.com" },
+      },
+      methods: [
+        { name: "cli", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
+        { name: "device_code", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
+        { name: "service_principal", defaults: { tenantId: "fakefabrikam.onmicrosoft.com" } },
+      ],
+    })
+    const asked = view.credential?._tag === "SignedOut" ? view.credential.lastError : undefined
+    expect(asked?.interaction).not.toHaveProperty("name")
+  })
+
+  it("names the tenant when the block pins it by its id", async () => {
+    const view = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${FABRIKAM}" />`,
+      (s) => once(s, "azure", "SignedOut"),
+      { ARM_CLIENT_SECRET: MFA },
+    )
+    expect(view.credential).toMatchObject({
+      lastError: { interaction: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" } },
+    })
+  })
+
+  it("fills each tab's Tenant ID with that tenant's id, where the person signs in to it", async () => {
+    const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
+      ARM_CLIENT_SECRET: MFA,
+    })
+    expect(view.credential?._tag === "SignedOut" && view.credential.methods).toMatchObject([
+      { name: "cli", defaults: { tenantId: FABRIKAM } },
+      { name: "device_code", defaults: { tenantId: FABRIKAM } },
+      { name: "service_principal", defaults: { tenantId: FABRIKAM } },
+    ])
   })
 })
 
@@ -3048,13 +3144,13 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       _tag: "ChoosingTarget",
       level: { name: "tenant" },
       options: [
-        { id: CONTOSO, name: "Fake Contoso" },
-        { id: FABRIKAM, name: "Fake Fabrikam" },
+        { id: CONTOSO, name: CONTOSO_NAME },
+        { id: FABRIKAM, name: FABRIKAM_NAME },
       ],
       chosen: {},
       needsSignIn: {
         id: FABRIKAM,
-        name: "Fake Fabrikam",
+        name: FABRIKAM_NAME,
         message: "Sign in to Fake Fabrikam to use it: this sign-in holds no account there.",
       },
     })
@@ -3093,7 +3189,10 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     )
     expect(seen.credential).toMatchObject({
       _tag: "ChoosingTarget",
-      needsSignIn: { id: FABRIKAM, name: "Fake[U+202E]Fab[U+0007]rikam[U+001B][2J" },
+      needsSignIn: {
+        id: FABRIKAM,
+        name: "Fake[U+202E]Fab[U+0007]rikam[U+001B][2J · fakefabrikam.onmicrosoft.com",
+      },
     })
   })
 
@@ -3319,7 +3418,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(seen.view.credential).toMatchObject({
       _tag: "ChoosingTarget",
       level: { name: "tenant" },
-      needsSignIn: { id: FABRIKAM, name: "Fake Fabrikam" },
+      needsSignIn: { id: FABRIKAM, name: FABRIKAM_NAME },
     })
     expect(seen.ready.outputs).toEqual(
       shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
@@ -3346,7 +3445,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(
       seen.states.filter((state) => state._tag === "SigningInTo" && state.waiting).at(0),
     ).toMatchObject({
-      purpose: { _tag: "Choice", level: "tenant", target: { id: FABRIKAM, name: "Fake Fabrikam" } },
+      purpose: { _tag: "Choice", level: "tenant", target: { id: FABRIKAM, name: FABRIKAM_NAME } },
       waiting: true,
     })
     // The subscriptions of the tenant it signed in to, and the choice goes on to commit.
@@ -3410,7 +3509,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       approval: expect.any(String),
       block: blockId("azure"),
       action: "SignInTo",
-      target: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
+      target: { level: "tenant", id: FABRIKAM, name: FABRIKAM_NAME },
     })
   })
 
@@ -3681,7 +3780,7 @@ describe("AzureAuth's title", () => {
 })
 
 describe("AzureAuth after the system's trust store is read again", () => {
-  it("opens its plugin again on Check again with main's CA bundle once a read found a CA, with no custom CA set, and not again when nothing changed", async () => {
+  it("opens its plugin again on each Check again, with main's CA bundle once a read found a CA, with no custom CA set", async () => {
     let file: string | undefined
     const systemTrust: SystemTrustShape = {
       // The first read finds a CA the store lacked at start.
@@ -3712,7 +3811,10 @@ describe("AzureAuth after the system's trust store is read again", () => {
       {},
       systemTrust,
     )
-    expect(seen).toEqual({ configured: [null, "/data/plugins-ca-bundle-1.pem"], started: 2 })
+    expect(seen).toEqual({
+      configured: [null, "/data/plugins-ca-bundle-1.pem", "/data/plugins-ca-bundle-1.pem"],
+      started: 3,
+    })
   })
 })
 

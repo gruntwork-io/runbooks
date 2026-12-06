@@ -514,7 +514,11 @@ describe("the app's engine", () => {
             }
           }),
         {
-          env: { AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001", RUNBOOKS_FAKE_CREDENTIALS: "1" },
+          env: {
+            AWS_ACCESS_KEY_ID: "AKIAFAKE0001",
+            AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
+            RUNBOOKS_FAKE_CREDENTIALS: "1",
+          },
           packaged,
         },
       )
@@ -556,7 +560,11 @@ describe("the app's engine", () => {
           }),
         options,
       )
-    const env = { AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001", RUNBOOKS_FAKE_CREDENTIALS: "1" }
+    const env = {
+      AWS_ACCESS_KEY_ID: "AKIAFAKE0001",
+      AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
+      RUNBOOKS_FAKE_CREDENTIALS: "1",
+    }
     // In dev mode the fake signs it in, in the state folder the engine makes for the block.
     const { session, credential } = await signIn({ env, packaged: false })
     expect(credential).toMatchObject({ _tag: "Found" })

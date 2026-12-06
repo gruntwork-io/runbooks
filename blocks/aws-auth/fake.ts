@@ -1,20 +1,37 @@
 /**
  * The fake `aws` provider's script: AWS's methods, fields and levels, as
  * the AWS plugin describes them, answered from memory, for `runbooks test`
- * and the app's dev mode (`blocks/fakes.ts`). It names one value, the
- * secret key, so a run gets AWS_SECRET_ACCESS_KEY and no other key; a
- * detection source finds a login under that name. A run gets the Default
- * Region a sign-in held as AWS_REGION, as the plugin gives it, and the
- * block's own when the sign-in held none. It refuses a Default Region or
- * SSO Region the plugin refuses, in the plugin's words. Its logins:
+ * and the app's dev mode (`blocks/fakes.ts`). A detection source finds a
+ * login as the plugin does: it holds the secret key, which names the login,
+ * and the access key id, both set and not empty, and may hold a session token
+ * and a region, which the plugin refuses when it is no region name, naming
+ * the variable it read it in: AWS_REGION, else AWS_DEFAULT_REGION. A run gets
+ * what the plugin gives it: AWS_SECRET_ACCESS_KEY, the access key id and
+ * session token a source held, or the login's own after a sign-in, and
+ * AWS_CREDENTIAL_EXPIRATION: a source's, if it is an RFC 3339 date, else the
+ * login's own when its credential expires. It gets the Default
+ * Region a sign-in held as AWS_REGION, and the region the source held, else
+ * the block's own, else us-east-1, when the sign-in held none or the login
+ * was found. It refuses what the plugin refuses, in the plugin's words: a
+ * Default Region or SSO Region that is no region name, a setting other than
+ * the block's Default Region, an env source's prefix that is not upper-case
+ * letters, digits and underscores ending in one, an account pin that is not
+ * 12 digits, an SSO Start URL that is not an https:// URL, and a field its
+ * method needs that is left out or empty, which it names with the method's
+ * other missing fields, before it checks the value of any. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
- *   user in account 111111111111 as role Admin, which it comes with.
+ *   user in account 111111111111, which it comes with, and with no role, as
+ *   an IAM user has none: its role is null, as the plugin answers for
+ *   keys, and `targets` refuses for it.
+ * - The secret key `fake-aws-role-0001`: the keys of a role session in the
+ *   same account as role Admin, as `sts assume-role` or a web identity
+ *   gives. It comes with both, and `targets` refuses for it too.
  * - AWS SSO, which opens a page and waits: a user who reaches both
  *   accounts, so the person chooses an account, then a role.
  * - Local Profile `fake-dev`: as the static key's user.
  */
-import type { FakeScript } from "@runbooks/core/credential/fake"
+import { type FakeScript, shownName } from "@runbooks/core/credential/fake"
 
 /** The longest region name the plugin takes, in bytes. */
 const MAX_REGION_LENGTH = 32
@@ -49,24 +66,87 @@ const quoted = (text: string): string =>
     .join("")}"`
 
 /**
- * The plugin's check of a region field (`Region::parse`): lower-case
+ * Why the plugin refuses `value` as a region (`Region::parse`): lower-case
  * letters, digits and hyphens, at most 32 of them, starting with a letter,
- * ending with a digit and holding a hyphen. Its refusal names the field
- * and shows the value, unless it is longer than 20 characters.
+ * ending with a digit and holding a hyphen. A value of 20 characters or
+ * fewer is shown, in quotes, and a longer one only counted.
  */
+const notARegion = (value: string): string | undefined => {
+  if (
+    value.length <= MAX_REGION_LENGTH &&
+    value.includes("-") &&
+    /^[a-z][a-z0-9-]*[0-9]$/.test(value)
+  )
+    return undefined
+  const length = Array.from(value).length
+  const shown = length <= MAX_SHOWN_LENGTH ? quoted(value) : `a ${length}-character value`
+  return `${shown} is not an AWS region name like us-east-1`
+}
+
+/** The plugin's check of a region field: its refusal names the field. */
 const regionCheck =
   (field: string) =>
   (value: string): string | undefined => {
-    if (
-      value.length <= MAX_REGION_LENGTH &&
-      value.includes("-") &&
-      /^[a-z][a-z0-9-]*[0-9]$/.test(value)
-    )
-      return undefined
-    const length = Array.from(value).length
-    const shown = length <= MAX_SHOWN_LENGTH ? quoted(value) : `a ${length}-character value`
-    return `the ${field} field is invalid: ${shown} is not an AWS region name like us-east-1`
+    const why = notARegion(value)
+    return why === undefined ? undefined : `the ${field} field is invalid: ${why}`
   }
+
+/**
+ * The plugin's check of the settings `configure` gets: it has one,
+ * `defaultRegion`, which must be a region name. Every problem is in its
+ * one refusal, joined by `; `, and a setting's name it shows only as an
+ * identifier of 64 bytes or fewer, each name once as the plugin's set holds it.
+ */
+const settingChecks = (settings: { readonly [setting: string]: string }): string | undefined => {
+  const unknown = [
+    ...new Set(
+      Object.keys(settings)
+        .filter((name) => name !== "defaultRegion")
+        .map(shownName),
+    ),
+  ].sort()
+  const region = settings["defaultRegion"]
+  const problems = [
+    ...(unknown.length === 0
+      ? []
+      : [`AWS has no setting ${unknown.join(", ")}: its only setting is defaultRegion`]),
+    ...(region === undefined || notARegion(region) === undefined
+      ? []
+      : [`settings.defaultRegion is invalid: ${notARegion(region)}`]),
+  ]
+  return problems.length === 0 ? undefined : problems.join("; ")
+}
+
+/**
+ * The plugin's check of an `env` source's prefix: upper-case letters,
+ * digits and underscores, starting with a letter and ending with an
+ * underscore. It shows the first 64 characters.
+ */
+const prefixCheck = (prefix: string): string | undefined =>
+  /^[A-Z][A-Z0-9_]*_$/.test(prefix)
+    ? undefined
+    : `the env source's prefix ${quoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
+
+/** The plugin's check of an account pin: 12 digits. It shows the first 32 characters. */
+const accountPinCheck = (id: string): string | undefined =>
+  /^[0-9]{12}$/.test(id)
+    ? undefined
+    : `the account pin is invalid: ${quoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
+
+/** The longest SSO Start URL the plugin takes, in bytes. */
+const MAX_START_URL_BYTES = 2048
+
+/**
+ * The plugin's check of the SSO Start URL: `https://` and a host, at most 2048
+ * bytes, and no white space (Unicode's, as Rust's `char::is_whitespace`).
+ */
+const startUrlCheck = (value: string): string | undefined =>
+  value.length > "https://".length &&
+  value.startsWith("https://") &&
+  new TextEncoder().encode(value).length <= MAX_START_URL_BYTES &&
+  !/\p{White_Space}/u.test(value)
+    ? undefined
+    : "the ssoStartUrl field should be your AWS access portal's https:// URL, like https://my-org.awsapps.com/start"
 
 /** The field every method has: the region a run gets when the credential names none. */
 const DEFAULT_REGION = {
@@ -78,9 +158,37 @@ const DEFAULT_REGION = {
 
 export const AWS_FAKE: FakeScript = {
   prefix: "AWS",
-  names: { token: "AWS_SECRET_ACCESS_KEY" },
+  names: {
+    token: "AWS_SECRET_ACCESS_KEY",
+    accessKeyId: "AWS_ACCESS_KEY_ID",
+    sessionToken: "AWS_SESSION_TOKEN",
+    expiresAt: "AWS_CREDENTIAL_EXPIRATION",
+  },
+  parts: { accessKeyId: { required: true }, sessionToken: { sensitive: true } },
+  readsExpiry: true,
+  sourceRegion: {
+    field: "defaultRegion",
+    env: ["AWS_REGION", "AWS_DEFAULT_REGION"],
+    values: ["AWS_REGION"],
+    refusal: (variable, value) => {
+      const why = notARegion(value)
+      return why === undefined ? undefined : `${variable}: ${why}`
+    },
+  },
   fieldNames: { defaultRegion: "AWS_REGION" },
-  fieldChecks: { defaultRegion: regionCheck("defaultRegion"), ssoRegion: regionCheck("ssoRegion") },
+  fieldDefaults: { defaultRegion: { otherwise: "us-east-1" } },
+  fieldChecks: {
+    defaultRegion: regionCheck("defaultRegion"),
+    ssoRegion: regionCheck("ssoRegion"),
+    ssoStartUrl: startUrlCheck,
+  },
+  settingChecks,
+  prefixCheck,
+  missingFields: (method, missing) => `the ${method} method needs ${missing.join(", ")}`,
+  pinChecks: {
+    account: accountPinCheck,
+    role: (name) => (name === "" ? "the role pin is empty" : undefined),
+  },
   methods: [
     {
       name: "credentials",
@@ -141,13 +249,24 @@ export const AWS_FAKE: FakeScript = {
       token: "fake-aws-secret-0001",
       principal: "arn:aws:iam::111111111111:user/fake-dev",
       kind: "user",
+      targets: { account: "111111111111", role: null },
+      fixedTargets: true,
+      values: { accessKeyId: "AKIAFAKE0001" },
+    },
+    {
+      token: "fake-aws-role-0001",
+      principal: "arn:aws:sts::111111111111:assumed-role/Admin/fake-session",
+      kind: "role",
       targets: { account: "111111111111", role: "Admin" },
+      fixedTargets: true,
+      values: { accessKeyId: "ASIAFAKE0001", sessionToken: "fake-aws-session-0001" },
     },
     {
       token: "fake-aws-sso-0001",
       principal: "fake-sso@example.com",
       kind: "user",
       lifetimeMillis: 8 * 60 * 60_000,
+      values: { accessKeyId: "ASIAFAKESSO0001", sessionToken: "fake-aws-sso-session-0001" },
     },
   ],
 }
