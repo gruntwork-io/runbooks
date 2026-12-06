@@ -128,6 +128,9 @@ export { providerWords } from "../credential/lifecycle.ts"
  */
 export { MAX_UNMET_NAME, unmetName } from "../credential/lifecycle.ts"
 
+/** Whether a sign-in method may be used: the engine offers it, and the window draws its button. */
+export { canSignInWith } from "../credential/lifecycle.ts"
+
 /**
  * The most targets a sign-in form lists at one level, and the most
  * buttons the window draws for the targets of a level it asks after.

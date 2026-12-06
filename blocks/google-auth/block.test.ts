@@ -1197,7 +1197,7 @@ describe("GoogleAuth against the fake", () => {
       })
     })
 
-    it("refuses a sign-in with no client at the plugin itself, as invalidParams, though the engine never sends one to a tab that is unavailable", async () => {
+    it("refuses a sign-in with no client at the plugin itself, as invalidParams", async () => {
       const refused = await Effect.runPromise(
         Effect.scoped(
           Effect.gen(function* () {

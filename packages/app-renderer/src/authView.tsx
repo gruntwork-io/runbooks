@@ -66,6 +66,7 @@ import {
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import {
   type BlockView,
+  canSignInWith,
   MAX_FORM_TARGETS,
   MAX_TYPED_TARGET,
   providerWords,
@@ -643,6 +644,9 @@ function MethodForm({
   const holds = (field: Method["fields"][number] | undefined): boolean =>
     field !== undefined && (field.secret ? secrets.has(field.name) : (shown(field) ?? "") !== "")
   const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
+  // Why a method can't be used, or, for one that can, what its provider says is not set up yet.
+  const unusable = canSignInWith(method) ? undefined : method.unavailable
+  const note = canSignInWith(method) ? method.unavailable : undefined
   const ready =
     levels.ready &&
     method.fields.every((field) => !field.required || holds(field)) &&
@@ -701,6 +705,11 @@ function MethodForm({
           <CodeMarkdown tree={method.look.description} inline />
         </p>
       )}
+      {note === undefined ? null : (
+        <p className="auth-provider-words" role="note">
+          <ProviderText text={note.message} />
+        </p>
+      )}
       {levels.fields}
       {method.fields.map((field) => {
         const fallback = Object.hasOwn(method.defaults, field.name)
@@ -737,7 +746,7 @@ function MethodForm({
           className="form-description"
         >{`Give one of: ${group.map((name) => labelOf(method, name)).join(", ")}.`}</p>
       ))}
-      {method.unavailable === undefined ? (
+      {unusable === undefined ? (
         <div className="block-actions">
           <Button type="submit" className={FILLED} disabled={!ready}>
             {method.look?.submit ?? "Authenticate"}
@@ -746,7 +755,7 @@ function MethodForm({
       ) : (
         <p className="form-error">
           {`${method.label} can't be used: `}
-          <ProviderText text={method.unavailable.message} />
+          <ProviderText text={unusable.message} />
         </p>
       )}
       {method.look === undefined || method.look.help.length === 0 ? null : (

@@ -139,7 +139,10 @@ export const Method = Schema.Struct({
   ),
   /**
    * Why the method cannot be used now: no `az` installed. The view still
-   * lists it, with this reason, and the engine refuses a sign-in with it.
+   * lists it, with this reason, and the engine refuses a sign-in with it,
+   * except for `notConfigured` on a method with a field to give, which the
+   * environment alone leaves unset (`canSignInWith`): the sign-in goes on,
+   * the reason is a note, and the provider refuses one still not set up.
    */
   unavailable: Schema.optionalKey(CredentialError),
 }).check(

@@ -117,6 +117,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import {
   confirmsDetected,
+  canSignInWith,
   type CredentialAction,
   EXPIRY_WARNING_MILLIS,
   type CredentialState,
@@ -432,9 +433,9 @@ const givesOwnField = (
 /**
  * The sign-in methods the block offers, as the view draws them: the block's
  * defaults filled in, never a secret field's, and its look. A method its
- * provider marks `notConfigured` is no longer unavailable when the block
- * gives it a field of its own: the provider judges it by the environment
- * alone, and the block sets it up. Any other reason stands.
+ * provider marks `notConfigured` carries no note of it when the block gives
+ * it a field of its own: the provider judges it by the environment alone,
+ * and the block sets it up. Any other reason stands.
  */
 const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<MethodView> =>
   offeredOf(info, request).map((method) => {
@@ -477,9 +478,9 @@ const signInFields = (method: MethodView, request: CredentialRequest, given: Fie
   }
 }
 
-/** The methods a sign-in may use: every one its provider does not mark unavailable. */
+/** The methods a sign-in may use (`canSignInWith`). */
 const available = (methods: ReadonlyArray<MethodView>): ReadonlyArray<MethodView> =>
-  methods.filter((method) => method.unavailable === undefined)
+  methods.filter(canSignInWith)
 
 /** A sign-in that has shown nothing yet. */
 const signingIn = (method: string): SigningIn => ({ _tag: "SigningIn", method, waiting: false })

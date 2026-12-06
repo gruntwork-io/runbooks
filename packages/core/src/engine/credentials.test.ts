@@ -4845,10 +4845,13 @@ describe("a login that cannot be used", () => {
         ...CLOUD_INFO,
         methods: CLOUD_INFO.methods.map((method) => ({
           ...method,
-          fields: [
-            ...(method.name === "keys" && !fields ? [] : method.fields),
-            { name: "region", label: "Region", required: false, secret: false },
-          ],
+          fields:
+            method.name === "keys" && !fields
+              ? []
+              : [
+                  ...method.fields,
+                  { name: "region", label: "Region", required: false, secret: false },
+                ],
           ...(method.name === "keys"
             ? { unavailable: credentialError(kind, "The keys are not set up.") }
             : {}),

@@ -123,6 +123,18 @@ export const MethodView = Schema.Struct({
 export type MethodView = typeof MethodView.Type
 
 /**
+ * Whether a sign-in may use `method`: any its provider does not mark
+ * unavailable, and one it marks `notConfigured` that has a field to give,
+ * since the provider judges that by the environment alone, and the block's
+ * fields or the person's typing may set it up. Its `unavailable` is then a
+ * note on the method, and the provider refuses a sign-in still not set up.
+ * Any other kind, and a method with no field to give, cannot be used.
+ */
+export const canSignInWith = (method: Pick<MethodView, "fields" | "unavailable">): boolean =>
+  method.unavailable === undefined ||
+  (method.unavailable.kind === "notConfigured" && method.fields.length > 0)
+
+/**
  * The most targets a sign-in form lists at one level. A provider that
  * lists more has the rest counted in `LevelChoice.optionsMore`, and the
  * person types one of them where the level takes a typed target.

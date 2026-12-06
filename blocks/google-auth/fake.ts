@@ -39,12 +39,13 @@
  * of those that is no name, are refused in the plugin's words.
  *
  * Google Sign-In needs an OAuth client: the plugin refuses a sign-in with
- * none, half of one, or a file and an id, and marks the method unavailable
+ * none, half of one, or a file and an id, and marks the method notConfigured
  * at configure while its environment holds none (GOOGLE_OAUTH_CLIENT_CREDENTIALS,
  * or GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET), whatever the
  * block's own client props say: configure sees only the environment. The
- * engine offers the method again when the block gives a client, and the
- * sign-in then carries it.
+ * engine keeps the method, with the plugin's words as a note, and its
+ * sign-in carries the client the block gives or the person types. With
+ * none, the plugin refuses it in the same words.
  *
  * Unlike the plugin, it reads no key file or client file.
  */
