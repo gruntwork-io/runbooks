@@ -946,8 +946,8 @@ const REPORT_UNIT_CHARS = JSON.stringify({ ...unplannedUnit(""), result: "failed
  *
  * `fitPlan` of the result is `fitPlan` of the whole when `heldChars` is at
  * least four times its size, which is how it is used. Nearer, they can
- * differ: a unit cut while it was the last held stays cut, though a unit
- * that comes after it sorts after it, and `fitPlan` cuts that one first.
+ * differ, because a unit cut while it was the last held stays cut, though a
+ * unit that comes later and sorts after it is one `fitPlan` cuts first.
  */
 export function mergingFileSummaries(heldChars: number): FileMerge {
   /** The units held, in order by name. */
