@@ -144,6 +144,7 @@ import {
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
 import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
+import { type PatternScope, withPatternScope } from "../domain/boilerplate/goRegex.ts"
 import { said } from "../domain/boilerplate/said.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
@@ -243,6 +244,7 @@ import {
   sectionsOf,
   outputsOf,
   restoreValues,
+  resumeValues,
   savedValuesOf,
   unreviewedOf,
   valuesOf,
@@ -1083,6 +1085,7 @@ interface BlockRead {
 const readBlocks = Effect.fnUntraced(function* (
   document: RunbookDocument,
   texts: ReadonlyMap<number, RunbookTexts>,
+  patterns: PatternScope,
 ) {
   const read = yield* Effect.forEach(document.blocks, (node): Effect.Effect<BlockRead> => {
     const none: BlockRead = { node, form: Option.none(), props: Option.none() }
@@ -1096,27 +1099,37 @@ const readBlocks = Effect.fnUntraced(function* (
         return Effect.succeed(withShownProps(document, none))
       case "form":
         return Effect.map(
-          readForm(document, node, node.block.fields(props, texts.get(node.index) ?? NO_FILES)),
+          readForm(
+            document,
+            node,
+            withPatternScope(patterns, () =>
+              node.block.fields(props, texts.get(node.index) ?? NO_FILES),
+            ),
+          ),
           (formRead) =>
             withShownProps(
               document,
               withOutputFields(document, formRead, node.block.outputs(props)),
             ),
         )
-      case "task":
+      case "task": {
+        const fields = node.block.fields
         return Effect.map(
-          node.block.fields === undefined
+          fields === undefined
             ? Effect.succeed(readProps(document, node))
             : Effect.map(
                 readForm(
                   document,
                   node,
-                  node.block.fields(props, texts.get(node.index) ?? NO_FILES),
+                  withPatternScope(patterns, () =>
+                    fields(props, texts.get(node.index) ?? NO_FILES),
+                  ),
                 ),
                 (formRead) => withShownProps(document, formRead),
               ),
           (taskRead) => withNextRunShown(document, taskRead, node, texts.get(node.index)),
         )
+      }
       case "display":
         return Effect.succeed(readProps(document, node))
     }
@@ -2488,7 +2501,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
   const tally = yield* SessionWork
-  const opening = yield* readBlocks(options.runbook.document, options.runbook.texts)
+  const opening = yield* readBlocks(
+    options.runbook.document,
+    options.runbook.texts,
+    options.runbook.patterns,
+  )
   // What the session holds of its runbook: what it opened, until it reloads (`reload`).
   let document = opening.document
   let texts = options.runbook.texts
@@ -2848,7 +2865,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const record = recordAt(slot.index)
     const { form } = record
     const values = resume?.values.get(slot.id)
-    if (values !== undefined && form !== undefined) form.now = restoreValues(form.now, values)
+    if (values !== undefined && form !== undefined) form.now = resumeValues(form.now, values)
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
     // A resumed session saved the form as it was, not as it was submitted, so that is what its latest Submit took.
@@ -5943,7 +5960,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
         const sizesBefore = storeSizes()
 
-        const read = yield* readBlocks(next.document, next.texts)
+        const read = yield* readBlocks(next.document, next.texts, next.patterns)
         const nextSlots = slotsOf(read.document)
         const nextCredentialSlots = credentialSlotsOf(nextSlots)
         const nextFileHashes = fileHashesOf(read.document)
