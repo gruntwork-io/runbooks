@@ -71,7 +71,13 @@ import {
   useState,
 } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  MAX_TYPED_TARGET,
+  markedOneLine,
+  providerWords,
+  unmetName,
+} from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   anyShown,
@@ -85,6 +91,7 @@ import { BlockLink } from "./blockLink.tsx"
 import { ICONS } from "./icons.ts"
 import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
+import { ValueNote } from "./valueNote.tsx"
 
 /** A credential block's lifecycle state: only a credential block has one. */
 type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
@@ -881,6 +888,8 @@ function Field({
           onChange={(event) => keep(event.currentTarget.value)}
         />
       )}
+      {/* What the block was given to start the box with: a sign-in's own words, not typed here. */}
+      {field.choices === undefined ? <ValueNote value={value} /> : null}
       {help}
     </div>
   )
@@ -951,8 +960,14 @@ function Picker({
               <span className="auth-picker-empty">{placeholder}</span>
             ) : (
               <span className="auth-picker-picked">
-                <span className="auth-picker-value">{picked}</span>
-                {named === undefined ? null : <span>{named.label}</span>}
+                <span className="auth-picker-value">
+                  <ScriptText text={picked} oneLine />
+                </span>
+                {named === undefined ? null : (
+                  <span>
+                    <ScriptText text={named.label} oneLine />
+                  </span>
+                )}
               </span>
             )}
             <ChevronsUpDown aria-hidden="true" />
@@ -987,13 +1002,17 @@ function Picker({
                     key={choice.value}
                     value={choice.value}
                     keywords={[choice.label]}
-                    aria-label={`${choice.value} ${choice.label}`}
+                    aria-label={markedOneLine(`${choice.value} ${choice.label}`)}
                     aria-checked={choice.value === picked}
                     onSelect={() => pick(choice.value)}
                   >
                     <CheckIcon aria-hidden="true" className="auth-picker-check" />
-                    <span className="auth-picker-value">{choice.value}</span>
-                    <span className="auth-picker-label">{choice.label}</span>
+                    <span className="auth-picker-value">
+                      <ScriptText text={choice.value} oneLine />
+                    </span>
+                    <span className="auth-picker-label">
+                      <ScriptText text={choice.label} oneLine />
+                    </span>
                   </CommandItem>
                 ))}
               </CommandList>

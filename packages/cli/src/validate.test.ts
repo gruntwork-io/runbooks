@@ -431,6 +431,28 @@ describe("the runbooks command line", () => {
     ])
   })
 
+  // What a terminal prints must hold nothing it acts on or a reader can't see.
+  it("prints each hidden character in a runbook's words, or in the path to it, as its code point", async () => {
+    runbook("syntax", '<Run id="a" a\u202Eb="1" />')
+    runbook("env", '<Run id="a" env={{ "A\u202E": "x" }} />')
+    runbook("ev\u202Eil", GOOD)
+    const run = await validate(["syntax", "env", "ev\u202Eil"])
+    expect(run.stdout).toContain("Unexpected character `[U+202E]`")
+    expect(run.stdout).toContain("(at A<U+202E>)")
+    expect(run.stdout).toContain("ev[U+202E]il/runbook.mdx: valid")
+    const refused = await validate(["no\u202Ewhere"])
+    expect(refused.stderr).toContain("no[U+202E]where")
+    for (const output of [run.stdout, run.stderr, refused.stderr])
+      expect(output).not.toMatch(/\u202E/u)
+  })
+
+  it("keeps the hidden characters out of the JSON report too, where a message quotes the runbook's words", async () => {
+    runbook("syntax", '<Run id="a" a\u202Eb="1" />')
+    const run = await validate(["syntax", "--output", "json"])
+    expect(run.stdout).not.toMatch(/\u202E/u)
+    expect(run.stdout).toContain("[U+202E]")
+  })
+
   it("prints help a person asks for on stdout", async () => {
     const run = await runCliForTest(["validate", "--help"], {
       registry: TOY_REGISTRY,

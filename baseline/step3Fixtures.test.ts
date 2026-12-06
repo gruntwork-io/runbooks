@@ -105,7 +105,7 @@ describe("step 3's fixtures", () => {
     expect(BLOCK_TESTDATA).toEqual(folders.sort())
     expect(RUNBOOKS).toEqual([
       "testdata/feature-demos/admonition",
-      ...folders.filter((folder) => folder !== "blocks/command/testdata/stop"),
+      ...folders.filter((folder) => !Object.hasOwn(LEFT_OUT, folder)),
     ])
     for (const runbook of RUNBOOKS)
       expect({
@@ -272,6 +272,7 @@ describe("the specs NOT_DRIVEN says open each fixture, read as the ledger reads 
   const FORMS: ReadonlyArray<readonly [string, string]> = [
     ["a skipped test", spec([OPENS.replace("test(", "test.skip(")])],
     ["a test.fixme", spec([OPENS.replace("test(", "test.fixme(")])],
+    ["another test focused with only", spec([OPENS, '  test.only("other", async () => {})'])],
     [
       "a test that skips itself",
       spec([OPENS.replace("{ page }) => {", "{ page }) => {\n    test.skip(true, 'later')")]),

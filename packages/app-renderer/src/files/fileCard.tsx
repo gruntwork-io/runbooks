@@ -14,6 +14,7 @@ import {
   type GeneratedFile,
   type GeneratedReview,
   LIMITS,
+  markedInvisible,
   markedOneLine,
   type RepositoryFile,
   type ReviewLines,
@@ -59,7 +60,7 @@ export function FileCard({
     <article
       className="files-card"
       id={id}
-      data-testid={`code-file-${file.path}`}
+      data-testid={`code-file-${markedOneLine(file.path)}`}
       data-change={review?._tag}
     >
       <header>
@@ -255,7 +256,9 @@ function FileText({
         </p>
       )
     case "Unreadable":
-      return <p className="files-note">{`Can't show this file: ${content.reason}`}</p>
+      return (
+        <p className="files-note">{`Can't show this file: ${markedInvisible(content.reason)}`}</p>
+      )
     default: {
       const unhandled: never = content
       throw new Error(`The panel has no view for ${JSON.stringify(unhandled)}.`)

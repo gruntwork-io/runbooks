@@ -1,0 +1,390 @@
+import { afterAll, describe, expect, it } from "bun:test"
+import { Effect, Layer } from "effect"
+import * as registry from "@runbooks/blocks"
+import * as fakeScripts from "@runbooks/blocks/fakes"
+import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
+import { INVISIBLE_CHARACTER, markedOneLine } from "@runbooks/core/document/invisible"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import type { EngineClient } from "@runbooks/core/protocol"
+import { memorySessionDatabase } from "@runbooks/core/test-utils/TestSessionDatabase"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import {
+  makeTestBoilerplate,
+  makeTestGitClient,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
+import { testBash } from "@runbooks/core/test-utils/TestBash"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { installDom } from "@runbooks/ui/test-dom"
+import { blocksIn, type HostileDocument, hostileDocuments, INVISIBLE, RUNBOOK } from "./hostile.ts"
+
+// Every block of the registry, opened in the window with a runbook that
+// hides characters in each text the block takes (hostile.ts), through the
+// real engine and the real window. A text that reaches the page with a
+// character a reader doesn't see as it is, in a text, an attribute or a
+// field's value, fails the block that drew it, by the text's label.
+
+const uninstall = installDom()
+afterAll(uninstall)
+const { App } = await import("@runbooks/app-renderer/app")
+const { makeWindowCommands } = await import("@runbooks/app-renderer/windowCommands")
+const { act, cleanup, fireEvent, render } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+const { createElement } = await import("react")
+
+const { documents, unusable } = await hostileDocuments(registry)
+/** The blocks the guard opened, each by name, in the order it did. */
+const opened: string[] = []
+/** The blocks whose document the guard ran a task of, and saw its log. */
+const ran: string[] = []
+/** The blocks whose document the guard ran a task of, and saw an output the script wrote. */
+const drewOutput: string[] = []
+
+/**
+ * What a run of any script says: a line on each stream, with characters a
+ * reader doesn't see. A script's output is the script's own text, whatever
+ * it holds.
+ */
+const RUN_LABELS = ["run.stdout", "run.stderr"]
+/**
+ * The value a script that ends well writes to each output its block
+ * declares, through `$RUNBOOK_OUTPUT`, as a real one does.
+ */
+const OUTPUT_LABEL = "run.output"
+
+/** How long the page may take to settle, and how long it must hold still to have. */
+const SETTLE_MILLIS = 8_000
+const STILL_MILLIS = 400
+/** The most pages the guard moves through in one runbook. */
+const MAX_PAGES = 12
+
+/**
+ * Whether the box `element` has a note near it that says `text`, which
+ * holds characters a reader doesn't see, by their marks: a box draws no
+ * mark, so its field says what it holds in a `data-value-note` beside it.
+ */
+function notedNear(element: Element, text: string): boolean {
+  const said = markedOneLine(text)
+  for (let near = element.parentElement; near !== null; near = near.parentElement)
+    for (const note of near.querySelectorAll("[data-value-note]"))
+      if ((note.textContent ?? "").includes(said)) return true
+  return false
+}
+
+/** Where `text` first holds a character a reader doesn't see, named by its kind, where it is and the label before it, in `found`. */
+function scanText(
+  found: Set<string>,
+  labels: ReadonlyArray<string>,
+  kind: string,
+  where: string,
+  text: string,
+  element?: Element,
+): void {
+  const match = new RegExp(INVISIBLE_CHARACTER.source, "u").exec(text)
+  if (match === null || (element !== undefined && notedNear(element, text))) return
+  const before = text.slice(0, match.index)
+  const label = labels.find((each) => before.endsWith(each))
+  found.add(`${kind} in ${where}: ${label ?? JSON.stringify(before.slice(-30))}`)
+}
+
+/** Each place in `box` that holds a character a reader doesn't see: its kind, where, and the label before it. */
+function rawIn(box: Element, labels: ReadonlyArray<string>): ReadonlyArray<string> {
+  const found = new Set<string>()
+  const scan = (kind: string, where: string, text: string, element?: Element) =>
+    scanText(found, labels, kind, where, text, element)
+  const walker = globalThis.document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const parent = node.parentElement
+    // A text box's own text is its value, which its note says.
+    const own = parent instanceof HTMLTextAreaElement ? parent : undefined
+    scan("text", `<${parent?.tagName.toLowerCase()}>`, node.textContent ?? "", own)
+  }
+  for (const element of box.querySelectorAll("*")) {
+    const name = element.tagName.toLowerCase()
+    // A value an input or a text area holds, which no mark can be drawn in, is noted beside it.
+    const holdsValue = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement
+    for (const attribute of Array.from(element.attributes))
+      scan(
+        `attribute ${attribute.name}`,
+        `<${name}>`,
+        attribute.value,
+        holdsValue && attribute.name === "value" ? element : undefined,
+      )
+    if (holdsValue) scan("value", `<${name}>`, element.value, element)
+  }
+  return [...found]
+}
+
+/** Everything `box` shows a reader of the labels: its text, attributes and values. */
+function shownIn(box: Element): string {
+  const parts = [box.textContent ?? ""]
+  for (const element of box.querySelectorAll("*")) {
+    for (const attribute of Array.from(element.attributes)) parts.push(attribute.value)
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
+      parts.push(element.value)
+  }
+  return parts.join("\n")
+}
+
+/** What the window draws of `document`, once it has opened, trusted and settled: the page's element. */
+function drawn(
+  document: HostileDocument,
+  instructionMode: boolean,
+): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
+  const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
+  // Each task runs twice, a failure and then an end that writes its outputs: `exit` is what the next spawn does.
+  const ending = { exit: 1 }
+  const scripts = testBash(files, () => ({
+    prints: [
+      { line: `${RUN_LABELS[0]}${INVISIBLE}`, source: "stdout" },
+      { line: `${RUN_LABELS[1]}${INVISIBLE}`, source: "stderr" },
+    ],
+    outputs:
+      ending.exit === 0
+        ? document.outputs.map((name) => `${name}=${OUTPUT_LABEL}${INVISIBLE}`)
+        : [],
+    exit: ending.exit,
+  }))
+  const served = serveEngine({
+    registry,
+    appVersion: "0.31.0",
+    workingFolders: "/rb",
+    stateFolders: "/state",
+    processEnvironment: {},
+  }).pipe(
+    Layer.provideMerge(testSettingsStore({ agentAccess: false, instructionMode })),
+    Layer.provideMerge(makeTestBoilerplate()),
+    Layer.provideMerge(makeTestGitClient()),
+    Layer.provideMerge(makeTestGitHubClient()),
+    Layer.provideMerge(makeTestGitLabClient()),
+    Layer.provideMerge(Layer.succeed(ProcessSpawner, scripts.spawner)),
+    Layer.provide(fakeCredentialProviders(fakeScripts)),
+    Layer.provide(testSessionStore({ database: memorySessionDatabase() })),
+    Layer.provide(Layer.succeed(FileSystem, files)),
+  )
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const client: EngineClient = yield* makeInProcessClient("person")
+      const session = yield* client.OpenSession({ path: RUNBOOK })
+      if (session._tag !== "Opened") return { raw: [`not opened: ${session._tag}`], shown: "" }
+      yield* client.TrustSession({
+        session: session.session.session,
+        hash: session.session.trust.hash,
+      })
+      // The window's own commands, as the app has them: the palette lists the runbook's pages and sections.
+      const commands = makeWindowCommands(client)
+      render(createElement(App, { engine: client, commands, version: "0.0.0" }))
+      const user = userEvent.setup()
+      const body = globalThis.document.body
+      // Settled: the page has held the same text for a moment.
+      const settle = Effect.gen(function* () {
+        let seen = ""
+        let still = 0
+        for (let waited = 0; waited < SETTLE_MILLIS && still < STILL_MILLIS; waited += 50) {
+          yield* Effect.sleep(50)
+          const now = body.textContent ?? ""
+          still = now === seen ? still + 50 : 0
+          seen = now
+        }
+      })
+      const raw = new Set<string>()
+      const shown: string[] = []
+      /** What the window draws now, a page and its portals, and its title, under `phase`. */
+      const labels = [...document.labels, ...RUN_LABELS, OUTPUT_LABEL]
+      const scan = (phase: string) => {
+        for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
+        const found = new Set<string>()
+        scanText(found, labels, "text", "document.title", globalThis.document.title)
+        for (const place of found) raw.add(`${phase}: ${place}`)
+        shown.push(shownIn(body), globalThis.document.title)
+      }
+      /** Each enabled button of the page whose name (its label, or its text) matches `name`. */
+      const buttons = (name: RegExp) =>
+        [...body.querySelectorAll("button")].filter(
+          (button) =>
+            !button.disabled && name.test(button.getAttribute("aria-label") ?? button.textContent),
+        )
+      yield* settle
+      scan("the page")
+      // A run of each task, to its end: its log, its failure and, on a second run, what it says of the outputs it wrote.
+      const { blocks } = yield* client.GetSession({ session: session.session.session })
+      const tasks = blocks.filter(
+        (block) => block.class === "task" && block.actions.includes("run"),
+      )
+      for (const exit of [1, 0]) {
+        ending.exit = exit
+        for (const task of tasks)
+          yield* client
+            .RunBlock({ session: session.session.session, block: task.block })
+            .pipe(
+              Effect.andThen(
+                client.WaitForBlock({ session: session.session.session, block: task.block }),
+              ),
+              Effect.ignore,
+            )
+        yield* settle
+        scan(exit === 0 ? "after a run that ended well" : "after a run")
+      }
+      // What a click draws that the page doesn't: an Iframe's page, which the person asks for.
+      for (const load of buttons(/^Load page$/u)) {
+        yield* Effect.promise(() => user.click(load))
+        yield* settle
+        scan("a page loaded")
+      }
+      // Contents, a menu in a portal, and each page after the first, with the links and bar buttons that name the one before.
+      for (const contents of buttons(/^Contents$/u)) {
+        yield* Effect.promise(() => user.click(contents))
+        yield* settle
+        scan("the Contents menu")
+        yield* Effect.promise(() => user.keyboard("{Escape}"))
+      }
+      for (let page = 2; page <= MAX_PAGES; page++) {
+        const [next] = buttons(/^Next /u)
+        if (next === undefined) break
+        yield* Effect.promise(() => user.click(next))
+        yield* settle
+        scan(`page ${page}`)
+      }
+      // The command palette is a portal outside the page: each list of choices it has, searched for by its noun, shows them all.
+      act(() => commands.setPalette(true))
+      yield* settle
+      const nouns = commands
+        .commands({ ...commands.now(), ...commands.published.get() })
+        .flatMap((command) => (command._tag === "Choices" ? [command.noun] : []))
+      for (const noun of nouns) {
+        const search = body.querySelector("[cmdk-input]")
+        if (search !== null) fireEvent.change(search, { target: { value: noun } })
+        yield* settle
+        scan("the command palette")
+      }
+      const result = { raw: [...raw], shown: shown.join("\n") }
+      cleanup()
+      return result
+    }).pipe(Effect.scoped, Effect.provide(served)),
+  )
+}
+
+/** What the window draws of `document` in each mode: the page, and instruction mode, which says each block's condition and shows its script. */
+async function drawnInBothModes(document: HostileDocument) {
+  const page = await drawn(document, false)
+  const instructions = await drawn(document, true)
+  return {
+    raw: [
+      ...page.raw.map((place) => `the page: ${place}`),
+      ...instructions.raw.map((place) => `instruction mode: ${place}`),
+    ],
+    shown: `${page.shown}\n${instructions.shown}`,
+  }
+}
+
+/** The runbook's own prose, each part with a label that names it. */
+const PROSE_LABELS = [
+  "prose.heading",
+  "prose.paragraph",
+  "prose.link",
+  "prose.footnote",
+  "prose.code",
+  "prose.item",
+  "prose.table",
+  "prose.quote",
+  "prose.summary",
+]
+const h = (label: string) => `${label}${INVISIBLE}`
+const PROSE = `---
+title: ${h("prose.title")}
+---
+
+# ${h("prose.heading")}
+
+A paragraph ${h("prose.paragraph")}, a [link](https://example.com/${h("prose.link")} "${h("prose.link")}") and a note[^${h("prose.footnote")}].
+
+[^${h("prose.footnote")}]: The note ${h("prose.footnote")}
+
+\`code ${h("prose.code")}\`
+
+- item ${h("prose.item")}
+
+| a${h("prose.table")} | b |
+|---|---|
+| ${h("prose.table")} | c |
+
+> quote ${h("prose.quote")}
+
+<details><summary>summary ${h("prose.summary")}</summary>body</details>
+`
+
+describe("a runbook that hides characters in its own prose", () => {
+  it("draws none of them as it is", async () => {
+    const { raw, shown } = await drawnInBothModes({
+      block: registry.Command,
+      fixture: "prose",
+      files: { [RUNBOOK]: PROSE },
+      folders: [],
+      labels: PROSE_LABELS,
+      ownLabels: PROSE_LABELS.length,
+      outputs: [],
+    })
+    expect(raw).toEqual([])
+    expect(PROSE_LABELS.filter((label) => shown.includes(label))).toEqual(PROSE_LABELS)
+  }, 60_000)
+})
+
+describe("a runbook that hides characters in every text a block takes", () => {
+  it("has a document to open for each block in the registry, each fixture of which parses", () => {
+    expect(unusable).toEqual([])
+    expect(documents.map(({ block }) => block.name).sort()).toEqual(
+      blocksIn(registry)
+        .map(({ name }) => name)
+        .sort(),
+    )
+    for (const { block, labels } of documents)
+      expect({ block: block.name, hostile: labels.length > 0 }).toEqual({
+        block: block.name,
+        hostile: true,
+      })
+  })
+
+  it.each(documents.map((document) => ({ ...document, name: document.block.name })))(
+    "draws none of $name's texts with a character a reader doesn't see as it is",
+    async (document) => {
+      opened.push(document.block.name)
+      const { raw, shown } = await drawnInBothModes(document)
+      if (RUN_LABELS.every((label) => shown.includes(label))) ran.push(document.block.name)
+      if (shown.includes(OUTPUT_LABEL)) drewOutput.push(document.block.name)
+      expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
+        block: document.block.name,
+        fixture: document.fixture,
+        raw: [],
+      })
+      // One that reaches a page is found by its label, or the guard looked at nothing.
+      expect({
+        block: document.block.name,
+        drawn: document.labels.filter((label) => shown.includes(label)).length > 0,
+      }).toEqual({ block: document.block.name, drawn: true })
+    },
+    60_000,
+  )
+})
+
+describe("the guard", () => {
+  it("ran the scripts of the blocks that run one, and drew their logs", () => {
+    expect(ran).toEqual(expect.arrayContaining(["Command", "Check"]))
+  })
+
+  it("ran the scripts of the blocks that declare an output, and drew what they wrote to it", () => {
+    expect(drewOutput).toEqual(expect.arrayContaining(["Command", "Check"]))
+  })
+
+  it("opened each block in the registry, by name, and only those", () => {
+    expect([...opened].sort()).toEqual(
+      blocksIn(registry)
+        .map(({ name }) => name)
+        .sort(),
+    )
+  })
+})

@@ -333,6 +333,40 @@ describe("the common auth view", () => {
     expect(region === undefined ? undefined : Redacted.value(region)).toBe("us-west-2")
   })
 
+  it("writes each character a reader doesn't see in a picker's value, name and rows as its code point, where a provider's words or a default holds some, and signs in with the value as it is", async () => {
+    const user = userEvent.setup()
+    const { none: _none, ...withoutNone } = PICKER
+    const hostile = {
+      ...withoutNone,
+      choices: [
+        { value: "a\u202Eb", label: "L\u200Bx" },
+        { value: "c", label: "C\u2066" },
+      ],
+    }
+    const regions = {
+      ...CREDENTIALS,
+      defaults: { defaultRegion: "a\u202Eb" },
+      look: {
+        help: [],
+        fields: { defaultRegion: { placeholder: "Select region...", picker: hostile } },
+      },
+    }
+    drawn({ _tag: "SignedOut", methods: [regions, SSO], defaultMethod: "credentials" })
+    const picker = screen.getByRole("combobox", { name: "Default Region" })
+    expect(picker.textContent).toBe("aU+202EbLU+200Bx")
+    await user.click(picker)
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "aU+202EbLU+200Bx",
+      "cCU+2066",
+    ])
+    // A row is named, for a screen reader, by its value and name as marks.
+    expect(
+      screen.getAllByRole("option").map((option) => option.getAttribute("aria-label")),
+    ).toEqual(["a[U+202E]b L[U+200B]x", "c C[U+2066]"])
+    // Nothing drawn is the character: a hidden input holds the value as it is sent, and its note says it.
+    expect(document.body.textContent).not.toMatch(/[\u202E\u200B\u2066]/u)
+  })
+
   it("opens a picker with nothing searched for, whether its last search ended in Escape or in a pick", async () => {
     const user = userEvent.setup()
     const { none: _none, ...withoutNone } = PICKER

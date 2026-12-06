@@ -171,6 +171,8 @@ export const testFileSystem = (
               isDirectory: false,
               mtime: new Date(),
               mode: modeOf(at, 0o644),
+              // Each file is its own, as no hard link is made here.
+              identity: Option.some(at),
             })
           : dirs.has(at)
             ? Effect.succeed({
@@ -179,6 +181,7 @@ export const testFileSystem = (
                 isDirectory: true,
                 mtime: new Date(),
                 mode: modeOf(at, 0o755),
+                identity: Option.some(at),
               })
             : Effect.fail(new FileNotFoundError({ path }))
       }),

@@ -4,6 +4,7 @@ import { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
+import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
 import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
@@ -43,6 +44,7 @@ const viewOf = (
         readonly action: string
         readonly answer?: { readonly choice: string; readonly does: string }
         readonly nextRunVersion?: string
+        readonly nextFilesVersion?: string
       }
     | undefined,
   rest: Record<string, unknown> = {},
@@ -99,6 +101,7 @@ function page(
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    nextFiles: NO_NEXT_FILES,
     sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
@@ -159,6 +162,16 @@ describe("an agent's request in its block's frame", () => {
     cleanup()
     page(viewOf(RUN))
     expect(request()?.textContent).not.toContain("already there")
+  })
+
+  it("says an agent's Update writes the changes the block shows, and nothing once a file there changes", () => {
+    page(viewOf({ ...RUN, nextFilesVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }))
+    expect(request()?.textContent).toContain(
+      "It writes the changes Update shows below. If a file there changes before you approve, it writes nothing, and the block shows the change.",
+    )
+    cleanup()
+    page(viewOf(RUN))
+    expect(request()?.textContent).not.toContain("Update shows")
   })
 
   it.each([

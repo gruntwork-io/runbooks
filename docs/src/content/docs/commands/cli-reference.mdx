@@ -58,6 +58,8 @@ The paths are the same as for `runbooks test`.
 
 A runbook with warnings and no errors is valid. The first path that names nothing, or a runbook that can't be read, stops the command, and the report holds the runbooks checked before it.
 
+A runbook's own words reach a terminal, so `text` writes each character a reader doesn't see in them, such as one that reverses the text after it (U+202E), as its code point, `[U+202E]`. That holds for a message, the path of a runbook, a test's name, a failed step's log, whose colors stay, and each line of the log that `runbooks test` streams to stderr when it prints every step's log, colors kept. A name a message quotes, such as an `env` variable's, is put in quotes with each such character written as `<U+202E>`, and cut at 60 characters. `json` and `junit` are data for programs: a message there marks only what Runbooks quotes of the runbook, and a test's name, a log and the other words stay as written.
+
 ## `runbooks mcp`
 
 Serves the MCP tools on stdio until the client closes stdin, then exits `0`. A message over 4 MiB closes the connection, and it exits `2`. [AI agents (MCP)](/commands/mcp/) covers the tools and how to connect an agent.
@@ -232,7 +234,7 @@ Both reports give each runbook's configuration errors and warnings the same way.
 | `_tag` | `ConfigError` or `ConfigWarning`. |
 | `code` | The kind of problem, such as `duplicateId` or `unknownProp`. |
 | `message` | What is wrong, for a person. |
-| `location` | Where it is: the `file`, the `span` from `start` to `end`, each a `line` and a `column` counted from 1, and the `block` (its `tag` and `id`, which an error cuts at 60 characters with `…` after, as its message does) and `prop` when there is one. |
+| `location` | Where it is: the `file`, the `span` from `start` to `end`, each a `line` and a `column` counted from 1, and the `block` (its `tag` and `id`, each cut at 60 characters with `…` after, in an error and in a warning, as a message cuts a name) and `prop` when there is one. |
 | `expected` | What was expected, for an error, such as `a block id`. |
 | `received` | The kind of value that was given, for an error: text, a number, a list, an object, true, false or null. Never the value itself, as a prop may hold a secret. |
 | `suggestion` | The likely fix. For a `deprecatedProp` warning, the `envFrom` that replaces the old props. Otherwise the nearest name, such as a block id or prop name, chosen from at most 500 candidates: with more, there is none. |

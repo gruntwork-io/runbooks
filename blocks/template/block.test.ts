@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { RE2JS } from "re2js"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
@@ -8,7 +8,16 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type { BlockView, DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  type DocumentBlock,
+  type EngineClient,
+  Forbidden,
+  type NextFiles,
+  LIMITS,
+  type SessionId,
+  type SettingsChange,
+} from "@runbooks/core/protocol"
 import {
   BoilerplateRenderer,
   type BoilerplateRendererShape,
@@ -90,6 +99,8 @@ interface Rendered {
   readonly variables: Record<string, unknown>
   /** The template's files, by their path in its folder, as the renderer found them. */
   readonly files: Record<string, string>
+  /** The same files' bytes, in hex, and their permission bits. */
+  readonly copied: Record<string, { readonly hex: string; readonly mode: number }>
   /** The folder the render may read, which holds the template's. */
   readonly readRoot: string | undefined
   /** The files in `readRoot`, by their path in it. */
@@ -106,6 +117,12 @@ const lookup = (variables: Record<string, unknown>, at: string): string | undefi
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
+/** A render that never ends while `when` holds of its variables, and how many were stopped. */
+interface Hang {
+  readonly when: (variables: Record<string, unknown>) => boolean
+  stopped: number
+}
+
 /**
  * The boilerplate CLI, stood in for over the in-memory file system: each file
  * in the template folder but its config, with each `{{ .a.b }}` filled in, at
@@ -118,6 +135,7 @@ const renderer = (
   fails?: string,
   links: Readonly<Record<string, string>> = {},
   linkTable: Record<string, string> = {},
+  hangs?: Hang,
 ) => {
   const calls: Rendered[] = []
   const shape: BoilerplateRendererShape = {
@@ -137,8 +155,26 @@ const renderer = (
           })
         const files = yield* filesIn(templateDir)
         const read = readRoot === undefined ? files : yield* filesIn(readRoot)
-        calls.push({ templateDir, outputDir, variables, files, readRoot, read })
+        const copied: Rendered["copied"] = {}
+        for (const entry of yield* Stream.runCollect(fs.walk(templateDir)).pipe(Effect.orDie))
+          if (entry.isFile) {
+            const bytes = yield* Effect.orDie(fs.readFileBuffer(entry.path))
+            const { mode } = yield* Effect.orDie(fs.stat(entry.path))
+            copied[entry.relativePath] = {
+              hex: Buffer.from(bytes).toString("hex"),
+              mode: Option.getOrElse(mode, () => 0),
+            }
+          }
+        calls.push({ templateDir, outputDir, variables, files, copied, readRoot, read })
         if (fails !== undefined) return yield* new RenderError({ message: fails })
+        if (hangs?.when(variables) === true)
+          return yield* Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                hangs.stopped++
+              }),
+            ),
+          )
         const fill = (text: string) =>
           text.replaceAll(
             /\{\{\s*\.([\w.]+)\s*\}\}/g,
@@ -166,6 +202,8 @@ interface Session {
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   /** What the reader `block` shows of the values it reads. */
   readonly shown: (block: string) => Effect.Effect<string | undefined, unknown>
+  /** A client of an agent's, on the same engine. */
+  readonly agent: EngineClient
 }
 
 interface Options {
@@ -175,12 +213,16 @@ interface Options {
   readonly trust?: boolean
   /** The renderer fails, with this message. */
   readonly renderFails?: string
+  /** The renderer never ends a render while `when` holds, until it is stopped. */
+  readonly renderHangs?: Hang
   /** The renderer renders these symbolic links too, each by its path in the output folder to the path it leads to. */
   readonly renderLinks?: Readonly<Record<string, string>>
   /** The saved sessions: a second session on the same one resumes the first. */
   readonly database?: MemorySessionDatabase
   /** The file system: a second session on the same one sees what the first wrote. */
   readonly fs?: FileSystemShape
+  /** The settings, as a person set them. */
+  readonly settings?: SettingsChange
 }
 
 /** The folders that hold `files`, each path's parents, down from `/rb`. */
@@ -211,11 +253,18 @@ const withSession = <A>(
 ): Promise<A> => {
   const linkTable: Record<string, string> = {}
   const fs = options.fs ?? fileSystemOf(runbook, options.files, linkTable)
-  const { shape, calls } = renderer(fs, options.renderFails, options.renderLinks, linkTable)
+  const { shape, calls } = renderer(
+    fs,
+    options.renderFails,
+    options.renderLinks,
+    linkTable,
+    options.renderHangs,
+  )
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const client = yield* makeInProcessClient("person")
+        const agent = yield* makeInProcessClient("agent")
         const opened = yield* client.OpenSession({ path: RUNBOOK })
         if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
         const { session, trust } = opened.session
@@ -225,6 +274,7 @@ const withSession = <A>(
         const view = (block: string) => client.GetBlock(target(block))
         return yield* use({
           client,
+          agent,
           session,
           blocks: document.blocks,
           warnings: document.warnings,
@@ -257,7 +307,7 @@ const withSession = <A>(
           }),
         ),
         Effect.provide(testCredentialProviders({}, [])),
-        Effect.provide(testSettingsStore()),
+        Effect.provide(testSettingsStore(options.settings)),
         Effect.provide(testSessionStore({ database: options.database ?? memorySessionDatabase() })),
         Effect.provide(makeTestSpawner()),
         Effect.provide(makeTestGitClient()),
@@ -275,6 +325,24 @@ const errorsOf = (blocks: ReadonlyArray<DocumentBlock>): ReadonlyArray<unknown> 
       ? [[block.id, block.errors.map((e: ConfigError) => [e.code, e.message])]]
       : [],
   )
+
+/**
+ * The block's next files, once the engine has rendered them
+ * (`ShownView.nextFiles`), and `done` holds of them.
+ */
+const nextFilesOf = (s: Session, block: string, done: (got: NextFiles) => boolean = () => true) =>
+  Effect.gen(function* () {
+    const at = s.blocks.findIndex(({ id }) => id === block)
+    for (let tries = 0; tries < 5000; tries++) {
+      const view = yield* s.client.GetSession({ session: s.session })
+      if (view.shown.find((shown) => shown.index === at)?.nextFiles?._tag === "Rendered") {
+        const got = yield* s.client.GetNextFiles({ session: s.session, block: blockId(block) })
+        if (done(got)) return got
+      }
+      yield* Effect.sleep("1 millis")
+    }
+    return yield* Effect.die(new Error(`${block} never showed the next files asked for.`))
+  })
 
 const VPC_CONFIG = [
   "variables:",
@@ -345,7 +413,7 @@ describe("Template's contract", () => {
     expect(fields).toEqual(["VpcName", "CidrBlock", "Environment"])
   })
 
-  it("is a task whose run is Generate, a step that provides values, with no outputs", async () => {
+  it("is a task whose run is Generate, then Update once it has run, a step that provides values, with no outputs", async () => {
     const [block, view] = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
       (s) => Effect.all([Effect.succeed(s.blocks.find(({ id }) => id === "vpc")), s.view("vpc")]),
@@ -357,7 +425,7 @@ describe("Template's contract", () => {
       step: true,
       effects: ["files"],
     })
-    expect(asTask(view).labels).toEqual({ run: "Generate", running: "Generating" })
+    expect(asTask(view).labels).toEqual({ run: "Generate", running: "Generating", again: "Update" })
   })
 
   it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {
@@ -691,6 +759,30 @@ describe("Template's contract", () => {
     )
   })
 
+  it("quotes the name of a file that reads a key of a field that isn't a map as a path is quoted: marked, and cut at 1,024 characters", async () => {
+    const odd = "templates/vpc/a\u202Eb\nc.tf"
+    const long = `templates/vpc/${"n".repeat(2_000)}.tf`
+    for (const [file, quoted] of [
+      [odd, "templates/vpc/a<U+202E>b<U+000A>c.tf"],
+      [long, `templates/vpc/${"n".repeat(1_024 - "templates/vpc/".length)}…`],
+    ] as const) {
+      const errors = await withSession(
+        '<Template id="vpc" path="templates/vpc" />',
+        (s) =>
+          Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml": VPC_CONFIG,
+            [file]: 'env = "{{ .inputs.Environment.name }}"\n',
+          },
+        },
+      )
+      expect(errors.map((e) => e.code)).toEqual(["badProp"])
+      const start = `${quoted}, a file <Template id="vpc"> names, reads`
+      expect(errors[0]?.message.slice(0, start.length)).toBe(start)
+    }
+  })
+
   it("reports a key of a field that isn't a map once, where it is first written: the first file by name, its first line", async () => {
     const errors = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
@@ -710,21 +802,22 @@ describe("Template's contract", () => {
     ])
   })
 
-  // The template's own form wins a variable both it and a form `inputsId` names
-  // have, as the render takes it (`valueSourcesOf`), so the wait looks at that one.
+  // The form its `inputsId` names wins a variable both it and the template's own form have: the
+  // template shows its value, read-only, and renders it, so the wait looks at that one.
   describe("a variable both its own form and a form its inputsId names have", () => {
     const variable = (def: string) =>
       `  - name: Owner\n    type: string\n${def === "" ? "" : `    default: ${def}\n`}`
     const team = (def: string) =>
       `<Form id="team">\n\`\`\`yaml\n- name: Owner\n  type: string\n${def === "" ? "" : `  default: ${def}\n`}\`\`\`\n</Form>`
-    /** The template's status as it opens, then once `entered` is its own, and what it renders. */
+    /** The template's status as it opens, then once `entered` is the other form's, and what it renders. */
     const withTemplate = (own: string, other: string, entered?: string) =>
       withSession(
         [team(other), '<Template id="vpc" path="templates/vpc" inputsId="team" />'].join("\n\n"),
         (s) =>
           Effect.gen(function* () {
             const opened = statusOf(yield* s.view("vpc"))
-            if (entered !== undefined) yield* s.set("vpc", { Owner: entered })
+            if (entered !== undefined) yield* s.set("team", { Owner: entered })
+            yield* s.run("team")
             const then = statusOf(yield* s.view("vpc"))
             yield* s.run("vpc")
             return [opened, then, s.renders[0]?.variables.inputs] as const
@@ -737,21 +830,57 @@ describe("Template's contract", () => {
         },
       )
 
-    it("waits on its own form's empty field, though the other form has a value", async () => {
-      const [opened, then, inputs] = await withTemplate("", "from-team", "ana")
+    it("waits on the other form's empty field, though its own form has a default", async () => {
+      const [opened, then, inputs] = await withTemplate("from-own", "", "ana")
       expect(opened).toEqual({
         _tag: "Blocked",
-        by: [{ _tag: "EmptyInput", block: blockId("vpc"), input: "Owner" }],
+        by: [{ _tag: "EmptyInput", block: blockId("team"), input: "Owner" }],
       })
       expect(then).toEqual({ _tag: "Idle" })
-      // The render takes the own form's, once it has one.
+      // The render takes the other form's, once it has a value.
       expect(inputs).toEqual({ Owner: "ana" })
     })
 
-    it("does not wait on the other form's empty field, when its own form has a value", async () => {
-      const [opened, , inputs] = await withTemplate("from-own", "")
+    it("does not wait on its own form's empty field, when the other form has a value", async () => {
+      const [opened, , inputs] = await withTemplate("", "from-team")
       expect(opened).toEqual({ _tag: "Idle" })
-      expect(inputs).toEqual({ Owner: "from-own" })
+      expect(inputs).toEqual({ Owner: "from-team" })
+    })
+
+    it("reads a key of the other form's map field, though its own form's field is a string", async () => {
+      const errors = await withSession(
+        [
+          '<Form id="team">\n```yaml\n- name: Owner\n  type: map\n  default:\n    name: ana\n```\n</Form>',
+          '<Template id="vpc" path="templates/vpc" inputsId="team" />',
+        ].join("\n\n"),
+        (s) =>
+          Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml": "variables:\n  - name: Owner\n    type: string\n",
+            "templates/vpc/main.tf": 'o = "{{ .inputs.Owner.name }}"\n',
+          },
+        },
+      )
+      expect(errors.map((e) => e.message)).toEqual([])
+    })
+
+    it("still refuses a key of a field that is no map in the other form, which is the form that gives the value", async () => {
+      const errors = await withSession(
+        [team("ana"), '<Template id="vpc" path="templates/vpc" inputsId="team" />'].join("\n\n"),
+        (s) =>
+          Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml":
+              "variables:\n  - name: Owner\n    type: map\n    default:\n      name: x\n",
+            "templates/vpc/main.tf": 'o = "{{ .inputs.Owner.name }}"\n',
+          },
+        },
+      )
+      expect(errors.map((e) => e.message).join("\n")).toMatch(
+        /Owner is a string field of <Form id="team">/,
+      )
     })
   })
 
@@ -797,6 +926,7 @@ describe("Template's contract", () => {
         values: new Map([["Name\u202e", Redacted.make<FieldValue>("x")]]),
         outputs: new Map(),
         files: new Map(),
+        fileBytes: new Map(),
       },
     )
     const why =
@@ -897,6 +1027,33 @@ describe("Template's Generate", () => {
     })
   })
 
+  it("gives a boilerplate.yaml whose options have labels to the CLI as a boilerplate.yml with their values", async () => {
+    const labelled = [
+      "variables:",
+      "  - name: Size",
+      "    type: enum",
+      "    options:",
+      "      - value: s",
+      "        label: Small",
+      "      - value: l",
+      "        label: Large",
+      "    default: s",
+    ].join("\n")
+    const files = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.map(s.run("vpc"), () => s.renders[0]?.files),
+      {
+        files: {
+          "templates/vpc/boilerplate.yaml": labelled,
+          "templates/vpc/size.txt": "{{ .Size }}",
+        },
+      },
+    )
+    expect(Object.keys(files ?? {}).sort()).toEqual(["boilerplate.yml", "size.txt"])
+    expect(files?.["boilerplate.yml"]).toContain("- s\n")
+    expect(files?.["boilerplate.yml"]).not.toContain("label")
+  })
+
   it("gives the renderer the folders its dependencies render from, beside its own too, each at its path in the runbook's folder", async () => {
     const render = await withSession(
       '<Template id="unit" path="templates/unit" />',
@@ -937,7 +1094,7 @@ describe("Template's Generate", () => {
     expect(text).toBe('name = "main"\ncidr = "10.0.0.0/16"\n')
   })
 
-  it("reads the forms its inputsId names, then its own, which wins a name both have, and the outputs its files read, a sensitive one too", async () => {
+  it("reads the forms its inputsId names, then its own, a name both have the read form's, and the outputs its files read, a sensitive one too", async () => {
     const variables = await withSession(
       [
         '<Publish id="account" secret="s3cret" />',
@@ -959,14 +1116,177 @@ describe("Template's Generate", () => {
         },
       },
     )
+    // net's own Environment is vpc's: the other block's value wins, read-only.
     expect(variables).toEqual({
       VpcName: "edge",
       CidrBlock: "10.0.0.0/16",
-      Environment: "dev",
-      inputs: { VpcName: "edge", CidrBlock: "10.0.0.0/16", Environment: "dev" },
+      Environment: "prod",
+      inputs: { VpcName: "edge", CidrBlock: "10.0.0.0/16", Environment: "prod" },
       // Not `account.account`: no file reads it.
       outputs: { account: { token: "s3cret" } },
     })
+  })
+
+  it("shows a variable its form shares with a form its inputsId names as that form's value, read-only, and takes no value typed in it", async () => {
+    const [before, refused, after] = await withSession(
+      [
+        '<Template id="vpc" path="templates/vpc" />',
+        '<Template id="net" path="templates/net" inputsId="vpc" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const environment = (block: string) =>
+            Effect.map(s.view(block), (view) =>
+              asTask(view).fields?.find((field) => field.name === "Environment"),
+            )
+          yield* s.set("vpc", { Environment: "prod" })
+          const shown = yield* environment("net")
+          const typed = yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("net"),
+            values: { Environment: "dev" },
+          })
+          yield* s.set("vpc", { Environment: "dev" })
+          return [shown, typed.rejected, yield* environment("net")] as const
+        }),
+      {
+        files: {
+          ...VPC,
+          "templates/net/boilerplate.yml":
+            "variables:\n  - name: Environment\n    default: staging\n",
+          "templates/net/net.tf": "{{ .Environment }}",
+        },
+      },
+    )
+    expect(before).toMatchObject({
+      value: { _tag: "Shown", value: "prod" },
+      readOnly: "inherited",
+      reviewed: true,
+    })
+    expect(before?.default).toBeUndefined()
+    expect(refused).toEqual({
+      Environment:
+        '"Environment" is read-only: its value comes from a form the block reads (`inputsId`).',
+    })
+    expect(after?.value).toEqual({ _tag: "Shown", value: "dev" })
+  })
+
+  it("tells the window, in its events, the value of a variable it shares with a form its inputsId names each time that form's value changes", async () => {
+    const shown = await withSession(
+      [
+        '<Template id="vpc" path="templates/vpc" />',
+        '<Template id="net" path="templates/net" inputsId="vpc" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { Environment: "prod" })
+          const page = yield* s.client.ReadEvents({ session: s.session, timeoutMillis: 0 })
+          // The fields the window last had for `net`, as it draws them from the event log.
+          const fields = page.events.flatMap(({ event }) =>
+            event._tag === "FieldsChanged" && event.block === blockId("net") ? [event.fields] : [],
+          )
+          return fields.at(-1)?.find((field) => field.name === "Environment")?.value
+        }),
+      {
+        files: {
+          ...VPC,
+          "templates/net/boilerplate.yml":
+            "variables:\n  - name: Environment\n    default: staging\n",
+          "templates/net/net.tf": "{{ .Environment }}",
+        },
+      },
+    )
+    expect(shown).toEqual({ _tag: "Shown", value: "prod" })
+  })
+
+  it("gives the renderer each file of its template byte for byte, with its permission bits as the file has them", async () => {
+    const fs = fileSystemOf('<Template id="t" path="templates/t" />', {
+      "templates/t/boilerplate.yml": "variables: []\n",
+      "templates/t/logo.png": "",
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* fs.rm("/rb/templates/t/logo.png")
+        yield* fs.writeFile("/rb/templates/t/logo.png", Buffer.from([0x89, 0x00, 0xff, 0x0a]))
+        yield* fs.writeFile("/rb/templates/t/run.sh", "echo hi\n", { mode: 0o755 })
+        // A key, a file its owner may only read, and one its group may write: the CLI keeps each as it is.
+        yield* fs.writeFile("/rb/templates/t/id.key", "key\n", { mode: 0o600 })
+        yield* fs.writeFile("/rb/templates/t/ro.txt", "ro\n", { mode: 0o444 })
+        yield* fs.writeFile("/rb/templates/t/shared.txt", "shared\n", { mode: 0o664 })
+      }),
+    )
+    const copied = await withSession(
+      '<Template id="t" path="templates/t" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("t")
+          return s.renders[0]?.copied
+        }),
+      { fs },
+    )
+    const hex = (text: string) => Buffer.from(text).toString("hex")
+    expect(copied).toEqual({
+      "boilerplate.yml": { hex: hex("variables: []\n"), mode: 0o644 },
+      "logo.png": { hex: "8900ff0a", mode: 0o644 },
+      "run.sh": { hex: hex("echo hi\n"), mode: 0o755 },
+      "id.key": { hex: hex("key\n"), mode: 0o600 },
+      "ro.txt": { hex: hex("ro\n"), mode: 0o444 },
+      "shared.txt": { hex: hex("shared\n"), mode: 0o664 },
+    })
+  })
+
+  const TOOK_TOO_LONG = `The template took over ${LIMITS.previewTimeLimitMillis / 1000} seconds to render, so Runbooks stopped it.`
+  /** A render of VpcName "slow" hangs, the first `times` of them. */
+  const slow = (times: number): Hang => {
+    let left = times
+    return { when: (variables) => variables["VpcName"] === "slow" && left-- > 0, stopped: 0 }
+  }
+
+  it("stops a render past the command preview's time limit, and fails the run, writing nothing", async () => {
+    // The run's render hangs. The next files' render, which the engine
+    // starts once the block has run, even to a failure, doesn't.
+    const hang = slow(1)
+    const [status, generated, took] = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { VpcName: "slow" })
+          const started = performance.now()
+          const ended = yield* s.run("vpc")
+          return [ended, yield* s.fs.exists(generatedOf(s)), performance.now() - started] as const
+        }),
+      { files: VPC, renderHangs: hang },
+    )
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: { _tag: "TaskFailed", message: TOOK_TOO_LONG },
+    })
+    expect(generated).toBe(false)
+    expect(hang.stopped).toBe(1)
+    // Not before the limit: a timer may fire a millisecond or so early.
+    expect(took).toBeGreaterThan(LIMITS.previewTimeLimitMillis - 50)
+  })
+
+  it("stops the next files' render past the command preview's time limit, and shows why", async () => {
+    const hang = slow(1)
+    const shown = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          yield* s.set("vpc", { VpcName: "slow" })
+          for (let tries = 0; tries < 5000; tries++) {
+            const view = yield* s.client.GetSession({ session: s.session })
+            const next = view.shown.find(({ index }) => index === 0)?.nextFiles
+            if (next?._tag === "Failed") return next
+            yield* Effect.sleep("1 millis")
+          }
+          return undefined
+        }),
+      { files: VPC, renderHangs: hang },
+    )
+    expect(shown).toEqual({ _tag: "Failed", message: TOOK_TOO_LONG })
+    expect(hang.stopped).toBe(1)
   })
 
   it("fails with the renderer's reason, writing nothing, when the template cannot be rendered", async () => {
@@ -1328,9 +1648,163 @@ describe("Template's Generate", () => {
   })
 })
 
+describe("Template's Update", () => {
+  /** A template whose file is named by its environment, beside one that is not. */
+  const NAMED = {
+    "templates/vpc/boilerplate.yml": VPC_CONFIG,
+    "templates/vpc/main.tf": 'name = "{{ .VpcName }}"\n',
+    "templates/vpc/{{ .Environment }}.tfvars": "env\n",
+  }
+
+  /** Runs `block` with `version`, as Update does, and gives what RunBlock answered and its status once it ends. */
+  const update = (s: Session, block: string, version: NextFiles["version"]) =>
+    Effect.gen(function* () {
+      const target = { session: s.session, block: blockId(block) }
+      const answer = yield* s.client.RunBlock({
+        ...target,
+        nextFilesVersion: version,
+      })
+      const ended = yield* s.client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+      return [answer, statusOf(ended.block)] as const
+    })
+
+  it("shows, once Generate ran, the files a changed value adds, changes and removes, writes none of them, and Update writes exactly those", async () => {
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          const out = (file: string) => `/work/${s.session}/generated/${file}`
+          expect((yield* nextFilesOf(s, "vpc")).files).toEqual([])
+          yield* s.set("vpc", { VpcName: "edge", Environment: "prod" })
+          const next = yield* nextFilesOf(s, "vpc", (got) => got.files.length > 0)
+          expect(
+            next.files.map(({ path: file, change, diff }) => [
+              file,
+              change,
+              diff._tag === "Lines" ? diff.lines.map(({ kind, text }) => `${kind} ${text}`) : diff,
+            ]),
+          ).toEqual([
+            ["dev.tfvars", "deleted", ["deletion env"]],
+            ["main.tf", "modified", ['deletion name = "main"', 'addition name = "edge"']],
+            ["prod.tfvars", "created", ["addition env"]],
+          ])
+          // Nothing written yet.
+          expect([
+            yield* s.fs.readFile(out("main.tf")),
+            yield* s.fs.exists(out("dev.tfvars")),
+            yield* s.fs.exists(out("prod.tfvars")),
+          ]).toEqual(['name = "main"\n', true, false])
+          const [answer, status] = yield* update(s, "vpc", next.version)
+          expect([answer._tag, status]).toEqual(["Started", { _tag: "Done", outcome: "success" }])
+          expect([
+            yield* s.fs.readFile(out("main.tf")),
+            yield* s.fs.exists(out("dev.tfvars")),
+            yield* s.fs.readFile(out("prod.tfvars")),
+          ]).toEqual(['name = "edge"\n', false, "env\n"])
+          expect(asTask(yield* s.view("vpc")).files).toEqual([
+            { path: out("main.tf"), change: "modified" },
+            { path: out("prod.tfvars"), change: "created" },
+            { path: out("dev.tfvars"), change: "deleted" },
+          ])
+          // Nothing to change after it.
+          expect(
+            (yield* nextFilesOf(s, "vpc", (got) => got.version !== next.version)).files,
+          ).toEqual([])
+        }),
+      { files: NAMED },
+    )
+  })
+
+  it("never writes over a file a person edited after the diff was shown: Update is refused, and the diff shows the edit as what it writes over", async () => {
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          yield* nextFilesOf(s, "vpc")
+          yield* s.set("vpc", { VpcName: "edge" })
+          const shown = yield* nextFilesOf(s, "vpc", (got) => got.files.length > 0)
+          const main = `/work/${s.session}/generated/main.tf`
+          yield* s.fs.writeFile(main, 'name = "main"\n# mine\n')
+          const [refused] = yield* update(s, "vpc", shown.version)
+          expect(refused).toEqual({ _tag: "Refused", reason: { _tag: "NextFilesChanged" } })
+          expect(yield* s.fs.readFile(main)).toBe('name = "main"\n# mine\n')
+          const again = yield* nextFilesOf(s, "vpc", (got) => got.version !== shown.version)
+          expect(again.files[0]?.diff).toEqual({
+            _tag: "Lines",
+            lines: [
+              { kind: "deletion", text: 'name = "main"' },
+              { kind: "deletion", text: "# mine" },
+              { kind: "addition", text: 'name = "edge"' },
+            ],
+          })
+          expect((yield* update(s, "vpc", again.version))[0]._tag).toBe("Started")
+          expect(yield* s.fs.readFile(main)).toBe('name = "edge"\n')
+        }),
+      { files: { ...NAMED, "templates/vpc/{{ .Environment }}.tfvars": "" } },
+    )
+  })
+
+  it("lists a file past `maxNextFileBytes` with no lines, as one that changes", async () => {
+    const large = "x".repeat(LIMITS.maxNextFileBytes)
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          yield* nextFilesOf(s, "vpc")
+          yield* s.set("vpc", { VpcName: "edge" })
+          const next = yield* nextFilesOf(s, "vpc", (got) => got.files.length > 0)
+          expect(next.files.map(({ path: file, diff }) => [file, diff._tag])).toEqual([
+            ["big.txt", "TooLarge"],
+            ["main.tf", "Lines"],
+          ])
+        }),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": VPC_CONFIG,
+          "templates/vpc/main.tf": 'name = "{{ .VpcName }}"\n',
+          "templates/vpc/big.txt": `{{ .VpcName }}${large}`,
+        },
+      },
+    )
+  })
+
+  it("shows an agent where the engine is and no file, refuses it GetNextFiles, and lets it Update over the files as Template wrote them", async () => {
+    await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          const target = { session: s.session, block: blockId("vpc") }
+          yield* s.agent.ConfirmValues(target)
+          expect((yield* s.agent.RunBlock(target))._tag).toBe("Started")
+          yield* s.agent.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+          yield* s.agent.SetValues({ ...target, values: { VpcName: "s3cret-name" } })
+          const next = yield* nextFilesOf(s, "vpc", (got) => got.files.length > 0)
+          const seen = yield* s.agent.GetSession({ session: s.session })
+          expect(seen.shown.find(({ index }) => index === 0)?.nextFiles).toEqual({
+            _tag: "Rendered",
+            version: next.version,
+          })
+          expect(JSON.stringify(seen)).not.toContain("s3cret-name")
+          expect(yield* Effect.flip(s.agent.GetNextFiles(target))).toEqual(
+            new Forbidden({ command: "GetNextFiles", origin: "agent", reason: "personOnly" }),
+          )
+          expect((yield* s.agent.RunBlock(target))._tag).toBe("Started")
+          yield* s.agent.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+          expect(yield* s.fs.readFile(`/work/${s.session}/generated/main.tf`)).toBe(
+            'name = "s3cret-name"\n',
+          )
+        }),
+      { files: NAMED, settings: { agentAccess: true, confirmAgentRuns: false } },
+    )
+  })
+})
+
 // A resumed session with a generated Template rendered again on open,
 // hooks included, with no click.
-describe("Template renders only when a person or an agent runs it", () => {
+describe("Template writes only when a person or an agent runs it", () => {
   it("renders nothing when the runbook opens, nor before it is trusted", async () => {
     const [renders, status] = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
@@ -1341,7 +1815,7 @@ describe("Template renders only when a person or an agent runs it", () => {
     expect(status).toEqual({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] })
   })
 
-  it("renders nothing when a session it generated in comes back, until it runs in this one", async () => {
+  it("writes nothing when a session it generated in comes back, and shows a hand edit since as what Update writes over, until it runs in this one", async () => {
     const runbook = '<Template id="vpc" path="templates/vpc" />'
     const fs = fileSystemOf(runbook, VPC)
     const database = memorySessionDatabase()
@@ -1351,27 +1825,91 @@ describe("Template renders only when a person or an agent runs it", () => {
         Effect.gen(function* () {
           yield* s.set("vpc", { VpcName: "edge" })
           yield* s.run("vpc")
-          return { renders: s.renders.length, session: s.session }
+          // Nothing to change once it ran.
+          const next = yield* nextFilesOf(s, "vpc")
+          return { renders: s.renders.length, session: s.session, next: next.files }
         }),
       { fs, database },
     )
     const main = `/work/${first.session}/generated/main.tf`
     // Someone edits the generated file between the two starts.
     await Effect.runPromise(fs.writeFile(main, "edited by hand\n"))
-    const [renders, again, text] = await withSession(
+    const [renders, again, ran, text] = await withSession(
       runbook,
       (s) =>
         Effect.gen(function* () {
+          const next = yield* nextFilesOf(s, "vpc")
+          const kept = yield* s.fs.readFile(main)
           const before = s.renders.length
           yield* s.run("vpc")
-          return [before, s.renders.length, yield* s.fs.readFile(main)] as const
+          return [next, kept, s.renders.length - before, yield* s.fs.readFile(main)] as const
         }),
       { fs, database },
     )
-    expect(first.renders).toBe(1)
-    expect(renders).toBe(0)
-    expect(again).toBe(1)
+    // The first session's run, then its render of what Update would write.
+    expect([first.renders, first.next]).toEqual([2, []])
+    expect(renders.files).toEqual([
+      {
+        path: "main.tf",
+        change: "modified",
+        additions: 2,
+        deletions: 1,
+        diff: {
+          _tag: "Lines",
+          lines: [
+            { kind: "deletion", text: "edited by hand" },
+            { kind: "addition", text: 'name = "edge"' },
+            { kind: "addition", text: 'cidr = "10.0.0.0/16"' },
+          ],
+        },
+      },
+    ])
+    expect(again).toBe("edited by hand\n")
+    expect(ran).toBeGreaterThanOrEqual(1)
     expect(text).toBe('name = "edge"\ncidr = "10.0.0.0/16"\n')
+  })
+
+  it("lets an agent Update, in a session that comes back, over the files it generated as they were, and refuses it OutputChanged over a hand edit since", async () => {
+    const runbook = '<Template id="vpc" path="templates/vpc" />'
+    const fs = fileSystemOf(runbook, VPC)
+    const database = memorySessionDatabase()
+    const settings: SettingsChange = { agentAccess: true, confirmAgentRuns: false }
+    const first = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { VpcName: "edge" })
+          yield* s.run("vpc")
+          return s.session
+        }),
+      { fs, database, settings },
+    )
+    const main = `/work/${first}/generated/main.tf`
+    const [untouched, edited, text] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const target = { session: s.session, block: blockId("vpc") }
+          const wait = s.agent.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+          /** An agent's Update with `VpcName`, once what it would write rendered. */
+          const update = (VpcName: string) =>
+            Effect.gen(function* () {
+              yield* s.agent.SetValues({ ...target, values: { VpcName } })
+              yield* wait
+              return yield* s.agent.RunBlock(target)
+            })
+          yield* s.agent.ConfirmValues(target)
+          const started = yield* update("core")
+          yield* wait
+          yield* s.fs.writeFile(main, "edited by hand\n")
+          const refused = yield* update("spoke")
+          return [started, refused, yield* s.fs.readFile(main)] as const
+        }),
+      { fs, database, settings },
+    )
+    expect(untouched._tag).toBe("Started")
+    expect(edited).toEqual({ _tag: "Refused", reason: { _tag: "OutputChanged" } })
+    expect(text).toBe("edited by hand\n")
   })
 })
 

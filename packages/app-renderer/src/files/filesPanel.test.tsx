@@ -1,6 +1,13 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
-import { BlockView, DocumentView, LIMITS, SessionId, Settings } from "@runbooks/core/protocol"
+import {
+  BlockView,
+  DocumentView,
+  LIMITS,
+  markedOneLine,
+  SessionId,
+  Settings,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import type { Colourer } from "./colourer.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
@@ -258,6 +265,30 @@ describe("the Files panel", () => {
     Reflect.deleteProperty(navigator, "clipboard")
   })
 
+  it("draws a file's text with each hidden character in it as a mark, and says why a file can't be shown in words that hold none", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          text("a.txt", "echo \u202Ehi\u200B\n"),
+          {
+            ...text("b.sh", ""),
+            content: { _tag: "Unreadable", reason: "No such file: b\u202E.sh" },
+          },
+        ],
+      },
+    })
+    const card = await screen.findByTestId("code-file-a.txt")
+    expect(
+      Array.from(card.querySelectorAll("mark.next-run-invisible"), (mark) => mark.textContent),
+    ).toEqual(["U+202E", "U+200B"])
+    expect(card.querySelector(".files-text")?.textContent).toBe("echo U+202EhiU+200B\n")
+    expect(screen.getByTestId("code-file-b.sh").textContent).toContain(
+      "Can't show this file: No such file: b[U+202E].sh",
+    )
+    expect(document.body.innerHTML).not.toMatch(/[\u202E\u200B]/u)
+  })
+
   it("marks each invisible character, tab and line break in a file's name, in its card's header and in the tree, and copies the name as it is", async () => {
     const written: string[] = []
     Object.defineProperty(navigator, "clipboard", {
@@ -267,7 +298,9 @@ describe("the Files panel", () => {
     const odd = "in\u202Efra\u200Bx\ty\nz.sh"
     const long = "a\u200B".repeat(2_000)
     await shown({ generated: { folder: FOLDER, files: [text(odd, "echo\n"), text(long, "x\n")] } })
-    const card = await screen.findByTestId(`code-file-${odd}`, { normalizer: (id) => id })
+    const card = await screen.findByTestId(`code-file-${markedOneLine(odd)}`, {
+      normalizer: (id) => id,
+    })
     const path = card.querySelector(".files-card-path")
     const item = within(tree()).getAllByRole("treeitem")[1]
     const name = item?.querySelector(":scope > span")
@@ -281,7 +314,9 @@ describe("the Files panel", () => {
     await userEvent.click(within(card).getByRole("button", { name: "Copy file path" }))
     expect(written).toEqual([odd])
     // A name of 2,000 runs draws 1,000 marks, then says the rest isn't drawn, in its card and its tree item.
-    const longCard = screen.getByTestId(`code-file-${long}`, { normalizer: (id) => id })
+    const longCard = screen.getByTestId(`code-file-${markedOneLine(long)}`, {
+      normalizer: (id) => id,
+    })
     const longItem = within(tree()).getAllByRole("treeitem")[0]
     expect(
       [longCard.querySelector(".files-card-path"), longItem?.querySelector(":scope > span")].map(
@@ -1944,6 +1979,41 @@ describe("a card's syntax colours", () => {
     expect(screen.getByTestId("code-file-big.tf").querySelector(".files-text")?.textContent).toBe(
       big,
     )
+  })
+
+  it("draws each hidden character in a coloured text as a mark that says where it is in the file, and keeps the colours around it", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [text("hidden.tf", 'name =\u200B "a\u202Eb" # note\u200B\u200B\nnum = 3\u2066\n')],
+      },
+    })
+    await screen.findByTestId("code-file-hidden.tf")
+    await colours()
+    const card = screen.getByTestId("code-file-hidden.tf")
+    expect(card.querySelector('.files-text[data-colour="coloured"]')).not.toBeNull()
+    const drawnMarks = Array.from(card.querySelectorAll("mark.next-run-invisible"))
+    expect(drawnMarks.map((mark) => mark.textContent)).toEqual([
+      "U+200B",
+      "U+202E",
+      "U+200B ×2",
+      "U+2066",
+    ])
+    // Where a person finds each in the file, not in the token it sits in.
+    expect(drawnMarks.map((mark) => mark.getAttribute("title"))).toEqual([
+      "An invisible character, U+200B, at line 1, column 7",
+      "An invisible character, U+202E, at line 1, column 11",
+      "2 invisible characters, each U+200B, from line 1, column 21",
+      "An invisible character, U+2066, at line 2, column 8",
+    ])
+    // The string and the comment stay coloured around their marks.
+    expect(tokens("hidden.tf", "string").join("")).toBe('"ab"')
+    expect(tokens("hidden.tf", "comment").join("")).toBe("# note")
+    expect(tokens("hidden.tf", "number")).toEqual(["3"])
+    expect(card.querySelector(".files-text")?.textContent).toBe(
+      'name =U+200B "aU+202Eb" # noteU+200B ×2\nnum = 3U+2066\n',
+    )
+    expect(document.body.innerHTML).not.toMatch(/[\u200B\u202E\u2066]/u)
   })
 })
 

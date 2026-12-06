@@ -53,7 +53,11 @@
  *   which the engine refuses once the block's next run is another, and
  *   the frame says so and draws the new one. While an agent's run of it
  *   waits for the person's approval, its request draws it instead
- *   (`approvalRequest.tsx`). A task's default
+ *   (`approvalRequest.tsx`). A task that renders its output shows, once
+ *   it has run, what its next run would write (`ShownView.nextFiles`,
+ *   `nextFilesView.tsx`) above its buttons, and its run names the files
+ *   shown, or is not offered while they are on their way or would change
+ *   nothing. A task's default
  *   draws today's buttons for its class, each off while the engine doesn't
  *   offer its action (`BlockView.actions`, `buttonsFor`), and a run on while
  *   only the block's own fields hold it (`BlockView.runNeedsInput`), whose
@@ -148,6 +152,8 @@ import {
   fieldLabel,
   type IconName,
   type Instruction,
+  markedInvisible,
+  markedOneLine,
   type NextRun,
   type OutputView,
   type QuestionView,
@@ -169,6 +175,7 @@ import {
   useBlockView,
   useHidden,
   useInstructionMode,
+  useNextFiles,
   useSessionFolder,
   useShown,
 } from "./following.ts"
@@ -178,6 +185,7 @@ import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
 import { LogView } from "./logs/logView.tsx"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
+import { NextFilesView, updateOffer } from "./nextFilesView.tsx"
 import { filesOf, NextRunView } from "./nextRun.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
@@ -577,7 +585,12 @@ export function BlockFrame({
     setWasDone(done)
     setOpened(false)
   }
-  const folded = folds && done && !opened
+  // An agent's Update waits for the person to approve the changes the block shows: they stay in sight.
+  const folded =
+    folds &&
+    done &&
+    !opened &&
+    !(approval?.action === "run" && approval.nextFilesVersion !== undefined)
   // Nothing hides in instruction mode: each block says its condition instead.
   const condition = instructionMode && block._tag === "Configured" ? showWhenOf(block) : undefined
   // For a block that reads view data: its latest read's state, or None before the engine sends one,
@@ -627,7 +640,7 @@ export function BlockFrame({
         </>
       )}
       {condition === undefined ? null : (
-        <p className="block-condition">{`Only when ${describeShowCondition(condition)}:`}</p>
+        <p className="block-condition">{`Only when ${markedOneLine(describeShowCondition(condition))}:`}</p>
       )}
       {view === undefined || approval === undefined ? null : (
         <ApprovalRequest
@@ -734,6 +747,7 @@ export function BlockFrame({
                     session={session}
                     values={shown?.values}
                     viewData={shown?.viewData}
+                    nextFiles={shown?.nextFiles}
                   >
                     {children}
                   </Body>
@@ -1305,6 +1319,7 @@ function Body({
   session,
   values,
   viewData,
+  nextFiles,
   children,
 }: {
   readonly block: Configured
@@ -1338,6 +1353,8 @@ function Body({
   readonly values: ShownView["values"]
   /** What the engine last read for its view (`ShownView.viewData`), for a block that declares it. */
   readonly viewData: ShownView["viewData"]
+  /** What its next run would write (`ShownView.nextFiles`), for a task that renders its output. */
+  readonly nextFiles: ShownView["nextFiles"]
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
@@ -1437,7 +1454,8 @@ function Body({
               }
               act={act}
               tell={tell}
-              run={runLabel(task)}
+              run={runLabel(task, nextFiles)}
+              nextFiles={nextFiles}
             />
             {held}
           </div>
@@ -1525,6 +1543,31 @@ interface Action {
 }
 
 /**
+ * A task's run button as its next files offer it (`updateOffer`): as it
+ * is, waiting, gone, or naming the files shown.
+ */
+function runButtonFor(
+  button: Action,
+  offer: ReturnType<typeof updateOffer>,
+): ReadonlyArray<Action> {
+  if (button.request._tag !== "RunBlock") return [button]
+  switch (offer._tag) {
+    case "Run":
+      return [button]
+    case "Waiting":
+      return [{ ...button, off: true }]
+    case "Nothing":
+      return []
+    case "Update":
+      return [{ ...button, request: { _tag: "RunBlock", nextFilesVersion: offer.version } }]
+    default: {
+      const unhandled: never = offer
+      throw new Error(`The task view has no button for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/**
  * What a task's run is called, on its button and in its status while it
  * runs, unless its block says. The status adds "...", as today's
  * "Running..." does.
@@ -1536,14 +1579,20 @@ function runWords(view: ViewOf<"task"> | undefined): TaskLabels {
   return view?.labels ?? RUN_WORDS
 }
 
+/** Whether the task's run has ended, done or failed: not one that is idle, running or awaited. */
+const hasEnded = (view: ViewOf<"task"> | undefined): boolean =>
+  view?.status._tag === "Done" || view?.status._tag === "Failed"
+
 /**
  * What a task's run button says: its run word, or once a run has ended,
  * done or failed, its word for another (`TaskLabels.again`) if it has one.
+ * A task that renders its output also says it while it shows its next
+ * files (`ShownView.nextFiles`), as after a reset: what it wrote is there,
+ * so its run is an update of it.
  */
-function runLabel(view: ViewOf<"task"> | undefined): string {
+function runLabel(view: ViewOf<"task"> | undefined, nextFiles: ShownView["nextFiles"]): string {
   const words = runWords(view)
-  const ended = view?.status._tag === "Done" || view?.status._tag === "Failed"
-  return ended ? (words.again ?? words.run) : words.run
+  return hasEnded(view) || nextFiles !== undefined ? (words.again ?? words.run) : words.run
 }
 
 /** What a default view's run and reset buttons say. */
@@ -1698,7 +1747,8 @@ interface ButtonLook {
 }
 
 /**
- * A task's default view: what it waits for, and its buttons, or the
+ * A task's default view: what its next run would write, for one that
+ * renders its output, what it waits for, and its buttons, or the
  * question its run asks in their place (`BlockView.question`). Its log
  * and outputs are at the block's foot (`Foot`).
  */
@@ -1709,6 +1759,7 @@ function TaskView({
   act,
   tell,
   run,
+  nextFiles,
 }: {
   readonly view: ViewOf<"task"> | undefined
   /** What it waits for, drawn above its buttons, as today's (`Blockers`). */
@@ -1720,13 +1771,23 @@ function TaskView({
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** Its run button's label (`runLabel`). */
   readonly run: string
+  /** What its next run would write (`ShownView.nextFiles`), for a task that renders its output. */
+  readonly nextFiles: ShownView["nextFiles"]
 }) {
+  const read = useNextFiles(view?.block, nextFiles)
+  const offer = updateOffer(nextFiles, read, hasEnded(view))
   return (
     <>
+      <NextFilesView state={nextFiles} shown={read} />
       {/* Until the engine says which it takes, none. */}
       {blockers}
       {view === undefined ? null : view.question === undefined ? (
-        <Actions buttons={buttonsFor(view, row, { ...LABELS.task, run })} act={act} />
+        <Actions
+          buttons={buttonsFor(view, row, { ...LABELS.task, run }).flatMap((button) =>
+            runButtonFor(button, offer),
+          )}
+          act={act}
+        />
       ) : (
         // A question about another subject, or from another asker, starts over: open, and focused anew.
         <BlockQuestion
@@ -1998,9 +2059,11 @@ function OutputValue({
         <dd>
           <span
             className="block-output-value"
-            title={shown !== value || value.length > SHOWN_CHARS ? value : undefined}
+            title={
+              shown !== value || value.length > SHOWN_CHARS ? markedInvisible(value) : undefined
+            }
           >
-            {shown}
+            <ScriptText text={shown} />
           </span>
           <button
             type="button"

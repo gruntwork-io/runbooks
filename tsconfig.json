@@ -8,6 +8,7 @@
     { "path": "./scripts/cli" },
     { "path": "./scripts/docs" },
     { "path": "./scripts/source" },
+    { "path": "./scripts/author-text" },
     { "path": "./scripts/test-files" },
     { "path": "./blocks/core" },
     { "path": "./blocks" },
