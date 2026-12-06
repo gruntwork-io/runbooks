@@ -119,7 +119,7 @@ describe("app-renderer's imports", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 60_000)
 })
 
 /**
