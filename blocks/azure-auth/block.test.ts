@@ -61,6 +61,9 @@ const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, AzureAuth: azureAuth }
 
 const blockId = Schema.decodeSync(BlockId)
+/** A tenant's name in a list, as the plugin writes it with Azure's display name and domain: both, with a dot between. */
+const CONTOSO_NAME = "Fake Contoso · fakecontoso.onmicrosoft.com"
+const FABRIKAM_NAME = "Fake Fabrikam · fakefabrikam.onmicrosoft.com"
 const TITLE = { title: "Sign in to Azure" }
 /** Its props, decoded, with the title every AzureAuth must have. */
 const props = (p: object) => Schema.decodeUnknownSync(azureAuth.props)({ ...TITLE, ...p })
@@ -2234,7 +2237,7 @@ describe("AzureAuth against the fake", () => {
         { id: MANAGEMENT, name: "Fake Management" },
         { id: WORKLOAD, name: "Fake Workload" },
       ],
-      chosen: { tenant: { id: CONTOSO, name: "Fake Contoso" } },
+      chosen: { tenant: { id: CONTOSO, name: CONTOSO_NAME } },
     })
     expect(ready.credential).toMatchObject({
       _tag: "Ready",
@@ -2242,7 +2245,7 @@ describe("AzureAuth against the fake", () => {
         principal: CLIENT_ID,
         method: "service_principal",
         targets: {
-          tenant: { id: CONTOSO, name: "Fake Contoso" },
+          tenant: { id: CONTOSO, name: CONTOSO_NAME },
           subscription: { id: WORKLOAD, name: "Fake Workload" },
         },
       },
@@ -2634,7 +2637,7 @@ describe("AzureAuth against the fake", () => {
       identity: {
         principal: "fake-user@contoso.example",
         targets: {
-          tenant: { id: CONTOSO, name: "Fake Contoso" },
+          tenant: { id: CONTOSO, name: CONTOSO_NAME },
           subscription: { id: MANAGEMENT, name: "Fake Management" },
         },
       },
@@ -2716,8 +2719,8 @@ describe("AzureAuth against the fake", () => {
     expect(chosen.tenant.credential).toMatchObject({
       level: { name: "tenant" },
       options: [
-        { id: CONTOSO, name: "Fake Contoso" },
-        { id: FABRIKAM, name: "Fake Fabrikam" },
+        { id: CONTOSO, name: CONTOSO_NAME },
+        { id: FABRIKAM, name: FABRIKAM_NAME },
       ],
     })
     // Only the subscriptions in the tenant it chose.
@@ -2869,8 +2872,8 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     expect(seen.picking.credential).toMatchObject({
       level: { name: "tenant" },
       options: [
-        { id: CONTOSO, name: "Fake Contoso" },
-        { id: FABRIKAM, name: "Fake Fabrikam" },
+        { id: CONTOSO, name: CONTOSO_NAME },
+        { id: FABRIKAM, name: FABRIKAM_NAME },
       ],
       current: CONTOSO,
     })
@@ -3001,13 +3004,13 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       _tag: "ChoosingTarget",
       level: { name: "tenant" },
       options: [
-        { id: CONTOSO, name: "Fake Contoso" },
-        { id: FABRIKAM, name: "Fake Fabrikam" },
+        { id: CONTOSO, name: CONTOSO_NAME },
+        { id: FABRIKAM, name: FABRIKAM_NAME },
       ],
       chosen: {},
       needsSignIn: {
         id: FABRIKAM,
-        name: "Fake Fabrikam",
+        name: FABRIKAM_NAME,
         message:
           "Fake Fabrikam has no account in this sign-in: sign in to it to list its subscriptions.",
       },
@@ -3130,7 +3133,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(seen.view.credential).toMatchObject({
       _tag: "ChoosingTarget",
       level: { name: "tenant" },
-      needsSignIn: { id: FABRIKAM, name: "Fake Fabrikam" },
+      needsSignIn: { id: FABRIKAM, name: FABRIKAM_NAME },
     })
     expect(seen.ready.outputs).toEqual(
       shown({ AZURE_TENANT_ID: FABRIKAM, AZURE_SUBSCRIPTION_ID: FABRIKAM_PROD }),
@@ -3157,7 +3160,7 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(
       seen.states.filter((state) => state._tag === "SigningInTo" && state.waiting).at(0),
     ).toMatchObject({
-      purpose: { _tag: "Choice", level: "tenant", target: { id: FABRIKAM, name: "Fake Fabrikam" } },
+      purpose: { _tag: "Choice", level: "tenant", target: { id: FABRIKAM, name: FABRIKAM_NAME } },
       waiting: true,
     })
     // The subscriptions of the tenant it signed in to, and the choice goes on to commit.
