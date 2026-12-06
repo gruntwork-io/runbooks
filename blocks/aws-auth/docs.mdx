@@ -56,6 +56,20 @@ The block opens on `defaultTab`, which `methods` must list, or else on the first
 
 `methods` doesn't change [credential detection](#credential-detection): keys the block finds in the environment or a block's outputs aren't tied to a tab, so it still takes them. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a login it signed in with only while it still offers that method.
 
+### Profiles that take their keys from where Runbooks runs
+
+An assume-role profile with `credential_source` takes the keys it assumes its role with from the place the setting names. **Local Profile** signs in with it from the instance, container or environment Runbooks runs in:
+
+| `credential_source` | The keys come from |
+|---------------------|--------------------|
+| `Ec2InstanceMetadata` | The EC2 instance's metadata service |
+| `EcsContainer` | The container credentials endpoint |
+| `Environment` | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the environment Runbooks started in. The profile is refused, with a message that names both, when the environment lacks either |
+
+The instance and container endpoints are the ones the environment names, such as `AWS_EC2_METADATA_SERVICE_ENDPOINT`, `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_CONTAINER_AUTHORIZATION_TOKEN`, or the default ones. Calls to them never go through a proxy, as they are the machine's own, and the role's own call to AWS does. Any other `credential_source` is refused, with a message that names these three.
+
+On a laptop, which is none of those places, a profile with `Ec2InstanceMetadata` or `EcsContainer` fails after a short wait: its endpoint refuses the connection or can't be reached, and the error names the profile.
+
 ## Props
 
 {/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
