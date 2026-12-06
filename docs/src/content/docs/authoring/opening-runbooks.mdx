@@ -42,7 +42,7 @@ The prompt, "Make sure you trust this runbook", lists each block that declares w
 | render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
 | list the folders under its root folder | `<DirPicker>` |
 
-Each line names the block's tag, its `id` and its `title`, such as "`<Command>` deploy (Deploy the app) may run commands and scripts on this computer." Give each block a `title` that says what it does: the prompt is where the reader decides.
+Each line names the block's tag, its `id` and its `title` in quotation marks, such as "`<Command>` deploy “Deploy the app” may run commands and scripts on this computer." The title is the runbook author's text, so the prompt quotes it and marks any invisible character in it. Give each block a `title` that says what it does: the prompt is where the reader decides.
 
 - **Trust covers what the reader was shown.** It is for the runbook and every file its blocks name, such as scripts and templates, as they were when the prompt showed them. If one changes before the click, nothing is trusted, and the prompt lists what the runbook holds now.
 - **Runbooks remembers it.** Opening the runbook again resumes its [session](/commands/sessions/) trusted, while the runbook and its files are unchanged. After a change, the reader is asked again, and each block whose text or files changed starts over.

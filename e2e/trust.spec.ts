@@ -79,7 +79,8 @@ test.describe("the trust prompt", () => {
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     const block = page.getByRole("region", { name: "<Command> block" })
     await expect(prompt.getByRole("listitem")).toHaveText([
-      "<Command> setup (Literal title) may run commands and scripts on this computer.",
+      // The title is quoted (<q>): its quote marks are the page's, not text.
+      "<Command> setup Literal title may run commands and scripts on this computer.",
     ])
     await expect(block.getByText("Waiting for you to trust this runbook.")).toBeVisible()
 
