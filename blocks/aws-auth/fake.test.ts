@@ -250,3 +250,68 @@ describe("the AWS fake's values for a run", () => {
     })
   })
 })
+
+describe("the AWS fake's expiry from a source", () => {
+  const expiryOf = async (held: string) => {
+    const { session } = await openFake(AWS_FAKE, {
+      environment: {
+        AWS_ACCESS_KEY_ID: "AKIASOURCE",
+        AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001",
+        AWS_CREDENTIAL_EXPIRATION: held,
+      },
+    })
+    const detected = (await session.detect([{ kind: "env" }])) as {
+      result: { identity?: { expiresAt?: string } }
+    }
+    const env = (await session.call("env", {})) as {
+      result: { expiresAt?: string; values: ReadonlyArray<{ name: string; value: string }> }
+    }
+    return {
+      identity: detected.result.identity?.expiresAt,
+      env: env.result.expiresAt,
+      value: env.result.values.find(({ name }) => name === "AWS_CREDENTIAL_EXPIRATION")?.value,
+    }
+  }
+
+  it("keeps the offset and the nanoseconds a source writes, in the form the plugin writes them", async () => {
+    for (const [held, written] of [
+      ["2099-01-01T00:00:00+05:00", "2099-01-01T00:00:00+05:00"],
+      ["2099-01-01T00:00:00.123456789-08:00", "2099-01-01T00:00:00.123456789-08:00"],
+      ["2099-01-01T00:00:00.1234567890Z", "2099-01-01T00:00:00.123456789Z"],
+      ["2099-01-01T00:00:00.50+00:00", "2099-01-01T00:00:00.5Z"],
+      ["2099-01-01t00:00:00-00:00", "2099-01-01T00:00:00Z"],
+      ["2099-01-01T00:00:00+23:59", "2099-01-01T00:00:00+23:59"],
+    ] as const)
+      expect(await expiryOf(held)).toEqual({ identity: written, env: written, value: written })
+  })
+
+  it("takes a space where the T is, and a leap day", async () => {
+    expect(await expiryOf("2096-02-29 12:30:00z")).toEqual({
+      identity: "2096-02-29T12:30:00Z",
+      env: "2096-02-29T12:30:00Z",
+      value: "2096-02-29T12:30:00Z",
+    })
+  })
+
+  it("ignores an expiry that is no RFC 3339 date and time", async () => {
+    for (const held of [
+      "not a date",
+      "2099-02-29T00:00:00Z",
+      "2099-13-01T00:00:00Z",
+      "2099-01-01T24:00:00Z",
+      "2099-01-01T00:00:60Z",
+      "2099-01-01T00:00:00+24:00",
+      "2099-01-01T00:00:00+05:60",
+      "2099-01-01T00:00:00+0500",
+      "2099-01-01T00:00:00",
+      "2099-01-01  00:00:00Z",
+      " 2099-01-01T00:00:00Z",
+      "2099-01-01T00:00:00.Z",
+    ])
+      expect(await expiryOf(held)).toEqual({
+        identity: undefined,
+        env: undefined,
+        value: undefined,
+      })
+  })
+})
