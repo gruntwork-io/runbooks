@@ -22,7 +22,7 @@ A `runbook.mdx` file is compiled and rendered inside the Runbooks app, so Runboo
 - `import` or `export` statements
 - JavaScript expressions, such as `{new Date().toString()}` or `command={buildCommand()}`
 - Spread props, such as `<Command {...props} />`
-- `<script>` elements, and elements that embed another document: `<iframe>`, `<frame>`, `<frameset>`, `<object>`, `<embed>` and `<webview>`
+- `<script>` elements, and elements that embed another document: `<iframe>`, `<frame>`, `<frameset>`, `<fencedframe>`, `<portal>`, `<object>`, `<embed>` and `<webview>`
 - Elements that make the app load another document: `<meta>` (a refresh navigates the window), `<base>` (it moves where every relative link and image loads from) and `<link>` (it loads a stylesheet or prefetches a page)
 - `<style>` elements, because their CSS applies to the whole app window and could hide the trust prompt. The `style` prop on an element is still allowed, with limits described [below](#styles-cant-hide-a-block).
 - Props that inject raw HTML: `dangerouslySetInnerHTML` and `srcDoc`

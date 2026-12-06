@@ -88,6 +88,7 @@ import {
   distinctOutputs,
   referencesIn,
   rootReads,
+  type TemplateReference,
   templateReferences,
 } from "./templateReferences.ts"
 
@@ -900,7 +901,7 @@ class Parse {
     const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
     read: for (const { path: relative, text } of texts) {
       if (this.pastInputs.has(named.index)) break
-      for (const reference of referencesIn(text)) {
+      for (const reference of fileReferences(named.path, relative, text)) {
         if (reference._tag !== "Input" || inputs.has(reference.path)) continue
         if (inputs.size >= RUNBOOK_FILE_LIMITS.inputs) {
           this.pastInputs.add(named.index)
@@ -935,7 +936,7 @@ class Parse {
           path: relative,
           location: namedFileLocation(this.options.file, relative),
         }
-        for (const reference of distinctOutputs(referencesIn(text))) {
+        for (const reference of distinctOutputs(fileReferences(named.path, relative, text))) {
           yield {
             from: named.index,
             ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -2235,6 +2236,23 @@ const LINE_ONE: Span = { start: { line: 1, column: 1 }, end: { line: 1, column: 
 
 function lineSpan(line: number): Span {
   return { start: { line, column: 1 }, end: { line: line + 1, column: 1 } }
+}
+
+/**
+ * Each reference a file a block names makes, in the order written: those in
+ * its name, then those in its text. A name is the path below the path the
+ * block names, folders included, as boilerplate renders them. A reference in
+ * a name has no place in the file, so it is at the file's start.
+ */
+function* fileReferences(
+  named: string,
+  relative: string,
+  text: string,
+): Generator<TemplateReference> {
+  const name = relative === named ? "" : relative.slice(named.length + 1)
+  if (name.includes("{{"))
+    for (const reference of referencesIn(name)) yield { ...reference, span: LINE_ONE }
+  yield* referencesIn(text)
 }
 
 /** A file a block names, `relative` to the folder of `runbook`, as a location names it. */
