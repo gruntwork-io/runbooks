@@ -3050,7 +3050,10 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     )
     expect(seen.credential).toMatchObject({
       _tag: "ChoosingTarget",
-      needsSignIn: { id: FABRIKAM, name: "Fake[U+202E]Fab[U+0007]rikam[U+001B][2J" },
+      needsSignIn: {
+        id: FABRIKAM,
+        name: "Fake[U+202E]Fab[U+0007]rikam[U+001B][2J · fakefabrikam.onmicrosoft.com",
+      },
     })
   })
 

@@ -163,7 +163,7 @@ The block publishes identity, not credentials. Its outputs are the values the si
 |--------|-------|
 | `AZURE_TENANT_ID` | The tenant |
 | `ARM_TENANT_ID` | The tenant, for a service principal with a client secret |
-| `AZURE_TENANT_NAME` | The tenant's display name, when Azure gives one |
+| `AZURE_TENANT_NAME` | The tenant's display name, else its domain, when Azure gives either |
 | `AZURE_SUBSCRIPTION_ID`, `ARM_SUBSCRIPTION_ID` | The subscription, when there is one |
 | `AZURE_SUBSCRIPTION_NAME` | The subscription's name, when there is one |
 | `ARM_ENVIRONMENT` | The cloud, `public` or `usgovernment`, as above |
@@ -224,7 +224,7 @@ A federated token is requested for the audience `api://AzureADTokenExchange` in 
 
 With `tenantId`, the block uses only a sign-in in that tenant: a service principal from another tenant is refused, and so is a Tenant ID typed in a tab that names another. After **Azure CLI** or **Device Code** it selects the tenant without asking. With `subscriptionId`, it selects that subscription, and refuses a sign-in that can't use it. A sign-in it finds that fits what it pins needs no confirmation.
 
-Without them, the user chooses after signing in: a tenant, from every tenant the account can see, guest tenants included, then a subscription in it, or **None**, for tenant-level work such as bootstrapping a landing zone. A sign-in that comes with its tenant, as a service principal does, asks only for the subscription. Nothing is asked when there's nothing to choose: the account sees one tenant with at most one subscription, or the pinned tenant has at most one. With no subscription, the subscription variables aren't set.
+Without them, the user chooses after signing in: a tenant, from every tenant the account can see, guest tenants included, each named by its display name and its domain, such as "Contoso · contoso.com" (by the one Azure gives, or its ID, when it gives only one or neither), then a subscription in it, or **None**, for tenant-level work such as bootstrapping a landing zone. A sign-in that comes with its tenant, as a service principal does, asks only for the subscription. Nothing is asked when there's nothing to choose: the account sees one tenant with at most one subscription, or the pinned tenant has at most one. With no subscription, the subscription variables aren't set.
 
 Each AzureAuth block keeps its own sign-in in its own `AZURE_CONFIG_DIR`, so blocks for different tenants or subscriptions don't collide:
 
@@ -495,7 +495,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - A tenant's ID isn't a block output: a step that needs one names its role in `azureTenants` and reads `AZURE_TENANT_<ROLE>`.
 - A step that names the roles it needs in `azureTenants` names the sign-in in `envFrom`. `azureAuthId` still works, with the warning it gives anywhere, but isn't written for it.
 - **Sign in to** *tenant* is on a row that couldn't be checked, as well as one that needs MFA or a sign-in, since the sign-in may be what fixes it.
-- A row shows the tenant's name and ID, not its domain name.
+- A row shows the tenant's name and ID: its display name, else its domain.
 - A step doesn't wait for a role that hasn't been checked yet, only for one whose check said the sign-in can't reach it.
 - A role's `id` that is no tenant ID or domain name, is empty with no `optional`, or is more than 256 characters, shows **Bad ID** and holds the steps that need it. A role's name has at most 64 characters, and its `label` and `when` 200.
 - Signing in to a tenant waits for the steps that use the sign-in to end, and the steps wait while it runs.

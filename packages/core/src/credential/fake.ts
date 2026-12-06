@@ -92,9 +92,13 @@ export interface FakeMethod {
 /** A target, under its parent at the level before when it has one. */
 export interface FakeTarget {
   readonly id: string
+  /** Its display name: what `reach` and `interactionRequired` call it, and a list, with `domain`, as `optionName` says. */
   readonly name: string
   readonly parent?: string
-  /** What else names it, as a tenant's domain: `reach` and `signInTo` take it as they take the id. */
+  /**
+   * What else names it, as a tenant's domain: `reach` and `signInTo` take it as they take
+   * the id, and a list and an identity name it "<name> · <domain>".
+   */
   readonly domain?: string
 }
 
@@ -454,23 +458,26 @@ export const fakeCredentialPlugin =
         return key === undefined ? undefined : checks.refused[key]
       }
 
-      /** `interactionRequired` for a target the person has to sign in to first, naming it, with `message` or the plugin's words for a commit. */
+      /**
+       * `interactionRequired` for a target the person has to sign in to first,
+       * naming it by its display name, with `message` or the plugin's words for a commit.
+       */
       const needsInteraction = (
         script: FakeScript,
         login: FakeLogin,
         level: string,
         target: Wire.Target,
-        message: string = `Sign in to ${target.name} to use it.`,
+        message?: string,
       ) => {
         const status = refusalOf(script, login, level, target.id)
-        return status === "needsMfa" || status === "needsSignIn"
-          ? refusal("interactionRequired", message, {
-              kind: "interactionRequired",
-              level,
-              id: target.id,
-              name: target.name,
-            })
-          : Effect.void
+        if (status !== "needsMfa" && status !== "needsSignIn") return Effect.void
+        const name = namedTarget(script, level, target.id)?.name ?? target.name
+        return refusal("interactionRequired", message ?? `Sign in to ${name} to use it.`, {
+          kind: "interactionRequired",
+          level,
+          id: target.id,
+          name,
+        })
       }
 
       /** Shows the person a prompt, as a sign-in does. */
@@ -713,7 +720,7 @@ export const fakeCredentialPlugin =
               .filter(
                 (target) => login === undefined || mayReach(script, login, level.name, target.id),
               )
-              .map(({ id, name }) => ({ id, name })),
+              .map((target) => ({ id: target.id, name: optionName(target) })),
           }
         })
 
@@ -977,9 +984,17 @@ const expiryOf = (state: SignedIn): Option.Option<number> =>
     ? Option.none()
     : Option.some(state.issuedAt + state.login.lifetimeMillis)
 
+/**
+ * A target's name in a list and in the identity that chose it: its display
+ * name and domain, "Contoso · contoso.com", when it has both, as the Azure
+ * plugin names a tenant. The fake's targets all have a display name.
+ */
+const optionName = (target: FakeTarget): string =>
+  target.domain === undefined ? target.name : `${target.name} · ${target.domain}`
+
 const targetOf = (script: FakeScript, level: string, id: string): Wire.Target | undefined => {
   const found = script.targets[level]?.find((target) => target.id === id)
-  return found === undefined ? undefined : { id: found.id, name: found.name }
+  return found === undefined ? undefined : { id: found.id, name: optionName(found) }
 }
 
 /** Whether `login` may select target `id` at `level`: one the level lists, and the login's access allows. */
