@@ -10,7 +10,7 @@ This page lists what a script or a CI job can rely on when it runs `runbooks`: e
 
 - **Data goes to stdout.** Reports go to stdout. Everything else, such as progress, warnings and why a command failed, goes to stderr.
 - **`--output json` is the format for scripts.** A command that fails still writes its report, with the reason in `failure`.
-- **Flags that set behavior have a variable.** Each command's table names them. The flag wins over its variable, and the variable wins over the default. A variable for an on/off flag takes `true` or `false`, and also `1` or `0`, `yes` or `no`, and `on` or `off`.
+- **Flags that set behavior have a variable.** Each command's table names them. The flag wins over its variable, and the variable wins over the default. A variable for an on/off flag takes `true` or `false`, and also `1` or `0`, `yes` or `no`, and `on` or `off`. A value a variable holds that the flag would refuse is refused too, naming the variable and the value, such as `Invalid value for RUNBOOKS_OUTPUT: "xml"`.
 - **Nothing prompts.** No command waits for the keyboard.
 
 `runbooks --help`, or `--help` after a command, prints its flags. `runbooks --version` prints the version. Every command also takes `--log-level LEVEL`, the least level of log line it prints (`all`, `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `none`), and `runbooks --completions SHELL` prints a completion script for `bash`, `zsh`, `fish`, `sh`, `powershell` or `pwsh`.
@@ -254,7 +254,7 @@ A runbook lists its first 100 errors and its first 100 warnings, each in file or
 | `Unreadable` | `path`, `message` | A runbook exists but couldn't be read. |
 | `TooManyFiles` | `path`, `limit` | A folder given with `/...` holds more files and folders than the command looks through. |
 | `TestCaseNotFound` | `name`, `runbooks` | `--test` named a test case that none of the runbooks tested has. |
-| `BadFlag` | `flag`, `message` | The command line was refused: `flag` is the flag as written, and `message` says why. |
+| `BadFlag` | `flag`, `message` | The command line was refused: `flag` is the flag as written, or the variable whose value was refused, and `message` says why. |
 | `Cancelled` | | Ctrl-C or SIGTERM stopped `runbooks test`: the running block was cancelled, and nothing after it ran. |
 
 ### JUnit
