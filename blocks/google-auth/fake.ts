@@ -7,8 +7,11 @@
  * credentials file under GOOGLE_APPLICATION_CREDENTIALS and
  * CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE, readable by its owner only, the
  * project under its three names, the account as CLOUDSDK_CORE_ACCOUNT, the
- * block's zone under its two, its region under its three (below), and the
- * credential's type as the output GOOGLE_AUTH_TYPE. Its logins:
+ * block's zone under its two, its region under its three (below), the gcloud
+ * configuration it used as CLOUDSDK_ACTIVE_CONFIG_NAME, and the credential's
+ * type as the output GOOGLE_AUTH_TYPE. A bearer token it finds in
+ * GOOGLE_OAUTH_ACCESS_TOKEN or CLOUDSDK_AUTH_ACCESS_TOKEN is given a run
+ * under both, and it gets no credentials file. Its logins:
  *
  * - Service Account Key `fake-google-key-0001`: a service account of the
  *   project fake-project-prod, which it comes with, as a key comes with its
@@ -27,6 +30,9 @@
  *   warning. It reads no active_config file.
  * - The `adc` source: a user with gcloud's default scopes only, and no
  *   project, so a block that requires the admin scope goes past it.
+ * - The token `fake-google-access-0001` in GOOGLE_OAUTH_ACCESS_TOKEN or
+ *   CLOUDSDK_AUTH_ACCESS_TOKEN: a user with gcloud's default scopes, and no
+ *   project, whose credential is a bearer token.
  * - The token `fake-google-locked-0001` in GOOGLE_CREDENTIALS: a user whose
  *   project is locked-9999, which no list holds and whose read Google
  *   refuses (a 403). The plugin still uses it, and says so in the
@@ -273,6 +279,26 @@ const configurationChoices = (
 const staleConfigurationWarning = (name: string): string =>
   `gcloud's active configuration ${quotedName(name)} doesn't exist, so this sign-in uses the Application Default Credentials with no configuration.`
 
+/** The bearer token variables the plugin reads beside GOOGLE_CREDENTIALS, and gives a run a bearer token under. */
+const ACCESS_TOKEN_NAMES = ["GOOGLE_OAUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN"]
+
+/** The variable gcloud, and the plugin, read the active configuration's name from, which a run gets beside it. */
+const CONFIGURATION_VARIABLE = "CLOUDSDK_ACTIVE_CONFIG_NAME"
+
+/**
+ * The configuration the plugin uses when nothing names one: the one the
+ * environment's CLOUDSDK_ACTIVE_CONFIG_NAME names, else default, if the machine
+ * has it; none if it doesn't.
+ */
+const activeConfiguration = (
+  machine: GcloudMachine,
+  environment: { readonly [name: string]: string },
+): { readonly [part: string]: string } => {
+  const named = trimLikeRust(environment[CONFIGURATION_VARIABLE] ?? "")
+  const active = named === "" ? "default" : named
+  return machine.configurations.some(({ name }) => name === active) ? { configuration: active } : {}
+}
+
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
 
@@ -287,7 +313,11 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
     principal: "CLOUDSDK_CORE_ACCOUNT",
     authType: "GOOGLE_AUTH_TYPE",
     defaultZone: ["CLOUDSDK_COMPUTE_ZONE", "GOOGLE_ZONE"],
+    accessToken: ACCESS_TOKEN_NAMES,
+    configuration: CONFIGURATION_VARIABLE,
   },
+  moreTokenVariables: ACCESS_TOKEN_NAMES,
+  parts: { configuration: { to: ["env"] } },
   trimmedFields: true,
   fieldNames: { defaultRegion: REGION_NAMES },
   fieldDefaults: { defaultRegion: { emptyAsksForNone: true } },
@@ -329,6 +359,15 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       ],
       signsInAs: "fake-google-gcloud-0001",
       choices: (environment) => ({ configuration: configurationChoices(machine, environment) }),
+      // The field names one, or "" for none; left out, gcloud's active one.
+      chooses: (fields, environment) => {
+        const named = fields["configuration"]
+        return named === undefined
+          ? activeConfiguration(machine, environment)
+          : named === ""
+            ? {}
+            : { configuration: named }
+      },
       staleSetting: {
         variable: "CLOUDSDK_ACTIVE_CONFIG_NAME",
         field: "configuration",
@@ -355,6 +394,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       `The block uses project ${id}, which ${principal} can't read. Sign in as an identity with access to it.`,
   },
   named: { adc: "fake-google-adc-0001", gcloud: "fake-google-gcloud-0001" },
+  namedChooses: { gcloud: (environment) => activeConfiguration(machine, environment) },
   requirements: ["scopes"],
   splitsScopes: true,
   logins: [
@@ -403,6 +443,14 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
       kind: "user",
       authType: "authorized_user",
       scopes: DEFAULT_SCOPES,
+    },
+    {
+      token: "fake-google-access-0001",
+      principal: "fake-token@example.com",
+      kind: "user",
+      authType: "access_token",
+      scopes: DEFAULT_SCOPES,
+      bearer: true,
     },
   ],
   file: true,

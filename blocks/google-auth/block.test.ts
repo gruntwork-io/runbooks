@@ -1599,7 +1599,7 @@ describe("GoogleAuth against the fake", () => {
     const namesOf = (variable: string) =>
       trusted(
         [
-          '<GoogleAuth id="google" title="From a token" detectCredentials={["env"]} />',
+          '<GoogleAuth id="google" title="From a token" detectCredentials={["env"]} project="fake-project-dev" />',
           '<Probe id="probe" envFrom={["google"]} />',
         ].join("\n\n"),
         (s) =>
@@ -1610,8 +1610,8 @@ describe("GoogleAuth against the fake", () => {
               asCredential,
               (view) => view.credential?._tag !== "Detecting",
             )
-            if (found.credential?._tag !== "Found") return { state: found.credential?._tag }
-            yield* act(s, "google", { _tag: "Confirm" })
+            if (found.credential?._tag === "Found") yield* act(s, "google", { _tag: "Confirm" })
+            else if (found.credential?._tag !== "Ready") return { state: found.credential?._tag }
             yield* once(s, "google", "Ready")
             return (yield* ran(s, "probe")).outputs
           }),
@@ -1620,7 +1620,14 @@ describe("GoogleAuth against the fake", () => {
     for (const variable of ["GOOGLE_OAUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN"])
       expect(await namesOf(variable)).toMatchObject(
         shown({
-          NAMES: "CLOUDSDK_AUTH_ACCESS_TOKEN CLOUDSDK_CORE_ACCOUNT GOOGLE_OAUTH_ACCESS_TOKEN",
+          NAMES: [
+            "CLOUDSDK_AUTH_ACCESS_TOKEN",
+            "CLOUDSDK_CORE_ACCOUNT",
+            "CLOUDSDK_CORE_PROJECT",
+            "GOOGLE_CLOUD_PROJECT",
+            "GOOGLE_OAUTH_ACCESS_TOKEN",
+            "GOOGLE_PROJECT",
+          ].join(" "),
           ACCOUNT: "fake-token@example.com",
           ONE_FILE: "false",
         }),

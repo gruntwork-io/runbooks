@@ -82,6 +82,11 @@ export interface FakeLogin {
    * in a source gets the source's own.
    */
   readonly values?: { readonly [part: string]: string }
+  /**
+   * Its credential is a bearer token, not a credentials document: a run gets
+   * the token under `names.accessToken`, and no credentials file.
+   */
+  readonly bearer?: true
 }
 
 /** What a run gets under a field's names when no sign-in typed a value in the field (`FakeScript.fieldDefaults`). */
@@ -177,6 +182,16 @@ export interface FakeMethod {
     readonly signsInAs: string
     readonly warning: (stale: string) => string
   }
+  /**
+   * What a sign-in with it chooses beyond what its fields say, by part
+   * (`FakeScript.parts`): from its fields, trimmed as `trimmedFields` says, and
+   * the machine's environment, as the gcloud method chooses the
+   * configuration a run's gcloud uses. A run gets each as the part's value.
+   */
+  readonly chooses?: (
+    fields: { readonly [name: string]: string },
+    environment: { readonly [name: string]: string },
+  ) => { readonly [part: string]: string }
   /** What it shows the person, in order, before it signs in. */
   readonly prompts?: ReadonlyArray<"openUrl" | "showCode" | "waiting">
   /** How long it then waits for the person: none, a time, or until it runs out of time. */
@@ -288,8 +303,8 @@ export interface FakeScript {
    * (`trimLikeRust`), as the Google plugin does: a field that trims to
    * nothing is empty, and any other is used without the white space at its
    * ends, as a required field, a one-of group, a refusal, a token and the
-   * value a run gets read it. Absent, a field is read as written, as the
-   * AWS plugin reads it.
+   * value a run gets read it, and so does each variable a detection source
+   * holds. Absent, a field is read as written, as the AWS plugin reads it.
    */
   readonly trimmedFields?: true
   /**
@@ -345,6 +360,12 @@ export interface FakeScript {
   readonly targets: { readonly [level: string]: ReadonlyArray<FakeTarget> }
   /** The detection sources it names itself, each with the token of the login it finds there. */
   readonly named?: { readonly [source: string]: string }
+  /** By named source: what a login found there is given beside its token, by part, from the machine's environment (`FakeMethod.chooses`). */
+  readonly namedChooses?: {
+    readonly [source: string]: (environment: { readonly [name: string]: string }) => {
+      readonly [part: string]: string
+    }
+  }
   /**
    * What the plugin says of a target whose `read` was refused: the words of
    * the identity's `warning` while it is selected, and of the `pinned`
@@ -515,6 +536,8 @@ interface SignedIn {
     readonly parts: ReadonlyMap<string, string>
     readonly expiresAt?: number
   }
+  /** What the sign-in method, or the named source the login was found in, chose: by part. */
+  readonly chosen?: { readonly [part: string]: string }
   issuedAt: number
 }
 
@@ -709,6 +732,7 @@ export const fakeCredentialPlugin =
         fields: ReadonlyMap<string, string> = new Map(),
         notes: ReadonlyArray<string> = [],
         read?: SignedIn["read"],
+        chosen?: SignedIn["chosen"],
       ) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
           signedIn = {
@@ -719,6 +743,7 @@ export const fakeCredentialPlugin =
             notes,
             issuedAt: now,
             ...(read === undefined ? {} : { read }),
+            ...(chosen === undefined ? {} : { chosen }),
           }
           return signedIn
         })
@@ -771,9 +796,10 @@ export const fakeCredentialPlugin =
        * is, its last newline dropped. A variable naming no file it can read
        * is refused.
        */
-      const fromEnv = (name: string) =>
+      const fromEnv = (name: string, trim: boolean) =>
         Effect.gen(function* () {
-          const token = environment[name]
+          const held = environment[name]
+          const token = held === undefined || !trim ? held : trimLikeRust(held)
           if (token !== undefined && token !== "") return { token, method: "env" }
           const file = environment[`${name}_FILE`]
           if (file === undefined) return { token: undefined, method: "env" }
@@ -798,7 +824,9 @@ export const fakeCredentialPlugin =
         values: { readonly [name: string]: string },
       ) =>
         Effect.gen(function* () {
-          if (tokenName !== undefined && (values[tokenName] ?? "") !== "") return values[tokenName]
+          const raw = tokenName === undefined ? undefined : values[tokenName]
+          const token = raw === undefined || script.trimmedFields !== true ? raw : trimLikeRust(raw)
+          if (token !== undefined && token !== "") return token
           const file = fakeName(script, "credentialsFile")
             .map((name) => (Object.hasOwn(values, name) ? values[name] : undefined))
             .find((value) => value !== undefined)
@@ -828,24 +856,39 @@ export const fakeCredentialPlugin =
             if (refused !== undefined) return yield* invalid(refused)
           }
           // A script that names no token value has none to find.
-          const tokenName = script.tokenVariable ?? fakeName(script, "token")[0]
+          const tokenNames = [
+            script.tokenVariable ?? fakeName(script, "token")[0],
+            ...(script.moreTokenVariables ?? []),
+          ].filter((name): name is string => name !== undefined)
+          const trim = script.trimmedFields === true
           let unreadable: string | undefined
           for (const source of wire.sources) {
             const named = script.named ?? {}
             if (source.kind === "named" && !Object.hasOwn(named, source.name))
               return yield* invalid(`The fake names no source ${source.name}.`)
-            const found =
+            // The first variable that holds a login the fake knows, else the first set.
+            const held =
               source.kind === "env"
-                ? tokenName === undefined
-                  ? { token: undefined, source: "env", method: "env" }
-                  : { ...(yield* fromEnv(`${source.prefix ?? ""}${tokenName}`)), source: "env" }
+                ? yield* Effect.forEach(tokenNames, (name) =>
+                    Effect.map(fromEnv(`${source.prefix ?? ""}${name}`, trim), (found) => ({
+                      ...found,
+                      source: "env",
+                    })),
+                  )
                 : source.kind === "values"
-                  ? {
-                      token: yield* tokenInValues(script, tokenName, source.values),
-                      source: source.from,
-                      method: source.from,
-                    }
-                  : { token: named[source.name], source: source.name, method: source.name }
+                  ? yield* Effect.forEach(tokenNames, (name) =>
+                      Effect.map(tokenInValues(script, name, source.values), (token) => ({
+                        token,
+                        source: source.from,
+                        method: source.from,
+                      })),
+                    )
+                  : [{ token: named[source.name], source: source.name, method: source.name }]
+            const set = held.filter((candidate) => candidate.token !== undefined)
+            const found = set.find(
+              (candidate) => loginOf(script, candidate.token ?? "") !== undefined,
+            ) ??
+              set[0] ?? { token: undefined, source: "env", method: "env" }
             if (found.token === undefined) continue
             const read = readSource(script, source, environment)
             if (read === undefined) continue
@@ -860,10 +903,22 @@ export const fakeCredentialPlugin =
                 `The token in ${found.source} is not one the fake knows.`,
               )
             const selected = yield* accept(script, login, wire.pins, wire.requirements)
-            const state = yield* signInWith(login, found.method, selected, read.fields, [], {
-              parts: read.parts,
-              ...(read.expiresAt === undefined ? {} : { expiresAt: read.expiresAt }),
-            })
+            const chosen =
+              source.kind === "named"
+                ? script.namedChooses?.[source.name]?.(environment)
+                : undefined
+            const state = yield* signInWith(
+              login,
+              found.method,
+              selected,
+              read.fields,
+              [],
+              {
+                parts: read.parts,
+                ...(read.expiresAt === undefined ? {} : { expiresAt: read.expiresAt }),
+              },
+              chosen,
+            )
             return { found: true, identity: identityOf(state), source: found.source }
           }
           if (unreadable !== undefined) return yield* invalid(unreadable)
@@ -909,6 +964,7 @@ export const fakeCredentialPlugin =
           if (unaccepted !== undefined) return yield* invalid(unaccepted)
           yield* checkConstraints(script, wire.pins, wire.requirements)
 
+          const chosen = method.chooses?.(fields, environment)
           const gone = staleOf(method, fields, environment)
           const token = gone === undefined ? tokenOf(method, fields) : gone.signsInAs
           for (const kind of method.prompts ?? []) {
@@ -953,6 +1009,8 @@ export const fakeCredentialPlugin =
               selected,
               held,
               gone === undefined ? [] : [gone.warning],
+              undefined,
+              chosen,
             ),
           )
         })
@@ -1027,6 +1085,15 @@ export const fakeCredentialPlugin =
               to: ["env"],
               file: false,
             })
+          if (state.login.bearer === true)
+            for (const name of fakeName(script, "accessToken"))
+              values.push({
+                name,
+                value: state.login.token,
+                sensitive: !faulty("secretNotSensitive"),
+                to: ["env"],
+                file: false,
+              })
           for (const [level, target] of state.selected)
             if (target !== null)
               for (const name of fakeName(script, level))
@@ -1069,7 +1136,9 @@ export const fakeCredentialPlugin =
           if (script.names !== undefined) {
             for (const [part, spec] of Object.entries(script.parts ?? {})) {
               const value =
-                state.read === undefined ? state.login.values?.[part] : state.read.parts.get(part)
+                state.read?.parts.get(part) ??
+                state.chosen?.[part] ??
+                (state.read === undefined ? state.login.values?.[part] : undefined)
               if (value !== undefined)
                 for (const name of fakeName(script, part))
                   values.push({
@@ -1092,7 +1161,7 @@ export const fakeCredentialPlugin =
                 })
           }
           const fileNames = fakeName(script, "credentialsFile")
-          if (script.file === true && fileNames.length > 0) {
+          if (script.file === true && fileNames.length > 0 && state.login.bearer !== true) {
             const file = faulty("fileOutsideStateDir")
               ? path.join(path.dirname(stateDir), CREDENTIALS_FILE)
               : path.join(stateDir, CREDENTIALS_FILE)
@@ -1207,7 +1276,8 @@ const readSource = (
   if (source.kind === "named") return { parts: new Map(), fields: new Map() }
   const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
   const holds = (name: string): string | undefined => {
-    const value = source.kind === "env" ? environment[`${prefix}${name}`] : source.values[name]
+    const held = source.kind === "env" ? environment[`${prefix}${name}`] : source.values[name]
+    const value = held === undefined || script.trimmedFields !== true ? held : trimLikeRust(held)
     return value === undefined || value === "" ? undefined : value
   }
   const parts = new Map<string, string>()
