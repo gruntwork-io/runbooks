@@ -802,7 +802,10 @@ describe("AwsAuth against the fake", () => {
       expect({ id, state: states[id] }).toMatchObject({ state: { _tag: "SignedOut" } })
     expect(refusal("secret_only")).toBeUndefined()
     expect(refusal("empty_id")).toBeUndefined()
-    const invalid = (message: string) => ({ kind: "invalidParams", message })
+    const invalid = (message: string): Awaited<ReturnType<typeof refusal>> => ({
+      kind: "invalidParams",
+      message,
+    })
     expect(refusal("bad_region")).toEqual(
       invalid('BAD_AWS_REGION: "us=east-1" is not an AWS region name like us-east-1'),
     )
@@ -892,6 +895,61 @@ describe("AwsAuth against the fake", () => {
       const view = await signIn("credentials", "defaultRegion", value)
       expect(view.outputs).toMatchObject({ AWS_REGION: { _tag: "Shown", value } })
     }
+  })
+
+  it("names each field a sign-in leaves out or empty that its method needs, as the plugin does, before it checks any", async () => {
+    const signIn = (method: "credentials" | "sso" | "profile", fields: Record<string, string>) =>
+      trusted('<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />', (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "aws", "SignedOut")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("aws"),
+            action: {
+              _tag: "SignIn",
+              method,
+              fields: Object.fromEntries(
+                Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+              ),
+            },
+          })
+          return (yield* viewWhen(
+            s,
+            "aws",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "ChoosingTarget" ||
+              view.credential?._tag === "Ready" ||
+              (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+          )).credential
+        }),
+      )
+    const refusal = async (...args: Parameters<typeof signIn>) => {
+      const credential = await signIn(...args)
+      const error = credential?._tag === "SignedOut" ? credential.lastError : undefined
+      return { kind: error?.kind, message: error?.message }
+    }
+    const invalid = (message: string): Awaited<ReturnType<typeof refusal>> => ({
+      kind: "invalidParams",
+      message,
+    })
+    expect(await refusal("sso", { ssoStartUrl: "" })).toEqual(
+      invalid("the sso method needs ssoStartUrl"),
+    )
+    expect(await refusal("sso", {})).toEqual(invalid("the sso method needs ssoStartUrl"))
+    // The fields it needs, in the method's order, all at once; and one that is only white space is set.
+    expect(await refusal("credentials", { accessKeyId: "", defaultRegion: "us=east-1" })).toEqual(
+      invalid("the credentials method needs accessKeyId, secretAccessKey"),
+    )
+    expect(await refusal("credentials", { accessKeyId: "AKIAFAKE0001" })).toEqual(
+      invalid("the credentials method needs secretAccessKey"),
+    )
+    expect(await refusal("profile", { profile: "" })).toEqual(
+      invalid("the profile method needs profile"),
+    )
+    expect((await refusal("sso", { ssoStartUrl: " " })).message).toBe(
+      "the ssoStartUrl field should be your AWS access portal's https:// URL, like https://my-org.awsapps.com/start",
+    )
   })
 
   it("refuses an SSO Start URL that is not an https:// URL of at most 2048 bytes with no white space, in the plugin's words, and takes one that is", async () => {
