@@ -995,6 +995,27 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(answers[1]?.message).toBe("ids[1] is neither a tenant id nor a domain")
   })
 
+  it("refuses the whole check with invalidParams for an id of more than 256 characters, as the plugin's schema does, and answers one of 256", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(provider, "token", { token: TOKEN })
+          return {
+            fits: yield* reach(provider, [HOME, "a".repeat(256)]),
+            tooLong: yield* kindOf(
+              provider.reach?.("tenant", [HOME, "a".repeat(257)]) ?? Effect.die("no reach"),
+            ),
+          }
+        }),
+      { script: TENANTS },
+    )
+    expect(result.fits.map(({ id, status }) => [id.length, status])).toEqual([
+      [HOME.length, "reachable"],
+      [256, "unknown"],
+    ])
+    expect(result.tooLong).toBe("invalidParams")
+  })
+
   it("answers a tenant named by its domain, in whatever case, with the id as it was asked, and its name only once the token came back", async () => {
     const answers = await withFake(
       (provider) =>
