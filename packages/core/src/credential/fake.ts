@@ -336,6 +336,13 @@ export interface FakeScript {
     readonly [field: string]: (value: string) => string | undefined
   }
   /**
+   * The words of the plugin's refusal of a sign-in that leaves out, or gives
+   * empty, fields its method needs, which it names all at once, in the
+   * method's order, before it checks the value of any. Absent, the first
+   * field is refused by its label, as "<label> is required."
+   */
+  readonly missingFields?: (method: string, missing: ReadonlyArray<string>) => string
+  /**
    * What the real plugin checks of every setting `configure` gets, as the
    * words of its refusal: a setting it doesn't have, or a value that is no
    * name. None for settings it takes. Answers `invalidParams` with them,
@@ -942,6 +949,11 @@ export const fakeCredentialPlugin =
             if (!method.fields.some((field) => field.name === name))
               return yield* invalid(`${method.name} has no field ${name}.`)
           const fields = script.trimmedFields === true ? trimmedFieldsOf(wire.fields) : wire.fields
+          const missing = method.fields
+            .filter((field) => field.required && (fields[field.name] ?? "") === "")
+            .map((field) => field.name)
+          if (missing.length > 0 && script.missingFields !== undefined)
+            return yield* invalid(script.missingFields(method.name, missing))
           for (const field of method.fields) {
             const value = fields[field.name]
             if (field.required && (value === undefined || value === ""))

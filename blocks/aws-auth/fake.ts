@@ -16,7 +16,9 @@
  * Default Region or SSO Region that is no region name, a setting other than
  * the block's Default Region, an env source's prefix that is not upper-case
  * letters, digits and underscores ending in one, an account pin that is not
- * 12 digits, and an SSO Start URL that is not an https:// URL. Its logins:
+ * 12 digits, an SSO Start URL that is not an https:// URL, and a field its
+ * method needs that is left out or empty, which it names with the method's
+ * other missing fields, before it checks the value of any. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
  *   user in account 111111111111, which it comes with, and with no role, as
@@ -182,6 +184,7 @@ export const AWS_FAKE: FakeScript = {
   },
   settingChecks,
   prefixCheck,
+  missingFields: (method, missing) => `the ${method} method needs ${missing.join(", ")}`,
   pinChecks: {
     account: accountPinCheck,
     role: (name) => (name === "" ? "the role pin is empty" : undefined),
