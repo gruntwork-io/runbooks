@@ -6279,6 +6279,28 @@ describe("each block's own credential", () => {
     expect(Redacted.value(given.secretKey!)).toBe("typed-SECRET")
   })
 
+  it("gives its provider a secret field's default when the person types none, and shows it nowhere", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} defaults={{ keys: { accessKey: "AKIAVISIBLE", secretKey: "default-SECRET" } }} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields: {} })
+          yield* rb.until("cloud", "Ready")
+          expect(JSON.stringify(yield* rb.view("cloud"))).not.toContain("SECRET")
+        }),
+    )
+    const wire = JSON.stringify(
+      Schema.encodeSync(Schema.toCodecJson(Schema.Array(EventEnvelope)))(log),
+    )
+    expect(wire).not.toContain("SECRET")
+    const [, fields] = argsOf("cloud", "signIn")[0] ?? []
+    const given = fields as Record<string, Redacted.Redacted<string>>
+    expect(Object.keys(given).sort()).toEqual(["accessKey", "secretKey"])
+    expect(Redacted.value(given.secretKey!)).toBe("default-SECRET")
+  })
+
   // aws-env.test.ts: there the provider's answer; here what the engine keeps of it.
   it("returns found/valid identity metadata and never the key material", async () => {
     await withCloud(
