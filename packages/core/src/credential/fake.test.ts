@@ -1010,7 +1010,7 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     ])
   })
 
-  it("answers a domain no tenant has unknown, naming the domain, and a tenant GUID it does not list noAccess", async () => {
+  it("answers a domain no tenant has noAccess, as it does a tenant GUID it does not list: az is asked, and refuses both", async () => {
     const unlisted = "00000000-0000-0000-0000-0000000ffff0"
     const answers = await withFake(
       (provider) =>
@@ -1021,10 +1021,13 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       { script: TENANTS },
     )
     expect(answers.map(({ id, status }) => [id, status])).toEqual([
-      ["nothing.example", "unknown"],
+      ["nothing.example", "noAccess"],
       [unlisted, "noAccess"],
     ])
-    expect(answers[0]?.message).toBe("no tenant in this sign-in has the domain nothing.example")
+    // The same answer as for the GUID, in the same words, with no name.
+    const [domain, guid] = answers.map(({ status, name, message }) => ({ status, name, message }))
+    expect(domain).toEqual(guid)
+    expect(domain?.name).toBeUndefined()
   })
 
   it("signs in to a tenant named by its domain, which then answers reachable", async () => {
