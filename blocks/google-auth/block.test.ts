@@ -1595,6 +1595,38 @@ describe("GoogleAuth against the fake", () => {
     })
   })
 
+  it("gives a run a bearer token the login was found in, under both names the plugin gives it, and no credentials file", async () => {
+    const namesOf = (variable: string) =>
+      trusted(
+        [
+          '<GoogleAuth id="google" title="From a token" detectCredentials={["env"]} />',
+          '<Probe id="probe" envFrom={["google"]} />',
+        ].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            const found = yield* viewWhen(
+              s,
+              "google",
+              asCredential,
+              (view) => view.credential?._tag !== "Detecting",
+            )
+            if (found.credential?._tag !== "Found") return { state: found.credential?._tag }
+            yield* act(s, "google", { _tag: "Confirm" })
+            yield* once(s, "google", "Ready")
+            return (yield* ran(s, "probe")).outputs
+          }),
+        { [variable]: "fake-google-access-0001" },
+      )
+    for (const variable of ["GOOGLE_OAUTH_ACCESS_TOKEN", "CLOUDSDK_AUTH_ACCESS_TOKEN"])
+      expect(await namesOf(variable)).toMatchObject(
+        shown({
+          NAMES: "CLOUDSDK_AUTH_ACCESS_TOKEN CLOUDSDK_CORE_ACCOUNT GOOGLE_OAUTH_ACCESS_TOKEN",
+          ACCOUNT: "fake-token@example.com",
+          ONE_FILE: "false",
+        }),
+      )
+  })
+
   it("asks to confirm a login it finds in the environment, the Application Default Credentials or gcloud's configuration, and needs none when it pins the project the login comes with", async () => {
     const states = await trusted(
       [
