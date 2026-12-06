@@ -245,6 +245,67 @@ describe("summarizePlan", () => {
     ])
   })
 
+  describe("a value the plan marks sensitive", () => {
+    /** The attributes of one update, `before` to `after`, with the masks given. */
+    const attributesOf = (change_: Record<string, unknown>) =>
+      summarizePlan("u", plan([change("a.b", { actions: ["update"], ...change_ })])).resources[0]!
+        .attributes
+
+    it("is hidden whichever side's mark it has, though too short to look for in other values", () => {
+      // Three characters: the shortest value looked for elsewhere is four.
+      expect(
+        attributesOf({
+          before: { pin: "123" },
+          after: { pin: "456" },
+          after_sensitive: { pin: true },
+        }),
+      ).toEqual([{ path: "pin", sensitive: true }])
+      expect(
+        attributesOf({
+          before: { pin: "123" },
+          after: { pin: "456" },
+          before_sensitive: { pin: true },
+        }),
+      ).toEqual([{ path: "pin", sensitive: true }])
+    })
+
+    it("is shown when neither side's mask marks it", () => {
+      expect(
+        attributesOf({
+          before: { pin: "123" },
+          after: { pin: "456" },
+          before_sensitive: { other: true },
+          after_sensitive: { pin: false },
+        }),
+      ).toEqual([{ path: "pin", before: '"123"', after: '"456"' }])
+    })
+
+    it("hides the whole of a value with a sensitive part, though the part is too short to look for", () => {
+      expect(
+        attributesOf({
+          before: { config: { key: "k1", region: "eu" } },
+          after: { config: { key: "k2", region: "us" } },
+          after_unknown: { config: true },
+          before_sensitive: { config: { key: true } },
+        }),
+      ).toEqual([{ path: "config", sensitive: true, unknownAfter: true }])
+    })
+
+    it("is looked for, from four characters, in the values the plan doesn't mark", () => {
+      const copied = (secret: string) =>
+        attributesOf({
+          before: { token: secret, copy: "none" },
+          after: { token: secret, copy: `x-${secret}-y` },
+          before_sensitive: { token: true },
+          after_sensitive: { token: true },
+        })
+      // Four characters are looked for, and the copy is hidden with them.
+      expect(copied("abcd")).toEqual([{ path: "copy", sensitive: true }])
+      // Three are not: they'd match by chance.
+      expect(copied("abc")).toEqual([{ path: "copy", before: '"none"', after: '"x-abc-y"' }])
+    })
+  })
+
   it("hides a value holding a sensitive variable's value", () => {
     const unit = summarizePlan(
       "u",
