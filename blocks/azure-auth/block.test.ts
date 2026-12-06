@@ -3393,6 +3393,27 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     })
   })
 
+  it("names the tenant on the approval card of an agent's sign-in to it: its level and id, and the name the choice lists it by", async () => {
+    const card = await trusted(CLI, (s) =>
+      Effect.gen(function* () {
+        yield* chooseFabrikam(s)
+        yield* needing(s)
+        yield* s.agent.ActOnCredential({
+          session: s.session,
+          block: blockId("azure"),
+          action: { _tag: "SignInTo", level: "tenant", id: FABRIKAM },
+        })
+        return asCredential(yield* s.view("azure")).approval
+      }),
+    )
+    expect(card).toEqual({
+      approval: expect.any(String),
+      block: blockId("azure"),
+      action: "SignInTo",
+      target: { level: "tenant", id: FABRIKAM, name: "Fake Fabrikam" },
+    })
+  })
+
   it("takes a sign-in to that tenant only, and only while it is the choice that wants one", async () => {
     const seen = await trusted(CLI, (s) =>
       Effect.gen(function* () {
