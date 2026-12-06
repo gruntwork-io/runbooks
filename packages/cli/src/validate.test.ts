@@ -401,6 +401,64 @@ describe("the runbooks command line", () => {
     expect([operands.code, operands.stdout]).toEqual([EXIT.failure, ""])
   })
 
+  it.each([
+    [["test", "./x"], "RUNBOOKS_OUTPUT", "xml", '"text" | "junit" | "json"'],
+    [["validate", "./x"], "RUNBOOKS_OUTPUT", "xml", '"text" | "junit" | "json"'],
+    [["test", "./x"], "RUNBOOKS_MAX_PARALLEL", "abc", "number"],
+    [["test", "./x"], "RUNBOOKS_VERBOSE", "maybe", '"true"'],
+    [["mcp"], "RUNBOOKS_APP", "perhaps", '"true"'],
+  ])(
+    "names the variable and the value it refuses, not a flag, for %j with %s=%s",
+    async (argv, variable, value, allowed) => {
+      const run = await runCliForTest(argv, {
+        registry: TOY_REGISTRY,
+        cwd: folder.path,
+        env: { [variable]: value },
+      })
+      expect(run.code).toBe(EXIT.failure)
+      const error = run.stderr.split("\n").find((line) => line.includes("Invalid value"))
+      expect(error).toContain(variable)
+      expect(error).toContain(`"${value}"`)
+      expect(error).toContain(allowed)
+      expect(run.stderr).not.toContain('"config"')
+      expect(run.stderr).not.toContain("Invalid value for flag")
+    },
+  )
+
+  it("names the variable, with its value marked, in the json report of a command line it refuses", async () => {
+    const run = await runCliForTest(["test", "./x", "--output", "json"], {
+      registry: TOY_REGISTRY,
+      cwd: folder.path,
+      env: { RUNBOOKS_MAX_PARALLEL: "a\u202Eb" },
+    })
+    expect(run.code).toBe(EXIT.failure)
+    const { failure } = JSON.parse(run.stdout) as { readonly failure: { readonly message: string } }
+    expect(failure).toMatchObject({ _tag: "BadFlag", flag: "RUNBOOKS_MAX_PARALLEL" })
+    expect(failure.message).toContain('"a[U+202E]b"')
+    expect(run.stderr).not.toMatch(/\u202E/u)
+  })
+
+  it("names the flag, not the variable, when the flag was given the refused value", async () => {
+    // The variable holds a good value, which the flag overrides.
+    for (const [argv, refused] of [
+      [["test", "./x", "--output", "xml"], "xml"],
+      [["test", "./x", "--output", "config"], "config"],
+      [["test", "./x", "--output=xml"], "xml"],
+    ] as const) {
+      const run = await runCliForTest(argv, {
+        registry: TOY_REGISTRY,
+        cwd: folder.path,
+        env: { RUNBOOKS_OUTPUT: "json" },
+      })
+      const error = run.stderr.split("\n").find((line) => line.includes("Invalid value"))
+      expect({ argv, code: run.code, error }).toEqual({
+        argv,
+        code: EXIT.failure,
+        error: expect.stringContaining(`--output: "${refused}"`),
+      })
+    }
+  })
+
   it("names the flag or argument of each kind of parse error as a command line writes it", () => {
     const invalid = (kind: "flag" | "argument") =>
       new CliError.InvalidValue({ option: "max-parallel", value: "0", expected: "1", kind })
