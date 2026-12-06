@@ -1441,6 +1441,48 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
   })
 })
 
+describe("GitCliClientLive's empty folder, where a git with no repository runs", () => {
+  /**
+   * `operation` over a git that exits with `exitCode`, and for each git it
+   * starts, whether the folder it ran in was there while it ran and is
+   * there after the call.
+   */
+  const foldersOf = async (
+    operation: (client: GitClientShape) => Effect.Effect<unknown, unknown>,
+    exitCode: number,
+  ) => {
+    const ran: Array<{ cwd: string | undefined; during: boolean }> = []
+    const spawner = makeRecordingSpawner((_command, _args, cwd) => {
+      ran.push({ cwd, during: cwd !== undefined && fs.existsSync(cwd) })
+      return { lines: [], exitCode }
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        return yield* operation(yield* GitClient)
+      }).pipe(Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))), Effect.result),
+    )
+    return ran.map(({ cwd, during }) => ({
+      during,
+      after: cwd !== undefined && fs.existsSync(cwd),
+    }))
+  }
+
+  it.each([
+    ["configValue", (client: GitClientShape) => client.configValue("http.sslBackend")],
+    ["listRemoteRefs", (client: GitClientShape) => client.listRemoteRefs("https://example.test/r")],
+  ])(
+    "%s runs git in a folder that is gone once it ends, whether git succeeds or fails",
+    async (_name, operation) => {
+      for (const exitCode of [0, 1]) {
+        const folders = await foldersOf(operation, exitCode)
+        expect(folders.length).toBeGreaterThan(0)
+        expect(folders.every(({ during }) => during)).toBe(true)
+        expect(folders.filter(({ after }) => after)).toEqual([])
+      }
+    },
+  )
+})
+
 describe("GitCliClientLive.configValue's deadline", () => {
   it(`stops a config read still running at ${CONFIG_READ_TIMEOUT_MS / 1000} seconds, and not before, with a GitError`, async () => {
     // git is a process the test ends, on the test's clock.
