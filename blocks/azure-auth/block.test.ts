@@ -256,6 +256,35 @@ describe("AzureAuth's request", () => {
     expect(asked.methodDefaults["cli"]).toEqual({ tenantId: "contoso.onmicrosoft.com" })
   })
 
+  // The plugin reads a value with Rust's trim: U+0085 at an end goes, and U+FEFF stays.
+  it("trims each prop as Rust's trim does, as the plugin reads it: U+0085 at an end goes and U+FEFF stays", () => {
+    const asked = request(
+      props({
+        tenantId: "\u0085contoso.onmicrosoft.com\u0085",
+        subscriptionId: "\ufeffManagement",
+        requiredRoles: [
+          { role: "\u0085Owner\u0085", scope: "\ufeff/" },
+          { role: "Reader", scope: "\u0085" },
+        ],
+        cloud: "\u0085usgovernment\u0085",
+      }),
+    )
+    expect(asked.pins).toEqual({
+      tenant: "contoso.onmicrosoft.com",
+      subscription: "\ufeffManagement",
+    })
+    expect(asked.requirements).toEqual([
+      { kind: "roles", roles: [{ role: "Owner", scope: "\ufeff/" }, { role: "Reader" }] },
+    ])
+    expect(asked.settings).toEqual({ cloud: "usgovernment" })
+  })
+
+  it("refuses a cloud with U+FEFF at an end, which the plugin does not trim", () => {
+    expect(() => props({ cloud: "\ufeffpublic" })).toThrow(
+      'it is "public" or "usgovernment": the Azure cloud the block signs in to',
+    )
+  })
+
   it("declares every name the Azure plugin may set for a run, a federated token's too, and publishes identity, no credential or its folder", () => {
     expect(azureAuth.envNames).toEqual([
       "AZURE_CONFIG_DIR",

@@ -116,6 +116,29 @@ describe("GoogleAuth's request", () => {
     )
   })
 
+  // The plugin reads a value with Rust's trim: U+0085 at an end goes, and U+FEFF stays.
+  it("trims each prop as Rust's trim does, as the plugin reads it: U+0085 at an end goes and U+FEFF stays", () => {
+    const asked = request(
+      props({
+        project: "\u0085p\u0085",
+        scopes: ["\u0085openid\u0085", "\ufeffemail", "\u0085"],
+        defaultRegion: "\u0085us-central1\u0085",
+        defaultZone: "\ufeffus-central1-a",
+        gcloudConfiguration: "\u0085dev",
+      }),
+    )
+    expect(asked.pins).toEqual({ project: "p" })
+    expect(asked.requirements).toEqual([{ kind: "scopes", scopes: ["openid", "\ufeffemail"] }])
+    expect(asked.settings).toEqual({
+      defaultRegion: "us-central1",
+      defaultZone: "\ufeffus-central1-a",
+    })
+    expect(asked.methodDefaults["gcloud"]).toEqual({
+      configuration: "dev",
+      defaultRegion: "us-central1",
+    })
+  })
+
   it("picks each tab's Default Region with today's row that empties it, filled from defaultRegion", () => {
     const asked = request(props({ defaultRegion: "europe-west1" }))
     const looks = asked.methodLooks ?? {}
