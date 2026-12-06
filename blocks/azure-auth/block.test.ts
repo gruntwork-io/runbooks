@@ -3022,6 +3022,99 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     })
   })
 
+  /** The fake's script with Fabrikam named `name` in the list the picker shows. */
+  const fabrikamNamed = (name: string): FakeScript => ({
+    ...AZURE_FAKE,
+    targets: {
+      ...AZURE_FAKE.targets,
+      tenant: (AZURE_FAKE.targets["tenant"] ?? []).map((tenant) =>
+        tenant.id === FABRIKAM ? { ...tenant, name } : tenant,
+      ),
+    },
+  })
+
+  it("names the tenant with each invisible character in its name marked, as a sentence names it", async () => {
+    const seen = await trusted(
+      CLI,
+      (s) =>
+        Effect.gen(function* () {
+          yield* chooseFabrikam(s)
+          return yield* needing(s)
+        }),
+      {},
+      undefined,
+      fabrikamNamed("Fake\u202eFab\u0007rikam\u001b[2J"),
+    )
+    expect(seen.credential).toMatchObject({
+      _tag: "ChoosingTarget",
+      needsSignIn: { id: FABRIKAM, name: "Fake[U+202E]Fab[U+0007]rikam[U+001B][2J" },
+    })
+  })
+
+  it("cuts the name of the tenant to 200 characters, whatever the plugin lists", async () => {
+    const seen = await trusted(
+      CLI,
+      (s) =>
+        Effect.gen(function* () {
+          yield* chooseFabrikam(s)
+          return yield* needing(s)
+        }),
+      {},
+      undefined,
+      fabrikamNamed("n".repeat(400_000)),
+    )
+    expect(seen.credential).toMatchObject({
+      _tag: "ChoosingTarget",
+      needsSignIn: { id: FABRIKAM, name: `${"n".repeat(199)}…` },
+    })
+  })
+
+  it("asks the choice again for no target the plugin names by an id of 400,000 characters, and keeps every view and event small", async () => {
+    const huge: FakeScript = {
+      ...AZURE_FAKE,
+      refuse: {
+        select: {
+          kind: "interactionRequired",
+          message: "Sign in to it to use it.",
+          data: {
+            kind: "interactionRequired",
+            level: "tenant",
+            id: "a".repeat(400_000),
+            name: "b".repeat(400_000),
+          },
+        },
+      },
+    }
+    const seen = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${FABRIKAM_PROD}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* chooseFabrikam(s)
+          const view = yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (current) =>
+              current.credential?._tag === "SignedOut" ||
+              (current.credential?._tag === "ChoosingTarget" &&
+                current.credential.needsSignIn !== undefined),
+          )
+          const sent = yield* s.sent()
+          return { view, sizes: sent.map((entry) => JSON.stringify(entry).length) }
+        }),
+      {},
+      undefined,
+      huge,
+    )
+    // A sign-in the app can't ask for is an error the block shows, as any refusal is.
+    expect(seen.view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "interactionRequired", message: "Sign in to it to use it." },
+    })
+    expect(JSON.stringify(seen.view).length).toBeLessThan(10_000)
+    expect(Math.max(...seen.sizes)).toBeLessThan(10_000)
+  })
+
   it("keeps the choice open the same way when the subscription is pinned and the commit is what the plugin refuses", async () => {
     const seen = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${FABRIKAM_PROD}" />`,

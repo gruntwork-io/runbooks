@@ -1349,6 +1349,45 @@ describe("interactionRequired", () => {
     })
   })
 
+  /** What `select` refused with `data` gives the client as the target to sign in to. */
+  const interactionOf = (data: Record<string, unknown>) =>
+    withProvider(
+      { select: refuse("interactionRequired", "It wants MFA.", data) },
+      (provider) => failureOf(provider.select({ tenant: "T-2" })),
+      reaching,
+    ).then((error) => error.interaction)
+
+  it("keeps the name the plugin gives the target", async () => {
+    expect(await interactionOf({ ...needs, name: "Fake Fabrikam" })).toEqual({
+      level: "tenant",
+      id: "T-2",
+      name: "Fake Fabrikam",
+    })
+  })
+
+  it("marks each invisible character and line break in the name, and cuts it to 200 characters, a mark not cut in half", async () => {
+    const marked = await interactionOf({ ...needs, name: "Fab\u202erik\u0007am\u001b[2J\nx" })
+    expect(marked?.name).toBe("Fab[U+202E]rik[U+0007]am[U+001B][2J[U+000A]x")
+    expect((await interactionOf({ ...needs, name: "n".repeat(200) }))?.name).toBe("n".repeat(200))
+    expect((await interactionOf({ ...needs, name: "n".repeat(201) }))?.name).toBe(
+      `${"n".repeat(199)}…`,
+    )
+    // A mark of 11 characters, 188 more and the ellipsis make 200, and the cut leaves the mark whole.
+    const cut = (await interactionOf({ ...needs, name: "\u202e".repeat(2) + "n".repeat(300) }))?.name
+    expect(cut).toBe("[U+202E ×2]" + "n".repeat(188) + "…")
+    expect(cut).toHaveLength(200)
+  })
+
+  it("names no target for an id past 256 characters, or with a control or invisible character, which no provider is asked about", async () => {
+    expect((await interactionOf({ ...needs, id: "i".repeat(256) }))?.id).toBe("i".repeat(256))
+    for (const id of ["i".repeat(257), "i".repeat(400_000), "a\nb", "a\u0000b", "a\u202eb", ""])
+      expect(await interactionOf({ ...needs, id })).toBeUndefined()
+  })
+
+  it("names no target for a level past 256 characters", async () => {
+    expect(await interactionOf({ ...needs, level: "l".repeat(257) })).toBeUndefined()
+  })
+
   it("names no target when the plugin names none, rather than inventing one", async () => {
     const error = await withProvider(
       { select: refuse("interactionRequired", "It wants MFA.", { kind: "interactionRequired" }) },
