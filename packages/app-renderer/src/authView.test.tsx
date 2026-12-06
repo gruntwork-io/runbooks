@@ -2289,3 +2289,59 @@ describe("the tenant rows of a service principal", () => {
     expect(screen.getByRole("button", { name: "Sign in to Fake Fabrikam" })).toBeDefined()
   })
 })
+
+describe("names and words a provider gives, drawn in the card", () => {
+  const HOSTILE = "‮​\u0007"
+  /** Fake Fabrikam, with each of the three characters a reader can't see in its name. */
+  const TENANT = { id: "00000000-0000-0000-0000-0000000fab01", name: `Fake${HOSTILE}Fabrikam` }
+  const IDENTITY_OF = {
+    ...IDENTITY,
+    principal: `user${HOSTILE}@fabrikam.example`,
+    targets: {
+      tenant: TENANT,
+      subscription: { id: "00000000-0000-0000-0000-00000000b001", name: `Prod${HOSTILE}uction` },
+    },
+    warnings: [{ message: `Check${HOSTILE} the roles.` }],
+  }
+  /** The marks a hostile text is drawn with: one per character, each naming its code point. */
+  const MARKS = ["U+202E", "U+200B", "U+0007"]
+
+  /** Whether the page holds none of the three characters, and `count` marks of each. */
+  const marked = (count: number) => {
+    const text = document.body.textContent ?? ""
+    for (const character of HOSTILE) expect(text).not.toContain(character)
+    const marks = Array.from(document.querySelectorAll("mark"), (mark) => mark.textContent)
+    for (const name of MARKS) expect(marks.filter((mark) => mark === name)).toHaveLength(count)
+  }
+
+  it("marks the characters in the principal, the targets and the warnings of a login it found", () => {
+    drawn({ _tag: "Found", identity: IDENTITY_OF, source: "env" })
+    // The principal, a tenant, a subscription and a warning: four texts.
+    marked(4)
+  })
+
+  it("marks them in a signed-in card's identity, and in the tenant a row names, and the sign-in to it", () => {
+    drawn({
+      _tag: "Ready",
+      identity: IDENTITY_OF,
+      source: "env",
+      reach: [{ role: "billing", ...TENANT, status: "needsMfa", message: "It wants MFA." }],
+    })
+    // The card's four, the row's name and the button's.
+    marked(6)
+    expect(screen.getByRole("button", { name: /^Sign in to Fake/ })).toBeDefined()
+  })
+
+  it("marks them in the targets it lists to choose from, and in the one that needs a sign-in", () => {
+    drawn({
+      _tag: "ChoosingTarget",
+      level: { name: "tenant", label: "Tenant", chosen: "afterSignIn", reach: true },
+      options: [TENANT],
+      chosen: {},
+      identity: IDENTITY_OF,
+      needsSignIn: { ...TENANT, message: "It wants you." },
+    })
+    // The card's four, the option's, the sentence's and the button's.
+    marked(7)
+  })
+})
