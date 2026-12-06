@@ -22,6 +22,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { setTimeout as sleep } from "node:timers/promises"
 import { Effect, Layer, Option, Schema } from "effect"
 import { SessionDatabaseError } from "@runbooks/core/errors"
+import { neverRejects } from "@runbooks/core/errors/bug"
 import {
   type EventRow,
   MAX_SESSION_EVENTS,
@@ -294,7 +295,9 @@ export const nodeSessionDatabase = (dataFolder: string): Layer.Layer<SessionData
     Effect.gen(function* () {
       const file = path.join(dataFolder, "sessions.db")
       const { db, unusable } = yield* Effect.acquireRelease(
-        Effect.promise(() => openDatabase(file)),
+        neverRejects("opening the sessions database, which falls back to one in memory", () =>
+          openDatabase(file),
+        ),
         ({ db: opened }) => Effect.sync(() => opened.close()),
       )
       if (Option.isSome(unusable))

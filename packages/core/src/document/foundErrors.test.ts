@@ -146,6 +146,21 @@ describe("FoundErrors", () => {
     expect(more?.error.location.block).toEqual(cut)
   })
 
+  it("cuts the tag of the block an error is in as it cuts its id, whether the block has an id or not", () => {
+    const long = "T".repeat(100_000)
+    const cut = `${"T".repeat(SAID_CHARS)}…`
+    const errors = new FoundErrors(RUNBOOK, 2)
+    errors.add(found(1, { location: { ...at(1), block: { tag: long, id: "a" } } }))
+    errors.add(found(2, { location: { ...at(2), block: { tag: long } } }))
+    errors.add(found(3, { location: { ...at(3), block: { tag: long } } }))
+    const { errors: first, more } = errors.list()
+    expect(first.map(({ error }) => error.location.block)).toEqual([
+      { tag: cut, id: "a" },
+      { tag: cut },
+    ])
+    expect(more?.error.location.block).toEqual({ tag: cut })
+  })
+
   it("leaves a block's id alone when it is short, and an error with no block or no id as it is", () => {
     const errors = new FoundErrors(RUNBOOK)
     errors.add(found(1, { location: { ...at(1), block: { tag: "Run", id: "short-id" } } }))
