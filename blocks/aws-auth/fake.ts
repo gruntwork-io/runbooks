@@ -8,7 +8,8 @@
  * the variable it read it in: AWS_REGION, else AWS_DEFAULT_REGION. A run gets
  * what the plugin gives it: AWS_SECRET_ACCESS_KEY, the access key id and
  * session token a source held, or the login's own after a sign-in, and
- * AWS_CREDENTIAL_EXPIRATION when the credential expires. It gets the Default
+ * AWS_CREDENTIAL_EXPIRATION: a source's, if it is an RFC 3339 date, else the
+ * login's own when its credential expires. It gets the Default
  * Region a sign-in held as AWS_REGION, and the region the source held, else
  * the block's own, else us-east-1, when the sign-in held none or the login
  * was found. It refuses what the plugin refuses, in the plugin's words: a
@@ -162,6 +163,7 @@ export const AWS_FAKE: FakeScript = {
     expiresAt: "AWS_CREDENTIAL_EXPIRATION",
   },
   parts: { accessKeyId: { required: true }, sessionToken: { sensitive: true } },
+  readsExpiry: true,
   sourceRegion: {
     field: "defaultRegion",
     env: ["AWS_REGION", "AWS_DEFAULT_REGION"],

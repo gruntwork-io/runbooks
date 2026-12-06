@@ -25,10 +25,10 @@ variables:
   ssoRoleName="Admin"
 />
 
-`deploy` gets `aws`'s keys, with the access key id and session token the test's environment holds them with, and the form's region through `envFrom`.
+`deploy` gets `aws`'s keys, with the access key id, session token and expiry the test's environment holds them with, and the form's region through `envFrom`.
 
 <Command
   id="deploy"
   envFrom={["aws"]}
-  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-role-0001 && test "$AWS_ACCESS_KEY_ID" = ASIAFAKE0001 && test "$AWS_SESSION_TOKEN" = fake-session-token-0001 && test "$AWS_REGION" = eu-west-1 || exit 7`}
+  command={`test "$AWS_SECRET_ACCESS_KEY" = fake-aws-role-0001 && test "$AWS_ACCESS_KEY_ID" = ASIAFAKE0001 && test "$AWS_SESSION_TOKEN" = fake-session-token-0001 && test "$AWS_CREDENTIAL_EXPIRATION" = 2036-01-02T03:04:05Z && test "$AWS_REGION" = eu-west-1 || exit 7`}
 />

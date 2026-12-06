@@ -1073,7 +1073,7 @@ export const fakeCredentialPlugin =
               for (const name of fakeName(script, "expiresAt"))
                 values.push({
                   name,
-                  value: new Date(expiresAt.value).toISOString(),
+                  value: rfc3339(expiresAt.value),
                   sensitive: false,
                   to: ["env", "output"],
                   file: false,
@@ -1222,6 +1222,13 @@ const readSource = (
     ...(unreadable === undefined ? {} : { unreadable }),
   }
 }
+
+/** `millis` as the plugins write a date and time: UTC, and only the fraction of a second it needs. */
+const rfc3339 = (millis: number): string =>
+  new Date(millis)
+    .toISOString()
+    .replace(/\.000Z$/, "Z")
+    .replace(/(\.\d*[1-9])0+Z$/, "$1Z")
 
 /** A date and time as RFC 3339 writes it: `T`, seconds, optional fraction, and `Z` or an offset. */
 const RFC_3339 = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/
