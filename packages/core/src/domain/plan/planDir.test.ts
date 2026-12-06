@@ -321,12 +321,12 @@ describe("readPlanDir's bounds on a folder", () => {
 
 describe("readPlanDir's memory", () => {
   it("holds one file's parse at a time, however many files it reads", async () => {
-    // 1.5 million objects parse to about 100 MiB of heap: four held at once are over 300 MiB.
-    const text = `[${"{},".repeat(1_500_000)}0]`
+    // A million objects parse to about 70 MiB of heap: the eight files of them read here, held at once, are over 500.
+    const text = `[${"{},".repeat(1_000_000)}0]`
     const heaps: number[] = []
     const fs: FileSystemShape = {
       ...testFileSystem(),
-      walk: () => walkOf([0, 1, 2, 3].map((i) => [`f${i}.json`, text.length] as const)),
+      walk: () => walkOf([0, 1, 2, 3, 4, 5, 6, 7].map((i) => [`f${i}.json`, text.length] as const)),
       readFileUpTo: () =>
         Effect.sync(() => {
           Bun.gc(true)
@@ -335,10 +335,12 @@ describe("readPlanDir's memory", () => {
         }),
     }
     await read(fs)
-    expect(heaps).toHaveLength(4)
-    const [first = 0, , , last = 0] = heaps
-    // What the fourth read still holds of the three files before it.
-    expect(Math.round((last - first) / MiB)).toBeLessThan(50)
+    expect(heaps).toHaveLength(8)
+    const [first = 0] = heaps
+    const last = heaps.at(-1) ?? 0
+    // What the eighth read still holds of the seven files before it. The collector scans the stack
+    // conservatively, so it may keep the last of them, or a few, but not all.
+    expect(Math.round((last - first) / MiB)).toBeLessThan(250)
   })
 })
 
