@@ -1030,6 +1030,18 @@ function cutDetail(units: Sized[], size: number, maxChars: number): number {
 }
 
 /**
+ * What stands for a summary that couldn't be measured or cut, because its
+ * JSON was longer than a string can be: one unit that says so, the totals
+ * whole, and each unit counted as left out.
+ */
+const unfitted = (summary: PlanSummary): PlanSummary => ({
+  units: [unreadUnit("(all units)", "The plans are too large for Runbooks to summarize.")],
+  totals: summary.totals,
+  omittedUnits: summary.units.length + (summary.omittedUnits ?? 0),
+  ...(summary.unread === true ? { unread: true as const } : {}),
+})
+
+/**
  * `summary`, its JSON at most `maxChars` characters long, as a run's view
  * and its saved run hold it. Past that, it leaves out detail from the last
  * unit back, least first: each resource's attributes, then the resources
@@ -1040,12 +1052,24 @@ function cutDetail(units: Sized[], size: number, maxChars: number): number {
  * and no unit.
  *
  * Each unit's JSON is measured once, and again only when it is cut: the
- * summary's size changes by what that unit's does.
+ * summary's size is theirs and the rest's, so no string is longer than one
+ * unit's. A summary too large for even that gives `unfitted`.
  */
 export function fitPlan(summary: PlanSummary, maxChars: number): PlanSummary {
-  let size = JSON.stringify(summary).length
-  if (size <= maxChars) return summary
+  try {
+    return fitted(summary, maxChars)
+  } catch (error) {
+    // JSON.stringify refuses a string past the engine's limit.
+    if (error instanceof RangeError) return unfitted(summary)
+    throw error
+  }
+}
+
+function fitted(summary: PlanSummary, maxChars: number): PlanSummary {
   const units = summary.units.map(sized)
+  const rest = JSON.stringify({ ...summary, units: [] }).length
+  let size = units.reduce((sum, entry) => sum + entry.size, rest) + Math.max(units.length - 1, 0)
+  if (size <= maxChars) return summary
   size = cutDetail(units, size, maxChars)
   if (size <= maxChars) return { ...summary, units: units.map((entry) => entry.unit) }
 
