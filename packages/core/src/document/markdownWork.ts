@@ -7,6 +7,13 @@
  * may be. A pass over the text counts them, and the parse refuses a runbook
  * that holds more than the limits, before it reads it.
  *
+ * micromark also reads the quotes and list items one line opens with work
+ * that grows with the square of their number: a line of 16,000 `- ` took
+ * 18.5 s, and of 120,000 `>` 18.2 s, before the tree was refused as nested
+ * too deep. So the pass counts each quote and list item a line opens at its
+ * start, a list item as two levels, its list and itself, and refuses a line
+ * that opens more than a runbook may nest, as the parse would.
+ *
  * A fenced code block holds no markdown to resolve, so its lines are not
  * counted. A line is read after the `>` markers of the quotes that hold it,
  * and a fence in a quote ends where the quote does. A fence may be indented
@@ -38,6 +45,12 @@ export const MAX_INLINE_MARKS = 3_000
 /** What a runbook holds too many of, and where it passes the limit. */
 export interface TooMuchMarkdown {
   readonly of: "listItems" | "marks"
+  readonly at: Position
+}
+
+/** The quote or list item where a line first opens more levels than a runbook may nest. */
+export interface NestedTooDeep {
+  readonly of: "nesting"
   readonly at: Position
 }
 
@@ -81,8 +94,34 @@ function quoteMarkers(
   return { depth, end }
 }
 
-/** The first place `source` holds more of something than a runbook may, if it does. */
-export function tooMuchMarkdown(source: string): TooMuchMarkdown | undefined {
+/**
+ * Where a thematic break that ends `text` starts, if one does: three or
+ * more of one of `-`, `*` and `_`, with spaces and tabs between and after
+ * them. A list marker there starts the break, not a list.
+ */
+function thematicBreakFrom(text: string): number | undefined {
+  let from = text.length
+  let char: string | undefined
+  let count = 0
+  for (; from > 0; from--) {
+    const before = text[from - 1]
+    if (before === " " || before === "\t" || before === "\r") continue
+    if (char === undefined && (before === "-" || before === "*" || before === "_")) char = before
+    if (before !== char) break
+    count++
+  }
+  return count >= 3 ? from : undefined
+}
+
+/**
+ * The first place `source` holds more of something than a runbook may, if
+ * it does, or where a line opens more quotes and list items than
+ * `mostLevels`, the levels a runbook may nest.
+ */
+export function tooMuchMarkdown(
+  source: string,
+  mostLevels: number,
+): TooMuchMarkdown | NestedTooDeep | undefined {
   /** The fence a line is in: what closes it, and how many quotes hold it. */
   let fence: { readonly marker: string; readonly depth: number } | undefined
   let items = 0
@@ -107,7 +146,8 @@ export function tooMuchMarkdown(source: string): TooMuchMarkdown | undefined {
       fence = undefined
     }
 
-    const quoted = quoteMarkers(text, Infinity)
+    const quoted = quoteMarkers(text, mostLevels + 1)
+    if (quoted.depth > mostLevels) return { of: "nesting", at: { line, column: quoted.end } }
     const rest = text.slice(quoted.end)
     const opens = FENCE.exec(rest)
     if (opens !== null && !(opens[1]!.startsWith("`") && opens[2]!.includes("`"))) {
@@ -115,13 +155,34 @@ export function tooMuchMarkdown(source: string): TooMuchMarkdown | undefined {
       continue
     }
 
-    let from = rest.length - rest.trimStart().length
-    const marker = listMarkerLength(rest, from)
-    if (marker > 0) {
-      if (++items > MAX_LIST_ITEMS)
-        return { of: "listItems", at: { line, column: quoted.end + from + 1 } }
-      from += marker
+    // The quotes and list items the line opens after its first quotes.
+    const breakFrom = thematicBreakFrom(rest)
+    let levels = quoted.depth
+    let from = 0
+    let thematicBreak = false
+    for (;;) {
+      while (rest[from] === " " || rest[from] === "\t") from++
+      const starts = from
+      if (rest[from] === ">") {
+        levels += 1
+        from++
+      } else {
+        if (breakFrom !== undefined && from >= breakFrom) {
+          thematicBreak = true
+          break
+        }
+        const marker = listMarkerLength(rest, from)
+        if (marker === 0) break
+        if (++items > MAX_LIST_ITEMS)
+          return { of: "listItems", at: { line, column: quoted.end + from + 1 } }
+        levels += 2
+        from += marker
+      }
+      if (levels > mostLevels)
+        return { of: "nesting", at: { line, column: quoted.end + starts + 1 } }
     }
+    // A thematic break holds no text, so its characters make no emphasis.
+    if (thematicBreak) continue
     for (let at = from; at < rest.length; at++) {
       const char = rest[at]
       const isMark =

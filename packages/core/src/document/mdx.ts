@@ -9,7 +9,7 @@ import remarkGfm from "remark-gfm"
 import remarkMdx from "remark-mdx"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
-import type { Position } from "./configError.ts"
+import type { Position, Span } from "./configError.ts"
 import { expressionReader } from "./expressionWork.ts"
 import { markedInvisible } from "./invisible.ts"
 import { type TooMuchMarkdown, tooMuchMarkdown } from "./markdownWork.ts"
@@ -68,11 +68,14 @@ export function parseMdx(
   source: string,
 ):
   | { readonly tree: MdxNode }
-  | { readonly tooDeep: MdxNode }
+  | { readonly tooDeep: Span }
   | { readonly tooSlow: TooSlow }
   | { readonly problem: SyntaxProblem } {
-  const crowded = tooMuchMarkdown(source)
-  if (crowded !== undefined) return { tooSlow: crowded }
+  const crowded = tooMuchMarkdown(source, MAX_NESTING)
+  if (crowded !== undefined)
+    return crowded.of === "nesting"
+      ? { tooDeep: { start: crowded.at, end: crowded.at } }
+      : { tooSlow: crowded }
   const reading = expressionReader()
   const processor = unified()
     .use(remarkParse)
@@ -85,7 +88,7 @@ export function parseMdx(
     const unread = reading.unreadAt()
     return unread === undefined ? { tree } : { tooSlow: { of: "expressions", at: unread } }
   } catch (error) {
-    if (error instanceof TooDeep) return { tooDeep: error.node }
+    if (error instanceof TooDeep) return { tooDeep: spanOf(error.node) }
     const unread = reading.unreadAt()
     return unread === undefined
       ? { problem: syntaxProblem(error) }
@@ -103,6 +106,18 @@ export function parseMdx(
  * add on top.
  */
 export const MAX_NESTING = 100
+
+/** Where `node` is in the source: from line 1, column 1, when the parser gave it no position. */
+export function spanOf(node: MdxNode): Span {
+  const { start, end } = node.position ?? {
+    start: { line: 1, column: 1 },
+    end: { line: 1, column: 1 },
+  }
+  return {
+    start: { line: start.line, column: start.column },
+    end: { line: end.line, column: end.column },
+  }
+}
 
 /** Thrown out of a parse by `refuseTooDeep`, with the first part of the tree too deep. */
 export class TooDeep extends Error {

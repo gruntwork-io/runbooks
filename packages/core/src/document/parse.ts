@@ -80,6 +80,7 @@ import {
   type MdxNode,
   parseMdx,
   type PropValue,
+  spanOf,
   splitFrontMatter,
   type TooSlow,
 } from "./mdx.ts"
@@ -471,7 +472,7 @@ class Parse {
       this.error(
         "tooDeep",
         `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
-        spanOf(parsed.tooDeep),
+        parsed.tooDeep,
         { expected: `at most ${MAX_NESTING} levels of nesting` },
       )
       this.stopped = this.invalid()
@@ -2311,14 +2312,6 @@ export function namedFileLocation(runbook: string, relative: string): string {
 /** From `column` of `line` to the line's end. */
 export function pointSpan(line: number, column: number): Span {
   return { start: { line, column }, end: { line: line + 1, column: 1 } }
-}
-
-function spanOf(node: MdxNode): Span {
-  const { start, end } = node.position ?? { start: LINE_ONE.start, end: LINE_ONE.end }
-  return {
-    start: { line: start.line, column: start.column },
-    end: { line: end.line, column: end.column },
-  }
 }
 
 /** The nodes at the top of `root`: its children, a fragment's in its place, as the tree holds them. */
