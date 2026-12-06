@@ -2373,6 +2373,37 @@ tests:
     expect(stdout).toContain("The runbook does not open")
   })
 
+  it("lists the errors of a block no step runs, and of a later block of a duplicate id, and still passes", async () => {
+    runbook(
+      [
+        "# Misconfigured",
+        '<Script id="fine" say={["fine"]} />',
+        '<Script id="twice" say={["one"]} />',
+        '<Script id="twice" say={["two"]} />',
+        '<Script id="broken" exit="one" />',
+      ].join("\n\n"),
+      `version: 1
+tests:
+  - name: fine only
+    steps:
+      - block: fine
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(0)
+    const [runbookReport] = decodeReport(JSON.parse(stdout)).runbooks
+    expect(runbookReport!.errors.map((error) => [error.code, error.location.block?.id])).toEqual([
+      ["duplicateId", "twice"],
+      ["badProp", "broken"],
+    ])
+    expect(runbookReport!.tests.map((test) => test.outcome)).toEqual(["passed"])
+    expect(seen.runs).toBe(1)
+    const text = await runTest(["rb"])
+    expect(text.code).toBe(0)
+    expect(text.stdout).toMatch(/^ {2}rb\/runbook\.mdx:\d+:\d+: error duplicateId/m)
+    expect(text.stdout).toMatch(/^ {2}rb\/runbook\.mdx:\d+:\d+: error badProp/m)
+  })
+
   it("fails every test case of a runbook file over 256 KiB, naming its size and the cap", async () => {
     const cap = 256 * 1024
     const big = `# Big\n\n${"a".repeat(cap)}\n`
