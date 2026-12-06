@@ -1199,8 +1199,12 @@ function fitted(summary: PlanSummary, maxChars: number): PlanSummary {
   size = cutDetail(units, size, maxChars)
   if (size <= maxChars) return { ...summary, units: units.map((entry) => entry.unit) }
 
-  // Whole units, from the end: each takes its JSON and a comma with it.
-  const allowance = `,"omittedUnits":${summary.units.length + (summary.omittedUnits ?? 0)}`.length
+  // Whole units, from the end: each takes its JSON and a comma with it. The count of units left
+  // out is a key of the summary's own, which its size has already, where it had one.
+  const omittedKey = (count: number): number => `,"omittedUnits":${count}`.length
+  const allowance =
+    omittedKey(summary.units.length + (summary.omittedUnits ?? 0)) -
+    (summary.omittedUnits === undefined ? 0 : omittedKey(summary.omittedUnits))
   let kept = units.length
   while (kept > 0 && size + allowance > maxChars) {
     kept--
