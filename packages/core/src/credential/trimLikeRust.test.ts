@@ -21,12 +21,13 @@ describe("trimLikeRust", () => {
   })
 
   it("keeps what JavaScript's trim removes and Rust's doesn't, and what neither removes", () => {
-    for (const kept of ["﻿", "​", "᠎", "‍"]) {
+    for (const kept of [0xfeff, 0x200b, 0x180e, 0x200d].map((code) => String.fromCodePoint(code))) {
       expect(trimLikeRust(`${kept}x${kept}`)).toBe(`${kept}x${kept}`)
     }
   })
 
   it("keeps white space inside the value", () => {
-    expect(trimLikeRust(" \u0085a b　c\t")).toBe("a b　c")
+    const ideographicSpace = String.fromCodePoint(0x3000)
+    expect(trimLikeRust(` \u0085a b${ideographicSpace}c\t`)).toBe(`a b${ideographicSpace}c`)
   })
 })
