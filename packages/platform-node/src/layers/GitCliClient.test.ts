@@ -1623,16 +1623,19 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
 
   /**
    * `operation`, over a git that prints what `said` gives for its arguments
-   * (nothing, for the config and index reads that come first) and exits 0.
+   * (nothing, for the config and index reads that come first) and exits
+   * with `exitCode` (0 for those reads).
    */
   const printing = <A>(
     operation: (client: GitClientShape) => Effect.Effect<A, unknown>,
     said: (args: string[]) => OutputLine[],
+    exitCode = 0,
   ) => {
-    const spawner = makeRecordingSpawner((_command, args) => ({
-      lines: ["config", "ls-files"].includes(args[0]!) ? [] : said(args),
-      exitCode: 0,
-    }))
+    const spawner = makeRecordingSpawner((_command, args) =>
+      ["config", "ls-files"].includes(args[0]!)
+        ? { lines: [], exitCode: 0 }
+        : { lines: said(args), exitCode },
+    )
     return Effect.runPromise(
       Effect.gen(function* () {
         return yield* operation(yield* GitClient)
@@ -1685,6 +1688,33 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
         "1,000,000 lines",
       ),
     ).toBe(true)
+  })
+
+  // git prints a commit's summary after it moves the branch, so a bound hit
+  // there would fail a call whose commit exists. Nothing reads the summary.
+  it.each([
+    ["commit", (client: GitClientShape) => client.commit(os.tmpdir(), "a message")],
+    ["stageAll", (client: GitClientShape) => client.stageAll(os.tmpdir())],
+  ])("takes what a git that writes prints, such as a %s's, of any length", async (_name, write) => {
+    const printed = Array.from({ length: 1_000_001 }, () => line("create mode"))
+    expect(await printing(write, () => printed)).toEqual(Result.succeed(undefined))
+  })
+
+  it("quotes the first and last lines of what a commit that failed printed, however many, as git's own failure", async () => {
+    const printed = Array.from({ length: 1_000_001 }, (_, at) => line(`printed ${at}`))
+    const outcome = await printing(
+      (client) => client.commit(os.tmpdir(), "a message"),
+      () => printed,
+      1,
+    )
+    const error = Result.isFailure(outcome) ? outcome.failure : undefined
+    expect(error).toBeInstanceOf(GitError)
+    if (!(error instanceof GitError)) return
+    expect(error.stoppedByRunbooks).not.toBe(true)
+    expect(error.exitCode).toBe(1)
+    expect(error.stderr).toContain("printed 0\n")
+    expect(error.stderr).toContain("printed 1000000")
+    expect(error.stderr).not.toContain("printed 500000")
   })
 
   it("gives no committed text for a file longer than 1,048,576 characters, and the text of the others, one longer than an answer too", async () => {
