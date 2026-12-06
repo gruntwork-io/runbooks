@@ -403,6 +403,28 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("shows a variable whose default is 64 KB of `{{`, never closed, as written, in one pass over it", async () => {
+    // Each `{{` was matched to a `}}` by a scan of the rest of the default, again at each read of it.
+    const text = "{{".repeat(32 * 1024)
+    const began = performance.now()
+    const fields = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.map(s.view("vpc"), (view) =>
+          (asTask(view).fields ?? []).map((field) => [field.name, field.value]),
+        ),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": `variables:\n  - name: note\n    default: "${text}"\n`,
+        },
+      },
+    )
+    const millis = performance.now() - began
+    expect(fields).toEqual([["note", { _tag: "Shown", value: text }]])
+    // Far above what it takes, and far below what it took.
+    expect(millis).toBeLessThan(2_000)
+  }, 300_000)
+
   it("takes its folder's boilerplate.yaml when it has no boilerplate.yml", async () => {
     const fields = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
