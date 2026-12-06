@@ -43,6 +43,7 @@ import {
   useTrust,
   useTrusting,
 } from "./following.ts"
+import { ScriptText } from "./scriptText.tsx"
 import { changeOver } from "./trust.ts"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -209,7 +210,14 @@ export function TrustPrompt({
               <li key={block.index}>
                 <code>{`<${block.tag}>`}</code>
                 {block.id === undefined ? "" : ` ${block.idAsWritten ?? block.id}`}
-                {block.title === undefined ? "" : ` (${block.title})`}
+                {block.title === undefined ? null : (
+                  <>
+                    {" "}
+                    <q>
+                      <ScriptText text={block.title} oneLine />
+                    </q>
+                  </>
+                )}
                 {` may ${joined(allowsOf(block))}.`}
               </li>
             ))}
