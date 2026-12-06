@@ -282,6 +282,40 @@ const refusingProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
+/** A runbook whose two blocks are signed in as a login whose names hold characters a reader can't see. */
+const HOSTILE_RUNBOOK = "/rb/hostile.mdx"
+
+/** A U+202E, a zero-width space and a BEL: what reorders, hides and rings in a name. */
+const INVISIBLE = "\u202e\u200b\u0007"
+
+/** An identity whose principal, tenant, subscription and warning each hold the three characters. */
+const HOSTILE_IDENTITY = {
+  principal: `user${INVISIBLE}@fabrikam.example`,
+  kind: "user" as const,
+  method: "sso",
+  targets: {
+    tenant: { id: "t-1", name: `Fake${INVISIBLE}Fabrikam` },
+    subscription: { id: "s-1", name: `Prod${INVISIBLE}uction` },
+  },
+  warnings: [{ message: `Verify${INVISIBLE} the roles.` }],
+}
+
+/** `<CloudLogin>`'s provider, whose detection finds a login as `identity`. */
+const hostileProvider = (identity: typeof HOSTILE_IDENTITY): ScriptedProvider => ({
+  info: {
+    methods: [{ name: "sso", label: "SSO", fields: [] }],
+    levels: [
+      { name: "tenant", label: "Tenant", chosen: "afterSignIn" },
+      { name: "subscription", label: "Subscription", chosen: "afterSignIn" },
+    ],
+    sources: [],
+    requirements: [],
+    names: [],
+  },
+  detect: () => Effect.succeed(Option.some({ identity, source: "env" })),
+  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+})
+
 const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
   serveEngine({
     registry: REGISTRY,
@@ -298,8 +332,19 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
         {
           git: gitProvider,
           // The block `swap` is signed in; any other CloudLogin is refused.
-          cloud: (config) =>
-            blockOfStateDir(config.stateDir) === "swap" ? changingProvider() : refusingProvider(),
+          cloud: (config) => {
+            const block = blockOfStateDir(config.stateDir)
+            return block === "swap"
+              ? changingProvider()
+              : block === "hostile"
+                ? hostileProvider(HOSTILE_IDENTITY)
+                : block === "huge"
+                  ? hostileProvider({
+                      ...HOSTILE_IDENTITY,
+                      principal: "p".repeat(MCP_LIMITS.maxResultChars),
+                    })
+                  : refusingProvider()
+          },
         },
         [],
       ),
@@ -317,6 +362,7 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
         [SIGNIN]: '<GitLogin id="git" />',
         [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
         [CHANGING]: '<CloudLogin id="swap" account="111" />',
+        [HOSTILE_RUNBOOK]: '<CloudLogin id="hostile" />\n\n<CloudLogin id="huge" />',
       }),
     ),
   )
@@ -1374,6 +1420,44 @@ describe("the MCP tools", () => {
       expect((await call(mcp, "get_session", { session })).text.length).toBeLessThan(
         4 * MAX_PROVIDER_WORDS,
       )
+    })
+  })
+
+  it("gives an agent the principal, targets and warnings of a login as the provider gave them, with no mark and no cut, and bounds only the result they are in", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, HOSTILE_RUNBOOK))
+      const read = (block: string) => call(mcp, "get_block", { session, block })
+      const found = async (block: string, tag: string) => {
+        for (let i = 0; i < 100; i++) {
+          const view = await read(block)
+          if (view.structured?.result.credential?._tag === tag || view.isError) return view
+          await Bun.sleep(10)
+        }
+        throw new Error(`${block} did not reach ${tag}`)
+      }
+      const asFound = await found("hostile", "Found")
+      expect(asFound.structured?.result.credential.identity).toEqual(HOSTILE_IDENTITY)
+      await person((client) =>
+        client.ActOnCredential({
+          session,
+          block: blockId("hostile"),
+          action: { _tag: "Confirm" },
+        }),
+      )
+      const ready = await found("hostile", "Ready")
+      expect(ready.structured?.result.credential.identity).toEqual(HOSTILE_IDENTITY)
+      // The characters reach the agent as they are: a window marks them where it draws them.
+      // (JSON writes the BEL as \u0007 and the other two as they are.)
+      expect(ready.text).toContain("\u202e")
+      expect(ready.text).toContain("\u200b")
+      expect(ready.text).not.toContain("[U+")
+      // A principal as long as a result may be is the one bound: the whole result is refused, naming its size.
+      const huge = await read("huge")
+      expect(huge.isError).toBe(true)
+      expect(huge.structured?.error).toMatchObject({
+        _tag: "ResultTooLarge",
+        limit: MCP_LIMITS.maxResultChars,
+      })
     })
   })
 
