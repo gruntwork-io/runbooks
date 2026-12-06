@@ -152,6 +152,34 @@ const constraintsCheck = (
   return problems.length === 0 ? undefined : problems.join("; ")
 }
 
+/**
+ * The plugin's check of the sources, all at once in the order given: an
+ * `env` prefix that is not upper-case letters, digits and underscores ending
+ * in one (empty is none), and a named source but adc and gcloud, each shown
+ * whole and joined by `; `.
+ */
+const sourcesCheck = (
+  sources: ReadonlyArray<{
+    readonly kind: string
+    readonly prefix?: string
+    readonly name?: string
+  }>,
+): string | undefined => {
+  const problems = sources.flatMap((source) => {
+    if (source.kind === "named")
+      return source.name === "adc" || source.name === "gcloud"
+        ? []
+        : [
+            `this plugin has no detection source named ${debugQuoted(source.name ?? "")}; its named sources are adc and gcloud`,
+          ]
+    const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
+    return prefix === "" || /^[A-Z][A-Z0-9_]*_$/.test(prefix)
+      ? []
+      : [`env prefix ${debugQuoted(prefix)} must match ^[A-Z][A-Z0-9_]*_$`]
+  })
+  return problems.length === 0 ? undefined : problems.join("; ")
+}
+
 /** The plugin's check of a sign-in's Default Region: empty, or a name, once trimmed. */
 const regionCheck = (value: string): string | undefined => {
   const trimmed = trimLikeRust(value)
@@ -350,6 +378,7 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
   fieldChecks: { defaultRegion: regionCheck },
   settingChecks,
   constraintsCheck,
+  sourcesCheck,
   methods: [
     {
       name: "service_account",

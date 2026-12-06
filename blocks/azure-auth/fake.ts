@@ -112,6 +112,34 @@ const constraintsCheck = (
   return problems.length === 0 ? undefined : `${call}: ${problems.join("; ")}`
 }
 
+/**
+ * The plugin's check of the sources, all at once in the order given: a named
+ * source but `cli`, and an `env` prefix that is not capital letters, digits
+ * and underscores ending in one (empty is none), each shown whole and joined
+ * by `; `, led by the call.
+ */
+const sourcesCheck = (
+  sources: ReadonlyArray<{
+    readonly kind: string
+    readonly prefix?: string
+    readonly name?: string
+  }>,
+): string | undefined => {
+  const problems = sources.flatMap((source) => {
+    if (source.kind === "named")
+      return source.name === "cli"
+        ? []
+        : [`source ${debugQuoted(source.name ?? "")} is not one this plugin names: it names "cli"`]
+    const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
+    return prefix === "" || /^[A-Z][A-Z0-9_]*_$/.test(prefix)
+      ? []
+      : [
+          `the env source's prefix must be capital letters, digits and underscores, starting with a letter and ending with _, such as CI_, not ${debugQuoted(prefix)}`,
+        ]
+  })
+  return problems.length === 0 ? undefined : `detect: ${problems.join("; ")}`
+}
+
 const TENANT_ID = { name: "tenantId", label: "Tenant ID", required: false, secret: false }
 
 export const AZURE_FAKE: FakeScript = {
@@ -124,6 +152,7 @@ export const AZURE_FAKE: FakeScript = {
   },
   settings: { cloud: ["public", "usgovernment"] },
   constraintsCheck,
+  sourcesCheck,
   methods: [
     {
       name: "cli",
