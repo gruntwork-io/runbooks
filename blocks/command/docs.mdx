@@ -678,3 +678,5 @@ Write one output per line. A name starts with a letter or underscore and contain
 After a block runs, its outputs are listed under its log, each name with its value and a copy button (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). To keep a credential off screen there, write `sensitive:` before its name, as in `echo "sensitive:API_TOKEN=$TOKEN" >> "$RUNBOOK_OUTPUT"`: the list then shows `••••••••` in place of the value. See [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs).
 
 For producing outputs, consuming them in templates, dependency behavior, and complex data types, see [Block outputs](/authoring/inputs-and-outputs/#block-outputs) in Inputs and outputs.
+
+When a session is resumed, the outputs of a command that read a sign-in or a repository, with `envFrom` or `repository`, may describe them as they were: the block and its **View Outputs** say **From an earlier run: run again to refresh** until it runs again. See [Outputs from an earlier run](/authoring/inputs-and-outputs/#outputs-from-an-earlier-run).

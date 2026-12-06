@@ -1454,6 +1454,7 @@ describe("engine protocol", () => {
       | "labels"
       | "log"
       | "keptOutputs"
+      | "fromEarlierRun"
       | "fields"
       | "sections"
       | "files"

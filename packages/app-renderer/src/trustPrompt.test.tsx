@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import {
@@ -449,6 +450,13 @@ describe("the trust prompt", () => {
       },
     })
     const listOf = () => screen.getByRole("list", { name: "What changed since you trusted it" })
+
+    it("stops its box at 12rem and scrolls inside it, as the box these tests lay out does", () => {
+      const rule = /\.markdown-body \.trust \.trust-since ul \{\s*@apply ([^;]+);/.exec(
+        readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+      )?.[1]
+      expect(rule?.split(" ")).toEqual(expect.arrayContaining(["max-h-48", "overflow-y-auto"]))
+    })
 
     it("is none for a list that fits its box, which has nothing to scroll", () => {
       for (const count of [1, 3, 9]) {

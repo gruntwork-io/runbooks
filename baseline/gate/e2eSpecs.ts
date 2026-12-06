@@ -28,7 +28,17 @@ import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { E2E_SPECS, STEP_0_E2E_SPECS } from "../baseline.ts"
 import type { BehaviourChange } from "../behaviour-changes.ts"
-import { caseIn, codeOf, faultsOf, linesAt, type Proof, spanOf, unrunOf } from "./fakes.ts"
+import {
+  ASSERTION_HELPERS,
+  assertionCallOf,
+  caseIn,
+  codeOf,
+  faultsOf,
+  linesAt,
+  type Proof,
+  spanOf,
+  unrunOf,
+} from "./fakes.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const E2E = path.join(ROOT, "e2e")
@@ -1592,14 +1602,6 @@ interface Stale extends SpecProof {
 }
 
 /**
- * The helpers of e2e/fixtures.ts's a credit may call in place of
- * `expect(`: each asserts, and clean-checks.spec.ts tests that it fails on
- * each thing it checks. A helper a spec defines for itself is no credit:
- * credit an `expect(` of the test's own.
- */
-export const ASSERTION_HELPERS = ["expectCleanRunbook"] as const
-
-/**
  * Whether a file, by its path from the root, is a spec `just app-test-e2e`
  * runs: one in e2e/ itself that exists and that its Playwright config's
  * `testMatch` matches.
@@ -1624,12 +1626,6 @@ export async function playwrightRuns(): Promise<(file: string) => boolean> {
 
 /** Where ASSERTION_HELPERS are. */
 const FIXTURES = "e2e/fixtures.ts"
-
-/** An assertion, awaited or not: `expect(`, `expect.poll(` or a call of one of ASSERTION_HELPERS. */
-const ASSERTION = new RegExp(
-  `^(?:await )?(?:expect|expect\\.poll|(${ASSERTION_HELPERS.join("|")}))\\(`,
-  "u",
-)
 
 /** Whether `fixtures` exports a function `helper`, as code. */
 export const definesHelper = (fixtures: string, helper: string): boolean =>
@@ -1658,7 +1654,7 @@ export function statementsOf(asserts: string): ReadonlyArray<string> {
 
 /**
  * Why a credit or citation doesn't hold, or undefined while it does: its
- * lines are not one assertion (`ASSERTION`); its file can't be read as code
+ * lines are not one assertion (`assertionCallOf`); its file can't be read as code
  * (`faultsOf`); its test is gone, or doesn't make the assertion, or makes
  * it more than once, so the credit doesn't say which; the test is skipped,
  * marked to fail or left unrun by a focused test (`unrunOf`); or the helper
@@ -1667,8 +1663,8 @@ export function statementsOf(asserts: string): ReadonlyArray<string> {
 export function faultOf(proof: Proof, textOf: (file: string) => string): string | undefined {
   const shown = `\`${proof.asserts.split("\n").join(" ")}\``
   const statements = statementsOf(proof.asserts)
-  const assertion = statements.length === 1 ? ASSERTION.exec(statements[0] ?? "") : null
-  if (assertion === null)
+  const call = statements.length === 1 ? assertionCallOf(statements[0] ?? "") : undefined
+  if (call === undefined)
     return `credits ${shown}, which is not one assertion: \`expect(\`, \`expect.poll(\` or a call of ${ASSERTION_HELPERS.join(", ")}`
   const source = textOf(proof.file)
   const faults = faultsOf(source, proof.file)
@@ -1681,7 +1677,7 @@ export function faultOf(proof: Proof, textOf: (file: string) => string): string 
   if (times > 1) return `asserts ${shown} ${times} times, so the credit doesn't say which`
   const unrun = unrunOf(code, span)
   if (unrun !== undefined) return unrun
-  const helper = assertion[1]
+  const helper = ASSERTION_HELPERS.find((name) => name === call)
   if (helper !== undefined && !definesHelper(textOf(FIXTURES), helper))
     return `calls ${helper}, which ${FIXTURES} doesn't export`
   return undefined

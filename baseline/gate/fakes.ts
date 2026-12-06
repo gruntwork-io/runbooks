@@ -565,6 +565,76 @@ function closing(code: string, open: number): number {
   return code.length
 }
 
+/** Each test, it or describe declared with a title in `code`, from its callee to its closing parenthesis. */
+const declaredIn = (code: Code): ReadonlyArray<Span> =>
+  [...code.code.matchAll(DECLARED)].map(({ index }) => ({
+    start: index,
+    end: closing(code.code, code.code.indexOf("(", index)),
+  }))
+
+/**
+ * The titles of the describes around the test case at `span` (`caseIn`),
+ * outermost first, as written: `test.describe("Finish", …` is "Finish".
+ */
+export function describesAround(code: Code, span: Span): ReadonlyArray<string> {
+  return [...code.code.matchAll(DECLARED)].flatMap(({ 0: head, index }) => {
+    const around =
+      index < span.start - 1 && closing(code.code, code.code.indexOf("(", index)) >= span.end
+    if (!around || !/\bdescribe\b/u.test(head)) return []
+    const from = index + head.length
+    return [code.text.slice(from, code.text.indexOf(head.slice(-1), from))]
+  })
+}
+
+/** A top-level declaration of a file that starts a line: `const NAME`, `async function NAME`. */
+const DECLARATION = /^(?:export\s+)?(?:async\s+)?(?:const|let|var|function\*?|class)\s+([\w$]+)/u
+
+/**
+ * The text of each top-level declaration in `code`, by its name: from the
+ * line it starts on, in column 0, to the next line that starts a statement
+ * there (not a closing bracket, nor inside a template, whose text is blank
+ * in `code`). Its text is as written, comments blanked.
+ */
+function declarationsIn(code: Code): ReadonlyMap<string, string> {
+  const codes = code.code.split("\n")
+  const texts = code.text.split("\n")
+  const starts = codes.flatMap((line, at) => (/^[^\s})\]`]/u.test(line) ? [at] : []))
+  const declared = new Map<string, string>()
+  for (const [n, at] of starts.entries()) {
+    const name = DECLARATION.exec(codes[at] ?? "")?.[1]
+    if (name !== undefined)
+      declared.set(name, texts.slice(at, starts[n + 1] ?? texts.length).join("\n"))
+  }
+  return declared
+}
+
+/**
+ * What the test case at `span` (`caseIn`) reaches in its file, as text:
+ * its own, the titles of the describes around it (`describesAround`), and
+ * each top-level declaration of the file whose name the text so far uses,
+ * and those that one uses in turn. A test that opens a runbook held in a
+ * constant, or built by a helper, reaches the runbook's text.
+ */
+export function reachedBy(code: Code, span: Span): string {
+  const reached = [spanOf(code, span).text, ...describesAround(code, span)]
+  const declared = declarationsIn(code)
+  const taken = new Set<string>()
+  for (let grew = true; grew;) {
+    grew = false
+    const text = reached.join("\n")
+    for (const [name, body] of declared)
+      if (
+        !taken.has(name) &&
+        new RegExp(`(?<![\\w$.])${name.replace(/\$/gu, "\\$")}(?![\\w$])`, "u").test(text)
+      ) {
+        taken.add(name)
+        reached.push(body)
+        grew = true
+      }
+  }
+  return reached.join("\n")
+}
+
 /**
  * What skips the test case at `span` (`caseIn`) or marks it to fail, each
  * as its line, comments blanked: a call in the case; a call in a describe
@@ -573,10 +643,7 @@ function closing(code: string, open: number): number {
  * (`test.describe.skip("…"`).
  */
 export function skipsOf(code: Code, span: Span): ReadonlyArray<string> {
-  const declared = [...code.code.matchAll(DECLARED)].map(({ index }) => ({
-    start: index,
-    end: closing(code.code, code.code.indexOf("(", index)),
-  }))
+  const declared = declaredIn(code)
   const own = declared.find(({ start }) => start === span.start - 1) ?? span
   const scopes = [
     { start: 0, end: code.code.length },
@@ -631,8 +698,37 @@ function linesAtIndexes(code: Code, indexes: Iterable<number>): ReadonlyArray<st
     })
 }
 
-/** A call that asserts: `expect(`, `expect.poll(`, or a helper named for it, as `expectCleanRunbook(`. */
-const ASSERTS = /(?<![\w$.])expect(?:\w*|\.poll)\s*\(/u
+/**
+ * The helpers of e2e/fixtures.ts's a test may call in place of `expect(`:
+ * each asserts, and clean-checks.spec.ts tests that it fails on each thing
+ * it checks. A helper a spec defines for itself is no assertion.
+ */
+export const ASSERTION_HELPERS = ["expectCleanRunbook"] as const
+
+/** One literal, as a call's whole argument: `true`, `null`, `1`, `"a"`. */
+const LITERAL = "(?:true|false|null|undefined|NaN|[+-]?\\d[\\w.]*|\"[^\"]*\"|'[^']*'|`[^`]*`)"
+
+/**
+ * A call that asserts, as every gate that reads a test asks it:
+ * `expect(`, `expect.poll(` or a call of ASSERTION_HELPERS, unless its
+ * argument is one literal, as in `expect(true).toBe(true)`, which checks
+ * nothing the code under test does. It captures the call's name.
+ */
+const ASSERTING_CALL = `(expect\\.poll|expect|${ASSERTION_HELPERS.join("|")})\\(\\s*(?!${LITERAL}\\s*[,)])`
+
+/** Whether a test's body, as `codeOf`'s code, calls an assertion. */
+const ASSERTS = new RegExp(`(?<![\\w$.])${ASSERTING_CALL}`, "u")
+
+/** An assertion that starts a statement, awaited or not. */
+const ASSERTION = new RegExp(`^(?:await )?${ASSERTING_CALL}`, "u")
+
+/**
+ * The call a statement of a test is an assertion by: `expect`,
+ * `expect.poll` or a helper of ASSERTION_HELPERS, or undefined where it is
+ * not one (`ASSERTING_CALL`).
+ */
+export const assertionCallOf = (statement: string): string | undefined =>
+  ASSERTION.exec(statement)?.[1]
 
 /**
  * Why the test case at `span` of `code` can't be counted on to run and

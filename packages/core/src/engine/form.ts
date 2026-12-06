@@ -10,7 +10,7 @@
  * (linked.ts). A field's options from an output are read then too, from
  * what the form reads beyond its own fields (`FormSources`).
  */
-import { Function, Redacted, Result, Schema } from "effect"
+import { Array as Arr, Function, Redacted, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
 import {
   type Field,
@@ -70,6 +70,11 @@ export interface FormSources {
   readonly render: LinkLookup["render"]
   /** Whether a field of the forms its block reads, or an output, is a secret (`LinkLookup.sensitive`). */
   readonly sensitive?: LinkLookup["sensitive"]
+  /**
+   * Whether the outputs of the block are an earlier session's run's now
+   * (`FieldView.fromEarlierRun`). Absent: none are.
+   */
+  readonly fromEarlierRun?: (block: BlockId) => boolean
 }
 
 interface Entry {
@@ -383,6 +388,8 @@ interface Checked extends Entry {
   readonly options: ShownOptions | undefined
   /** Why it is not read yet: each block its default or options wait for (`FieldView.unresolved`). */
   readonly waits: ReadonlyArray<string>
+  /** Each block whose outputs its options or template read that is from an earlier run now (`FieldView.fromEarlierRun`). */
+  readonly fromEarlierRun: ReadonlyArray<BlockId>
   /** Each block its options wait for, while it is asked for. */
   readonly optionsWaitFor: ReadonlyArray<BlockId>
   readonly error: string | undefined
@@ -517,6 +524,27 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
   }
 }
 
+/**
+ * The blocks, each once, whose outputs the field's options from an output
+ * or the template it holds read, that are an earlier session's run's now.
+ * A part with a value entered in its place reads nothing, so a block counts
+ * while some part of the template that has none still reads it.
+ */
+function earlierRunBlocks(
+  options: ReturnType<typeof optionsOf>,
+  read: TemplateRead | undefined,
+  sources: FormSources,
+): ReadonlyArray<BlockId> {
+  if (sources.fromEarlierRun === undefined) return []
+  const blocks = [
+    ...(options?._tag === "FromOutput" ? [toBlockId(options.block)] : []),
+    ...(read?.parts ?? []).flatMap((part) =>
+      part.entered === undefined ? [...outputsReadBy(part.written).keys()] : [],
+    ),
+  ]
+  return [...new Set(blocks)].filter(sources.fromEarlierRun)
+}
+
 /** `check`, with the typed values known to read themselves failing (`selfReads`), and those it meets put in `found`. */
 function checkOnce(
   form: Form,
@@ -578,6 +606,7 @@ function checkOnce(
           ? { _tag: "Ready", value: shownOf(source) }
           : linkedOptions(source, sources.output)
     const optionsWaitFor = asked && options?._tag === "Waiting" ? [...options.outputs.keys()] : []
+    const fromEarlierRun = asked ? earlierRunBlocks(source, given.read, sources) : []
     const waits = [
       ...(gives._tag === "Waiting"
         ? waitMessages(gives.outputs, given.template === "typed" ? "value" : "default")
@@ -604,6 +633,7 @@ function checkOnce(
       asked,
       options: shown,
       waits,
+      fromEarlierRun,
       optionsWaitFor,
       error,
     }
@@ -1108,6 +1138,9 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
           ? { resolvedValue: visible(gives.value) }
           : {}),
         unresolved: waits,
+        ...(Arr.isReadonlyArrayNonEmpty(checked.fromEarlierRun)
+          ? { fromEarlierRun: checked.fromEarlierRun }
+          : {}),
         ...(template !== undefined && read !== undefined && read.rendered && !field.sensitive
           ? { parts: linesOf(read) }
           : {}),
