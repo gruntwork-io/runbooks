@@ -252,7 +252,7 @@ A prop that sets text and accepts `{{ .outputs.* }}`, such as a block's `title`,
 />
 ```
 
-An output that doesn't exist yet counts as empty, so this title says "Pull Request" until the `git_auth` block runs. A sensitive output counts as `<redacted>`. Other functions, such as `hasKey`, aren't evaluated in these props, so an `{{ if }}` that uses one is shown as written.
+An output that doesn't exist yet counts as empty, so this title says "Pull Request" until the `git_auth` block runs. A bare reference such as `{{ if .inputs.NotifyByEmail }}` takes the `{{ else }}` branch when the input is `false`, `0`, or an empty string, list or map, as it does in a script. A sensitive output counts as `<redacted>`. Other functions, such as `hasKey`, aren't evaluated in these props, so an `{{ if }}` that uses one is shown as written.
 
 An output often holds text from outside the runbook, such as a PR title or an API response. To use one in a script, pass it with [`env`](/authoring/blocks/command/#passing-values-as-environment-variables): the script gets the value as data, so nothing in it runs, whatever it holds.
 

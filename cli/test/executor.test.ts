@@ -1971,6 +1971,47 @@ describe("TestExecutor — untouched values", () => {
   })
 })
 
+describe("TestExecutor — {{ if }} on an input", () => {
+  let tmp: string
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rb-exec-if-"))
+  })
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it.each([
+    ["list", [], "unset"],
+    ["map", {}, "unset"],
+    ["bool", false, "unset"],
+    ["int", 0, "unset"],
+    ["list", ["a"], "set"],
+    ["map", { a: "b" }, "set"],
+  ])("takes the branch a Go template takes for a %s input of %j", async (type, value, branch) => {
+    const rb = path.join(tmp, "runbook.mdx")
+    fs.writeFileSync(
+      rb,
+      [
+        "# If",
+        '<Inputs id="opts">\n```yaml\nvariables:\n  - name: value\n    type: ' +
+          type +
+          "\n```\n</Inputs>",
+        '<Command id="show" inputsId="opts" command="echo value={{ if .inputs.value }}set{{ else }}unset{{ end }}" />',
+        "",
+      ].join("\n\n"),
+    )
+    const executor = new TestExecutor(rb, tmp, "generated", { timeout: 30_000, verbose: false })
+    await executor.init()
+
+    const result = executor.runTest({ name: "if", inputs: { "opts.value": { literal: value } } })
+
+    expect(result.error).toBeUndefined()
+    expect(result.stepResults.find((r) => r.block === "command:show")?.logs).toContain(
+      `value=${branch}`,
+    )
+  })
+})
+
 // ---------------------------------------------------------------------------
 // Filled-in values never replace the test's own, and a Template variable it
 // imports with inputsId (read-only and synced in the app) takes the imported
