@@ -3019,11 +3019,15 @@ describe("a task's default view", () => {
         totals: counts({ add: 2 }),
       },
     }
-    const drawn = () => {
+    /** The task as its run left it: with its plan unless it wrote none. */
+    const drawn = (wrotePlan = true) => {
       const live = makeLiveStore()
       live.set({
         blocks: new Map([
-          ["plan", view("plan", { _tag: "Done", outcome: "success" }, { log, plan })],
+          [
+            "plan",
+            view("plan", { _tag: "Done", outcome: "success" }, wrotePlan ? { log, plan } : { log }),
+          ],
         ]),
       })
       render(
@@ -3045,6 +3049,13 @@ describe("a task's default view", () => {
       const foot = document.querySelector(".block-foot")
       expect(foot?.firstElementChild?.getAttribute("data-testid")).toBe("view-plan")
       expect(foot?.querySelector(".block-logs")).not.toBeNull()
+    })
+
+    it("has no View Plan for a run that wrote no plan, and still draws its log", () => {
+      drawn(false)
+      expect(document.querySelector(".block-logs")).not.toBeNull()
+      expect(screen.queryByTestId("view-plan")).toBeNull()
+      expect(screen.queryByText("View Plan")).toBeNull()
     })
 
     // app.css's `.block` draws a block's card, so Tailwind's `block` utility
