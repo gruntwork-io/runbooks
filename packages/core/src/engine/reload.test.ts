@@ -2373,7 +2373,7 @@ describe("a reload that starts every block over", () => {
         "</Form>",
       ].join("\n"),
       `<Run id="task${suffix}" command="task${version}" outputs={["out"]} />`,
-      `<Run id="reader${suffix}" command="reader${version}" inputsId="form${suffix}" dependsOn="task${suffix}" outputs={["out"]} />`,
+      `<Run id="reader${suffix}" command="reader${version}" inputsId="form${suffix}" dependsOn="task${suffix}" outputs={["out"]} description="Reads **{{ .inputs.region${version} }}**" />`,
       `<Note id="note${suffix}" confirmationText="Version ${version}">Read this.</Note>`,
       `<Render id="render${suffix}" file="out${version}.txt">\n\`\`\`\n{{ .outputs.task${suffix}.out }}\n\`\`\`\n</Render>`,
       `<Picker id="picker${suffix}" />`,

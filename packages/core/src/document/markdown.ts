@@ -46,6 +46,29 @@ export function markdownTree(source: string): TreeNode | undefined {
 }
 
 /**
+ * The most characters, as an author wrote them, of a block's markdown (its
+ * description, or a prop of its own that is markdown) that the window draws
+ * as markdown. A longer text is sent with no tree, and the window draws the
+ * text. Five times the longest description in the repository's runbooks
+ * (202), and so short that the parser's worst case, nested emphasis, takes
+ * about 6 ms: it takes 22 ms at 2,000 characters and 330 ms at 8,000, and
+ * a tree is up to 23 times the size of its text.
+ */
+export const MAX_BLOCK_MARKDOWN_CHARS = 1_000
+
+/** Whether `text`, as an author wrote it, is short enough for the window to draw as markdown. */
+export const drawsAsMarkdown = (text: string): boolean => text.length <= MAX_BLOCK_MARKDOWN_CHARS
+
+/**
+ * `source`, a block's markdown as `markdownTree` has it, or undefined where
+ * it is too long to draw as markdown (`drawsAsMarkdown`) as well as where
+ * it nests too deep.
+ */
+export function blockMarkdownTree(source: string): TreeNode | undefined {
+  return drawsAsMarkdown(source) ? markdownTree(source) : undefined
+}
+
+/**
  * `node` as the walk's allowlist (`MarkdownPart`) takes it, with only what
  * the walk reads of it and its children. A part the allowlist does not take
  * is put where it was as the walk draws it: its children, or its text.
