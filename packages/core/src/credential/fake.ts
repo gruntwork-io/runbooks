@@ -132,6 +132,9 @@ export interface FakeSourceRegion {
   readonly refusal: (variable: string, value: string) => string | undefined
 }
 
+/** Why a path a sign-in names can't be read: no `~` to expand, not absolute, absent, no file, over its limit. */
+export type FileProblem = "noHome" | "relative" | "missing" | "notAFile" | "tooLarge"
+
 export interface FakeMethod {
   readonly name: string
   readonly label: string
@@ -144,6 +147,24 @@ export interface FakeMethod {
    */
   readonly tokenField?: string | ReadonlyArray<string>
   readonly oneOf?: ReadonlyArray<ReadonlyArray<string>>
+  /**
+   * A field that names a file holding what the field `into` would: a key
+   * file in place of a key. The plugin reads it, expanding a leading `~` to
+   * the home directory (HOME, else USERPROFILE, when not blank), and the
+   * sign-in goes on with the file's text, trimmed, as `into`'s value. Its
+   * refusals are `refusal`'s words and kind, for each `FileProblem`, with the
+   * path it shows.
+   */
+  readonly fileFields?: {
+    readonly [field: string]: {
+      readonly into: string
+      readonly maxBytes: number
+      readonly refusal: (found: { readonly path: string; readonly problem: FileProblem }) => {
+        readonly kind: Wire.ErrorKind
+        readonly message: string
+      }
+    }
+  }
   /**
    * The words of the plugin's refusal of a sign-in that fills none or more
    * than one field of a `oneOf` group, with the names of those it fills. Absent:
@@ -1226,6 +1247,26 @@ export const fakeCredentialPlugin =
                 method.oneOfWords?.(group, filled) ?? `Give exactly one of ${group.join(", ")}.`,
               )
           }
+          const read: { [name: string]: string } = {}
+          for (const [field, spec] of Object.entries(method.fileFields ?? {})) {
+            const named = fields[field] ?? ""
+            if (named === "") continue
+            const failed = (shown: string, problem: FileProblem) => {
+              const { kind, message } = spec.refusal({ path: shown, problem })
+              return refusal(kind, message)
+            }
+            const expanded = expandHome(named, environment)
+            if (expanded === undefined) return yield* failed(named, "noHome")
+            if (!expanded.startsWith("/")) return yield* failed(expanded, "relative")
+            const files = yield* FileSystem
+            const stat = yield* Effect.option(files.stat(expanded))
+            if (Option.isNone(stat)) return yield* failed(expanded, "missing")
+            if (!stat.value.isFile) return yield* failed(expanded, "notAFile")
+            if (stat.value.size > spec.maxBytes) return yield* failed(expanded, "tooLarge")
+            const text = yield* Effect.option(files.readFile(expanded))
+            if (Option.isNone(text)) return yield* failed(expanded, "missing")
+            read[spec.into] = trimLikeRust(text.value)
+          }
           const unaccepted = method.refusal?.(
             Object.fromEntries(Object.entries(fields).filter(([, text]) => text !== "")),
             environment,
@@ -1236,7 +1277,8 @@ export const fakeCredentialPlugin =
           const unusable = script.choiceRefusal?.(chosen ?? {}, environment)
           if (unusable !== undefined) return yield* refusal(unusable.kind, unusable.message)
           const gone = staleOf(method, fields, environment)
-          const token = gone === undefined ? tokenOf(method, fields) : gone.signsInAs
+          const token =
+            gone === undefined ? tokenOf(method, { ...fields, ...read }) : gone.signsInAs
           for (const kind of method.prompts ?? [])
             yield* prompt(notify, kind, faulty("secretInPrompt") ? token : "FAKE-CODE")
           const budget = (limits["signIn"] ?? Number.POSITIVE_INFINITY) - ANSWER_BEFORE_LIMIT_MILLIS
@@ -1609,6 +1651,23 @@ export const fakeCredentialPlugin =
     })
 
 const WHITE_SPACE_RUN = /\p{White_Space}+/u
+
+/**
+ * `path` with a leading `~` as the home directory the environment names:
+ * HOME, else USERPROFILE, whichever is not blank. None when it has one and the
+ * environment names no home. Only `~` alone or `~/` leads to one.
+ */
+const expandHome = (
+  named: string,
+  environment: { readonly [name: string]: string },
+): string | undefined => {
+  const rest = named === "~" ? "" : named.startsWith("~/") ? named.slice(2) : undefined
+  if (rest === undefined) return named
+  const home = ["HOME", "USERPROFILE"]
+    .map((name) => (Object.hasOwn(environment, name) ? environment[name] : undefined))
+    .find((held) => held !== undefined && trimLikeRust(held) !== "")
+  return home === undefined ? undefined : home.endsWith("/") ? `${home}${rest}` : `${home}/${rest}`
+}
 
 /**
  * What a source holds beside a login's token, as the plugin reads it: none when it lacks a

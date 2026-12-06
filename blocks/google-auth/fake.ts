@@ -460,6 +460,45 @@ export const googleFake = (machine: GcloudMachine): FakeScript => ({
         field("defaultRegion", "Default Region"),
       ],
       oneOf: [["key", "keyFile"]],
+      fileFields: {
+        keyFile: {
+          into: "key",
+          maxBytes: 64 * 1024,
+          refusal: ({ path, problem }) => {
+            switch (problem) {
+              case "noHome":
+                return {
+                  kind: "invalidParams",
+                  message: "keyFile starts with ~, but no home directory is set to expand it",
+                }
+              case "relative":
+                return {
+                  kind: "invalidParams",
+                  message: `keyFile must be an absolute path, not ${path}`,
+                }
+              case "missing":
+                return {
+                  kind: "notSignedIn",
+                  message: `keyFile ${path}: the file does not exist`,
+                }
+              case "notAFile":
+                return {
+                  kind: "invalidParams",
+                  message: `keyFile ${path}: the file is a directory, FIFO, socket or device, not a regular file`,
+                }
+              case "tooLarge":
+                return {
+                  kind: "invalidParams",
+                  message: `keyFile ${path}: the file is larger than ${64 * 1024} bytes`,
+                }
+              default: {
+                const unhandled: never = problem
+                return unhandled
+              }
+            }
+          },
+        },
+      },
       oneOfWords: (_group, filled) =>
         filled.length === 0
           ? "service_account needs key (the key's JSON) or keyFile (the key file's path)."
