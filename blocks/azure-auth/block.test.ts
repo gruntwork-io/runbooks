@@ -3116,6 +3116,48 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
     expect(Math.max(...seen.sizes)).toBeLessThan(10_000)
   })
 
+  it.each([
+    ["a level of the provider that has no sign-in to a target", "subscription", FABRIKAM_PROD],
+    ["a level the provider has none of", "nothing", FABRIKAM],
+  ])(
+    "does not keep the choice open for %s, which the plugin names: the refusal is the block's error",
+    async (_, level, id) => {
+      const refusing: FakeScript = {
+        ...AZURE_FAKE,
+        refuse: {
+          select: {
+            kind: "interactionRequired",
+            message: "Sign in to it to use it.",
+            data: { kind: "interactionRequired", level, id },
+          },
+        },
+      }
+      const seen = await trusted(
+        `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${FABRIKAM_PROD}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* chooseFabrikam(s)
+            return yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (current) =>
+                current.credential?._tag === "SignedOut" ||
+                (current.credential?._tag === "ChoosingTarget" &&
+                  current.credential.needsSignIn !== undefined),
+            )
+          }),
+        {},
+        undefined,
+        refusing,
+      )
+      expect(seen.credential).toMatchObject({
+        _tag: "SignedOut",
+        lastError: { kind: "interactionRequired", message: "Sign in to it to use it." },
+      })
+    },
+  )
+
   it("keeps the choice open the same way when the subscription is pinned and the commit is what the plugin refuses", async () => {
     const seen = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${FABRIKAM_PROD}" />`,
