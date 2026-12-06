@@ -19,6 +19,10 @@
  *   chooses a tenant, then a subscription.
  * - Device Code, which shows a page and a code: a guest in Fake Fabrikam,
  *   with Reader.
+ * - The token `fake-azure-mfa-0001` in ARM_CLIENT_SECRET, as an `az` login
+ *   whose own tenant is Fake Fabrikam, which wants multi-factor
+ *   authentication: a detection fails with interactionRequired, naming the
+ *   tenant by level, id and name, until the person signs in to it.
  * - The `cli` source, the person's own `az` login: a user whose login names
  *   Fake Contoso and its Management subscription, with Reader only, so a
  *   block that requires Owner goes past it.
@@ -158,6 +162,13 @@ export const AZURE_FAKE: FakeScript = {
       kind: "guest",
       access: { tenant: [FABRIKAM] },
       roles: ["Reader"],
+    },
+    {
+      token: "fake-azure-mfa-0001",
+      principal: "fake-mfa@fabrikam.example",
+      kind: "user",
+      roles: ["Reader"],
+      targets: { tenant: FABRIKAM },
     },
     {
       token: "fake-azure-cli-0001",
