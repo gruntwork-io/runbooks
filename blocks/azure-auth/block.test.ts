@@ -1251,6 +1251,39 @@ describe("AzureAuth's tenant rows, against the fake", () => {
     expect(Option.getOrUndefined(seen)).toEqual({ cancelled: "cancelled", started: "Started" })
   })
 
+  it("answers other blocks' commands while the sign-in to a tenant never ends", async () => {
+    let armed = false
+    const seen = await trusted(
+      [ROWS, '<Hold id="free" />'].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* signInAtContoso(s)
+          yield* ran(s, "pick")
+          yield* rowsWhen(s, (rows) => rows[1]?.status === "needsMfa")
+          armed = true
+          yield* act(s, "azure", { _tag: "SignInTo", role: "billing" })
+          yield* once(s, "azure", "SigningInTo")
+          return yield* Effect.gen(function* () {
+            const started = yield* s.client.RunBlock({
+              session: s.session,
+              block: blockId("free"),
+            })
+            const cancelled = yield* s.client.CancelBlock({
+              session: s.session,
+              block: blockId("free"),
+            })
+            return { started: started._tag, cancelled }
+          }).pipe(Effect.timeoutOption("2 seconds"))
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      neverSignsIn(() => armed),
+    )
+    expect(Option.isSome(seen)).toBe(true)
+    expect(Option.getOrUndefined(seen)).toEqual({ started: "Started", cancelled: "cancelled" })
+  })
+
   describe("a role's id that is no tenant", () => {
     const BAD = [
       ["a flag", "--help"],
@@ -2192,6 +2225,19 @@ const choose = (s: Opened, block: string, level: string, id: string | null) =>
     )
     yield* act(s, block, { _tag: "ChooseTarget", level, id })
     return choosing
+  })
+
+/** A provider whose sign-in to one more target never ends once `armed`, as for a person who never finishes it. */
+const neverSignsIn =
+  (armed: () => boolean) =>
+  (provider: CredentialProvider): CredentialProvider => ({
+    ...provider,
+    ...(provider.signInTo === undefined
+      ? {}
+      : {
+          signInTo: (level: string, id: string) =>
+            armed() ? Stream.never : (provider.signInTo?.(level, id) ?? Stream.never),
+        }),
   })
 
 describe("AzureAuth against the fake", () => {
@@ -3157,6 +3203,38 @@ describe("AzureAuth's picker, when the tenant it chose wants the person", () => 
       })
     },
   )
+
+  it("answers other blocks' commands while the sign-in to the tenant a choice waits on never ends", async () => {
+    let armed = false
+    const seen = await trusted(
+      [CLI, '<Hold id="free" />'].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* chooseFabrikam(s)
+          yield* needing(s)
+          armed = true
+          yield* act(s, "azure", { _tag: "SignInTo", level: "tenant", id: FABRIKAM })
+          yield* once(s, "azure", "SigningInTo")
+          return yield* Effect.gen(function* () {
+            const started = yield* s.client.RunBlock({
+              session: s.session,
+              block: blockId("free"),
+            })
+            const cancelled = yield* s.client.CancelBlock({
+              session: s.session,
+              block: blockId("free"),
+            })
+            return { started: started._tag, cancelled }
+          }).pipe(Effect.timeoutOption("2 seconds"))
+        }),
+      {},
+      undefined,
+      AZURE_FAKE,
+      neverSignsIn(() => armed),
+    )
+    expect(Option.isSome(seen)).toBe(true)
+    expect(Option.getOrUndefined(seen)).toEqual({ started: "Started", cancelled: "cancelled" })
+  })
 
   it("keeps the choice open the same way when the subscription is pinned and the commit is what the plugin refuses", async () => {
     const seen = await trusted(
