@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import path from "node:path"
 import {
+  ASSERTION_HELPERS,
   caseFaultOf,
   caseIn,
   COMPUTED,
@@ -27,7 +28,7 @@ import {
   testCaseIn,
   verdictOf,
 } from "./fakes.ts"
-import { ASSERTION_HELPERS, E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
+import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const textIn = (root: string) => (file: string) => readFileSync(path.join(root, file), "utf8")
@@ -337,14 +338,14 @@ describe("the fakes gate's proofs", () => {
 })
 
 describe("the fakes gate's test cases", () => {
-  const CASE = 'it("holds", () => {\n  expect(1).toBe(1)\n})'
+  const CASE = 'it("holds", () => {\n  expect(1 + 1).toBe(2)\n})'
   const found = (source: string) => caseIn(codeOf(source), "holds") !== undefined
 
   it("finds a case by an it or test call that is code, whose title may start on the line after its parenthesis", () => {
     expect(found(CASE)).toBe(true)
     expect(
       found(
-        'test(\n  "holds",\n  { tag: "@packaged" },\n  async () => {\n    expect(1).toBe(1)\n  },\n)',
+        'test(\n  "holds",\n  { tag: "@packaged" },\n  async () => {\n    expect(1 + 1).toBe(2)\n  },\n)',
       ),
     ).toBe(true)
   })
@@ -370,17 +371,61 @@ describe("the fakes gate's test cases", () => {
     expect(skipsIn(CASE)).toEqual([])
     expect(
       skipsIn(
-        `const bad = Effect.fail(1)\nconst worse = Stream.fail(2)\nconst none = Result.fail(3)\n${CASE.replace("expect(1)", "expect(Exit.fail(1))")}`,
+        `const bad = Effect.fail(1)\nconst worse = Stream.fail(2)\nconst none = Result.fail(3)\n${CASE.replace("expect(1 + 1)", "expect(Exit.fail(1))")}`,
       ),
     ).toEqual([])
     for (const around of [
       `describe.skip("a", () => {\n${CASE}\n})`,
-      `${CASE.replace("expect(1)", "it.skip(); expect(1)")}`,
-      `${CASE.replace("expect(1)", "testInfo.skip(); expect(1)")}`,
-      `${CASE.replace("expect(1)", "test.fixme(); expect(1)")}`,
+      `${CASE.replace("expect(1 + 1)", "it.skip(); expect(1 + 1)")}`,
+      `${CASE.replace("expect(1 + 1)", "testInfo.skip(); expect(1 + 1)")}`,
+      `${CASE.replace("expect(1 + 1)", "test.fixme(); expect(1 + 1)")}`,
       `test.describe.skip("a", () => {\n${CASE}\n})`,
     ])
       expect(skipsIn(around)?.length, around).toBeGreaterThan(0)
+  })
+
+  // A test focused with `only` runs alone, in Playwright and in `bun test --only`, and leaves each
+  // other test in the file unrun: a case that holds beside it is not one that runs.
+  it("flags a test focused with only anywhere in the file, as it leaves this case unrun", () => {
+    const flagged = (source: string) => caseFaultOf(source, "holds")?.includes("focused") === true
+    for (const focused of [
+      'test.only("other", () => {})',
+      'it.only("other", () => {})',
+      'describe.only("other", () => {\n  it("inside", () => {})\n})',
+      'test.describe.only("other", () => {})',
+      'test.describe.serial.only("other", () => {})',
+      "test\n  .only(\n    'other', () => {})",
+    ]) {
+      expect(flagged(`${CASE}\n${focused}`), focused).toBe(true)
+      expect(flagged(`${focused}\n${CASE}`), focused).toBe(true)
+    }
+    expect(caseFaultOf(`${CASE}\n${CASE.replace("holds", "other")}`, "holds")).toBeUndefined()
+    // A word that only ends in `only`, or a call on something else, is none: a receiver that ends
+    // in `it`, another object, an array, and a call in a comment, a block comment or a string.
+    for (const other of [
+      'const a = [].only("x")',
+      'const a = [1].only("x")',
+      'const a = options.only("x")',
+      'const a = submit.only("x")',
+      'const b = reportonly("x")',
+      '// test.only("x", () => {})',
+      '/* it.only("x") */',
+      'const s = "test.only(\\"x\\")"',
+    ])
+      expect(caseFaultOf(`${CASE}\n${other}`, "holds"), other).toBeUndefined()
+  })
+
+  it("says a test focused with only leaves a case unrun, and not that the case is skipped or marked to fail", () => {
+    const why = caseFaultOf(`${CASE}\nit.only("other", () => {})`, "holds") ?? ""
+    expect(why).toContain("focused")
+    expect(why).not.toContain("skipped")
+    expect(why).toContain('line 4: it.only("other", () => {})')
+    // A skip beside it is still said to be one.
+    const both =
+      caseFaultOf(`describe.skip("a", () => {\n${CASE}\n})\nit.only("other", () => {})`, "holds") ??
+      ""
+    expect(both).toContain("skipped, or marked to fail: line 1: describe.skip(")
+    expect(both).toContain("focused")
   })
 
   it("says why a case can't be counted on: unreadable, no call, skipped, or asserting nothing", () => {
@@ -391,19 +436,42 @@ describe("the fakes gate's test cases", () => {
     expect(caseFaultOf(`it.todo("holds")`, "holds")).toContain(
       "is no it(...) or test(...) call in code",
     )
-    expect(caseFaultOf(`it.skip("holds", () => {\n  expect(1).toBe(1)\n})`, "holds")).toContain(
+    expect(caseFaultOf(`it.skip("holds", () => {\n  expect(1 + 1).toBe(2)\n})`, "holds")).toContain(
       "is no it(...)",
     )
     expect(caseFaultOf(`describe.skip("a", () => {\n${CASE}\n})`, "holds")).toContain(
       "is skipped, or marked to fail: line 1",
     )
-    expect(caseFaultOf('it("holds", () => {\n  // expect(1).toBe(1)\n})', "holds")).toContain(
+    expect(caseFaultOf('it("holds", () => {\n  // expect(1 + 1).toBe(2)\n})', "holds")).toContain(
       "asserts nothing",
     )
-    expect(caseFaultOf('it("holds", () => {\n  const s = "expect(1)"\n})', "holds")).toContain(
+    expect(caseFaultOf('it("holds", () => {\n  const s = "expect(1 + 1)"\n})', "holds")).toContain(
       "asserts nothing",
     )
-    expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1)")
+    expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1 + 1)")
+  })
+
+  it("counts a call to expect, expect.poll or an assertion helper as an assertion, unless it is on one literal", () => {
+    const fault = (call: string) => caseFaultOf(`it("holds", () => {\n  ${call}\n})`, "holds")
+    for (const call of [
+      "expect(1 + 1).toBe(2)",
+      "expect(value).toBe(true)",
+      "expect(await read()).toBe(true)",
+      'expect("a".length).toBe(1)',
+      "await expect.poll(read).toBe(2)",
+      "await expectCleanRunbook(page)",
+    ])
+      expect(fault(call), call).toBeUndefined()
+    for (const call of [
+      "expect(true).toBe(true)",
+      "expect(false).toBe(false)",
+      "expect(1).toBe(1)",
+      'expect("a").toBe("a")',
+      "expect(null).toBeNull()",
+      "expectTypeOf(value).toBeString()",
+      "expecting(value)",
+    ])
+      expect(fault(call), call).toContain("asserts nothing")
   })
 })
 

@@ -8,6 +8,7 @@ import {
   BlockClass,
   BlockId,
   Capability,
+  type RunbookFiles,
   RunbookPath,
   type RunbookTexts,
   RunEnding,
@@ -15,6 +16,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import { templateText } from "@runbooks/blocks-core/form"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
+import type { PatternScope } from "../domain/boilerplate/goRegex.ts"
 import { byPlace, ConfigError, ConfigWarning, Span } from "./configError.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
@@ -344,7 +346,9 @@ export type ConfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
 /**
  * A block whose configuration has errors, each with a code from
  * `BlockErrorCode`, in file order: the parser's, then those the engine
- * found when the session opened. It never runs, and has no props.
+ * found when the session opened. It never runs, and has no props. The
+ * document lists only its first `MAX_ERRORS`: a block with none of its
+ * errors listed has the error that counts the rest.
  */
 export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
   BoundBlock<C> & {
@@ -393,8 +397,9 @@ export interface RunbookDocument {
 /**
  * What parsing returns. A runbook with an error whose code is in
  * `RunbookErrorCode` is `Invalid`, and nothing opens; `errors` then holds
- * every error found, block errors included. Otherwise it is `Parsed`, and
- * each block's errors are on its node.
+ * the first `MAX_ERRORS` errors found, block errors included and those that
+ * refuse the runbook among them, and one that counts the rest. Otherwise it
+ * is `Parsed`, and each block's errors are on its node.
  */
 export type ParseResult =
   | {
@@ -406,6 +411,8 @@ export type ParseResult =
        * reads a file again.
        */
       readonly texts: ReadonlyMap<number, RunbookTexts>
+      /** The same files as `texts`, as bytes with their permission bits, by the block's index. */
+      readonly fileBytes: ReadonlyMap<number, RunbookFiles>
       /** The runbook's text, as parsed. */
       readonly source: string
       /**
@@ -413,6 +420,12 @@ export type ParseResult =
        * same source parsed with other facts is the runbook with other files.
        */
       readonly files: ReadonlyMap<RunbookPath, FileFact>
+      /**
+       * The regex patterns the parse compiled, which a block's `fields` reads
+       * through (`withPatternScope`), so each is compiled once for the
+       * document and the session sees what the parser did.
+       */
+      readonly patterns: PatternScope
     }
   | {
       readonly _tag: "Invalid"
@@ -420,11 +433,17 @@ export type ParseResult =
       readonly warnings: ReadonlyArray<ConfigWarning>
     }
 
-/** Every configuration error a parse found, in file order: the runbook's, or each block's. */
+/**
+ * Every configuration error a parse lists, in file order: the runbook's, or
+ * each block's, each once. The error that counts the rest (`MAX_ERRORS`)
+ * is in every block that has none of its own listed, and is listed once.
+ */
 export function configErrors(result: ParseResult): ReadonlyArray<ConfigError> {
   if (result._tag === "Invalid") return result.errors
   const { document } = result
-  return document.blocks
-    .flatMap((node) => (node._tag === "Misconfigured" ? node.errors : []))
-    .sort(byPlace(document.file))
+  return [
+    ...new Set(
+      document.blocks.flatMap((node) => (node._tag === "Misconfigured" ? node.errors : [])),
+    ),
+  ].sort(byPlace(document.file))
 }

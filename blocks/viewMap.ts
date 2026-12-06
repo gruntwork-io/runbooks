@@ -84,12 +84,15 @@ export type ViewRequest = Requested extends infer Q
 /**
  * What the person asked the block's runbook not to show again, by key, as a
  * note's "Don't show me this again" asks. It lasts across launches, and a
- * key hides only in the runbook it was hidden in. The window may not keep a
- * hide, so a view that hides itself also stops drawing itself.
+ * key hides only in the runbook it was hidden in. A view that hides itself
+ * also stops drawing itself, unless the window could not keep the hide
+ * (`notKept`): then it says so.
  */
 export interface Hidden {
   readonly has: (key: string) => boolean
   readonly hide: (key: string) => void
+  /** Why the window could not keep `key` hidden past this run, once it tried; else undefined. */
+  readonly notKept: (key: string) => string | undefined
 }
 
 /**

@@ -23,8 +23,6 @@ tests:
     inputs:
       env-config.AccountName: "dev-sandbox"
       env-config.Environment: "dev"
-      deploy-notes.AccountName: "dev-sandbox"
-      deploy-notes.Environment: "dev"
     steps:
       # Part 1: Worktree workspace
       - block: clone-infra
@@ -93,11 +91,10 @@ tests:
       https_proxy: http://127.0.0.1:9
       NO_PROXY: ""
       no_proxy: ""
+    # deploy-notes reads env-config's AccountName and Environment, read-only.
     inputs:
       env-config.AccountName: "test-account"
       env-config.Environment: "staging"
-      deploy-notes.AccountName: "test-account"
-      deploy-notes.Environment: "staging"
     steps:
       - block: clone-infra
         expect: success

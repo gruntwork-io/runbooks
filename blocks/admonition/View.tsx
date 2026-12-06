@@ -10,6 +10,7 @@
  */
 import { AlertCircle, AlertTriangle, CheckCircle, Info, type LucideIcon, X } from "lucide-react"
 import { createElement, type ReactNode, useEffect, useState } from "react"
+import { markedOneLine } from "@runbooks/core/protocol"
 import { MarkdownChildren } from "@runbooks/ui/markdown-children"
 import type { AdmonitionProps, AdmonitionType } from "./block.ts"
 
@@ -22,6 +23,7 @@ import type { AdmonitionProps, AdmonitionType } from "./block.ts"
 interface Hidden {
   readonly has: (key: string) => boolean
   readonly hide: (key: string) => void
+  readonly notKept: (key: string) => string | undefined
 }
 
 /**
@@ -106,8 +108,14 @@ export function AdmonitionView({
   // Its props schema takes `storageKey` only with `allowPermanentHide` and
   // `confirmationText`, and the view map decodes the props with it.
   const key = props.storageKey
-  // Hidden for good as it was confirmed, it fades out all the same.
-  if (phase === "gone" || (phase === "shown" && key !== undefined && hidden.has(key))) return null
+  const notKept = key === undefined ? undefined : hidden.notKept(key)
+  // Hidden for good as it was confirmed, it fades out all the same. A hide
+  // the window could not keep leaves it drawn, saying so.
+  if (
+    notKept === undefined &&
+    (phase === "gone" || (phase === "shown" && key !== undefined && hidden.has(key)))
+  )
+    return null
   const look = LOOK[props.type]
   const titled = props.title !== undefined && props.title !== ""
   const described = props.description !== undefined && props.description !== ""
@@ -115,7 +123,7 @@ export function AdmonitionView({
     <div
       role="note"
       aria-label={look.name}
-      className={`mb-5 flex items-start gap-2 rounded-md border p-3 text-sm transition-opacity duration-1000 ${look.box}${phase === "fading" ? " opacity-0" : ""}`}
+      className={`mb-5 flex items-start gap-2 rounded-md border p-3 text-sm transition-opacity duration-1000 ${look.box}${phase === "fading" && notKept === undefined ? " opacity-0" : ""}`}
     >
       {createElement(look.icon, {
         className: `mt-0.5 size-4 shrink-0 ${look.mark}`,
@@ -140,7 +148,7 @@ export function AdmonitionView({
                 setPhase("confirmed")
               }}
             >
-              {props.confirmationText}
+              {markedOneLine(props.confirmationText)}
             </button>
             {key === undefined ? null : (
               // The box's own text colour, as its body's: muted text is under AA's 4.5 on a tinted box.
@@ -155,6 +163,11 @@ export function AdmonitionView({
               </label>
             )}
           </div>
+        )}
+        {notKept === undefined ? null : (
+          <p role="status" className="mt-3">
+            {`Runbooks could not keep this note hidden, so it shows again next time. ${notKept}`}
+          </p>
         )}
       </div>
       {props.closable === true ? (

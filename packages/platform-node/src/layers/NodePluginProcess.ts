@@ -6,11 +6,14 @@
  *
  * - A plugin is found by kind and name among the pinned plugins, as the
  *   binary `runbooks-<kind>-<name>` in `binDir`. Each start copies it into
- *   a new folder in `runDir`, hashing the bytes as it writes them, and runs
- *   the copy once their SHA-256 is the pinned one: a change to `binDir`
- *   during or after the copy cannot change what runs. It runs with no shell
- *   and only the environment it is given. The folder is removed when the
- *   session's scope closes, after the plugin is stopped.
+ *   a new folder in `runDir`, and runs the copy once its SHA-256 is the
+ *   pinned one: a change to `binDir` during or after the copy cannot change
+ *   what runs. The copy is made in one synchronous call (`copyWhole`), so
+ *   that it is never open for writing while anything else in the process
+ *   runs: Linux refuses to run a file held open for writing (ETXTBSY), as
+ *   a child forked meanwhile holds it. It runs with no shell and only the
+ *   environment it is given. The folder is removed when the session's scope
+ *   closes, after the plugin is stopped.
  * - `configure` goes first, with `PROTOCOL_VERSION`, the caller and each
  *   method's limit, and its answer must name the same version.
  * - Responses are matched to requests by id, and notifications to their
@@ -31,7 +34,16 @@
  */
 import { type ChildProcessByStdio, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { createReadStream, createWriteStream, mkdir, mkdtemp, rm } from "node:fs"
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  createReadStream,
+  existsSync,
+  mkdir,
+  mkdtemp,
+  rm,
+} from "node:fs"
 import * as path from "node:path"
 import type { Readable, Writable } from "node:stream"
 import {
@@ -133,9 +145,9 @@ export const binaryName = (kind: PluginKind, name: string, platform: Platform) =
 
 /**
  * Copies the pinned binary into a new folder in `runDir`, and returns the
- * copy's path once the SHA-256 of the bytes it wrote is the pinned one.
- * The folder is removed when `scope` closes: at once when the open fails,
- * and after the plugin is stopped when the session ends.
+ * copy's path once its SHA-256 is the pinned one. The folder is removed
+ * when `scope` closes: at once when the open fails, and after the plugin
+ * is stopped when the session ends.
  */
 const verify = (
   config: PluginProcessConfig,
@@ -161,13 +173,14 @@ const verify = (
     // Added before `start` adds the stop, so it runs after it: Windows cannot remove a running program.
     yield* Scope.addFinalizer(scope, removeFolder(folder))
     const copy = path.join(folder, name)
-    const actual = yield* copyHashing(binary, copy).pipe(
+    yield* copyWhole(binary, copy).pipe(
       Effect.mapError(({ stage, error }) =>
         stage === "read" && Predicate.hasProperty(error, "code") && error.code === "ENOENT"
           ? notInstalled
           : spawnFailed(error),
       ),
     )
+    const actual = yield* hashOf(copy).pipe(Effect.mapError(spawnFailed))
     if (actual !== expected)
       return yield* new PluginHashMismatch({ plugin, expected, actual, binary, whenMissing })
     return copy
@@ -200,37 +213,41 @@ interface CopyFailed {
 }
 
 /**
- * Streams `from` into the new file `to` (0700; it must not exist yet), and
- * returns the SHA-256 of the bytes it wrote. What runs is what was hashed,
- * so a change to `from` during or after the copy cannot change it.
+ * Copies `from` to the new file `to`, owner-only (0700; it must not exist
+ * yet), in one synchronous call: the copy's descriptor is open and closed
+ * before any other callback of the process runs, so nothing the process
+ * forks can hold it. A copy made over many turns of the event loop is open
+ * for writing in each, and a script another block starts then, or another
+ * plugin's start, forks a child that holds the descriptor until it runs its
+ * own program: Linux refuses to run `to` meanwhile (ETXTBSY), whatever
+ * name the bytes were written under. It blocks for the copy, which the
+ * kernel makes without reading the file into the process.
  */
-const copyHashing = (from: string, to: string): Effect.Effect<string, CopyFailed> =>
+const copyWhole = (from: string, to: string): Effect.Effect<void, CopyFailed> =>
+  Effect.try({
+    try: () => {
+      copyFileSync(from, to, constants.COPYFILE_EXCL)
+      chmodSync(to, 0o700)
+    },
+    catch: (thrown): CopyFailed => ({
+      // `from` is read when it is gone, as `to`'s folder was just made.
+      stage: existsSync(from) ? "write" : "read",
+      error: thrown instanceof Error ? thrown : new Error(String(thrown)),
+    }),
+  })
+
+/**
+ * The SHA-256 of the file `file`, read in pieces. A file read is no file
+ * held for writing: the copy it hashes is the copy that runs.
+ */
+const hashOf = (file: string): Effect.Effect<string, Error> =>
   Effect.callback((resume) => {
     const hash = createHash("sha256")
-    const input = createReadStream(from)
-    const output = createWriteStream(to, { flags: "wx", mode: 0o700 })
-    let failure: CopyFailed | undefined
-    const fail = (stage: CopyFailed["stage"]) => (error: Error) => {
-      failure ??= { stage, error }
-      input.destroy()
-      output.destroy()
-    }
-    input.on("error", fail("read"))
-    output.on("error", fail("write"))
-    input.on("data", (chunk) => {
-      hash.update(chunk)
-      if (!output.write(chunk)) input.pause()
-    })
-    output.on("drain", () => input.resume())
-    input.on("end", () => output.end())
-    // Once the copy's descriptor is closed: Linux refuses to run a file open for writing.
-    output.on("close", () =>
-      resume(failure === undefined ? Effect.succeed(hash.digest("hex")) : Effect.fail(failure)),
-    )
-    return Effect.sync(() => {
-      input.destroy()
-      output.destroy()
-    })
+    const input = createReadStream(file)
+    input.on("data", (chunk) => hash.update(chunk))
+    input.on("error", (error) => resume(Effect.fail(error)))
+    input.on("end", () => resume(Effect.succeed(hash.digest("hex"))))
+    return Effect.sync(() => input.destroy())
   })
 
 const isConfigureParams = Schema.is(ConfigureParams)

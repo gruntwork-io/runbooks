@@ -448,7 +448,7 @@ Each run starts fresh. A script runs with these variables, a later layer winning
 1. The environment Runbooks started with, less the variables any auth block sets, such as `AWS_ACCESS_KEY_ID`, and less the names Runbooks keeps for itself.
 2. The variables of each [`envFrom`](#variables-from-other-blocks) source, in order.
 3. The [`env`](#setting-variables-with-env) prop.
-4. The variables Runbooks sets for the run: `$RUNBOOK_OUTPUT`, `$RUNBOOK_ENV`, [`$GENERATED_FILES`](#writing-to-generated-files), the [log files](#log-files), and [`$REPO_FILES`](#writing-to-repository-files) for a block that names a repository.
+4. The variables Runbooks sets for the run: `$RUNBOOK_OUTPUT`, `$RUNBOOK_ENV`, [`$GENERATED_FILES`](#writing-to-generated-files), [`$RUNBOOK_PLAN_DIR`](#showing-a-plan), the [log files](#log-files), and [`$REPO_FILES`](#writing-to-repository-files) for a block that names a repository.
 
 The first three layers together can be at most 960 KiB (983,040 bytes), so that every system Runbooks runs on can start the script with them. Each variable counts as `NAME=value` in UTF-8 and 9 bytes more: the NUL that ends it and its pointer. One variable from `envFrom` or `env`, `NAME=value` and its NUL, can be at most 128 KiB (131,072 bytes). A run past either limit fails before its script starts, and the error names the variable, or the blocks that gave the most.
 
@@ -639,6 +639,44 @@ The view follows the forms the block reads. Until a form's first **Submit**, a r
 
 When an [AI agent](/commands/mcp/) asks to run the block, its request in the block shows the run it asks for, and **Approve** runs exactly that. If the run changes before you approve it, the request can't be approved: it goes, and the agent can ask again.
 
+## Showing a plan
+
+When a script plans infrastructure changes with Terragrunt or OpenTofu, it can have the block show what the plan will change. Write each plan as JSON to the directory in `$RUNBOOK_PLAN_DIR`, an empty folder of the run's own, and the block shows a **View Plan** panel at its foot, above its logs:
+
+- The whole run's changes in its header, as a bar: creates are an outline, updates solid amber, replaces hatched and destroys solid red, and each is a short line where there are none. Imports (a blue outline), moves (solid blue) and forgets (hatched amber) join the bar where the plan has them. Hover a part to see its count, such as **2 to destroy in 2 units**. A replace counts once here, where OpenTofu's own log counts it as one add and one destroy.
+- A row for each unit with its result and a bar of what it changes, on one scale for the whole stack. Hover or focus a part of the bar to see its count, and click it to open the unit on that action. Units that change nothing, not even an output, fold into one line. A unit that failed, stopped early or was excluded says why, and so does one whose plan failed where an `ignore` block in its `errors` let the run go on: it shows as failed, naming the block.
+- Click a unit to open it under its row. Its header counts what it changes by action, destroys first, then the outputs it changes, and each count is a tab. A tab lists its resources, with one that's imported or moved as well as changed under both tabs, with many instances of one resource (`role_assignment` × 24) folded into one entry, or its outputs, signed as OpenTofu signs them. Pick a resource to see its change in OpenTofu's plan notation, with `# forces replacement` on what forces a replace and why a resource is destroyed.
+- For a unit that failed, Terragrunt's error. For a unit that stopped early, a link to the unit that failed first.
+- **Show in logs** shows only the unit's lines in **View Logs**. It's there when the logs tag the unit's lines with `[unit]`, as `run --all` does.
+- A plan brought back by a [resumed session](/commands/sessions/#resuming-a-session) is badged **From an earlier run: run again to refresh** in the header, folded or not, since what it plans may have changed. Running the block again clears the badge.
+
+For `terragrunt run --all`, pass `--json-out-dir`. Terragrunt then writes a `tfplan.json` for each unit, in a directory named after the unit's path. Add `--report-file` to also show each unit's result, so a unit that failed before it planned shows too:
+
+```bash
+terragrunt run --all --non-interactive \
+  --json-out-dir "$RUNBOOK_PLAN_DIR" \
+  --report-file "$RUNBOOK_PLAN_DIR/report.json" \
+  -- plan
+```
+
+Only pass `--json-out-dir` to a plan. With `apply`, there's no plan for Terragrunt to convert, so every unit fails.
+
+`--json-out-dir` only works with `run --all`. For a single unit, or for `tofu` on its own, save the plan and convert it with `show -json`. A file at the top of the directory is shown as a unit named after the file:
+
+```bash
+terragrunt plan -out=tfplan
+terragrunt show -json tfplan > "$RUNBOOK_PLAN_DIR/vpc.json"
+```
+
+The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A run that the block's time limit stops shows the plans its script wrote by then. A run you stop shows none. The panel goes when the block runs again or is reset. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one. The panel keeps each value to 300 characters, and says so where it cut one. Where a long value changes past that, it keeps the 300 characters around the first change, and says when it changes again past them.
+
+Runbooks bounds what it reads and holds of a plan, so a large stack can't stall the app:
+
+- It reads plan files of up to 64 MiB. A larger one shows as a unit with an error that says how big it is. It reads at most 1,000 `.json` files, 256 MiB in all, from the first 10,000 entries in the directory. Past those, the header says **Some units may be missing: the plan folder held more than Runbooks reads.**
+- It reads a file one at a time, and doesn't read one that nests deeper than 100 levels or holds more than 4,000,000 objects and lists, which no plan does: OpenTofu's plan of 3,000 resources of 60 attributes each, 11 MB of JSON, nests 8 levels and holds 48,000. Such a file shows as a unit with an error that says so.
+- A unit lists at most 500 resources and 500 outputs, and a resource at most 100 changed attributes. Names and addresses are kept to 4,096 characters, ending in … where one is cut.
+- The panel holds at most 1 MiB of a plan. Past that, it leaves out detail from the last unit back: first the attributes each change lists, then resources and outputs, then whole units. Each says how many it left out, such as **3 more units aren't listed. The log has the full plan.** The counts in the header and in each unit's row stay whole.
+
 ## Viewing logs
 
 While a command runs, its output streams into the collapsible **View Logs** panel at the foot of the block, there before the first run too, which opens when the run starts. Closing the panel closes its search, and opening the search opens the panel. The panel holds the last 10,000 lines of a run. When a run writes more, a note above the log says which lines it shows, such as "Lines 2001 to 12000 of 12000." The panel's toolbar offers:
@@ -683,3 +721,5 @@ Write one output per line. A name starts with a letter or underscore and contain
 After a block runs, its outputs are listed under its log, each name with its value and a copy button (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). To keep a credential off screen there, write `sensitive:` before its name, as in `echo "sensitive:API_TOKEN=$TOKEN" >> "$RUNBOOK_OUTPUT"`: the list then shows `••••••••` in place of the value. See [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs).
 
 For producing outputs, consuming them in templates, dependency behavior, and complex data types, see [Block outputs](/authoring/inputs-and-outputs/#block-outputs) in Inputs and outputs.
+
+When a session is resumed, the outputs of a command that read a sign-in or a repository, with `envFrom` or `repository`, may describe them as they were: the block and its **View Outputs** say **From an earlier run: run again to refresh** until it runs again. See [Outputs from an earlier run](/authoring/inputs-and-outputs/#outputs-from-an-earlier-run).

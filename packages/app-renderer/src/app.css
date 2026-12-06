@@ -10,6 +10,7 @@
 @import "../../ui/src/theme.css";
 @import "./github-markdown.css";
 @import "./find/find.css";
+@import "./files/syntax.css";
 /* The blocks' views (blocks/<name>/View.tsx) draw with Tailwind classes too. */
 @source "../../../blocks";
 
@@ -604,6 +605,20 @@
   .block .block-log-part {
     @apply m-0 text-sm text-muted-foreground;
   }
+  /*
+   * What a task's Update would write (nextFilesView.tsx): each file a card
+   * of the Files panel's (.files-card, .files-diff), above its buttons.
+   */
+  .block .next-files {
+    @apply mb-3;
+  }
+  .block .next-files > .files-card {
+    @apply mb-2;
+  }
+  .block .next-files-summary,
+  .block .next-files-note {
+    @apply mb-2 text-sm text-muted-foreground;
+  }
 
   /* A run's log, as today's ViewLogs.tsx draws it: light text on a dark box, whatever the theme, stderr as stdout. */
   .block .block-log {
@@ -776,7 +791,18 @@
     cursor: pointer;
   }
 
-  /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
+  /* The badge of outputs from an earlier run (earlierRunBadge.tsx), as today's EarlierRunBadge.tsx: on a block under its status, and on its outputs' bar. */
+  .earlier-run-badge {
+    @apply inline-flex items-center gap-1 rounded-sm border border-warning/30 bg-warning-muted px-1.5 py-0.5 text-xs text-warning-foreground;
+  }
+  .earlier-run-badge > svg {
+    @apply size-3;
+  }
+  .block-earlier-run {
+    @apply mb-3;
+  }
+
+  /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on the panel's tint. */
   /* A task's outputs (frame.tsx's Outputs), as today's View Outputs: a bordered box, a bar that folds them, then the table. */
   .block-outputs-box {
     @apply rounded-sm border border-border;
@@ -805,15 +831,15 @@
     @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
   }
   /* The list under today's table head (ViewOutputs.tsx), Name and Value, scrolling as one with the
-     head on top. Folded, the box shows neither. */
+     head on top, on the panel's tint. Folded, the box shows neither. */
   .block .block-outputs-list {
-    @apply max-h-96 overflow-y-auto border-t border-border bg-muted px-3 pb-3;
+    @apply max-h-96 overflow-y-auto border-t border-border bg-panel px-3 pb-3;
   }
   .block .block-outputs-list:has(> .block-outputs[hidden]) {
     @apply hidden;
   }
   .block .block-outputs-head {
-    @apply sticky top-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-muted pt-3 text-sm font-medium text-muted-foreground;
+    @apply sticky top-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] bg-panel pt-3 text-sm font-medium text-panel-muted-foreground;
   }
   .block-outputs-head > span {
     @apply border-b border-border px-2 py-1;
@@ -830,7 +856,7 @@
     @apply flex items-start justify-between gap-2;
   }
   .block-output-copy {
-    @apply shrink-0 cursor-pointer p-1 text-muted-foreground hover:text-foreground;
+    @apply shrink-0 cursor-pointer p-1 text-panel-muted-foreground hover:text-foreground;
   }
   .block-output-value {
     @apply line-clamp-3 min-w-0;
@@ -843,7 +869,7 @@
     @apply font-normal text-foreground not-italic;
   }
   .block .block-outputs dd {
-    @apply break-all whitespace-pre-wrap text-muted-foreground;
+    @apply break-all whitespace-pre-wrap text-panel-muted-foreground;
   }
   .block .block-outputs :is(dt, dd):nth-last-child(-n + 2) {
     @apply border-b-0;
@@ -948,7 +974,8 @@
 
   /*
    * A block's source view (sourceView.tsx), as today's ViewSourceCode.tsx:
-   * a bordered row that opens on the file's facts and text, on muted.
+   * a bordered row that opens on the file's facts and text, on the panel's
+   * tint.
    */
   .source-view {
     @apply mt-3 rounded-sm border border-border;
@@ -985,7 +1012,7 @@
     @apply ml-2;
   }
   .block .source-view-code {
-    @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-muted p-3 font-mono text-xs whitespace-pre;
+    @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-panel p-3 font-mono text-xs whitespace-pre;
   }
   /* A next run's facts in the head, from the next run (nextRun.tsx), beside the path. */
   .block .source-view-head .source-view-facts {
@@ -1356,6 +1383,20 @@
   }
   .block .form-error {
     @apply m-0 text-sm text-destructive;
+  }
+  .block .form-value-note {
+    @apply m-0 text-sm break-words text-muted-foreground;
+  }
+  /* A field whose options or default read outputs from an earlier run says so, as today's does (earlierRun.tsx). */
+  .block .form-earlier-run {
+    @apply m-0 text-xs text-warning-foreground;
+  }
+  .form-earlier-run > svg {
+    @apply mr-1 inline size-3 align-[-2px];
+  }
+  /* The runbook's prose gives a link no background (github-markdown.css), as today's chip has one. */
+  .block .form-earlier-run a.block-link {
+    @apply bg-warning-muted;
   }
   /* A provider's message under the card's own sentence (authView.tsx), as plain text, its line breaks kept. */
   .block .auth-provider-words {

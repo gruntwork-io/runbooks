@@ -44,6 +44,7 @@ import {
   TOYS_FOLDER,
   toysIn,
   uncovered,
+  UNIT_TEST_ARGS,
   UNIT_TESTS,
   windowFaults,
   withLine,
@@ -321,6 +322,14 @@ describe("the toy block gate", () => {
     ).toEqual([])
     expect(UNIT_TESTS.filter((named) => !existsSync(path.join(ROOT, named)))).toEqual([])
     expect(runs("baseline/gate/toyBlock.test.ts")).toBe(false)
+  })
+
+  it("runs the unit tests each in a global of its own, as just test-unit does, since more than one installs a page", () => {
+    const pages = ["blocks/views.test.ts", "scripts/author-text/guard.test.ts"]
+    expect(
+      pages.filter((file) => !readFileSync(path.join(ROOT, file), "utf8").includes("installDom()")),
+    ).toEqual([])
+    expect(UNIT_TEST_ARGS).toContain("--isolate")
   })
 
   it("counts the lines a patch adds outside the folder, and no line it only removes", () => {

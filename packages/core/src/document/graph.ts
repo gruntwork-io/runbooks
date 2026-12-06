@@ -9,7 +9,7 @@ import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
 import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
 import type { Edge, EdgeSource, NodeFields } from "./document.ts"
-import { said } from "../domain/boilerplate/said.ts"
+import { said, saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 
 /**
@@ -71,7 +71,8 @@ export type Report = (
   more: {
     readonly block: { readonly tag: string; readonly id?: string }
     readonly prop?: string
-    readonly suggestion?: string
+    /** The nearest name, searched for only if the document lists the error (`FoundErrors`). */
+    readonly suggestion?: () => string | undefined
     readonly index: number
     readonly file?: string
   },
@@ -90,11 +91,13 @@ const DOES: Record<Capability, string> = {
  * The edges `references` make between `blocks`, each reference that fails
  * reported and left out, and each `shown` one checked alone. Two
  * references with the same source between the same blocks make one edge,
- * at the first.
+ * at the first. Each reference is checked as it is taken from `references`
+ * and held no longer, unless it makes an edge, so a caller that makes them
+ * as they are asked for holds only those.
  */
 export function referenceGraph(
   blocks: ReadonlyArray<GraphBlock>,
-  references: ReadonlyArray<WrittenReference>,
+  references: Iterable<WrittenReference>,
   registry: Registry,
   file: string,
   report: Report,
@@ -114,14 +117,13 @@ export function referenceGraph(
     if (from === undefined) continue
     const target = byId.get(reference.target)
     if (target === undefined) {
-      const suggestion = nearest(reference.targetAsWritten, ids)
       const missing =
         reference.source._tag === "Prop"
           ? "no block has that id"
-          : `no block has the id "${reference.targetAsWritten}"`
+          : `no block has the id "${said(reference.targetAsWritten)}"`
       report("missingReference", `${what(reference, from)}, and ${missing}.`, reference.span, {
         ...at(reference, from),
-        ...(suggestion !== undefined ? { suggestion } : {}),
+        suggestion: () => nearest(reference.targetAsWritten, ids),
       })
       continue
     }
@@ -157,14 +159,15 @@ function what(reference: WrittenReference, from: GraphBlock): string {
   const { source, prop, targetAsWritten, inFile } = reference
   const where =
     inFile !== undefined
-      ? `${inFile.path}, a file ${blockName(from)} names,`
+      ? `${saidPath(inFile.path)}, a file ${blockName(from)} names,`
       : prop === undefined
         ? blockName(from)
         : `\`${prop}\` on ${blockName(from)}`
-  if (source._tag === "Prop") return `${where} names "${targetAsWritten}"`
+  const target = said(targetAsWritten)
+  if (source._tag === "Prop") return `${where} names "${target}"`
   return reference.condition
-    ? `${where} reads ${targetAsWritten}.${source.key}`
-    : `${where} reads {{ .outputs.${targetAsWritten}.${source.key} }}`
+    ? `${where} reads ${target}.${said(source.key)}`
+    : `${where} reads {{ .outputs.${target}.${said(source.key)} }}`
 }
 
 /** `<Run id="deploy">`, or `<Run>` for a block without an id: its id quoted (`said`). */
@@ -236,14 +239,13 @@ function fits(
     )
     return false
   }
-  const suggestion = nearest(source.key, declared)
   report(
     "undeclaredOutput",
-    `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${source.key}\`. ${
+    `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${said(source.key)}\`. ${
       declared.length > 0 ? `It declares: ${declared.join(", ")}.` : "It declares no outputs."
     }`,
     reference.span,
-    { ...at(reference, from), ...(suggestion !== undefined ? { suggestion } : {}) },
+    { ...at(reference, from), suggestion: () => nearest(source.key, declared) },
   )
   return false
 }

@@ -25,8 +25,25 @@ describe("sessionIdAt", () => {
     expect(ids.at(-1)).toStartWith("ffffffff-ffff-7")
   })
 
-  it("takes exactly ten random bytes", () => {
-    expect(() => sessionIdAt(0, new Uint8Array(9))).toThrow(/10 random bytes, not 9/)
-    expect(() => sessionIdAt(0, new Uint8Array(16))).toThrow(/not 16/)
+  // The engine always gives it ten, so a caller meets this only through a defect in Runbooks.
+  it("takes exactly ten random bytes, and says it is a bug in Runbooks when it gets other", () => {
+    const refused = (bytes: number) => {
+      try {
+        sessionIdAt(0, new Uint8Array(bytes))
+      } catch (error) {
+        return error
+      }
+      return undefined
+    }
+    for (const bytes of [9, 16, 0, 11]) {
+      const error = refused(bytes)
+      expect(error, `${bytes} bytes`).toBeInstanceOf(Error)
+      // The fault is in Runbooks, which the message says first, and which counts it names.
+      expect((error as Error).message).toStartWith(
+        "This is a bug in Runbooks, not in the runbook: ",
+      )
+      expect((error as Error).message).toContain(`10 random bytes, not ${bytes}`)
+    }
+    expect(refused(10)).toBeUndefined()
   })
 })

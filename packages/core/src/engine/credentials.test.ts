@@ -27,7 +27,6 @@ import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
   type CredentialStateTag,
-  MAX_FORM_TARGETS,
   MAX_PROVIDER_WORDS,
   MAX_UNMET_NAME,
   TRANSITIONS,
@@ -2674,6 +2673,172 @@ describe("signing in", () => {
     expect(callsOf("git")).toEqual(["open", "describe", "targets"])
   })
 
+  // An action's text comes from a window or an agent, of any length: its refusal is the reply, so it
+  // may not hold the text whole. What it holds is the first 1,024 UTF-16 code units, then "…".
+  it("echoes the first 1,024 UTF-16 code units of a method, level or target it does not offer, then …", async () => {
+    const long = `${"i".repeat(100)}${"x".repeat(1_000_000)}`
+    const cut = `${"i".repeat(100)}${"x".repeat(1_024 - 100)}…`
+    await withCloud(
+      '<GitLogin id="git" />',
+      { git: () => ({ info: GIT_INFO, targets: () => Effect.succeed(HOSTS) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          expect(yield* rb.act("git", { _tag: "SignIn", method: long, fields: {} })).toEqual({
+            _tag: "NotOffered",
+            field: "method",
+            value: cut,
+            offered: ["token"],
+          })
+          yield* rb.act("git", { _tag: "SignIn", method: "token", fields: {} })
+          yield* rb.until("git", "ChoosingTarget")
+          expect(
+            yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: long }),
+          ).toMatchObject({ _tag: "NotOffered", field: "id", value: cut })
+          expect(
+            yield* rb.act("git", { _tag: "ChooseTarget", level: long, id: "github.com" }),
+          ).toMatchObject({ _tag: "NotOffered", field: "level", value: cut })
+          // What the person cannot tell from the text is shown: a break and an override are marked.
+          expect(
+            yield* rb.act("git", { _tag: "ChooseTarget", level: "host", id: "a\u202Eb\nc" }),
+          ).toMatchObject({ value: "a<U+202E>b<U+000A>c" })
+        }),
+    )
+  })
+
+  // An emoji is two UTF-16 code units: a cut between them would echo half a character.
+  it("cuts what a NotOffered echoes before a character past U+FFFF that the limit falls in", async () => {
+    const long = `${"x".repeat(1_023)}${"😀".repeat(10)}`
+    await withCloud(
+      '<GitLogin id="git" />',
+      { git: () => ({ info: GIT_INFO, targets: () => Effect.succeed(HOSTS) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          expect(yield* rb.act("git", { _tag: "SignIn", method: long, fields: {} })).toMatchObject({
+            _tag: "NotOffered",
+            value: `${"x".repeat(1_023)}…`,
+          })
+        }),
+    )
+  })
+
+  // The line a provider is sent holds each field, and holds at most 1 MiB: a field past it was
+  // blamed on the plugin ("sent a line of more than 1 MiB"). A field is cut off well before.
+  it("fails a sign-in whose field holds more than 32,768 characters before it calls its provider, naming the field and the limit", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make(`SECRET${"s".repeat(40_000)}`),
+          }
+          expect(yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })).toEqual({
+            _tag: "Accepted",
+          })
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state).toMatchObject({ lastError: { kind: "invalidParams" } })
+          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          // The field by the label the form shows, and the most it takes; never the text.
+          expect(message).toContain("Secret key")
+          expect(message).toContain("32,768")
+          expect(message).not.toContain("SECRET")
+        }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
+  it("takes a sign-in's field of exactly 32,768 characters", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make("s".repeat(32_768)),
+          }
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(callsOf("cloud")).toContain("signIn")
+  })
+
+  // A provider names its fields, in words of any length, and its messages are cut at 2,000
+  // characters: a label a megabyte long would push the limit off the end of the message.
+  it("cuts the label of a sign-in's field in the message that names the limit, so the limit is always said", async () => {
+    const label = "L".repeat(1_000_000)
+    const info: ProviderInfo = {
+      ...CLOUD_INFO,
+      methods: CLOUD_INFO.methods.map((method) => ({
+        ...method,
+        fields: method.fields.map((field) =>
+          field.name === "secretKey" ? { ...field, label } : field,
+        ),
+      })),
+    }
+    await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud({ info }) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "SignedOut")
+        const fields = {
+          accessKey: Redacted.make("AKIAFITS"),
+          secretKey: Redacted.make("s".repeat(40_000)),
+        }
+        yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+        const state = yield* rb.until("cloud", "SignedOut")
+        const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+        expect(message).toBe(
+          `${"L".repeat(60)}… is longer than 32,768 characters, the most a sign-in takes. Shorten it and sign in again.`,
+        )
+      }),
+    )
+  })
+
+  // An emoji is one character and two UTF-16 code units: counted in units, the limit would take
+  // half as many of them as of letters.
+  it("counts a sign-in's field in characters: 32,768 emoji are taken", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make("😀".repeat(32_768)),
+          }
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(callsOf("cloud")).toContain("signIn")
+  })
+
+  it("counts a sign-in's field in characters: 32,769 emoji are refused, naming the field and the limit", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} />',
+      { cloud: cloud({ signIn: () => Stream.make(signedIn(who("111"))) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const fields = {
+            accessKey: Redacted.make("AKIAFITS"),
+            secretKey: Redacted.make("😀".repeat(32_769)),
+          }
+          yield* rb.act("cloud", { _tag: "SignIn", method: "keys", fields })
+          const state = yield* rb.until("cloud", "SignedOut")
+          const message = state._tag === "SignedOut" ? (state.lastError?.message ?? "") : ""
+          expect(message).toContain("Secret key is longer than 32,768 characters")
+        }),
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
   it("refuses an action the block's state does not take, and changes nothing", async () => {
     await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
       Effect.gen(function* () {
@@ -3930,23 +4095,36 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     ])
   })
 
-  it("lists at most MAX_FORM_TARGETS targets at a level, keeping the one the provider marks, and counts the rest", async () => {
-    const MANY = Array.from({ length: MAX_FORM_TARGETS + 20 }, (_, i) => ({
+  it("lists at most 100 targets at a level, keeping the one the provider marks, and counts the rest", async () => {
+    const MANY = Array.from({ length: 120 }, (_, i) => ({
       id: `host${i}.example`,
       name: `host${i}.example`,
-      ...(i === MAX_FORM_TARGETS + 10 ? { default: true as const } : {}),
+      ...(i === 110 ? { default: true as const } : {}),
     }))
     await withCloud(FORM_BLOCK, { git: formGit(() => MANY) }, (rb) =>
       Effect.gen(function* () {
         const signedOut = yield* rb.until("git", "SignedOut")
         const choice = signedOut._tag === "SignedOut" ? signedOut.choices?.[0] : undefined
-        expect(choice?.options).toHaveLength(MAX_FORM_TARGETS)
+        expect(choice?.options).toHaveLength(100)
         expect(choice?.optionsMore).toBe(20)
         // The first ones, in order, and the one marked in the place of the last.
-        expect(choice?.options.slice(0, MAX_FORM_TARGETS - 1)).toEqual(
-          MANY.slice(0, MAX_FORM_TARGETS - 1),
-        )
-        expect(choice?.options.at(-1)).toEqual(MANY[MAX_FORM_TARGETS + 10])
+        expect(choice?.options.slice(0, 99)).toEqual(MANY.slice(0, 99))
+        expect(choice?.options.at(-1)).toEqual(MANY[110])
+      }),
+    )
+  })
+
+  it("lists a level's 100 targets whole, and counts none as left out", async () => {
+    const HUNDRED = Array.from({ length: 100 }, (_, i) => ({
+      id: `host${i}.example`,
+      name: `host${i}.example`,
+    }))
+    await withCloud(FORM_BLOCK, { git: formGit(() => HUNDRED) }, (rb) =>
+      Effect.gen(function* () {
+        const signedOut = yield* rb.until("git", "SignedOut")
+        const choice = signedOut._tag === "SignedOut" ? signedOut.choices?.[0] : undefined
+        expect(choice?.options).toEqual(HUNDRED)
+        expect(choice?.optionsMore).toBeUndefined()
       }),
     )
   })

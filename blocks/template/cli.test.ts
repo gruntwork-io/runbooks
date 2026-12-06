@@ -13,6 +13,8 @@ import * as nodePath from "node:path"
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const GENERATE = nodePath.resolve(import.meta.dirname, "testdata/generate")
 const LINKED_DEFAULTS = nodePath.resolve(import.meta.dirname, "testdata/linked-defaults")
+const BITS = nodePath.resolve(import.meta.dirname, "testdata/bits")
+const MODES = nodePath.resolve(import.meta.dirname, "testdata/modes")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-template-cli-"),
 )
@@ -91,6 +93,81 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  // Generate keeps a file's executable bit and copies binary files byte for byte:
+  // the testdata's check script compares what Generate wrote, in the session's
+  // generated folder.
+  it("generates the testdata's script with its executable bit, and its binary files byte for byte", () => {
+    const { code, out } = runbooksTest(BITS)
+    expect(out).toContain("✓ bits")
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+  })
+
+  // Generate keeps each file's permission bits, as the boilerplate CLI does: a key stays
+  // readable by its owner only, and a file its owner may only read stays so. The testdata's
+  // check script compares what Generate wrote, in the session's generated folder. Git holds
+  // only a file's executable bit, so the test sets the others on a copy of the testdata.
+  it("generates each file with the permission bits its template file has", () => {
+    const at = nodePath.join(folder, "modes")
+    nodeFs.cpSync(MODES, at, { recursive: true })
+    nodeFs.chmodSync(nodePath.join(at, "templates/app/secret.key"), 0o600)
+    nodeFs.chmodSync(nodePath.join(at, "templates/app/read-only.txt"), 0o444)
+    const { code, out } = runbooksTest(at)
+    expect(out).toContain("✓ modes")
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
+  })
+
+  // A variable a form `inputsId` names has too is that form's, and read-only here.
+  it("fails a test's input for a Template variable a form its inputsId names has too, saying it is read-only", () => {
+    const { code, out } = runbooksTest(
+      {
+        "runbook.mdx": [
+          '<Template id="config" path="templates/config" />',
+          '<Template id="net" path="templates/net" inputsId="config" />',
+          "",
+        ].join("\n\n"),
+        "templates/config/boilerplate.yml":
+          "variables:\n  - name: Env\n    type: string\n    default: prod\n",
+        "templates/config/b.txt": "env={{ .Env }}\n",
+        "templates/net/boilerplate.yml":
+          "variables:\n  - name: Env\n    type: string\n    default: dev\n",
+        "templates/net/a.txt": "env={{ .Env }}\n",
+        "runbook_test.yml": [
+          "version: 1",
+          "tests:",
+          "  - name: sets it on the template",
+          "    inputs:",
+          "      net.Env: staging",
+          "    steps:",
+          "      - block: config",
+          "        expect: success",
+          "      - block: net",
+          "        expect: success",
+          "  - name: sets it on the form",
+          "    inputs:",
+          "      config.Env: staging",
+          "    steps:",
+          "      - block: config",
+          "        expect: success",
+          "      - block: net",
+          "        expect: success",
+          "        assertions:",
+          "          - type: file_equals",
+          "            path: a.txt",
+          '            value: "env=staging\\n"',
+          "",
+        ].join("\n"),
+      },
+      "inherited",
+    )
+    expect(out).toContain("✗ sets it on the template")
+    expect(out).toContain('inputs net.Env: "Env" is read-only')
+    expect(out).toContain("✓ sets it on the form")
+    expect(out).toContain("Results: 1 passed, 1 failed")
+    expect(code).toBe(1)
   })
 
   // A dependency's `output-folder: ../x` escapes the output folder.

@@ -50,6 +50,16 @@
   --color-info: var(--info);
   --color-info-foreground: var(--info-foreground);
   --color-info-muted: var(--info-muted);
+  /* A block's panel bodies: tinted by the block's state where a wrapper sets
+     data-panel-tone, else bg-muted. See [data-panel-tone] below. */
+  --color-panel: var(--panel, var(--muted));
+  --color-panel-selected: var(--panel-selected, var(--surface-neutral-selected));
+  --color-panel-muted-foreground: var(--panel-muted-foreground);
+  --color-panel-success: var(--panel-success);
+  --color-panel-destructive: var(--panel-destructive);
+  --color-panel-info: var(--panel-info);
+  --color-panel-warning: var(--panel-warning);
+  --color-panel-destructive-fill: var(--panel-destructive-fill);
   --color-bg-default: var(--bg-default);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -107,6 +117,32 @@
   ); /* Blue. 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.55 reads at 4.39:1 on warning-muted */
   --info-foreground: oklch(0.985 0 0); /* White text */
   --info-muted: oklch(0.97 0.02 255); /* Subtle blue surface (bg-blue-50) */
+  /* Panel surfaces: bg-muted's lightness with a little of the state's hue, and
+     a darker step for what's selected. Text on them meets 4.5:1 in the
+     panel-* text colors below. */
+  --surface-success: oklch(0.97 0.012 150);
+  --surface-success-selected: oklch(0.935 0.02 150);
+  --surface-destructive: oklch(0.97 0.012 25);
+  --surface-destructive-selected: oklch(0.935 0.02 25);
+  --surface-warning: oklch(0.97 0.014 70);
+  --surface-warning-selected: oklch(0.935 0.024 70);
+  --surface-neutral-selected: oklch(0.935 0 0);
+  /* Text on a panel surface. muted-foreground, success and destructive fall
+     short of 4.5:1 on the light surfaces, so these are darker in light mode. */
+  --panel-muted-foreground: oklch(0.48 0 0);
+  --panel-success: oklch(0.5 0.15 150);
+  --panel-destructive: oklch(0.5 0.19 27);
+  --panel-info: oklch(0.5 0.18 255);
+  /* An amber fill on a panel surface, such as View Plan's update. It's lighter
+     than warning, so a solid amber and a solid red differ in lightness for a
+     reader who can't tell their hues apart. It falls short of 3:1 on the light
+     surfaces, so what uses it draws an edge in warning-foreground. */
+  --panel-warning: oklch(0.8 0.14 80);
+  /* The other stripe of a hatched amber, such as View Plan's forget, next to
+     panel-warning: dark, so the hatch shows against the pale one. */
+  --panel-warning-stripe: var(--warning-foreground);
+  /* A red fill on a panel surface, such as View Plan's destroy. */
+  --panel-destructive-fill: var(--destructive);
   --bg-default: hsl(48deg, 33.3%, 97.1%); /* Warm cream app background */
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
@@ -156,6 +192,23 @@
   --info: oklch(0.7 0.15 255); /* Blue */
   --info-foreground: oklch(0.205 0 0); /* Dark text */
   --info-muted: oklch(0.28 0.07 255); /* Subtle blue surface */
+  --surface-success: oklch(0.269 0.02 150);
+  --surface-success-selected: oklch(0.31 0.02 150);
+  --surface-destructive: oklch(0.269 0.02 25);
+  --surface-destructive-selected: oklch(0.31 0.02 25);
+  --surface-warning: oklch(0.269 0.02 70);
+  --surface-warning-selected: oklch(0.31 0.02 70);
+  --surface-neutral-selected: oklch(0.31 0 0);
+  --panel-muted-foreground: oklch(0.708 0 0);
+  --panel-success: oklch(0.77 0.16 150);
+  --panel-destructive: oklch(0.704 0.191 22.216);
+  --panel-info: oklch(0.7 0.15 255);
+  --panel-warning: oklch(0.88 0.13 86);
+  --panel-warning-stripe: var(--warning-muted);
+  /* Darker than destructive, so the red of a destroy and the amber of an
+     update differ in lightness for a reader who can't tell their hues apart,
+     with its edge still 3:1 or more on the panel. */
+  --panel-destructive-fill: oklch(0.66 0.2 23);
   --bg-default: oklch(0.18 0 0); /* Dark app background */
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
@@ -173,6 +226,22 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* The block's state tints its panels' surfaces: the frame sets the tone on
+   the panels' wrapper (the block's foot), and bg-panel and
+   bg-panel-selected read it. */
+[data-panel-tone="success"] {
+  --panel: var(--surface-success);
+  --panel-selected: var(--surface-success-selected);
+}
+[data-panel-tone="fail"] {
+  --panel: var(--surface-destructive);
+  --panel-selected: var(--surface-destructive-selected);
+}
+[data-panel-tone="warn"] {
+  --panel: var(--surface-warning);
+  --panel-selected: var(--surface-warning-selected);
 }
 
 @layer base {

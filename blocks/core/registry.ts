@@ -107,10 +107,10 @@ export type TagsOfClass<R extends Registry, C extends BlockClass> = {
 
 /**
  * The services every block in `R` needs. Only a task's `run`,
- * `checkResumed` and its question's `ask`, and any block's view data's
- * `read`, get any (`BEFORE_TRUST`). The app's and the CLI's layers must
- * provide all of them, so a block that needs a new service fails the build
- * of each client until it does.
+ * `renderOutput`, `checkResumed` and its question's `ask`, and any block's
+ * view data's `read`, get any (`BEFORE_TRUST`). The app's and the CLI's
+ * layers must provide all of them, so a block that needs a new service
+ * fails the build of each client until it does.
  */
 export type ServicesOf<R extends Registry> = {
   [T in BlockTags<R>]: VariantsOf<R[T]> extends infer V

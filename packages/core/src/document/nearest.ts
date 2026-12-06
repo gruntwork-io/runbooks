@@ -14,7 +14,7 @@ const MAX_COMPARED = 60
  * 24 times that. A form holds a few dozen fields, a module's inputs a
  * hundred or two, and a runbook a few dozen ids.
  */
-export const MAX_CANDIDATES = 500
+const MAX_CANDIDATES = 500
 
 /**
  * The candidate an author most likely meant by `written`: the same name in

@@ -32,4 +32,17 @@ describe("parseMdx", () => {
     )
     expect("tooDeep" in parseMdx(`${"> ".repeat(MAX_NESTING)}x\n`)).toBe(true)
   })
+
+  it("writes each hidden character in the text of an error that isn't the parser's own as its code point", async () => {
+    const { parseMdx } = await freshMdx()
+    // A source whose text can't be read fails the parse with an error no parser message describes.
+    const unreadable = {
+      toString: () => {
+        throw new Error("source \u202Eheld")
+      },
+    }
+    expect(parseMdx(unreadable as unknown as string)).toEqual({
+      problem: { reason: "Error: source [U+202E]held", at: { line: 1, column: 1 } },
+    })
+  })
 })

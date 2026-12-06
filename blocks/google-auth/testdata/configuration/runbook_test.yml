@@ -1,0 +1,14 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  # A test can't choose a configuration: with nothing to find, the blocks wait signed out.
+  - name: signed out
+    steps:
+      - block: active
+        expect: skip
+      - block: none
+        expect: skip
+      - block: missing
+        expect: skip

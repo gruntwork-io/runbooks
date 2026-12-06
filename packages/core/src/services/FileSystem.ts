@@ -14,6 +14,14 @@ export interface FileStat {
   readonly mtime: Date
   /** The permission bits (`0o777` at most), where the OS keeps them: none on Windows. */
   readonly mode: Option.Option<number>
+  /**
+   * Which file it is: the device and the index node the system gives it, so
+   * two paths have an equal one exactly when they are one file. A link
+   * followed, a hard link, and on a file system that ignores case or
+   * Unicode normalization (macOS's and Windows's) a name with other letters
+   * are each the one file. None where the system gives no index node.
+   */
+  readonly identity: Option.Option<string>
 }
 
 /** A file or folder to create readable by its owner only, or as the process's umask allows. */

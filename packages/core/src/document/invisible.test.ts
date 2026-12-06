@@ -5,7 +5,9 @@ import {
   INVISIBLE_CHARACTER,
   invisibleCharactersIn,
   MARK_PATTERN,
+  marksIn,
   markedInvisible,
+  markedKeepingColour,
   markedOneLine,
 } from "./invisible.ts"
 
@@ -109,6 +111,23 @@ describe("a text's invisible characters marked for a reader with no window", () 
     expect(unmarked.filter((text) => new RegExp(MARK_PATTERN).test(text))).toEqual([])
   })
 
+  it("finds the marks in a text a mark was copied into, each different one once, its code point and count read, at most as many as asked", () => {
+    const text = "a[U+00AD]b[U+200B ×1,200]c[U+00AD]d[U+202E]e[U+E0041]"
+    expect(marksIn(text, 3)).toEqual([
+      { text: "[U+00AD]", name: "U+00AD", count: 1 },
+      { text: "[U+200B ×1,200]", name: "U+200B", count: 1200 },
+      { text: "[U+202E]", name: "U+202E", count: 1 },
+    ])
+    expect(marksIn(text, 9).map(({ name }) => name)).toEqual([
+      "U+00AD",
+      "U+200B",
+      "U+202E",
+      "U+E0041",
+    ])
+    // The characters themselves are no mark, and nor is a code point written another way.
+    expect(marksIn("Caf\u00ADe \u202e U+202E [U+202]", 3)).toEqual([])
+  })
+
   it("names a code point as Unicode does, in four hex digits at least", () => {
     expect([0x1b, 0x202e, 0xe0041].map(codePointName)).toEqual(["U+001B", "U+202E", "U+E0041"])
   })
@@ -162,5 +181,18 @@ describe("where a text's invisible characters are", () => {
       { line: 1, column: 1_048_576, codePoint: 0x200b },
       { line: 2, column: 2, codePoint: 0x200b },
     ])
+  })
+})
+
+describe("markedKeepingColour", () => {
+  it("keeps each colour sequence, and marks every other character a reader doesn't see, the ESC of any other sequence among them", () => {
+    expect(
+      markedKeepingColour("\u001b[1;31mred\u001b[0m \u202Etail \u001b[2K\u001b]0;t\u0007 \u001b[m"),
+    ).toBe("\u001b[1;31mred\u001b[0m [U+202E]tail [U+001B][2K[U+001B]]0;t[U+0007] \u001b[m")
+  })
+
+  it("is markedInvisible for a text with no colour", () => {
+    expect(markedKeepingColour("a\u200Bb\tc\nd")).toBe(markedInvisible("a\u200Bb\tc\nd"))
+    expect(markedKeepingColour("")).toBe("")
   })
 })

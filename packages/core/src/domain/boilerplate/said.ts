@@ -26,3 +26,16 @@ export const SAID_PATH_CHARS = 1_024
  * folder nested deep is quoted whole and a 200,000-character prop isn't.
  */
 export const saidPath = (path: string): string => namedWord(path, SAID_PATH_CHARS)
+
+/**
+ * A block's tag and id, as a warning's or an error's location holds them:
+ * each as a message quotes a name (`said`), so a block with a long id does
+ * not carry it whole in every warning and error it has.
+ */
+export const saidBlock = (block: {
+  readonly tag: string
+  readonly id?: string
+}): { readonly tag: string; readonly id?: string } => ({
+  tag: said(block.tag),
+  ...(block.id === undefined ? {} : { id: said(block.id) }),
+})

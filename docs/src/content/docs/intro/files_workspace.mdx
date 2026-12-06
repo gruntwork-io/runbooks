@@ -13,6 +13,8 @@ The files workspace is the panel on the right side of the Runbooks window, label
 
 Drag the divider between the runbook and the workspace to change how wide each one is, or focus it and press the left and right arrow keys. The runbook stays at least 400 pixels wide, and the workspace keeps at least 27rem. Runbooks keeps the width in its settings, so it comes back the next time you open the app. Double-click the divider to put back the default widths.
 
+Each file shows its text with its lines numbered. Files in HCL (`.tf`, `.tofu`, `.tfvars`, `.hcl`), JSON, YAML, shell, Markdown, TypeScript, Go and Python are syntax colored, by their file extension. A file shows its text at once and takes its colors a moment later, found away from the window so the window keeps answering. Other files show as plain text, and so do a file of more than 8,192 characters or with a line of more than 1,000 characters (counted in UTF-16 code units, so a character outside the Basic Multilingual Plane, such as an emoji, counts as two), and a file whose colors take more than a second to find. The generated files you have open are colored up to 32,768 characters in all, in the order the workspace lists them. A file that would pass that total shows as plain text, and smaller files after it can still be colored. Folded files don't count toward the total. Coloring them takes at most three seconds in all each time a block writes them; past that, the files left show as plain text.
+
 The workspace starts hidden and opens by itself the first time the runbook generates a file or adds a repository. Hide it with the button at its top right, and bring it back with **Show generated files** at the top right of the runbook. In a window narrower than 1250 pixels, the runbook and the workspace take turns: the **Markdown** and **Code** buttons above them switch between them.
 
 <Aside type="tip">
@@ -31,7 +33,7 @@ The [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 <Template id="vpc-setup" path="templates/vpc" />
 ```
 
-A Template renders its files each time you click **Generate**. After you change its inputs, click **Generate** again to update the files.
+A Template writes its files when you click **Generate**. Once it has generated, its button reads **Update**: after you change its inputs, the block lists the files Update would add, change and remove, and writes them when you click it.
 
 ### Command and Check blocks with $GENERATED_FILES
 
@@ -49,7 +51,7 @@ Files written to `$GENERATED_FILES` appear in the workspace when the script exit
 
 ### Reviewing changed files
 
-The workspace highlights each generated file that changed since you last reviewed it. A Template you have already generated renders again when you change an input, so the highlights show what that change did to the files.
+The workspace highlights each generated file that changed since you last reviewed it. A Template you have already generated shows what Update would change when you change an input, and writes only when you click **Update**, so the highlights show what Update did to the files.
 
 - In the file tree, a file marked **A** was added and a file marked **M** was modified. A dot next to a folder means a file inside it changed.
 - In the code, the file has a colored border and an **Added** or **Modified** label with its count of added and removed lines. The changed lines are highlighted, and a red line marks where lines were removed.

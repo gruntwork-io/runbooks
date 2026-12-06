@@ -21,7 +21,7 @@ export const Location = Schema.Struct({
   /** The runbook file, or the script or YAML file the problem is in. */
   file: Schema.String,
   span: Span,
-  /** The block's tag and id as the author wrote them. */
+  /** The block's tag and id, each cut at 60 characters with `…` after (`saidBlock`), as a message quotes a name. */
   block: Schema.optionalKey(
     Schema.Struct({ tag: Schema.String, id: Schema.optionalKey(Schema.String) }),
   ),
@@ -148,6 +148,15 @@ export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError"
   suggestion: Schema.optionalKey(Schema.String),
 }) {}
 
+/**
+ * The most errors a runbook's document lists, in file order, as
+ * `MAX_WARNINGS` does for its warnings. One more counts the rest, so a
+ * runbook of thousands of blocks, or a file of tens of thousands of
+ * references, can't make what lists its errors too big to show, send or
+ * read, nor cost more to parse for each one.
+ */
+export const MAX_ERRORS = 100
+
 /** Every kind of configuration warning. The runbook still loads and runs. */
 export const ConfigWarningCode = Schema.Literals([
   /** A prop kept as an alias for one release or more: `awsAuthId` and its siblings, for `envFrom`. */
@@ -207,12 +216,13 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
 }
 
 /**
- * The most warnings one source builds: a script file, or one prop's script.
- * The document lists `MAX_WARNINGS` in file order and places the count of
- * the rest at the first one past them, so the first `MAX_WARNINGS` of a
- * source, and one more, are all a source can list or place. Its later
- * warnings are counted, not built (`firstWarnings`), so a file of a MiB of
- * references costs what a hundred do.
+ * The most warnings one source builds: all the script files of a runbook
+ * together, or one prop's script. The document lists `MAX_WARNINGS` in file
+ * order and places the count of the rest at the first one past them, so the
+ * first `MAX_WARNINGS` of a source, and one more, are all a source can list
+ * or place. Its later warnings are counted, not built (`firstWarnings`), so
+ * a file of a MiB of references, or a thousand files of a hundred, cost what
+ * a hundred do.
  */
 export const MAX_BUILT_PER_SOURCE = MAX_WARNINGS + 1
 
@@ -225,7 +235,8 @@ export const MAX_BUILT_PER_SOURCE = MAX_WARNINGS + 1
  * `unbuilt` counts, by code, warnings that a source with more than
  * `MAX_BUILT_PER_SOURCE` of them did not build. Each follows `warnings`'
  * first `MAX_BUILT_PER_SOURCE` of its source, so each is after the first
- * of the rest.
+ * of the rest, and its code is one of theirs: the kind of the count rests on
+ * those alone.
  */
 export function firstWarnings(
   warnings: ReadonlyArray<ConfigWarning>,
@@ -233,13 +244,8 @@ export function firstWarnings(
 ): ReadonlyArray<ConfigWarning> {
   const [next, ...after] = warnings.slice(MAX_WARNINGS)
   if (next === undefined) return warnings
-  const unbuiltCodes = [...unbuilt.keys()]
   const unbuiltCount = [...unbuilt.values()].reduce((sum, count) => sum + count, 0)
-  const kind =
-    after.every(({ code }) => code === next.code) &&
-    unbuiltCodes.every((code) => code === next.code)
-      ? MORE_OF[next.code]
-      : "warnings"
+  const kind = after.every(({ code }) => code === next.code) ? MORE_OF[next.code] : "warnings"
   return [
     ...warnings.slice(0, MAX_WARNINGS),
     new ConfigWarning({
