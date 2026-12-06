@@ -17,6 +17,9 @@ const TOOL_TIMEOUT_MS = 2_000
 
 const KIB = 1024
 
+/** Whether a process's memory can be read on `platform`: it can't on Windows. */
+export const readsMemory = (platform: NodeJS.Platform): boolean => platform !== "win32"
+
 /** The `VmRSS` of a `/proc/<pid>/status` text, in bytes. */
 export function procStatusBytes(status: string): number | undefined {
   const kib = /^VmRSS:\s*(\d+)\s*kB\s*$/m.exec(status)?.[1]
@@ -51,7 +54,7 @@ export async function residentBytes(
 ): Promise<number | undefined> {
   if (platform === "linux")
     return procStatusBytes(await readFile(`/proc/${pid}/status`, "utf8").catch(() => ""))
-  if (platform === "win32") return undefined
+  if (!readsMemory(platform)) return undefined
   // macOS, and any other Unix.
   const output = await printed("ps", ["-o", "rss=", "-p", String(pid)])
   return output === undefined ? undefined : psBytes(output)
