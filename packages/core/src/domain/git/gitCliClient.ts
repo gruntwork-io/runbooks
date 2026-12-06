@@ -64,7 +64,6 @@ import {
   stopped,
   stoppedReading,
   userValue,
-  withNoRepositoryAbove,
 } from "./env.ts"
 import { namedWord } from "../exec/blockEnv.ts"
 import { redactSecrets } from "../vcs/redact.ts"
@@ -373,6 +372,33 @@ function repoEnv(deps: Deps, cwd: string) {
     ),
   )
 }
+
+/**
+ * `inherited`, the environment a git inherits, for a git that runs in
+ * `folder`, an empty folder of Runbooks' own made in the temporary folder:
+ * with git told not to look for a repository above it.
+ *
+ * git looks for a repository in the folder it runs in, then in each folder
+ * above it, so a temporary folder in a checkout (TMPDIR set to a folder in
+ * one, or to a checkout's own folder) puts that checkout's config in reach:
+ * its credential helper runs, its `url.<base>.insteadOf` rewrites a remote's
+ * URL, and its `http.extraHeader` comes back as the user's value.
+ * GIT_CEILING_DIRECTORIES names folders git does not go up into: the
+ * folder's parent is one, so git stops there, before it reads it. It
+ * replaces the app's own value, which git's stop at the parent leaves
+ * nothing to add to. gitSpawnEnv keeps it. git splits the value at `:` and
+ * has no escape for it, so a parent whose path holds one is not bound.
+ *
+ * Only for a git that runs in no repository. A git that runs in a checkout,
+ * or in a folder inside one, must find its repository above its folder.
+ */
+const withNoRepositoryAbove = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  folder: string,
+): Record<string, string | undefined> => ({
+  ...inherited,
+  GIT_CEILING_DIRECTORIES: path.dirname(folder),
+})
 
 /**
  * An empty folder of Runbooks' own, made in the scope it runs in and removed
