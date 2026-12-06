@@ -370,6 +370,12 @@ interface Credential {
    */
   returnTo: ToReady | undefined
   /**
+   * The target a choice waits on that the provider asked for again after a
+   * sign-in to it finished, and how many times in a row. Any other action
+   * drops it.
+   */
+  again: { readonly level: string; readonly id: string; readonly times: number } | undefined
+  /**
    * The provider's `select` has answered for the call running, so the
    * target it holds may no longer be the one the block's state shows.
    * Reset when a call starts to take an identity (`accept`).
@@ -1052,6 +1058,9 @@ export const savedLoginOf = (
 /** Why a block asks for its choice again after a sign-in to one more target left the provider with none. */
 const CHOICE_GONE = "What you had chosen is gone from the sign-in: choose again."
 
+/** What a choice adds to the provider's words when it asks for the target again after the sign-in to it finished twice. */
+const SIGNED_IN_ALREADY = "The sign-in to it finished, and the plugin asks for it again."
+
 /** What a block's `env` gave, as a detection source for the provider to find its login in again. */
 const valuesOf = (env: CredentialEnv): { readonly [name: string]: SourceValue } =>
   Object.fromEntries(
@@ -1174,6 +1183,7 @@ export function makeCredentials(
     turn: 0,
     choosing: Option.none(),
     returnTo: undefined,
+    again: undefined,
     switched: false,
     settled: Latch.makeUnsafe(true),
     moved: Latch.makeUnsafe(false),
@@ -2319,7 +2329,7 @@ export function makeCredentials(
             },
             toward,
           } satisfies Move
-        return yield* accept(
+        const next = yield* accept(
           credential,
           opened,
           identity,
@@ -2327,6 +2337,27 @@ export function makeCredentials(
           { ...state.chosen, [state.level.name]: needs },
           toward.from,
         )
+        if (
+          next._tag !== "ChoosingTarget" ||
+          next.level.name !== state.level.name ||
+          next.needsSignIn?.id !== needs.id
+        ) {
+          credential.again = undefined
+          return next
+        }
+        const { again } = credential
+        const times =
+          again?.level === state.level.name && again.id === needs.id ? again.times + 1 : 1
+        credential.again = { level: state.level.name, id: needs.id, times }
+        if (times < 2) return next
+        const { message } = next.needsSignIn
+        return {
+          ...next,
+          needsSignIn: {
+            ...next.needsSignIn,
+            message: message === undefined ? SIGNED_IN_ALREADY : `${message} ${SIGNED_IN_ALREADY}`,
+          },
+        }
       }),
     )
 
@@ -3089,6 +3120,8 @@ export function makeCredentials(
         const credential = at(index)
         const refused = refusalOf(credential, action, origin)
         if (refused !== undefined) return refused
+        // Only a sign-in to the target a choice waits on goes on counting how often it was asked again.
+        if (action._tag !== "SignInTo" || "role" in action) credential.again = undefined
         if (action._tag === "CheckAgain")
           return credential.state?._tag === "Ready"
             ? yield* checkReady(credential)
