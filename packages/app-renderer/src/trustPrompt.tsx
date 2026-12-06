@@ -217,7 +217,11 @@ export function TrustPrompt({
         )}
         <p>Trust it only if you trust its author and have reviewed its code.</p>
         {failed === undefined ? null : <p className="trust-failed">{failed}</p>}
-        <button type="button" onClick={() => Effect.runFork(following.trust(remember && !remote))}>
+        <button
+          type="button"
+          disabled={trusting.asking === true}
+          onClick={() => Effect.runFork(following.trust(remember && !remote))}
+        >
           I trust this runbook
         </button>
         {remote ? null : (
