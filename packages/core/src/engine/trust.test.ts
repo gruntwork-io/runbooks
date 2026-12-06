@@ -202,6 +202,7 @@ const withEngine = <A, E>(
                   Effect.succeed({
                     output: Stream.empty,
                     exitCode: Effect.succeed(0),
+                    overMemoryLimit: Effect.succeed(false),
                     kill: Effect.void,
                   }),
               },

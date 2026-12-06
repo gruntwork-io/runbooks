@@ -27,6 +27,15 @@ export interface SpawnOptions {
    * no newline. The caller owns the files' lifecycle (creation and cleanup).
    */
   readonly logChannels?: ReadonlyArray<SpawnLogChannel>
+  /**
+   * The most resident memory, in bytes, the process may hold, not counting
+   * the processes it starts. The spawner reads it as the process runs, not
+   * on every allocation: a process that passes the limit is stopped at the
+   * next reading, with SIGKILL, so it may hold what it allocated since the
+   * reading before as well. Where a reading fails, the process is not
+   * stopped. The stop shows as `SpawnedProcess.overMemoryLimit`.
+   */
+  readonly maxMemoryBytes?: number
 }
 
 export interface SpawnLogChannel {
@@ -56,6 +65,11 @@ export interface SpawnedProcess {
    */
   readonly output: Stream.Stream<OutputLine>
   readonly exitCode: Effect.Effect<number>
+  /**
+   * Whether the process was stopped for passing `SpawnOptions.maxMemoryBytes`.
+   * Read it once `exitCode` has settled: its answer is final then.
+   */
+  readonly overMemoryLimit: Effect.Effect<boolean>
   /**
    * Stops the process and every process it started, unless it has ended:
    * asks them to end, then kills what is left once a grace is over. Ends

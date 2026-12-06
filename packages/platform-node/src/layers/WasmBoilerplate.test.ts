@@ -1,6 +1,7 @@
 import { describe, it, expect, spyOn } from "bun:test"
 import { Effect, Result, Fiber, Layer } from "effect"
 import { RenderError, WasmError } from "@runbooks/core/errors"
+import { LIMITS } from "@runbooks/core/protocol"
 import {
   BoilerplateRenderer,
   type BoilerplateRendererShape,
@@ -104,6 +105,32 @@ describe("wasmBoilerplate's renderTemplate", () => {
     expect(message).toContain(`"${BINARY}"`)
     expect(message).toContain("Reinstall the test app.")
     expect(message).not.toContain("just fetch-boilerplate")
+  })
+
+  // A template that repeats its text takes the CLI to 3.7 GB in under a
+  // second: the spawner stops it at the limit it is given.
+  it("gives the CLI the memory limit of a render", async () => {
+    const { spawner, renderer } = makeRenderer()
+    const render = Effect.runFork(renderer.renderTemplate("/tpl", "/out", {}))
+    await until(() => spawner.processes.length === 1)
+    expect(spawner.processes[0]!.options?.maxMemoryBytes).toBe(LIMITS.maxRenderMemoryBytes)
+    await Effect.runPromise(Fiber.interrupt(render))
+  })
+
+  it("fails saying the CLI used more memory than a render may, not with the exit code the stop gives it", async () => {
+    const { spawner, renderer } = makeRenderer()
+
+    const render = Effect.runPromise(Effect.result(renderer.renderTemplate("/tpl", "/out", {})))
+    await until(() => spawner.processes.length === 1)
+    spawner.processes[0]!.finish(137, [{ line: "a line of stderr", source: "stderr" }], true)
+
+    const result = await render
+    expect(Result.isFailure(result)).toBe(true)
+    if (Result.isFailure(result)) {
+      expect(result.failure.message).toBe(
+        "boilerplate used more than 1 GiB of memory, so Runbooks stopped it.",
+      )
+    }
   })
 
   it("fails with the CLI's stderr when boilerplate exits non-zero", async () => {

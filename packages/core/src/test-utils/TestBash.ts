@@ -70,6 +70,7 @@ export const testBash = (
       return {
         output: Stream.fromIterable(plan.prints ?? []),
         exitCode: Effect.tap(Deferred.await(ended), () => Effect.sync(() => (exited = true))),
+        overMemoryLimit: Effect.succeed(false),
         // As the real spawner: a no-op once the script has ended.
         kill: Effect.suspend(() => {
           if (exited) return Effect.void

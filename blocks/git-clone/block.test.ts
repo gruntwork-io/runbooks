@@ -400,6 +400,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         return {
           output: silent === true ? Stream.never : Stream.fromIterable(lines),
           exitCode: hangs ? Deferred.await(stopped) : Effect.succeed(exitCode),
+          overMemoryLimit: Effect.succeed(false),
           kill: Effect.suspend(() => {
             killed.push(args)
             return Deferred.succeed(stopped, 143)

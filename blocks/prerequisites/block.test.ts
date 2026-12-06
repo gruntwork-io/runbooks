@@ -201,6 +201,7 @@ function computer(
               ),
               tool?.exit ?? 0,
             ),
+        overMemoryLimit: Effect.succeed(false),
         kill: Effect.sync(() => {
           kills++
         }),
@@ -1014,7 +1015,12 @@ describe("its time limits", () => {
       ...computer({}),
       spawner: {
         spawn: () =>
-          Effect.succeed({ output: Stream.never, exitCode: Effect.never, kill: Effect.void }),
+          Effect.succeed({
+            output: Stream.never,
+            exitCode: Effect.never,
+            overMemoryLimit: Effect.succeed(false),
+            kill: Effect.void,
+          }),
       },
     }
     const list = Schema.decodeUnknownSync(ToolListYaml)({ tools: ["git"] })
