@@ -973,6 +973,8 @@ export const gitAuth = defineCredential({
   effects: ["network", "browser"],
   scope: "git",
   provider: "git",
+  // The account and the repositories its token reaches change at the host between sessions.
+  outsideState: true,
   envNames: ALL_NAMES,
   outputs,
   request,

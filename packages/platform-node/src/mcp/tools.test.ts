@@ -81,6 +81,12 @@ const REGISTRY = {
       ),
     run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
   }),
+  /** A toy script task, which runs the script its `command` names. */
+  Script: defineTask({
+    ...TOY_REGISTRY.Script,
+    outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
+    run: (p) => SCRIPTS[p.command ?? ""]?.() ?? Stream.empty,
+  }),
   /** A toy `<Run>` whose clean success finishes the session (`TaskBlock.finishesSession`). */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
 }
@@ -109,6 +115,25 @@ const AGAIN_TEXT = [
   '<Run id="again" command="again" outputs={["greeting", "secret_token"]} />',
   '<Run id="after" command="greet" dependsOn={["again"]} />',
   '<Run id="reply" command="reply {{ .outputs.again.greeting }}" />',
+].join("\n\n")
+
+/** A runbook whose script works in a repository a block cloned, so that a resumed session marks its outputs, and a form whose fields read them. */
+const EARLIER = "/rb/earlier.mdx"
+const EARLIER_TEXT = [
+  '<Clone id="clone" url="https://example.com/acme/repo.git" />',
+  '<Script id="scan" repository="clone" command="greet" outputs={["greeting"]} />',
+  [
+    '<Form id="report">',
+    "```yaml",
+    "- name: title",
+    "  type: string",
+    '  default: "{{ .outputs.scan.greeting }}"',
+    "- name: subtitle",
+    "  type: string",
+    '  default: "{{ .outputs.scan.greeting }}, again"',
+    "```",
+    "</Form>",
+  ].join("\n"),
 ].join("\n\n")
 
 /** A runbook whose one block finishes the session. */
@@ -270,6 +295,7 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
         [PERSONS]: PERSONS_TEXT,
         [LINKED]: LINKED_TEXT,
         [AGAIN]: AGAIN_TEXT,
+        [EARLIER]: EARLIER_TEXT,
         [SIGNIN]: '<GitLogin id="git" />',
         [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
       }),
@@ -701,6 +727,94 @@ describe("the MCP tools", () => {
         },
         where,
       )
+  })
+
+  it("tells an agent which outputs a resumed session took back from an earlier run: get_block's `fromEarlierRun`, with the outputs still given", async () => {
+    const database = memorySessionDatabase()
+    await withTools(
+      AGENTS,
+      async ({ person }) => {
+        await person((client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, EARLIER)
+            for (const block of ["clone", "scan"]) {
+              yield* client.RunBlock({ session, block: blockId(block) })
+              yield* client.WaitForBlock({ session, block: blockId(block), timeoutMillis: 10_000 })
+            }
+          }),
+        )
+      },
+      "window",
+      database,
+    )
+    await withTools(
+      AGENTS,
+      async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, EARLIER))
+        const scan = await call(mcp, "get_block", { session, block: "scan" })
+        expect(scan.structured?.result.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(scan.structured?.result.fromEarlierRun).toBe(true)
+        expect(scan.structured?.result.outputs).toEqual({
+          greeting: { _tag: "Shown", value: "hi" },
+        })
+        // The block that made the repository is no script that read it.
+        const clone = await call(mcp, "get_block", { session, block: "clone" })
+        expect(clone.structured?.result.fromEarlierRun).toBeUndefined()
+        const outputs = await call(mcp, "get_outputs", { session })
+        expect(outputs.structured?.result.scan).toEqual({
+          greeting: { _tag: "Shown", value: "hi" },
+        })
+        const { tools } = await mcp.listTools()
+        const of = (name: string) => tools.find((tool) => tool.name === name)?.description ?? ""
+        expect(of("get_block")).toContain("`fromEarlierRun`")
+        expect(of("get_outputs")).toContain("get_block's `fromEarlierRun`")
+      },
+      "window",
+      database,
+    )
+  })
+
+  it("lists in a field's `fromEarlierRun` only the blocks whose outputs a chip of it still reads: one the agent entered a value in place of is dropped", async () => {
+    const database = memorySessionDatabase()
+    await withTools(
+      AGENTS,
+      async ({ person }) => {
+        await person((client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, EARLIER)
+            for (const block of ["clone", "scan"]) {
+              yield* client.RunBlock({ session, block: blockId(block) })
+              yield* client.WaitForBlock({ session, block: blockId(block), timeoutMillis: 10_000 })
+            }
+          }),
+        )
+      },
+      "window",
+      database,
+    )
+    await withTools(
+      AGENTS,
+      async ({ mcp, person }) => {
+        const session = await person((client) => openTrusted(client, EARLIER))
+        const marks = async () => {
+          const { structured } = await call(mcp, "get_block", { session, block: "report" })
+          const listed: Array<Record<string, any>> = structured?.result.fields ?? []
+          return Object.fromEntries(listed.map((field) => [field["name"], field["fromEarlierRun"]]))
+        }
+        expect(await marks()).toEqual({ title: ["scan"], subtitle: ["scan"] })
+        const replaced = await call(mcp, "set_inputs", {
+          session,
+          block: "report",
+          values: {},
+          parts: { title: [{ key: "outputs.scan.greeting", value: "mine" }] },
+        })
+        expect(replaced.structured?.result.rejected).toEqual({})
+        // The field whose chip it replaced reads nothing of the block now; the other field still does.
+        expect(await marks()).toEqual({ title: undefined, subtitle: ["scan"] })
+      },
+      "window",
+      database,
+    )
   })
 
   it("refuses an agent's answer to a block that asks no question as NotOffered, naming no choice, and runs nothing", async () => {
@@ -1170,6 +1284,12 @@ describe("the MCP tools", () => {
       expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(
         "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`",
       )
+      // And what it may not: type a target of its own.
+      for (const said of [
+        "only the person types one it does not list",
+        "an agent's SignIn `typed` is NotOffered",
+      ])
+        expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(said)
       expect(
         JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema),
       ).toContain('"typed"')

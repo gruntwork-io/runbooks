@@ -24,7 +24,6 @@ import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import * as nearestModule from "./nearest.ts"
-import { MAX_CANDIDATES } from "./nearest.ts"
 import { fileProblem, parseRunbook, writtenProps } from "./parse.ts"
 import * as templateReferencesModule from "./templateReferences.ts"
 
@@ -1498,9 +1497,13 @@ describe("parseRunbook", () => {
       expect(messages).toHaveLength(4)
       for (const message of messages.slice(0, 3)) {
         expect(message).toContain("Pass the value in `env`")
+        expect(message).toContain(
+          "and read its variable in the script. A name in it is too long to show the entry.",
+        )
         expect(message).not.toContain("env={{")
       }
       expect(messages[3]).toContain('env={{ short: "{{ .inputs.short }}" }}')
+      expect(messages[3]).not.toContain("too long to show")
     })
 
     it("counts the references in scripts past the warnings it lists", () => {
@@ -2907,8 +2910,8 @@ describe("parseRunbook", () => {
             '<Run id="a" command="ls" inputsId="config" env={{ F: "{{ .inputs.fieldd_7 }}" }} />',
           ].join("\n\n"),
         ).warnings.map(({ code, suggestion }) => [code, suggestion])
-      expect(suggestionFor(MAX_CANDIDATES)).toEqual([["unknownField", "field_7"]])
-      expect(suggestionFor(MAX_CANDIDATES + 1)).toEqual([["unknownField", undefined]])
+      expect(suggestionFor(500)).toEqual([["unknownField", "field_7"]])
+      expect(suggestionFor(501)).toEqual([["unknownField", undefined]])
     })
 
     // There the author changes it, though the block starts lines above.
