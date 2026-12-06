@@ -348,7 +348,7 @@ describe("a sign-in step, as the engine answers", () => {
 
   /** A client that shows the block as `look` gives it, never running, and answers ReadEvents with `readEvents`. */
   const startingOverClient = (
-    look: Effect.Effect<BlockView>,
+    look: Effect.Effect<BlockView, UnknownSession>,
     readEvents: CaseClient["ReadEvents"],
   ): CaseClient => ({
     GetBlock: () => look,
@@ -485,6 +485,28 @@ describe("a sign-in step, as the engine answers", () => {
       ["cloud", "idle", CLOSED],
     ])
     expect(asked).toEqual([5])
+  })
+
+  it("ends, saying the session closed, when the engine has forgotten the session by the time the step's end is reported", async () => {
+    let closed = false
+    const client = startingOverClient(
+      // The last look is the one before the close: after it, the session is not found.
+      Effect.suspend(() =>
+        closed
+          ? Effect.fail(new UnknownSession({ session: SESSION }))
+          : Effect.succeed(startingOver),
+      ),
+      ({ after }) => {
+        if ((after ?? 0) >= 6) return Effect.succeed(pageOf(after ?? 0))
+        closed = true
+        return Effect.succeed(pageOf(6, [6, { _tag: "SessionClosed" }]))
+      },
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.message).not.toContain("could not run it")
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", CLOSED],
+    ])
   })
 
   it("ends, saying the session closed, when the look that shows the block starting over came after it closed", async () => {
