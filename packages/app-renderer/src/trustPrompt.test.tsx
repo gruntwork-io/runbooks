@@ -228,6 +228,14 @@ describe("the trust prompt", () => {
     expect(reordered).toMatch(/<q>ok<mark [^>]*data-code-point="8238"[^>]*>[^<]*<\/mark>evil<\/q>/)
   })
 
+  it("draws a line break or a tab in a block's title as a mark, since a title is one line and a break could start a line that passes for the prompt's own", () => {
+    const markup = page([{ ...COMMAND, title: "Set up\nthe tools\tfirst" }])
+    expect(markup).not.toMatch(/<q>[^<]*[\n\t]/)
+    expect(markup).toMatch(
+      /<q>Set up<mark [^>]*data-code-point="10"[^>]*>[^<]*<\/mark>the tools<mark [^>]*data-code-point="9"[^>]*>[^<]*<\/mark>first<\/q>/,
+    )
+  })
+
   it("disables its button while the engine is asked, so the ask can't be sent twice", () => {
     render(pageOf([COMMAND], { trusting: { asking: true } }))
     expect(
