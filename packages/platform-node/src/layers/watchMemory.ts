@@ -3,7 +3,7 @@
  * (`SpawnOptions.maxMemoryBytes`): its memory is read as it runs, and
  * `exceeded` is called at the first reading past the limit.
  */
-import { residentBytes } from "./residentMemory.ts"
+import { readsMemory, residentBytes } from "./residentMemory.ts"
 
 /**
  * How often the memory of a watched process is read. A reading by `ps`
@@ -56,8 +56,8 @@ export function watchMemory(
   }: MemoryWatchPlumbing = {},
 ): () => void {
   const pid = proc.pid
-  // No pid: the process did not start.
-  if (pid === undefined) return () => {}
+  // No pid: the process did not start. Nothing to read on Windows: no timer.
+  if (pid === undefined || !readsMemory(platform)) return () => {}
   const ended = () => proc.exitCode !== null || proc.signalCode !== null
   /** Whether a reading is under way: one at a time. */
   let reading = false
