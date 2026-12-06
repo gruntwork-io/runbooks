@@ -647,6 +647,57 @@ describe("AwsAuth against the fake", () => {
     }
   })
 
+  it("refuses an SSO Start URL that is not an https:// URL of at most 2048 bytes with no white space, in the plugin's words, and takes one that is", async () => {
+    const signIn = (url: string) =>
+      trusted('<AwsAuth title="Sign in to AWS" id="aws" detectCredentials={false} />', (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "aws", "SignedOut")
+          yield* s.client.ActOnCredential({
+            session: s.session,
+            block: blockId("aws"),
+            action: { _tag: "SignIn", method: "sso", fields: { ssoStartUrl: Redacted.make(url) } },
+          })
+          return (yield* viewWhen(
+            s,
+            "aws",
+            asCredential,
+            (view) =>
+              view.credential?._tag === "ChoosingTarget" ||
+              (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+          )).credential
+        }),
+      )
+    const refused = [
+      "my-org.awsapps.com/start",
+      "http://my-org.awsapps.com/start",
+      "HTTPS://my-org.awsapps.com/start",
+      "https://",
+      "https://my-org.awsapps.com/ start",
+      "https://my-org.awsapps.com/start\n",
+      "https://my-org\u00a0.awsapps.com/start",
+      `https://${"a".repeat(2041)}`,
+      // 1,021 characters of two bytes each: 2,050 bytes.
+      `https://${"\u00e9".repeat(1021)}`,
+    ]
+    for (const url of refused) {
+      const credential = await signIn(url)
+      const error = credential?._tag === "SignedOut" ? credential.lastError : undefined
+      const at = JSON.stringify(url.slice(0, 40))
+      expect({ at, kind: error?.kind, message: error?.message }).toEqual({
+        at,
+        kind: "invalidParams",
+        message:
+          "the ssoStartUrl field should be your AWS access portal's https:// URL, like https://my-org.awsapps.com/start",
+      })
+    }
+    for (const url of [
+      "https://my-org.awsapps.com/start",
+      `https://${"a".repeat(2040)}`,
+      `https://${"\u00e9".repeat(1020)}`,
+    ])
+      expect((await signIn(url))?._tag).toBe("ChoosingTarget")
+  })
+
   it("asks to confirm a login it finds in the environment, and needs none when it pins what the login reaches", async () => {
     const states = await trusted(
       [
