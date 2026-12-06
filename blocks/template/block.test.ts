@@ -703,6 +703,41 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("waits for each block an output its files' names read comes from, and refuses one no block gives", async () => {
+    const runbook = [
+      '<Publish id="account" />',
+      '<Template id="vpc" path="templates/vpc" />',
+      '<Template id="typo" path="templates/typo" />',
+    ].join("\n\n")
+    const [status, errors] = await withSession(
+      runbook,
+      (s) => Effect.all([Effect.map(s.view("vpc"), statusOf), Effect.succeed(errorsOf(s.blocks))]),
+      {
+        files: {
+          ...VPC,
+          "templates/vpc/{{ .outputs.account.account }}.txt": "plain\n",
+          "templates/typo/boilerplate.yml": "variables: []",
+          "templates/typo/{{ .outputs.acount.account }}.tf": "plain\n",
+        },
+      },
+    )
+    expect(status).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "WaitingFor", block: blockId("account"), capability: "run" }],
+    })
+    expect(errors).toEqual([
+      [
+        "typo",
+        [
+          [
+            "missingReference",
+            'templates/typo/{{ .outputs.acount.account }}.tf, a file <Template id="typo"> names, reads {{ .outputs.acount.account }}, and no block has the id "acount".',
+          ],
+        ],
+      ],
+    ])
+  })
+
   it("waits for each input its files read to have a value, from a form its inputsId names or its own, as an input a block's props read does", async () => {
     const runbook = [
       '<Form id="team">\n```yaml\n- name: Team\n  type: string\n```\n</Form>',
@@ -736,6 +771,37 @@ describe("Template's contract", () => {
     })
     expect(ready).toEqual({ _tag: "Idle" })
     expect(variables).toMatchObject({ inputs: { Team: "infra", Owner: "ana" } })
+  })
+
+  it("waits for each input its files' names read to have a value, and renders with it", async () => {
+    const runbook = [
+      '<Form id="team">\n```yaml\n- name: Team\n  type: string\n```\n</Form>',
+      '<Template id="vpc" path="templates/vpc" inputsId="team" />',
+    ].join("\n\n")
+    const [blocked, ready, variables] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const before = statusOf(yield* s.view("vpc"))
+          yield* s.set("team", { Team: "infra" })
+          yield* s.run("team")
+          const after = statusOf(yield* s.view("vpc"))
+          yield* s.run("vpc")
+          return [before, after, s.renders[0]?.variables] as const
+        }),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": "variables: []\n",
+          "templates/vpc/{{ .inputs.Team }}.txt": "plain\n",
+        },
+      },
+    )
+    expect(blocked).toEqual({
+      _tag: "Blocked",
+      by: [{ _tag: "EmptyInput", block: blockId("team"), input: "Team" }],
+    })
+    expect(ready).toEqual({ _tag: "Idle" })
+    expect(variables).toMatchObject({ inputs: { Team: "infra" } })
   })
 
   it("refuses a file that reads a key of a field that isn't a map, which no value could give, at its line there", async () => {
@@ -1092,6 +1158,28 @@ describe("Template's Generate", () => {
       { path: expect.stringMatching(/\/infra\/main\.tf$/), change: "created" },
     ])
     expect(text).toBe('name = "main"\ncidr = "10.0.0.0/16"\n')
+  })
+
+  it("gives the render the outputs only a file's name reads, a sensitive one too", async () => {
+    const variables = await withSession(
+      [
+        '<Publish id="account" secret="s3cret" />',
+        '<Template id="vpc" path="templates/vpc" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("account")
+          yield* s.run("vpc")
+          return s.renders[0]?.variables
+        }),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": "variables: []\n",
+          "templates/vpc/{{ .outputs.account.token }}.txt": "plain\n",
+        },
+      },
+    )
+    expect(variables).toMatchObject({ outputs: { account: { token: "s3cret" } } })
   })
 
   it("reads the forms its inputsId names, then its own, a name both have the read form's, and the outputs its files read, a sensitive one too", async () => {
@@ -1609,8 +1697,7 @@ describe("Template's Generate", () => {
   })
 
   // A block's output fills a file's name as a variable does, and the refusal
-  // shows it `<redacted>` the same way. The file's text reads the output too:
-  // a run reads the outputs the files' texts read, not their names.
+  // shows it `<redacted>` the same way.
   it("shows a refused file's path a sensitive output fills redacted", async () => {
     const SECRET = "FAKESECRET1234"
     const runbook = [
@@ -1619,7 +1706,7 @@ describe("Template's Generate", () => {
     ].join("\n\n")
     const base = fileSystemOf(runbook, {
       "templates/dir/boilerplate.yml": "variables: []\n",
-      "templates/dir/{{ .outputs.account.token }}/config": "{{ .outputs.account.token }}\n",
+      "templates/dir/{{ .outputs.account.token }}/config": "plain\n",
     })
     const fs: FileSystemShape = {
       ...base,
