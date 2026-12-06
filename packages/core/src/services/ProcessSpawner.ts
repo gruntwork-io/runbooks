@@ -377,6 +377,33 @@ export interface DrainedOutput {
 }
 
 /**
+ * A collector of one source's lines as its pieces come, that holds what
+ * `quoteLines(bounds)` keeps of them: each line cut at `bounds.lineChars`
+ * as its pieces come, so a line of any length costs a bounded amount.
+ */
+const quotedSource = (bounds: TextBounds) => {
+  const kept = keepHeadAndTail(bounds)
+  let open: { line: string; cut: number } | undefined
+  return {
+    add: (piece: OutputLine): void => {
+      const before = open ?? { line: "", cut: 0 }
+      // Half a character at the cut goes when `kept.add` cuts the line.
+      const text = piece.line.slice(0, Math.max(0, bounds.lineChars - before.line.length))
+      open = { line: before.line + text, cut: before.cut + piece.line.length - text.length }
+      if (piece.continues) return
+      kept.add(open.line, open.cut)
+      open = undefined
+    },
+    /** The lines kept. A line left open (output was cut short) ends here. */
+    lines: (): string[] => {
+      if (open !== undefined) kept.add(open.line, open.cut)
+      open = undefined
+      return kept.lines()
+    },
+  }
+}
+
+/**
  * Drains `output`: every stdout line, whole, as `wholeLines` joins them,
  * and of stderr only what a failure quotes (quoteLines), each line cut at
  * `bounds.lineChars` as its pieces come, so stderr of any size costs a
@@ -391,9 +418,8 @@ export const drainOutput = <E, R>(
 ): Effect.Effect<DrainedOutput, E, R> =>
   Effect.gen(function* () {
     const stdout: string[] = []
-    const stderr = keepHeadAndTail(bounds)
+    const stderr = quotedSource(bounds)
     let out: string | undefined
-    let err: { line: string; cut: number } | undefined
     yield* Stream.runForEach(output, (piece) =>
       Effect.sync(() => {
         if (piece.source === "stdout") {
@@ -402,18 +428,34 @@ export const drainOutput = <E, R>(
           stdout.push(out)
           out = undefined
         } else if (piece.source === "stderr") {
-          const before = err ?? { line: "", cut: 0 }
-          // Half a character at the cut goes when stderr.add cuts the line.
-          const kept = piece.line.slice(0, Math.max(0, bounds.lineChars - before.line.length))
-          err = { line: before.line + kept, cut: before.cut + piece.line.length - kept.length }
-          if (piece.continues) return
-          stderr.add(err.line, err.cut)
-          err = undefined
+          stderr.add(piece)
         }
       }),
     )
     // As `wholeLines`: a line is left open only if output was cut short.
     if (out !== undefined) stdout.push(out)
-    if (err !== undefined) stderr.add(err.line, err.cut)
     return { stdout, stderr: stderr.lines() }
+  })
+
+/**
+ * Drains `output` as `drainOutput` does, but keeps of stdout only what a
+ * failure quotes too (quoteLines), as it does of stderr. For a caller that
+ * takes none of stdout for an answer, such as a git that writes: no amount
+ * of it costs more than a bounded amount, or fails anything. The lines it
+ * gives are already quoted, so a failure shows them as they are.
+ */
+export const drainQuoted = <E, R>(
+  output: Stream.Stream<OutputLine, E, R>,
+  bounds: TextBounds = ERROR_TEXT_BOUNDS,
+): Effect.Effect<DrainedOutput, E, R> =>
+  Effect.gen(function* () {
+    const stdout = quotedSource(bounds)
+    const stderr = quotedSource(bounds)
+    yield* Stream.runForEach(output, (piece) =>
+      Effect.sync(() => {
+        if (piece.source === "stdout") stdout.add(piece)
+        else if (piece.source === "stderr") stderr.add(piece)
+      }),
+    )
+    return { stdout: stdout.lines(), stderr: stderr.lines() }
   })

@@ -1665,25 +1665,27 @@ describe("GitCliClientLive's bounds on what a git prints", () => {
     ).toEqual(Result.succeed("a".repeat(65_535)))
   })
 
-  it("takes a status longer than an answer may be, and a commit's summary of up to 1,000,000 lines", async () => {
+  it("takes a status longer than an answer may be, and a listing of up to 1,000,000 lines", async () => {
     const lists = await printing(
       (client) => client.status(os.tmpdir()),
       () => [line(`?? ${"a".repeat(100_000)}\0`)],
     )
     expect(lists).toEqual(Result.succeed([{ path: "a".repeat(100_000), status: "??" }]))
 
-    const summary = (count: number) => Array.from({ length: count }, () => line("create mode"))
+    const listing = (count: number) => Array.from({ length: count }, () => line("?? a\0"))
     expect(
-      await printing(
-        (client) => client.commit(os.tmpdir(), "a message"),
-        () => summary(1_000_000),
+      Result.isSuccess(
+        await printing(
+          (client) => client.status(os.tmpdir()),
+          () => listing(1_000_000),
+        ),
       ),
-    ).toEqual(Result.succeed(undefined))
+    ).toBe(true)
     expect(
       stoppedFor(
         await printing(
-          (client) => client.commit(os.tmpdir(), "a message"),
-          () => summary(1_000_001),
+          (client) => client.status(os.tmpdir()),
+          () => listing(1_000_001),
         ),
         "1,000,000 lines",
       ),

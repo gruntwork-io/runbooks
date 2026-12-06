@@ -7,6 +7,7 @@ import {
   MAX_WHOLE_LINE_CHARS,
   collectOutput,
   drainOutput,
+  drainQuoted,
   linesCut,
   quoteLines,
   scopedSpawner,
@@ -186,6 +187,40 @@ describe("drainOutput", () => {
       { line: "err", source: "stderr", continues: true },
     ])
     expect(drained).toEqual({ stdout: ["out"], stderr: ["err"] })
+  })
+})
+
+describe("drainQuoted", () => {
+  const { headLines, tailLines, lineChars } = ERROR_TEXT_BOUNDS
+  const drain = (pieces: ReadonlyArray<OutputLine>) =>
+    Effect.runPromise(drainQuoted(Stream.fromIterable(pieces)))
+  const lines = (source: "stdout" | "stderr", count: number) =>
+    Array.from({ length: count }, (_, i): OutputLine => ({ line: `${source}${i}`, source }))
+
+  it("keeps of stdout, as of stderr, its first lines and its last, and says how many it left out", async () => {
+    const drained = await drain([...lines("stdout", 400_000), ...lines("stderr", 3)])
+    expect(drained.stdout).toHaveLength(headLines + 1 + tailLines)
+    expect(drained.stdout[0]).toBe("stdout0")
+    expect(drained.stdout[headLines]).toBe(`[${400_000 - headLines - tailLines} lines left out]`)
+    expect(drained.stdout.at(-1)).toBe("stdout399999")
+    expect(drained.stderr).toEqual(["stderr0", "stderr1", "stderr2"])
+  })
+
+  it("holds no more of a stdout line than it keeps, however many pieces it comes in", async () => {
+    const whole = "a".repeat(lineChars)
+    const drained = await drain([
+      { line: whole, source: "stdout", continues: true },
+      { line: whole, source: "stdout", continues: true },
+      { line: "b", source: "stdout" },
+      { line: "kept", source: "stdout" },
+      { line: "from a log file", source: "file" },
+    ])
+    expect(drained.stdout).toEqual([`${whole} [${lineChars + 1} more characters]`, "kept"])
+  })
+
+  it("keeps a line left open when output ends mid-line", async () => {
+    const drained = await drain([{ line: "out", source: "stdout", continues: true }])
+    expect(drained).toEqual({ stdout: ["out"], stderr: [] })
   })
 })
 
