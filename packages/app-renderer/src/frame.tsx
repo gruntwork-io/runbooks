@@ -1338,6 +1338,8 @@ function Foot({
     task !== undefined &&
     (block.effects.includes("process") || (task.log?.total ?? 0) > 0)
   if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
+  // Its own view shows what a run found, so its foot stays as it was through the run.
+  const quiet = block.class === "task" && block.folds?.includes("log") === true
   return (
     <div className="block-foot" data-panel-tone={toneOf(task?.status)}>
       {log && task?.plan !== undefined ? (
@@ -1351,12 +1353,14 @@ function Foot({
           page={task.log}
           status={task.status}
           runbook={runbook}
+          stayClosed={quiet}
         />
       ) : null}
       {task === undefined ? null : (
         <Outputs
           outputs={task.outputs}
           startsFolded={block.class === "task" && block.folds?.includes("outputs") === true}
+          holdsRoom={quiet}
           fromEarlierRun={task.fromEarlierRun === true}
         />
       )}
@@ -2083,11 +2087,14 @@ function copiedValue(output: OutputView): string {
 function Outputs({
   outputs,
   startsFolded = false,
+  holdsRoom = false,
   fromEarlierRun = false,
 }: {
   readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
   /** Folded until the person opens them (`DocumentBlock.folds`). */
   readonly startsFolded?: boolean
+  /** With none, the bar's room is held, unseen, so the block doesn't grow when they come (`TaskFold` "log"). */
+  readonly holdsRoom?: boolean
   readonly fromEarlierRun?: boolean
 }) {
   const [open, setOpen] = useState(!startsFolded)
@@ -2095,7 +2102,16 @@ function Outputs({
   // Whose button was clicked last: an output's name, or Copy JSON's. It shows the check mark while the copy is Copied.
   const [last, setLast] = useState<string | typeof ALL>()
   const named = Object.entries(outputs)
-  if (named.length === 0) return null
+  if (named.length === 0)
+    return holdsRoom ? (
+      <div className="block-outputs-box" aria-hidden="true" style={{ visibility: "hidden" }}>
+        <div className="block-outputs-bar">
+          <button type="button" tabIndex={-1}>
+            View Outputs (0)
+          </button>
+        </div>
+      </div>
+    ) : null
   const copy = (what: string | typeof ALL, text: string) => {
     setLast(what)
     return copyText(text)

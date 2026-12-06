@@ -122,7 +122,10 @@ export type TaskMessages = typeof TaskMessages.Type
  * A part of a task's frame that its block folds (`TaskBlock.folds`), as
  * today's GitClone folds them: `form`, its form, once a run is done with a
  * pass and findings, which its view draws in the form's place, until a
- * reset; `outputs`, its outputs, from the start, for the person to open.
+ * reset; `outputs`, its outputs, from the start, for the person to open;
+ * `log`, its log, which a run doesn't open, since its own view shows what
+ * the run found, and its outputs' bar, whose room is held while it has
+ * none, so the block keeps its size through a run.
  */
 export const TaskFold = Schema.Literals(["form", "outputs", "log"])
 export type TaskFold = typeof TaskFold.Type
