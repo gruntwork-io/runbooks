@@ -3203,6 +3203,18 @@ describe("what is wrong with a file in a folder a block names", () => {
     expect(fileProblem(folder, fact)).toBe(said)
   })
 
+  it("says where the files a block names pass the inputs it may read, which the parse finds", () => {
+    expect(fileProblem(folder, { _tag: "OverLimit", limit: "inputs", path: inside })).toBe(
+      `, and ${marked} in it is where the files a block names pass 1,000 distinct inputs, each read as \`{{ .inputs.<name> }}\`. A block may read at most 1,000.`,
+    )
+  })
+
+  it("lets the loader name no limit it doesn't find, the inputs a block's files read among them", () => {
+    // @ts-expect-error: the loader never finds the inputs a block's files read: the parse counts them.
+    const found: FileFact = { _tag: "OverLimit", limit: "inputs", path: inside }
+    expect(found._tag).toBe("OverLimit")
+  })
+
   it("cuts a path of 200,000 characters at 1,024", () => {
     const long = `scripts/${"x".repeat(200_000)}`
     expect(fileProblem(folder, { _tag: "NotAFile", path: long })).toStartWith(
