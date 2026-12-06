@@ -61,7 +61,7 @@ describe("jsonListOf", () => {
   })
 
   it("is none for text that isn't a list, whatever it holds", () => {
-    for (const text of ["", "  ", "{}", '{"a":[1]}', "1", '"["', "null", "﻿[1]", "x[1]"])
+    for (const text of ["", "  ", "{}", '{"a":[1]}', "1", '"["', "null", "\ufeff[1]", "x[1]"])
       expect([text, listed(text)]).toEqual([text, parsed(text)])
   })
 

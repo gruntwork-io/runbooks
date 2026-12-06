@@ -20,19 +20,24 @@ const { FileSystem } = await import("${DOMAIN}/../../services/FileSystem.ts")
 const { testFileSystem } = await import("${DOMAIN}/../../test-utils/TestFileSystem.ts")
 const { readPlanDir } = await import("${DOMAIN}/planDir.ts")
 const files = Number(process.argv[1])
-const name = (n) => {
-  let letters = ""
-  for (let k = 0; k < 5; k++) { letters = String.fromCharCode(97 + (n % 26)) + letters; n = Math.floor(n / 26) }
-  return letters
-}
-const parts = []
-for (let b = 0; b < 18; b++) {
-  const rows = []
-  for (let i = 0; i < 100_000; i++) rows.push('{"Name":"' + name(b * 100_000 + i) + '","Result":"failed"}')
-  parts.push(rows.join(","))
-}
-const text = "[" + parts.join(",") + "]"
-parts.length = 0
+// 35 bytes an entry, 1.8 million of them, written as bytes so that making the text leaves no garbage behind.
+const text = (() => {
+  const count = 1_800_000
+  const head = Buffer.from('{"Name":"')
+  const tail = Buffer.from('","Result":"failed"}')
+  const bytes = Buffer.alloc(count * 35 + 1)
+  let at = bytes.write("[")
+  for (let n = 0; n < count; n++) {
+    if (n > 0) bytes[at++] = 0x2c
+    at += head.copy(bytes, at)
+    for (let k = 4, rest = n; k >= 0; k--, rest = Math.floor(rest / 26)) bytes[at + k] = 97 + (rest % 26)
+    at += 5
+    at += tail.copy(bytes, at)
+  }
+  bytes[at++] = 0x5d
+  return bytes.toString("latin1", 0, at)
+})()
+const made = Math.round(process.resourceUsage().maxRSS / 1024)
 const entries = Array.from({ length: files }, (_, k) => ({
   path: "/run/plans/u" + k + "/report.json",
   relativePath: "u" + k + "/report.json",
@@ -49,6 +54,7 @@ const read = await Effect.runPromise(readPlanDir("/run/plans").pipe(Effect.provi
 const summary = read._tag === "Some" ? read.value : undefined
 console.log(JSON.stringify({
   peakMiB: Math.round(process.resourceUsage().maxRSS / 1024),
+  madeMiB: made,
   units: summary?.units.length,
   omittedUnits: summary?.omittedUnits ?? 0,
   totalAdd: summary?.totals.add,
@@ -62,6 +68,7 @@ const readReports = (files: number) => {
   if (!ran.success) throw new Error(ran.stderr.toString())
   return JSON.parse(ran.stdout.toString()) as {
     peakMiB: number
+    madeMiB: number
     units: number
     omittedUnits: number
     totalAdd: number
