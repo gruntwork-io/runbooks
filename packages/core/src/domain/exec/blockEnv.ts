@@ -20,7 +20,7 @@
  * renderer can bundle it.
  */
 import { cutText } from "../../cut-text.ts"
-import { codePointName, INVISIBLE_CHARACTER, ONE_LINE_CHARACTER } from "../../document/invisible.ts"
+import { codePointName, ONE_LINE_CHARACTER } from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
 export type BlockEnv = Readonly<Record<string, string>>
@@ -147,13 +147,15 @@ const LINE_BREAK = /\n/g
  * press when pasted (bash's and zsh's line editors take `\x01` and
  * `\x05` as cursor keys, and `\x1b[201~` ends a bracketed paste), and a
  * format or default-ignorable character is invisible in the window but
- * reaches the program (U+202E, U+200B): `INVISIBLE_CHARACTER`, with the
- * tab, the carriage return, and U+FE0F after an emoji, that it lets pass in
- * a text. A line break is refused too, unless `lines`: in single quotes it is text in
- * every shell, pasted or not, and a pull request's body holds them. A word
- * over `MAX_SHELL_WORD` characters is refused as one nobody reads before
- * pasting it; it would run. The caller leaves the word's flag out of the
- * command and says why.
+ * reaches the program (U+202E, U+200B): each character `markedOneLine`
+ * marks (`ONE_LINE_CHARACTER`), so the tab, the carriage return and half of
+ * a character, a lone surrogate, which no terminal takes, are refused, and
+ * U+FE0F after a character that takes it, a heart or a keycap, is not: it
+ * is drawn as it is. A line break is refused too, unless `lines`: in single
+ * quotes it is text in every shell, pasted or not, and a pull request's body
+ * holds them. A word over `MAX_SHELL_WORD` characters is refused as one
+ * nobody reads before pasting it; it would run. The caller leaves the
+ * word's flag out of the command and says why.
  */
 export function unsafeShellWord(
   word: string,
@@ -162,7 +164,7 @@ export function unsafeShellWord(
   if (word.length > MAX_SHELL_WORD)
     return `it is ${word.length} characters long, over the ${MAX_SHELL_WORD} a command copied by hand takes`
   const kept = lines ? word.replace(LINE_BREAK, "") : word
-  const found = /[\t\n\r]|\uFE0F/u.exec(kept) ?? INVISIBLE_CHARACTER.exec(kept)
+  const found = ONE_LINE_CHARACTER.exec(kept)
   if (found === null) return undefined
   const at = found[0].codePointAt(0) ?? 0
   return `it holds ${codePointName(at)}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
