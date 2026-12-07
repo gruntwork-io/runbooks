@@ -1136,6 +1136,111 @@ describe("FormView's lists and maps", () => {
     ])
   })
 
+  describe("a map whose default is one template for the whole map", () => {
+    const IDS = "{{ .outputs.read_subscription.SubscriptionIds }}"
+    const READ = { app_dev: "1111", app_prod: "2222" }
+    const chip = (state: unknown) =>
+      Schema.decodeUnknownSync(Schema.Array(ValueLine))([
+        {
+          value: [
+            {
+              _tag: "Part",
+              key: "outputs.read_subscription.SubscriptionIds",
+              label: "read_subscription.SubscriptionIds",
+              written: IDS,
+              sensitive: false,
+              state,
+            },
+          ],
+        },
+      ])
+    const ids = (rest: Rest<"map"> = {}) =>
+      field("SubscriptionIds", "map", {
+        default: IDS,
+        linkedDefault: true,
+        value: shown(IDS),
+        ...rest,
+      })
+    const waiting = ids({
+      unresolved: [
+        "Waits for read_subscription to run: the default reads its output SubscriptionIds.",
+      ],
+      parts: chip({ _tag: "Waiting", block: "read_subscription", key: "SubscriptionIds" }),
+    })
+    const resolved = ids({
+      resolvedValue: shown(READ),
+      parts: chip({ _tag: "Ready", value: { _tag: "Shown", value: JSON.stringify(READ) } }),
+    })
+
+    it("draws a chip while the output waits, then one row for each entry it comes to", async () => {
+      const engine = lateEngine([waiting])
+      engine.page()
+      expect(entries("SubscriptionIds")).toEqual([])
+      expect(within("SubscriptionIds").querySelector('[data-state="waiting"]')?.textContent).toBe(
+        "read_subscription.SubscriptionIds",
+      )
+      await engine.show([resolved])
+      expect(within("SubscriptionIds").querySelector("[data-state]")).toBeNull()
+      expect(entries("SubscriptionIds")).toEqual(["app_dev: 1111", "app_prod: 2222"])
+      expect(removes("SubscriptionIds")).toEqual(["Remove app_dev", "Remove app_prod"])
+      // It still holds its default, so it has no Reset.
+      expect(
+        screen.queryByRole("button", { name: "Reset Subscription Ids to its default" }),
+      ).toBeNull()
+    })
+
+    it("sends the whole map, one entry changed, as the person's own value, which Reset links again", async () => {
+      const user = userEvent.setup()
+      const engine = lateEngine([resolved])
+      engine.page()
+      await user.type(screen.getByPlaceholderText("Key"), "app_dev")
+      await user.type(screen.getByPlaceholderText("Value"), "3333")
+      await user.click(screen.getByRole("button", { name: "Add" }))
+      expect(engine.sent).toEqual([{ SubscriptionIds: { app_dev: "3333", app_prod: "2222" } }])
+      expect(entries("SubscriptionIds")).toEqual(["app_dev: 3333", "app_prod: 2222"])
+      await engine.answer()
+      // The output moves: the field keeps the value the person changed.
+      const edited = { app_dev: "3333", app_prod: "2222" }
+      await engine.show(
+        [
+          field("SubscriptionIds", "map", {
+            default: IDS,
+            linkedDefault: true,
+            value: shown(edited),
+          }),
+        ],
+        1,
+      )
+      expect(entries("SubscriptionIds")).toEqual(["app_dev: 3333", "app_prod: 2222"])
+      await user.click(screen.getByRole("button", { name: "Remove app_prod" }))
+      expect(engine.sent.at(-1)).toEqual({ SubscriptionIds: { app_dev: "3333" } })
+      await user.click(
+        screen.getByRole("button", { name: "Reset Subscription Ids to its default" }),
+      )
+      expect(engine.sent.at(-1)).toEqual({ SubscriptionIds: IDS })
+    })
+
+    it("keeps the chip when what the default comes to is no map, and for a read-only field", () => {
+      lateEngine([
+        ids({
+          resolvedValue: shown("not a map"),
+          parts: chip({ _tag: "Ready", value: { _tag: "Shown", value: "not a map" } }),
+        }),
+        field("LockedIds", "map", {
+          default: IDS,
+          linkedDefault: true,
+          value: shown(IDS),
+          readOnly: "locked",
+          resolvedValue: shown(READ),
+          parts: chip({ _tag: "Ready", value: { _tag: "Shown", value: JSON.stringify(READ) } }),
+        }),
+      ]).page()
+      expect(within("SubscriptionIds").querySelector('[data-state="linked"]')).not.toBeNull()
+      expect(within("LockedIds").querySelector('[data-state="linked"]')).not.toBeNull()
+      expect(entries("LockedIds")).toEqual([])
+    })
+  })
+
   it("adds a structured map's entry from its schema's fields, each kept as text", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([

@@ -28,7 +28,9 @@
  * up, as a field does; the field's Reset, which a value typed over a part
  * also shows, links the whole of it again; its Clear puts the focus in the
  * control that takes its place. A value typed over a part that reads a
- * secret shows as one (`Hidden`), as the engine's view of it does.
+ * secret shows as one (`Hidden`), as the engine's view of it does. A map
+ * whose linked default is one template for the whole map draws the entries
+ * it comes to, once it comes to some, as a map's rows (`linkedEntries`).
  *
  * A field's error, a rule's as well as "is required", shows once the person
  * leaves the field, or presses the block's run (`ShownErrors`), as today's.
@@ -833,15 +835,33 @@ const drawsChips = (field: FieldView, value: FieldValue | undefined, typing: boo
       value !== undefined &&
       Equal.equals(value, shownBy(field))))
 
+/**
+ * The entries a map field's linked default comes to now, when the default
+ * is one template for the whole map, such as an output's JSON, and the
+ * person may change it. The field draws them as a map's entries, one row
+ * each, instead of one chip for the whole map: changing one sends the map
+ * as a value of the person's own, which keeps it when the default moves,
+ * and Reset links the default again.
+ */
+function linkedEntries(field: FieldView, value: FieldValue | undefined): Entries | undefined {
+  if (field.type !== "map" || isReadOnly(field) || typeof field.default !== "string")
+    return undefined
+  if (!holdsLinkedDefault(field, value) || field.resolvedValue?._tag !== "Shown") return undefined
+  const resolved = field.resolvedValue.value
+  return isEntries(resolved) ? resolved : undefined
+}
+
 function Control(props: ControlProps) {
-  const { id, field, value, onChange, onPart, onPage } = props
+  const { id, field, onChange, onPart, onPage } = props
   // A box stays one while the person types in it, `{{ }}` and all; leaving it draws the chips, as today's does.
   const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
   // Today's red border on a field in error (FormControls.tsx's getInputClassName), and its state for a screen reader.
   const invalid = field.error !== undefined
-  if (drawsChips(field, value, typing))
+  const entries = linkedEntries(field, props.value)
+  const value = entries ?? props.value
+  if (entries === undefined && drawsChips(field, value, typing))
     return (
       <TemplateValue
         labelId={props.labelId}
@@ -937,9 +957,9 @@ function Control(props: ControlProps) {
     }
     case "map":
       return Object.keys(field.schema ?? {}).length > 0 ? (
-        <EntriesControl {...props} field={field} />
+        <EntriesControl {...props} field={field} value={value} />
       ) : (
-        <MapControl {...props} />
+        <MapControl {...props} value={value} />
       )
     default:
       return Function.absurd<ReactNode>(field)
