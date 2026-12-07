@@ -94,10 +94,12 @@
  *   signed in or confirmed it before. A reloaded block's login is tried
  *   the same way.
  * - A provider opens with the CA bundle main hands on
- *   (`SystemTrust.caBundleFile`, none without it) and the proxy the
- *   settings hold then, and keeps them, and what it described itself as,
- *   while it is open: a change to either reopens nothing. CheckAgain opens
- *   it again in any state but Ready, as it does from Unavailable.
+ *   (`SystemTrust.caBundleFile`, none without it), the proxy the settings
+ *   hold then, and the environment the entry point has then
+ *   (`CredentialHost.environmentNow`: its PATH, for one), and keeps them,
+ *   and what it described itself as, while it is open: a change to any
+ *   reopens nothing. CheckAgain opens it again in any state but Ready, as
+ *   it does from Unavailable.
  * - CheckAgain on a Ready block reads its login's values as a run does and
  *   keeps the block as it is: a login the provider lost is found again, or
  *   signs the block out. It looks in no source.
@@ -269,8 +271,17 @@ export interface CredentialHost {
   readonly scope: Scope.Scope
   /** The session's folder of provider state: each block's provider keeps its files in `<it>/<block>`. */
   readonly stateFolder: string
-  /** What a provider runs with, for a block that declares `envNames` (`providerEnvironment`). */
+  /**
+   * What a provider runs with, for a block that declares `envNames`
+   * (`providerEnvironment`), as the engine started. The secrets in it are
+   * what the provider's words are redacted against: the entry point's live
+   * variables (PATH, the CA bundle's) are no secrets, so they change none.
+   */
   readonly environment: (envNames: ReadonlyArray<string>) => ProviderConfig["environment"]
+  /** `environment` with the entry point's live variables over it, read as a provider opens. */
+  readonly environmentNow: (
+    envNames: ReadonlyArray<string>,
+  ) => Effect.Effect<ProviderConfig["environment"]>
   /** Values taken out of every provider's words, beside the secrets of the environment it runs with (`EngineOptions.secrets`). */
   readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   readonly store: CredentialStore
@@ -1737,7 +1748,7 @@ export function makeCredentials(
           const network = yield* host.network
           const config: ProviderConfig = {
             stateDir: stateDirOf(host.stateFolder, id),
-            environment: host.environment(block.envNames),
+            environment: yield* host.environmentNow(block.envNames),
             ...network,
             settings: request.settings,
           }

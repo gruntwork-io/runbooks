@@ -2901,8 +2901,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly registry: Registry
   /** The session's folder of credential provider state, which the engine set. */
   readonly stateFolder: string
-  /** What a credential block's provider runs with, from the names the block declares. */
+  /**
+   * What a credential block's provider runs with, from the names the block
+   * declares, as the engine started: what the provider's words are
+   * redacted against.
+   */
   readonly providerEnvironment: (envNames: ReadonlyArray<string>) => BaseEnvironment
+  /**
+   * `providerEnvironment` with the entry point's live variables over it
+   * (`LiveEnvironment.now`), read as a provider opens.
+   */
+  readonly providerEnvironmentNow: (
+    envNames: ReadonlyArray<string>,
+  ) => Effect.Effect<BaseEnvironment>
   /** Values taken out of every credential provider's words, beside its environment's secrets (`EngineOptions.secrets`). */
   readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   /** The CA bundle main hands on (`SystemTrust.caBundleFile`) and the settings' proxy, now: a provider reads them when it opens. */
@@ -5619,6 +5630,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     scope,
     stateFolder: options.stateFolder,
     environment: options.providerEnvironment,
+    environmentNow: options.providerEnvironmentNow,
     secrets: options.secrets,
     store,
     network: options.network,
