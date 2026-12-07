@@ -1201,6 +1201,83 @@ describe("FormView's Write and Preview", () => {
     expect(panel().textContent).toContain("Image: Diagram (assets/diagram.png)")
   })
 
+  it("moves between Write and Preview with the arrow keys, Home and End, and holds one tab in the tab order", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    engine.previews(SUMMARY)
+    engine.page()
+    const order = () => screen.getAllByRole("tab").map((each) => [each.textContent, each.tabIndex])
+    expect(order()).toEqual([
+      ["Write", 0],
+      ["Preview", -1],
+    ])
+    tab("Write").focus()
+    await user.keyboard("{ArrowRight}")
+    expect(chosen()).toEqual(["Preview"])
+    expect(document.activeElement).toBe(tab("Preview"))
+    expect(order()).toEqual([
+      ["Write", -1],
+      ["Preview", 0],
+    ])
+    expect(await screen.findByRole("heading", { name: "Summary" })).toBeDefined()
+    // Past the last tab is the first, and before the first is the last.
+    await user.keyboard("{ArrowRight}")
+    expect(chosen()).toEqual(["Write"])
+    expect(document.activeElement).toBe(tab("Write"))
+    await user.keyboard("{ArrowLeft}")
+    expect(chosen()).toEqual(["Preview"])
+    await user.keyboard("{Home}")
+    expect(chosen()).toEqual(["Write"])
+    await user.keyboard("{End}")
+    expect(chosen()).toEqual(["Preview"])
+    // A tab names the panel it controls only while that panel is drawn.
+    expect(tab("Preview").getAttribute("aria-controls")).toBe(panel().id)
+    expect(tab("Write").hasAttribute("aria-controls")).toBe(false)
+  })
+
+  it("draws Preview as tall as the box it takes the place of, as today's", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown(TEXT) })])
+    engine.previews(SUMMARY)
+    engine.page()
+    // The test's page has no layout: give the box's panel a window's height.
+    Object.defineProperty(panel(), "offsetHeight", { configurable: true, value: 180 })
+    await user.click(tab("Preview"))
+    expect(panel().style.height).toBe("180px")
+  })
+
+  it("draws a task list's boxes ticked or not, and not to be ticked, as today's preview does", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([description({ value: shown("- [x] done\n- [ ] to do") })])
+    const item = (checked: boolean, value: string): TreeNode => ({
+      type: "listItem",
+      spread: false,
+      checked,
+      children: [paragraph(words(value))],
+    })
+    engine.previews(
+      root({
+        type: "list",
+        ordered: false,
+        start: null,
+        spread: false,
+        children: [item(true, "done"), item(false, "to do")],
+      }),
+    )
+    engine.page()
+    await user.click(tab("Preview"))
+    const boxes = await inside(panel()).findAllByRole("checkbox")
+    expect(
+      boxes.map((each) => [
+        (each as HTMLInputElement).checked,
+        (each as HTMLInputElement).disabled,
+      ]),
+    ).toEqual([
+      [true, true],
+      [false, true],
+    ])
+  })
+
   it("previews a read-only description too, whose box takes no typing", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([description({ value: shown(TEXT), readOnly: "locked" })])

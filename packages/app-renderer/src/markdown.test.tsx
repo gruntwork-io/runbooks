@@ -845,6 +845,22 @@ describe("a block's own words (CodeMarkdown)", () => {
     )
     expect(renderToStaticMarkup(<CodeMarkdown tree={root(p(text("Keys")))} inline />)).toBe("Keys")
   })
+
+  it("draws a task item's box ticked or not, and not to be ticked, where a runbook's can be", () => {
+    const tasks = root({
+      type: "list",
+      ordered: false,
+      start: null,
+      spread: false,
+      children: [{ type: "listItem", spread: false, checked: true, children: [p(text("done"))] }],
+    })
+    expect(renderToStaticMarkup(<CodeMarkdown tree={tasks} />)).toBe(
+      '<ul><li class="task"><input type="checkbox" disabled="" checked=""/>done</li></ul>',
+    )
+    expect(html(tasks)).toBe(
+      '<ul><li class="task"><input type="checkbox" checked=""/>done</li></ul>',
+    )
+  })
 })
 
 describe("linkTarget", () => {
