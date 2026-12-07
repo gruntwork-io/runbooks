@@ -683,14 +683,16 @@ The runner prints each runbook's configuration warnings, such as a [deprecated p
 
 ### Configuration errors
 
-The runner prints each block's configuration errors under the runbook's name, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. It finds the ones the app shows when it opens the runbook, including the ones only the engine finds, such as an output that names a field its form doesn't have.
+The runner prints each runbook's configuration errors under its name, in file order, whether or not a step runs the block: a duplicate block ID and a prop with the wrong type are two. They are the errors the app lists when it opens the runbook, the ones only the engine finds among them, such as an output that names a field its form doesn't have. A runbook lists its first 100 errors and one more that counts the rest, as the app does. The JSON report holds them in each runbook's `errors`, and the JUnit report in the suite's `<system-err>`.
 
-A runbook with a configuration error fails each of its test cases that has no `config_error` step. The test case fails before any block runs, and its message gives the number of errors, then each one as the app lists it: the block's tag, the line, and the error.
+A runbook with a configuration error fails each of its test cases that has no `config_error` step. The test case fails before any block runs. The first one to fail gives the number of errors, then each as the app lists it: the block's tag, the line, and the error. Each later test case of the runbook says it has the same, so the report holds the errors once.
 
 ```text
   ✗ runs-setup (0.02s)
     Error: The runbook has 1 configuration error, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.
     [Command] Line 5: <Command> on line 3 already has the id "setup". Each block needs its own id.
+  ✗ builds (0.01s)
+    Error: The runbook has the same 1 configuration error, listed above, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.
 ```
 
 A test case with a `config_error` step expects the runbook's errors, and its steps judge it, as they judge any test case: a `config_error` step passes when its block has an error that contains `error_contains`, and a step that expects `success` of a block with an error fails. Use one to test a runbook that has errors on purpose, such as a runbook that shows how a block refuses a prop. [`runbooks validate`](/commands/cli-reference/#runbooks-validate) lists a runbook's errors and runs nothing.

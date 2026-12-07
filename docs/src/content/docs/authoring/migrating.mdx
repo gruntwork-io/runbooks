@@ -157,7 +157,7 @@ Earlier versions waited forever for a block that read `{{ .inputs.region.name }}
 
 ## A runbook test fails on a configuration error
 
-Earlier versions listed a runbook's configuration errors in a [runbook test](/authoring/testing/) and failed no test case for them. Only a step that ran a block with an error failed, so an error in a block no step ran, or a duplicate ID, went unseen. Now a runbook with a configuration error in any block fails each test case that has no `config_error` step. The test case fails before any block runs, and names each error as the app lists it:
+Earlier versions listed a runbook's configuration errors in a [runbook test](/authoring/testing/) and failed no test case for them. Only a step that ran a block with an error failed, so an error in a block no step ran, or a duplicate ID, went unseen. Now a runbook with a configuration error in any block fails each test case that has no `config_error` step. The test case fails before any block runs. The first to fail names each error as the app lists it, and each later one says it has the same:
 
 ```text
 The runbook has 1 configuration error, so no block ran. Fix the errors, or give the test case a `config_error` step that expects them.

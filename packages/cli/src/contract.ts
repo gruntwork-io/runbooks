@@ -352,8 +352,11 @@ export const RunbookTestReport = Schema.Struct({
   path: Schema.String,
   durationMillis: Millis,
   /**
-   * A runbook that does not open, for an error that refuses it, fails every
-   * test before any block runs. An error in one block stops only that block.
+   * Its configuration errors as the session's document lists them, the
+   * engine's among the parser's: at most `MAX_ERRORS`, and one that counts
+   * the rest. A runbook that does not open, for an error that refuses it,
+   * fails every test before any block runs. An error in one block stops
+   * only that block, and fails each test with no `config_error` step.
    */
   errors: Schema.Array(ConfigError),
   warnings: Schema.Array(ConfigWarning),
