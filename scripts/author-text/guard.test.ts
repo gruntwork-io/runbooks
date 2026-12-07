@@ -425,6 +425,12 @@ function drawn(
           scan(`the method ${tab}`)
         }
       }
+      // A map whose entries have a schema opens a form for a new entry, which Add asks for.
+      for (const add of buttons(/^Add$/u)) {
+        yield* Effect.promise(() => user.click(add))
+        yield* settle
+        scan("a new entry's form")
+      }
       // A run of each task, to its end: its log, its failure and, on a second run, what it says of the outputs it wrote.
       const { blocks } = yield* client.GetSession({ session: session.session.session })
       const tasks = blocks.filter(
@@ -569,6 +575,45 @@ describe("a runbook that hides characters in its own prose", () => {
     const { raw, shown } = await drawnInBothModes(PROSE_DOCUMENT)
     expect(raw).toEqual([])
     expect(PROSE_LABELS.filter((label) => shown.includes(label))).toEqual(PROSE_LABELS)
+  }, 60_000)
+})
+
+/** The names a runbook gives a map's entries and the fields of its entries' schema, each with a label. */
+const MAP_LABELS = ["map.key", "map.entry", "map.field"]
+const MAP = `# Maps
+
+<Inputs id="names">
+
+\`\`\`yaml
+variables:
+  - name: tags
+    type: map
+    default:
+      "${h("map.key")}": "a"
+  - name: accounts
+    type: map
+    x-schema:
+      "${h("map.field")}": string
+    default:
+      "${h("map.entry")}":
+        "${h("map.field")}": "b"
+\`\`\`
+
+</Inputs>
+`
+
+describe("a runbook that hides characters in the keys of a map", () => {
+  it("draws none of them as they are", async () => {
+    const { raw, shown } = await drawnInBothModes({
+      ...PROSE_DOCUMENT,
+      fixture: "map keys",
+      files: { [RUNBOOK]: MAP },
+      plain: { [RUNBOOK]: MAP },
+      labels: MAP_LABELS,
+      ownLabels: MAP_LABELS.length,
+    })
+    expect(raw).toEqual([])
+    expect(MAP_LABELS.filter((label) => shown.includes(label))).toEqual(MAP_LABELS)
   }, 60_000)
 })
 
