@@ -1169,6 +1169,39 @@ describe("the generated files' review marks", () => {
   })
 })
 
+describe("the id of a generated file's card", () => {
+  // An id is never drawn, but the guard reads each one, and a path may hold a tab or a line
+  // break, which an id can't: the id is the path as one line, the invisible characters marked.
+  it("holds the file's path as one line with each hidden character marked, which its tree item scrolls to", async () => {
+    const odd = "in\u202Efra\u200Bx\ty\nz.sh"
+    await shown({
+      generated: { folder: FOLDER, files: [text(odd, "echo\n"), text("plain.txt", "x\n")] },
+    })
+    const id = `generated-file-${markedOneLine(odd)}`
+    expect(id).toBe("generated-file-in[U+202E]fra[U+200B]x[U+0009]y[U+000A]z.sh")
+    const card = await screen.findByTestId(`code-file-${markedOneLine(odd)}`, {
+      normalizer: (name) => name,
+    })
+    expect(card.id).toBe(id)
+    expect(document.getElementById(id)).toBe(card)
+    // The id of a plain name is the name, as the scroll past a change and the jump to one find it.
+    expect(document.getElementById("generated-file-plain.txt")).not.toBeNull()
+    // Element's, as testDom.ts stubs it: another prototype's would hide later tests' stubs.
+    const prototype = globalThis.window.Element.prototype
+    const own = prototype.scrollIntoView
+    const scrolled: string[] = []
+    prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id)
+    }
+    try {
+      await userEvent.click(screen.getByRole("treeitem", { name: markedOneLine(odd) }))
+    } finally {
+      prototype.scrollIntoView = own
+    }
+    expect(scrolled).toEqual([id])
+  })
+})
+
 describe("scrolling down past the generated files' marks", () => {
   /** The panel, each file's end where `ends` puts it in its scroll coordinates, and a scroll of it. */
   const laidOut = async (ends: Readonly<Record<string, number>>) => {

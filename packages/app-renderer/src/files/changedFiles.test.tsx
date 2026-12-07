@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { RepositoryChanges } from "@runbooks/core/protocol"
+import { markedOneLine, RepositoryChanges } from "@runbooks/core/protocol"
 import { installDom } from "../testDom.ts"
 
 // The window's modules load in a page, as in the app (testDom.ts).
@@ -125,6 +125,42 @@ describe("a repository's changed files", () => {
     await userEvent.keyboard("{Enter}")
     expect(old.getAttribute("aria-selected")).toBe("true")
     expect(item.getAttribute("aria-selected")).toBe("false")
+  })
+
+  // An id is never drawn, but the guard reads each one, and a path may hold a tab or a line
+  // break, which an id can't: the id is the path as one line, the invisible characters marked.
+  it("gives a card the id of its file's path as one line with each hidden character marked, which its tree item scrolls to", async () => {
+    const odd = "in\u202Efra\ty\nz.tf"
+    render(
+      <ChangedFiles
+        changes={changesOf([
+          {
+            path: odd,
+            change: "created",
+            additions: 1,
+            deletions: 0,
+            diff: { _tag: "Lines", lines: [addition("new file")] },
+          },
+        ])}
+      />,
+    )
+    const id = `diff-file-${markedOneLine(odd)}`
+    expect(id).toBe("diff-file-in[U+202E]fra[U+0009]y[U+000A]z.tf")
+    const found = document.getElementById(id)
+    expect(found?.tagName).toBe("ARTICLE")
+    // Element's, as testDom.ts stubs it: another prototype's would hide later tests' stubs.
+    const prototype = globalThis.window.Element.prototype
+    const own = prototype.scrollIntoView
+    const scrolled: string[] = []
+    prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id)
+    }
+    try {
+      await userEvent.click(screen.getByRole("treeitem", { name: markedOneLine(odd) }))
+    } finally {
+      prototype.scrollIntoView = own
+    }
+    expect(scrolled).toEqual([id])
   })
 
   it("folds each run of unchanged lines away from a change until expanded", async () => {
