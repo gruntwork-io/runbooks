@@ -6227,7 +6227,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           logLine(
             at,
             "stderr",
-            `Runbooks did not copy ${link} from $GENERATED_FILES: it is a symbolic link.`,
+            `Runbooks did not copy ${saidPath(link)} from $GENERATED_FILES: it is a symbolic link.`,
           ),
         ),
       )
