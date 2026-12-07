@@ -141,6 +141,8 @@ What another block may name it for is `provides`, plus what two members give: a 
 
 ### Adding a block
 
+To add a block, follow `.claude/skills/new-block/SKILL.md`: the rules below as ordered steps, each with the check that must pass before the next.
+
 The toy blocks (`baseline/gate/toys/`, a patch each) are the smallest blocks the gate proves a developer can add, one of each class: `Toy`, a task with one described prop and its view; `ToyFollow`, a task with no view that names another block in its `references`, gives an output, and is expected blocked in its fixture until that block is done; `ToyForm`, a form with no view, whose fixture also leaves its required field empty; `ToyDisplay`, a display block and its view; `ToyAuth`, a credential block with no view, whose in-process provider, in its folder, reaches no network and takes a token at face value. For a credential block, that proves only a provider served in process: one a plugin serves also needs its pin in `resources/plugins.lock` and its fake in `blocks/fakes.ts`, which no toy has. Each has its docs page with the props table, one fixture with its test file, its line in `blocks/index.ts`, and, with a view, its line in `blocks/views.ts`, or, with an in-process provider, its line in `blocks/inProcess.ts`. To change a toy, `just gate-toy-block-put <name>` puts it in the tree from its patch, and once it passes, `just gate-toy-block-patch <name>` writes its patch back and takes it out.
 
 The baseline freezes 22 tags of an earlier version and their props (`baseline/props.json`). A new tag adds nothing there: `baseline/baseline.test.ts` checks only that the 22 stay documented, each with its frozen props.
