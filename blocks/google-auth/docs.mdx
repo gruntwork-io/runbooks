@@ -43,7 +43,7 @@ Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with G
 
 The closed field shows what the sign-in will use. It opens on the first row, or on the one `gcloudConfiguration` names. Choose another row to sign in with it.
 
-The list is read when the block opens. A configuration activated, created or deleted in a terminal after that isn't seen until the runbook reloads, and until then a field left as it opened signs in with whichever configuration gcloud has active at that moment.
+The list is read when the block opens. A configuration activated, created or deleted in a terminal after that shows once the user chooses **Check again**, which reads it again. A field left as it opened signs in with whichever configuration gcloud has active at that moment.
 
 When no active configuration can be used, such as an `active_config` that names a configuration since deleted, a `CLOUDSDK_ACTIVE_CONFIG_NAME` that names one the machine lacks, or a name gcloud doesn't accept, that name isn't listed, **No configuration** is the first row, and the tab signs in with it. A `gcloudConfiguration` the machine lacks shows as a row of its own, and the sign-in fails, naming it and the configurations the machine has: `gcloud has no configuration prod; its configurations are default, dev`. A machine with more than 999 configuration files lists none: the field takes a name typed in, and leaves the active one in use when blank.
 
