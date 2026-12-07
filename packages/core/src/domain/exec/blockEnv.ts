@@ -25,6 +25,7 @@ import {
   codePointName,
   LONE_SURROGATE,
   ONE_LINE_CHARACTER,
+  startMarkedWithin,
 } from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
@@ -192,17 +193,31 @@ export function unsafeShellWord(
 /** The same as `ONE_LINE_CHARACTER`, and a backtick: what a word in backticks names (`namedWord`'s `inCode`). */
 const NAMED_CHARACTER_IN_CODE = new RegExp(`${ONE_LINE_CHARACTER.source}|\``, "u")
 
+/** `text` with each character of `characters` it holds, outside the emoji sequences, written as `<U+XXXX>`. */
+function withNames(text: string, characters: RegExp): string {
+  let written = ""
+  let from = 0
+  for (const found of charactersIn(text, characters)) {
+    written += `${text.slice(from, found.index)}<${codePointName(found.text.codePointAt(0) ?? 0)}>`
+    from = found.index + found.text.length
+  }
+  return written + text.slice(from)
+}
+
 /**
  * `word` as a step that leaves it out names it: each character
  * `markedOneLine` marks (`ONE_LINE_CHARACTER`: an invisible one, a lone
  * surrogate, which no UTF-8 holds, a tab or a line break) written as
  * `<U+XXXX>`, so the reader sees where it is, and `U+FE0F` kept where an
  * emoji takes it and `U+200D` and tag characters where a recommended emoji
- * sequence holds them. In at most `max`
- * characters of what it writes, a name taking eight: it keeps whole
- * characters and whole names up to there, then `…`, which it also writes
- * when the word was cut first (`cutText`, which reads `max` characters, as a
- * name is never shorter than what it names). A caller that draws it as
+ * sequence holds them. In at most `max` characters of what it writes, a name
+ * taking eight: when that doesn't fit, its longest start whose names fit
+ * (`startMarkedWithin`), then `…`, which it also writes when the word was cut
+ * first (`cutText`, which reads `max` characters, as a name is never shorter
+ * than what it names). A start never ends in half a character, inside a
+ * name, between a keycap's U+FE0F and its U+20E3 or after the U+200D or tag
+ * character of an emoji sequence it cuts, which it would write as it is: a
+ * start that ends inside a sequence names them. A caller that draws it as
  * markdown puts it in inline code; a configuration error's message is drawn
  * as text, so quotes do there. A word a message puts between backticks is
  * `inCode`: a backtick in it is named too, as it would end the span, and the
@@ -213,21 +228,12 @@ export function namedWord(
   max: number,
   { inCode = false }: { readonly inCode?: boolean } = {},
 ): string {
-  const kept = cutText(word, max)
-  let named = ""
-  let from = 0
-  for (const found of charactersIn(kept, inCode ? NAMED_CHARACTER_IN_CODE : ONE_LINE_CHARACTER)) {
-    const plain = kept.slice(from, found.index)
-    const name = `<${codePointName(found.text.codePointAt(0) ?? 0)}>`
-    if (named.length + plain.length + name.length > max)
-      return `${named}${cutText(plain, max - named.length)}…`
-    named += plain + name
-    from = found.index + found.text.length
-  }
-  const rest = kept.slice(from)
-  return named.length + rest.length > max || kept.length < word.length
-    ? `${named}${cutText(rest, max - named.length)}…`
-    : named + rest
+  const characters = inCode ? NAMED_CHARACTER_IN_CODE : ONE_LINE_CHARACTER
+  const name = (text: string) => withNames(text, characters)
+  const read = cutText(word, max)
+  const whole = name(read)
+  if (read.length === word.length && whole.length <= max) return whole
+  return `${name(startMarkedWithin(read, max, name))}…`
 }
 
 /** `export NAME='value'` lines that set `env` in a shell, one per variable. */

@@ -497,8 +497,8 @@ describe("a word of a command a person pastes", () => {
     // A start that ends inside the sequence and fits names each joiner it holds.
     expect(namedWord(`${FAMILY}`, 12)).toBe(`${FAMILY}`)
     expect(namedWord(`${SMILE}${ZWJ}${SMILE}${SMILE}`, 13)).toBe(`${SMILE}<U+200D>${SMILE}…`)
-    // England's flag is 14 units: a limit short of it cuts before its first tag, not after one.
-    expect(namedWord(`x${ENGLAND}`, 14)).toBe(`x${String.fromCodePoint(0x1f3f4)}…`)
+    // England's flag is 14 units: a limit short of it names the tags the start holds, and ends in a name, not a tag.
+    expect(namedWord(`x${ENGLAND}`, 14)).toBe(`x${String.fromCodePoint(0x1f3f4)}<U+E0067>…`)
     expect(namedWord(`x${ENGLAND}`, 15)).toBe(`x${ENGLAND}`)
   })
 

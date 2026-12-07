@@ -71,9 +71,6 @@ const LINE_OR_TAB = /[\n\r\t]/
 /** A digit, `#` or `*` and its U+FE0F, last: a keycap cut before its U+20E3. */
 const KEYCAP_CUT_AFTER_SELECTOR = new RegExp(`[0-9#*]${atom(0xfe0f)}$`, "u")
 
-/** The same, then the `…` a cut word ends in. */
-const KEYCAP_CUT_BEFORE_ELLIPSIS = new RegExp(`[0-9#*]${atom(0xfe0f)}…$`, "u")
-
 /** What a function gave that breaks a property, and, for a property that says exactly what it should be, what it should have been. */
 interface Mismatch {
   readonly result: string
@@ -258,13 +255,6 @@ interface Exemption {
 }
 
 /**
- * A word cut after a keycap's U+FE0F and before its U+20E3, `1`, U+FE0F,
- * `…`: the U+FE0F is the only character in it a reader doesn't see.
- */
-const endsInHalfKeycap = (result: string): boolean =>
-  KEYCAP_CUT_BEFORE_ELLIPSIS.test(result) && !holdsInvisibleCharacter(result.slice(0, -2))
-
-/**
  * The failures on the tree today. This list only shrinks: an entry is
  * removed when its case is fixed, and none is added without the reason it is
  * safe. An entry that exempts no failing case fails the test, so the list
@@ -277,23 +267,6 @@ const CUT_EXEMPTIONS: ReadonlyArray<Exemption> = [
       property === WITHIN_AT_MOST_MAX && max === 0 && result === "…",
     reason:
       "no caller passes a max below 1; markedOneLineWithin should return an empty string for a max of 0",
-  },
-  {
-    name: "namedWord cuts a keycap after its U+FE0F, which it writes as it is",
-    exempts: ({ property, result }) =>
-      property === NAMED_WRITES_NOTHING_RAW && endsInHalfKeycap(result),
-    reason:
-      "namedWord's cut ends between a keycap's U+FE0F and its U+20E3; it should never end there: cut before the U+FE0F, or keep the keycap whole",
-  },
-  {
-    name: "namedWord cuts a keycap after its U+FE0F, so it is not the longest start",
-    exempts: ({ property, result, expected }) =>
-      property === NAMED_IS_LONGEST_START &&
-      expected !== undefined &&
-      endsInHalfKeycap(result) &&
-      `${result.slice(0, -2)}…` === expected,
-    reason:
-      "namedWord's cut ends between a keycap's U+FE0F and its U+20E3; it should never end there: cut before the U+FE0F, or keep the keycap whole",
   },
 ]
 
