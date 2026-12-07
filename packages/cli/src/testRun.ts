@@ -42,6 +42,7 @@ import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
+import type { ConfigError } from "@runbooks/core/document/configError"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { blockName } from "@runbooks/core/document/graph"
 import {
@@ -1863,6 +1864,13 @@ export const runCase = <R extends Registry, E, Q>(
     ),
   )
 
+/** What a runbook's test cases came to: each one's report, and the runbook's errors as the first session to open lists them. */
+export interface RanTests {
+  readonly tests: ReadonlyArray<TestCaseReport>
+  /** The errors in the session's document, the engine's among the parser's, or nothing if no session opened or none has an error. */
+  readonly errors: ReadonlyArray<ConfigError> | undefined
+}
+
 /**
  * Runs the runbook's test cases, in order, each in a fresh engine. After
  * Ctrl-C or SIGTERM, the test cases not started are reported skipped.
@@ -1872,7 +1880,7 @@ export const runTests = <R extends Registry>(
   loaded: Loaded,
   tests: ReadonlyArray<TestCase>,
 ): Effect.Effect<
-  ReadonlyArray<TestCaseReport>,
+  RanTests,
   never,
   FileSystem | BoilerplateRenderer | GitClient | Exclude<ServicesOf<R>, Scope.Scope>
 > =>
@@ -1893,5 +1901,5 @@ export const runTests = <R extends Registry>(
       }
       reports.push(yield* runCase(options, loaded, test, openInProcess(options, loaded), shared))
     }
-    return reports
+    return { tests: reports, errors: shared.errors?.errors }
   })
