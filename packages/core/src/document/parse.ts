@@ -1692,13 +1692,15 @@ class Parse {
       return
     }
     input[prop] = alias.value
+    const shown = said(alias.value)
     this.warn(
       "deprecatedProp",
-      `\`${GIT_AUTH_ID_ALIAS}\` still works as \`${prop}\`, its generic name: ${prop}="${alias.value}" names the same block.`,
+      `\`${GIT_AUTH_ID_ALIAS}\` still works as \`${prop}\`, its generic name: ${prop}="${shown}" names the same block.`,
       alias.span,
       where,
       GIT_AUTH_ID_ALIAS,
-      `${prop}="${alias.value}"`,
+      // An id the message cut is no text to write in a runbook.
+      shown === alias.value ? `${prop}="${alias.value}"` : undefined,
     )
   }
 
@@ -1829,7 +1831,7 @@ class Parse {
     if (repeated.length > 0) {
       this.error(
         "badProp",
-        `\`envFrom\` names ${andList(repeated.map((id) => `"${asWritten.get(id) ?? id}"`))} more than once. Name each block once, in the order the run reads them: a later one's variables override an earlier one's.`,
+        `\`envFrom\` names ${andList(repeated.map((id) => `"${said(asWritten.get(id) ?? id)}"`))} more than once. Name each block once, in the order the run reads them: a later one's variables override an earlier one's.`,
         written.get("envFrom")?.span ?? span,
         { block: where, prop: "envFrom", index, expected: "each block id once" },
       )
@@ -1860,8 +1862,12 @@ class Parse {
         ...(already ? { shown: true } : {}),
       })
     }
-    // Each warning names the one envFrom that replaces every *AuthId of the block and its own envFrom.
-    const suggestion = `envFrom={[${envFrom.map((id) => `"${asWritten.get(id) ?? id}"`).join(", ")}]}`
+    // Each warning names the one envFrom that replaces every *AuthId of the block and its own envFrom,
+    // each id quoted as a message quotes a name. It suggests that only when no id was cut.
+    const ids = envFrom.map((id) => asWritten.get(id) ?? id)
+    const quotedIds = ids.map(said)
+    const suggestion = `envFrom={[${quotedIds.map((id) => `"${id}"`).join(", ")}]}`
+    const writable = quotedIds.every((id, at) => id === ids[at]) ? suggestion : undefined
     const replaced = [
       ...(decoded.success.envFrom === undefined ? [] : ["envFrom"]),
       ...read.map(([key]) => key),
@@ -1878,7 +1884,7 @@ class Parse {
         prop.span,
         where,
         key,
-        suggestion,
+        writable,
       )
     }
     return envFrom.length > 0 ? { ...decoded.success, envFrom } : decoded.success
