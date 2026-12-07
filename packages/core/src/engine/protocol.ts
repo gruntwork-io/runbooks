@@ -4394,7 +4394,9 @@ const LookupReplyJson = Schema.Json.check(
  * the window decodes with the same one; the engine reads neither. The
  * block gets the git credential its `git-credential` prop names, once
  * that block is signed in, and the window never does: a reply holds
- * what the block lists, no secret.
+ * what the block lists, no secret. It gets the repository its
+ * `repository` prop names, once the block that made it is done: the
+ * engine reads it, never the request.
  *
  * A person's click in the window asks, and an agent is `Forbidden` and
  * MCP has no tool for it: what an account can see is the person's to

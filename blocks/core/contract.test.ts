@@ -986,7 +986,7 @@ describe("defineLookup", () => {
             at: Schema.decodeSync(Schema.DateTimeUtcFromString)("2026-12-05T00:00:00.000Z"),
           }),
   })
-  const input = { gitCredential: Option.none() }
+  const input = { gitCredential: Option.none(), repository: Option.none() }
   const answer = (request: Schema.Json) =>
     Effect.runPromise(Effect.result(lookup.answer({}, input, request)))
 

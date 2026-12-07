@@ -2698,7 +2698,8 @@ export interface Session {
    * Asks the task's lookup (`TaskBlock.lookup`) `request`, for a person
    * (`Lookup`): refused unless the session is trusted and the block
    * declares one and has no configuration errors. The block gets the git
-   * credential its `git-credential` prop names, and its answer is bounded
+   * credential its `git-credential` prop names and the repository its
+   * `repository` prop names (`LookupInput`), and its answer is bounded
    * by `LIMITS.maxLookupsInFlight`, `lookupTimeLimitMillis` and
    * `maxLookupReplyChars`.
    */
@@ -7432,7 +7433,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ),
           )
           return yield* runner
-            .lookup(runnable.node.block, runnable.node.props, { gitCredential }, request)
+            .lookup(
+              runnable.node.block,
+              runnable.node.props,
+              { gitCredential, repository: repositoryFor(slot) },
+              request,
+            )
             .pipe(
               Effect.catchTag("LookupBadRequest", (bad) =>
                 Effect.fail(refuse("badRequest", `${block} takes no such request: ${bad.message}`)),
