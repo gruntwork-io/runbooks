@@ -9,8 +9,9 @@
  * write on Update (`nextFiles.ts`), and a way to ask the engine to act on a block, enter a
  * form's values, answer what an agent asked of a block, trust the session,
  * reload a block's files, keep a key hidden in a runbook (`hidden.ts`),
- * keep the runbook's width, or show the OS's dialog for a form's Browse…
- * (`pickPath.ts`).
+ * keep the runbook's width, show the OS's dialog for a form's Browse…
+ * (`pickPath.ts`), or preview the markdown a form's field holds
+ * (`previewMarkdown.ts`).
  * The app provides it (`app.tsx`).
  * With none, as a page rendered on its own, no block has a view, no trust
  * or setting is read, and nothing is asked.
@@ -49,6 +50,7 @@ import {
 } from "./nextFiles.ts"
 import { lookUp } from "./lookup.ts"
 import { type PathBrowse, type Picked, pickPath } from "./pickPath.ts"
+import { type Previewed, previewMarkdown } from "./previewMarkdown.ts"
 import { askToReload, makeReloadingStore, type Reloading, type ReloadingStore } from "./reload.ts"
 import {
   makeScriptFilesStore,
@@ -176,6 +178,12 @@ export interface Following {
    */
   readonly pickPath: (browse: PathBrowse) => Effect.Effect<Picked>
   /**
+   * Asks the engine for the tree to draw as the preview of `text`, the
+   * markdown a field of a form holds, or the words to show for why there is
+   * none (`previewMarkdown.ts`).
+   */
+  readonly previewMarkdown: (text: string) => Effect.Effect<Previewed>
+  /**
    * Asks the lookup of `block` for `request`, as JSON its block's schema
    * decodes (`lookup.ts`): the reply its block gave, or the words to show
    * for why there is none.
@@ -201,6 +209,8 @@ export const FollowingContext = createContext<Following>({
   hide: () => Effect.void,
   keepWidth: () => Effect.void,
   pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+  previewMarkdown: () =>
+    Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers this window." }),
   lookup: () =>
     Effect.succeed({ _tag: "Failed", said: "No engine answers this window's lookups." }),
 })
@@ -432,6 +442,7 @@ export function followingOf(
     keepWidth: (width) =>
       widthsInTurn.withPermit(askToChange(engine, settingsNow, { runbookWidth: width })),
     pickPath: (browse) => pickPath(engine, session, browse),
+    previewMarkdown: (text) => previewMarkdown(engine, text),
     lookup: (block, request) => lookUp(engine, session, block, request),
     start: () => {
       const stopReading = scriptFiles.start()

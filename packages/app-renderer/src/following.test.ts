@@ -6,9 +6,9 @@ import { type FakeMain, fakeMain } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
 
 // The window following a session: what it reads of the session's folder as it
-// starts, and what its Browse… asks of the engine, against a main that answers
-// `GetSessionFolder` and `PickPath` as a test says. Each answer is the JSON
-// main sends.
+// starts, and what its Browse… and a form's Preview ask of the engine, against
+// a main that answers `GetSessionFolder`, `PickPath` and `PreviewMarkdown` as
+// a test says. Each answer is the JSON main sends.
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
@@ -28,6 +28,11 @@ const SETTINGS = Schema.decodeUnknownSync(Settings)({
 
 const OPENED_JSON = { hash: DRAWN, tree: { type: "root", children: [] }, blocks: [], warnings: [] }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
+
+const PREVIEW_TREE = {
+  type: "root",
+  children: [{ type: "paragraph", children: [{ type: "text", value: "Adds the VPC module" }] }],
+}
 
 /** A main with a trusted session whose folder is WORKING, and whose dialog picks `picked`. */
 const mainPicking = (picked: unknown) =>
@@ -49,6 +54,8 @@ const mainPicking = (picked: unknown) =>
         return { folder: WORKING }
       case "PickPath":
         return picked
+      case "PreviewMarkdown":
+        return PREVIEW_TREE
       default:
         return undefined
     }
@@ -96,6 +103,17 @@ describe("the window following a session", () => {
     expect(picked).toEqual({ _tag: "Picked", text: "infra-live" })
     expect(main.asked.filter(({ tag }) => tag === "PickPath")).toEqual([
       { tag: "PickPath", payload: { kind: "folder", startIn: WORKING } },
+    ])
+  })
+
+  it("asks the engine to preview the markdown a form's field holds, and gives the tree it answers", async () => {
+    const main = mainPicking({ _tag: "Cancelled" })
+    const previewed = await following(main, (followed) =>
+      followed.previewMarkdown("Adds the VPC module"),
+    )
+    expect(previewed).toEqual({ _tag: "Previewed", tree: PREVIEW_TREE })
+    expect(main.asked.filter(({ tag }) => tag === "PreviewMarkdown")).toEqual([
+      { tag: "PreviewMarkdown", payload: { text: "Adds the VPC module" } },
     ])
   })
 })

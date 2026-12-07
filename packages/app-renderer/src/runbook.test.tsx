@@ -102,6 +102,8 @@ const followingWith = (live: Live): Following => {
     notKept: makeNotKeptStore(),
     keepWidth: () => Effect.void,
     pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    previewMarkdown: () =>
+      Effect.succeed({ _tag: "Failed", said: "Couldn't preview: No engine answers previews." }),
     lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
 }
@@ -365,6 +367,11 @@ describe("the runbook page", () => {
             notKept: makeNotKeptStore(),
             keepWidth: () => Effect.void,
             pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+            previewMarkdown: () =>
+              Effect.succeed({
+                _tag: "Failed",
+                said: "Couldn't preview: No engine answers previews.",
+              }),
             lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
           }}
         >
