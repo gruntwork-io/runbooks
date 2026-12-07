@@ -1,5 +1,5 @@
 /**
- * The forty behaviour changes the rebuild makes on purpose
+ * The forty-three behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -60,6 +60,9 @@ export type BehaviourChange =
   | "inheritedVariable"
   | "templateInputWait"
   | "keyOfKeylessField"
+  | "fileLimits"
+  | "slowRunbooks"
+  | "longMarkdown"
 
 interface Change {
   readonly before: string
@@ -507,6 +510,50 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A configuration error at the place it is written, naming the field, its form and its type; runbooks validate doesn't report it",
     unpinned:
       "No baseline fixture reads a key of a field (testdata/ has no {{ .inputs.X.Y }}), and no old e2e spec does. packages/core/src/engine/engine.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts test the error.",
+  },
+  /**
+   * What a file or folder a block names may hold, and the inputs its files
+   * read (`RUNBOOK_FILE_LIMITS`, packages/core/src/document/files.ts;
+   * docs/src/content/docs/authoring/migrating.mdx, "Limits"). The loader
+   * refuses a path past the first four, and the parse counts the inputs.
+   * Today's app reads any path a block names, and any number of inputs.
+   */
+  fileLimits: {
+    before: "A file or folder a block names, and the inputs its files read, have no limit",
+    after:
+      "A file over 1 MiB, a folder over 8 MiB, 2,000 files and folders or 16 levels, a block whose files read over 1,000 distinct inputs, and each block after the runbook's blocks have read 10,000 between them, is a configuration error at the path the block names",
+    unpinned:
+      "No baseline fixture or old e2e spec names a path near a limit: the largest folder a block names under testdata/ is demo2's templates, 164 KB in 73 files, its largest file 164 KB (a PNG), and the most inputs a runbook's files read is 11 (demo3), 9 in one block (lambda). packages/core/src/test-utils/runbookFilesContract.ts tests the loader's limits for each file system, and packages/core/src/document/parse.test.ts and fileReadsMemory.test.ts the inputs'.",
+  },
+  /**
+   * What reading a runbook may cost (packages/core/src/document/
+   * expressionWork.ts, markdownWork.ts and mdx.ts; migrating.mdx,
+   * "Limits"): each limit is checked as the runbook is read, so the app
+   * is not held for minutes by a runbook that takes them. Today's app
+   * reads any runbook, however long that takes.
+   */
+  slowRunbooks: {
+    before:
+      "A runbook of any size, and any expression, list, table or nesting in it, opens, however long it takes to read",
+    after:
+      "A runbook file over 256 KiB, or one that would take seconds to read, doesn't open: a configuration error at the place it passes a limit, for its expressions together (more than an env of about 1,000 closing braces over 10 KB costs), more than 5,000 list items, more than 3,000 of the characters [, *, ~, | and _ that make links, emphasis and tables, or nesting past 100 levels of blocks, elements, quotes and lists, or of the [, { and ( of an expression",
+    unpinned:
+      "No baseline fixture or old e2e spec has a runbook near one: the largest runbook under testdata/, blocks/ and e2e/ is 22 KB, the one with the most list items (kitchen-sink) has 50, and the deepest of the repository's 87 MDX files goes 17 levels (the comment of MAX_NESTING in mdx.ts). packages/core/src/document/parse.test.ts, mdx.test.ts, expressionWork.test.ts and markdownWork.test.ts test them, and e2e/too-slow.spec.ts and e2e/runbook.spec.ts the window's refusal.",
+  },
+  /**
+   * How long a text the author writes may be before the window stops
+   * drawing it as markdown (`MAX_BLOCK_MARKDOWN_CHARS`, packages/core/src/
+   * document/markdown.ts; blocks.md, "Long text in a block"). A markdown
+   * tree is up to 23 times the size of its text, and the core builds it
+   * again for each view.
+   */
+  longMarkdown: {
+    before:
+      "A block's description, a text prop that is inline markdown, a form field's description, a step of text in instruction mode, and the help a sign-in block shows under its sign-in methods are drawn as markdown, however long",
+    after:
+      "Over 1,000 characters, as written, each is drawn as plain text, its markdown marks as written",
+    unpinned:
+      "No baseline fixture or old e2e spec has one over 1,000 characters: the longest description of a block under testdata/, blocks/ and e2e/ is 202 characters (193 in testdata/), and while `runbooks test` ran their fixtures, the longest description of a field was 394, of a step of instruction text 260, and of a sign-in method's markdown 567. packages/core/src/document/markdown.test.ts, engine/engine.test.ts, engine/form.test.ts and engine/credentials.test.ts test it.",
   },
 }
 
