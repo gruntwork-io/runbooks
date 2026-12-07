@@ -1453,14 +1453,29 @@ function IdentityCard({ identity }: { readonly identity: Identity }) {
   )
 }
 
+/**
+ * The tool a provider needs and where to get it, as the provider names
+ * them: each one line, marked and cut as a provider's words are
+ * (`ProviderText`), the address a link only when it is a web page.
+ */
 function ToolLink({ name, url }: { readonly name: string; readonly url: string }) {
   const target = linkTarget(url)
   return target === undefined ? (
-    <p>{`It needs ${name}: ${url}`}</p>
+    <p>
+      {"It needs "}
+      <ProviderText text={name} oneLine />
+      {": "}
+      <ProviderText text={url} oneLine />
+    </p>
   ) : (
     <p>
-      {`It needs ${name}: `}
-      <a href={target}>{`install ${name}`}</a>
+      {"It needs "}
+      <ProviderText text={name} oneLine />
+      {": "}
+      <a href={target}>
+        {"install "}
+        <ProviderText text={name} oneLine />
+      </a>
     </p>
   )
 }
@@ -1483,8 +1498,15 @@ const inSentence = (label: string) =>
  * (`providerWords`), saying so. Every place the card draws them, inside a
  * sentence of its own or alone.
  */
-function ProviderText({ text }: { readonly text: string }) {
-  return <ScriptText text={providerWords(text)} />
+function ProviderText({
+  text,
+  oneLine = false,
+}: {
+  readonly text: string
+  /** A name or an address, one line: its line breaks and tabs are marked too. */
+  readonly oneLine?: boolean
+}) {
+  return <ScriptText text={providerWords(text)} oneLine={oneLine} />
 }
 
 /** A provider's message under the card's own sentence, its line breaks kept (`ProviderText`). */

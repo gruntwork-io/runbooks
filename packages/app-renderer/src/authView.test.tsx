@@ -1277,6 +1277,32 @@ describe("the common auth view", () => {
     expect(document.querySelectorAll("a")).toHaveLength(0)
   })
 
+  it("draws the tool a provider needs and where to get it as one line, each invisible character marked and a name past a page cut, as a link's text too", () => {
+    const missing = (name: string, installUrl: string) => ({
+      _tag: "Unavailable",
+      error: {
+        _tag: "CredentialError",
+        kind: "toolMissing",
+        message: "The CLI is not installed.",
+        tool: { name, installUrl },
+      },
+    })
+    drawn(missing("a\u202Eb\nc", "not a link\u200B"))
+    expect(document.querySelector("p:has(mark)")?.textContent).toBe(
+      "It needs aU+202EbU+000Ac: not a linkU+200B",
+    )
+    cleanup()
+    drawn(missing("a\u202Eb", "https://example.com/get"))
+    expect(document.querySelector("p:has(a)")?.textContent).toBe(
+      "It needs aU+202Eb: install aU+202Eb",
+    )
+    expect(document.querySelector("a")?.getAttribute("href")).toBe("https://example.com/get")
+    cleanup()
+    drawn(missing("x".repeat(1_000_000), "https://example.com/get"))
+    expect(document.body.textContent?.length).toBeLessThan(10_000)
+    expect(document.body.innerHTML).not.toMatch(/[\u202E\u200B]/u)
+  })
+
   it("draws a picker of the targets at one level, None at an optional one", async () => {
     const sent = drawn({
       _tag: "ChoosingTarget",
