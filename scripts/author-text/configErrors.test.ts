@@ -1,4 +1,6 @@
 import { describe, it } from "bun:test"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import * as registry from "@runbooks/blocks"
 import type { Entry, Registry } from "@runbooks/blocks-core/registry"
 import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
@@ -278,17 +280,29 @@ const check = (tag: string, test: Listed): void => {
 const reachesMessage = ({ problems }: Listed): boolean =>
   problems instanceof Error || problems.length > 0
 
+/** The file that lists, one full name a line and sorted, each case that writes a prop and lists no message. */
+const DROPPED_LIST = "configErrors.dropped.txt"
+
 /**
- * The most cases that write a prop and list no error or warning, which have
- * nothing to check and are dropped: those on the tree today. This bound only
- * goes down. A case that listed a message and lists none (a parser that
- * stops refusing a value) makes one more, and fails; a case that starts
- * listing one makes one fewer, and fails until the bound is lowered to it.
+ * Each case that writes a prop and lists no error or warning on the tree
+ * today: it has nothing to check, and is dropped. This list only shrinks.
+ * A case dropped that isn't on it fails, as a check that gave it a message
+ * is gone (a parser that stops refusing a value); a case on it that lists a
+ * message now fails until its entry is removed. Lines that start with `#`
+ * are comments.
  */
-const DROPPED_AT_MOST = 306
+const LISTED_DROPPED: ReadonlyArray<string> = readFileSync(
+  resolve(import.meta.dirname, DROPPED_LIST),
+  "utf8",
+)
+  .split("\n")
+  .filter((line) => line !== "" && !line.startsWith("#"))
 
 /** The full name of each prop case dropped for listing no message. */
-const DROPPED: Array<string> = []
+const DROPPED = new Set<string>()
+
+/** The full name of each case that writes a prop, dropped or not. */
+const PROP_CASES = new Set<string>()
 
 /** The full name of each test below, which an exemption must be one of. */
 const NAMES = new Set<string>()
@@ -296,7 +310,10 @@ const NAMES = new Set<string>()
 for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
   describe(tag, () => {
     const props = propCases(tag, propsOf(registry, entry)).map(listed)
-    for (const test of props) if (!reachesMessage(test)) DROPPED.push(`${tag} ${test.name}`)
+    for (const test of props) {
+      PROP_CASES.add(`${tag} ${test.name}`)
+      if (!reachesMessage(test)) DROPPED.add(`${tag} ${test.name}`)
+    }
     const tests = [...props.filter(reachesMessage), ...otherCases(tag).map(listed)]
     for (const test of tests) {
       NAMES.add(`${tag} ${test.name}`)
@@ -313,15 +330,27 @@ describe("deprecated ids", () => {
 })
 
 describe("cases that list no message", () => {
-  it(`are at most ${DROPPED_AT_MOST}, and no fewer`, () => {
-    if (DROPPED.length > DROPPED_AT_MOST)
+  it(`are each listed in ${DROPPED_LIST}`, () => {
+    const onTheList = new Set(LISTED_DROPPED)
+    const fresh = [...DROPPED].filter((name) => !onTheList.has(name))
+    if (fresh.length > 0)
       throw new Error(
-        `${DROPPED.length} cases list no message, more than ${DROPPED_AT_MOST}: a case that listed a message now lists none, one of: ${DROPPED.join(", ")}. Restore the check that gave it, and don't raise DROPPED_AT_MOST: this bound only goes down`,
+        fresh
+          .map((name) => `${name} now lists no message: restore the check that gave it`)
+          .join("\n"),
       )
-    if (DROPPED.length < DROPPED_AT_MOST)
-      throw new Error(
-        `${DROPPED.length} cases list no message, fewer than ${DROPPED_AT_MOST}: lower DROPPED_AT_MOST to ${DROPPED.length}`,
-      )
+  })
+
+  it(`are each still dropped, for each case ${DROPPED_LIST} lists`, () => {
+    const stale = LISTED_DROPPED.filter((name) => !DROPPED.has(name)).map((name) =>
+      PROP_CASES.has(name)
+        ? `remove this entry from ${DROPPED_LIST}: ${name} lists a message now`
+        : `remove this entry from ${DROPPED_LIST}: ${name} is no longer a case`,
+    )
+    const sorted = [...new Set(LISTED_DROPPED)].sort()
+    if (sorted.join("\n") !== LISTED_DROPPED.join("\n"))
+      stale.push(`sort ${DROPPED_LIST} and list each case once`)
+    if (stale.length > 0) throw new Error(stale.join("\n"))
   })
 })
 
