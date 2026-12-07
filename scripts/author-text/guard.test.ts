@@ -63,6 +63,12 @@ const drewToolPath: string[] = []
 /** What each block says while a run of it goes on and when it ends with a warning, which of the texts below the guard saw drawn, by block. */
 const drewRunWords = new Map<string, ReadonlyArray<string>>()
 
+/** The fields a block's tabs hold that its first one doesn't, each a text its author gives, which of the texts below the guard saw drawn, by block. */
+const drewTabbed = new Map<string, ReadonlyArray<string>>()
+
+/** A text behind a tab: a clone's remote URL behind the other way to clone, a sign-in's SSO address behind its method. */
+const TABBED = ["GitClone.prefilledUrl", "AwsAuth.ssoStartUrl", "GoogleAuth.project"]
+
 /** The texts a block's author gives for a run that goes on and for one that ends with a warning. */
 const RUN_WORDS = [
   "Command.runningMessage",
@@ -703,6 +709,10 @@ describe("a runbook that hides characters in every text a block takes", () => {
       if (RUN_LABELS.every((label) => shown.includes(label))) ran.push(document.block.name)
       if (shown.includes(OUTPUT_LABEL)) drewOutput.push(document.block.name)
       if (shown.includes(PATH_LABEL)) drewToolPath.push(document.block.name)
+      drewTabbed.set(
+        document.block.name,
+        TABBED.filter((label) => shown.includes(label)),
+      )
       drewRunWords.set(
         document.block.name,
         RUN_WORDS.filter((label) => shown.includes(label)),
@@ -799,6 +809,12 @@ describe("the guard", () => {
 
   it("ran the check of the blocks that look for tools, and drew the path it found each at", () => {
     expect(drewToolPath).toEqual(expect.arrayContaining(["Prerequisites"]))
+  })
+
+  it("opened each tab of a block that has some, and drew the fields behind them", () => {
+    expect(drewTabbed.get("GitClone")).toEqual(expect.arrayContaining(["GitClone.prefilledUrl"]))
+    expect(drewTabbed.get("AwsAuth")).toEqual(expect.arrayContaining(["AwsAuth.ssoStartUrl"]))
+    expect(drewTabbed.get("GoogleAuth")).toEqual(expect.arrayContaining(["GoogleAuth.project"]))
   })
 
   it("held a run of the blocks that say something while one goes on or ends with a warning, and drew what they say", () => {
