@@ -1,11 +1,15 @@
 /**
  * Where a block's view draws inside its own form: under the field it
- * names, in that field's empty box, and, for a list, the names it is
- * chosen from. The form draws a mount after each
- * field (`SlotMount`); the view's slot for a field (`FieldSlot`, which the
- * frame gives it as `ViewProps.slot`) draws its node there through a
- * portal, so it stays in the view's own tree: its state, its context and
- * its events are the view's, and the form knows nothing of what it draws.
+ * names, in that field's empty box, for a list the names it is chosen
+ * from, and after a section of the form, outside the section's fold. The
+ * form draws a mount after each
+ * field (`SlotMount`) and after each section (`SectionMount`); the view's
+ * slot for a field (`FieldSlot`, which the frame gives it as
+ * `ViewProps.slot`) or for a section (`SectionSlot`, `ViewProps.sectionSlot`)
+ * draws its node there through a portal, so it stays in the view's own
+ * tree: its state, its context and its events are the view's, and the form
+ * knows nothing of what it draws. A field's and a section's slots are
+ * apart: a field and a section of one name do not share one.
  * GitClone's repository browsers are drawn under its Git URL so, with the
  * URL its sign-in's host suggests in the box.
  */
@@ -25,6 +29,8 @@ import { makeStore, type Store } from "./store.ts"
 interface Slots {
   /** Each field's mount, once the form drew it. */
   readonly mounts: ReadonlyMap<string, HTMLElement>
+  /** Each section's mount, once the form drew it. */
+  readonly sectionMounts: ReadonlyMap<string, HTMLElement>
   /** Each field's placeholder a view set, in place of the field's own. */
   readonly placeholders: ReadonlyMap<string, string>
   /** The names a view gave for a list field to be chosen from: none for a field it gave none. */
@@ -51,7 +57,12 @@ const withEntry = <V,>(
 /** Holds the mounts of the form drawn inside it and the slots of the views that draw into them. */
 export function FieldSlots({ children }: { readonly children: ReactNode }) {
   const [store] = useState<SlotStore>(() =>
-    makeStore<Slots>({ mounts: new Map(), placeholders: new Map(), options: new Map() }),
+    makeStore<Slots>({
+      mounts: new Map(),
+      sectionMounts: new Map(),
+      placeholders: new Map(),
+      options: new Map(),
+    }),
   )
   return <SlotsContext.Provider value={store}>{children}</SlotsContext.Provider>
 }
@@ -132,5 +143,51 @@ export function FieldSlot({
       store.set({ ...store.get(), options: withEntry(store.get().options, field, undefined) })
     }
   }, [store, field, options])
+  return mount === undefined || node === undefined ? null : createPortal(node, mount)
+}
+
+/**
+ * Drawn by a form after a section, outside its fold: where the view's slot
+ * for the section appears whether the section is open or folded. It takes
+ * no room until the view draws there.
+ */
+export function SectionMount({ section }: { readonly section: string }) {
+  const store = useContext(SlotsContext)
+  const [element, setElement] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (store === undefined || element === null) return
+    store.set({
+      ...store.get(),
+      sectionMounts: withEntry(store.get().sectionMounts, section, element),
+    })
+    return () => {
+      store.set({
+        ...store.get(),
+        sectionMounts: withEntry(store.get().sectionMounts, section, undefined),
+      })
+    }
+  }, [store, section, element])
+  return store === undefined ? null : (
+    <div
+      ref={setElement}
+      className="form-section-slot"
+      data-section-slot={markedOneLine(section)}
+    />
+  )
+}
+
+/**
+ * What a view draws after the form's section `section`, outside its fold,
+ * which is nothing until the form has drawn the section: `node`, while
+ * this is drawn.
+ */
+export function SectionSlot({
+  section,
+  node,
+}: {
+  readonly section: string
+  readonly node?: ReactNode
+}) {
+  const mount = useSlots()?.sectionMounts.get(section)
   return mount === undefined || node === undefined ? null : createPortal(node, mount)
 }

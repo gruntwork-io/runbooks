@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Schema } from "effect"
 import { useEffect } from "react"
 import { FieldView } from "@runbooks/core/protocol"
@@ -9,8 +10,8 @@ import { installDom } from "./testDom.ts"
 // drawn in a jsdom page (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
-const { cleanup, render, screen } = await import("@testing-library/react")
-const { FieldSlot, FieldSlots, useOptions } = await import("./fieldSlots.tsx")
+const { cleanup, fireEvent, render, screen } = await import("@testing-library/react")
+const { FieldSlot, FieldSlots, SectionSlot, useOptions } = await import("./fieldSlots.tsx")
 const { FormView } = await import("./formView.tsx")
 afterEach(cleanup)
 
@@ -177,5 +178,135 @@ describe("a view's slot options for a field", () => {
       </>,
     )
     expect(optionsOf("labels")).toBe("none")
+  })
+})
+
+const textField = (name: string, rest: Record<string, unknown> = {}) =>
+  Schema.decodeUnknownSync(FieldView)({
+    name,
+    type: "string",
+    description: { type: "root", children: [] },
+    required: false,
+    sensitive: false,
+    validations: [],
+    reviewed: false,
+    linkedDefault: false,
+    unresolved: [],
+    ...rest,
+  })
+
+/** A form with a folded section, as a pull request's: a field in none, then two in "Commit". */
+const sectioned = (fields: ReadonlyArray<FieldView>) => (
+  <FormView
+    shownErrors={{ _tag: "All" }}
+    onLeave={() => {}}
+    fields={fields}
+    sections={[{ name: "Commit", collapsed: true }]}
+    sequence={undefined}
+    enter={() => Effect.succeed(undefined)}
+    pick={() => Effect.succeed({ _tag: "Cancelled" })}
+    runbook="/work/runbook.mdx"
+    session="s-1"
+    onPage={new Set()}
+  />
+)
+const COMMIT_FIELDS = [
+  textField("Title"),
+  textField("Branch", { section: "Commit" }),
+  textField("Message", { section: "Commit" }),
+]
+const toggle = () => screen.getByRole("button", { name: "Commit" })
+
+describe("a view's slot after a section of its block's form", () => {
+  /** The section's own block, which holds its heading and, while it is open, its fields. */
+  const sectionBlock = () => document.querySelector(".form-section")
+
+  it("draws what the view gives after the section, outside its fold, while the section is folded and while it is open", () => {
+    render(
+      <FieldSlots>
+        <SectionSlot section="Commit" node={<p>files to commit</p>} />
+        {sectioned(COMMIT_FIELDS)}
+      </FieldSlots>,
+    )
+    const node = () => screen.getByText("files to commit")
+    const placedAfterSection = () => {
+      expect(node().closest(".form-section")).toBeNull()
+      expect(node().closest("[data-section-slot]")?.previousElementSibling).toBe(sectionBlock())
+    }
+    // Folded: the section draws none of its fields, and the view's node shows.
+    expect(screen.queryByRole("textbox", { name: /Branch/ })).toBeNull()
+    placedAfterSection()
+    fireEvent.click(toggle())
+    expect(screen.getByRole("textbox", { name: /Branch/ })).not.toBeNull()
+    placedAfterSection()
+    fireEvent.click(toggle())
+    expect(screen.queryByRole("textbox", { name: /Branch/ })).toBeNull()
+    placedAfterSection()
+  })
+
+  it("keeps a section's slot and a field's of the same name apart", () => {
+    render(
+      <FieldSlots>
+        <SectionSlot section="Commit" node={<p>after the section</p>} />
+        <FieldSlot field="Commit" node={<p>under the field</p>} />
+        {sectioned([textField("Commit"), textField("Branch", { section: "Commit" })])}
+      </FieldSlots>,
+    )
+    expect(
+      screen.getByText("under the field").closest('[data-testid="field-Commit"]'),
+    ).not.toBeNull()
+    expect(screen.getByText("after the section").closest('[data-testid="field-Commit"]')).toBeNull()
+    expect(screen.getByText("after the section").closest("[data-section-slot]")).not.toBeNull()
+    expect(screen.getByText("under the field").closest("[data-section-slot]")).toBeNull()
+  })
+
+  it("stops drawing the view's node when its section leaves the form, and draws it again where the section comes back", () => {
+    const view = (withSection: boolean) => (
+      <FieldSlots>
+        <SectionSlot section="Commit" node={<p>files to commit</p>} />
+        {sectioned(withSection ? COMMIT_FIELDS : [textField("Title")])}
+      </FieldSlots>
+    )
+    const { rerender } = render(view(true))
+    expect(screen.queryByText("files to commit")).not.toBeNull()
+    rerender(view(false))
+    expect(screen.queryByText("files to commit")).toBeNull()
+    rerender(view(true))
+    expect(screen.queryByText("files to commit")).not.toBeNull()
+  })
+
+  it("takes no room in the form's grid until the view draws in it: its mount is `display: contents`", () => {
+    render(<FieldSlots>{sectioned(COMMIT_FIELDS)}</FieldSlots>)
+    expect(document.querySelector("[data-section-slot]")?.className).toBe("form-section-slot")
+    const rule = /\.form-section-slot \{\s*@apply ([^;]+);/.exec(
+      readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+    )?.[1]
+    expect(rule).toBe("contents")
+  })
+
+  it("draws nothing for a section the form doesn't have, for a block with no form, nor without the frame's provider", () => {
+    render(
+      <FieldSlots>
+        <SectionSlot section="Nobody" node={<p>lost</p>} />
+        {sectioned(COMMIT_FIELDS)}
+      </FieldSlots>,
+    )
+    expect(screen.queryByText("lost")).toBeNull()
+    cleanup()
+    // A block with no form has no mounts at all.
+    render(
+      <FieldSlots>
+        <SectionSlot section="Commit" node={<p>lost</p>} />
+      </FieldSlots>,
+    )
+    expect(screen.queryByText("lost")).toBeNull()
+    cleanup()
+    render(
+      <>
+        <SectionSlot section="Commit" node={<p>lost</p>} />
+        {sectioned(COMMIT_FIELDS)}
+      </>,
+    )
+    expect(screen.queryByText("lost")).toBeNull()
   })
 })

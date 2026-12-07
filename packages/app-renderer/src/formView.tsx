@@ -19,18 +19,20 @@
  * folds though it starts open (`foldable`), has a heading that opens and
  * closes it, today's small muted toggle with its chevron
  * (CollapsibleToggle.tsx, as GitClone's Additional Settings); any other is
- * a heading over a rule. A field the person can change back to
- * its default has a Reset that sends the default. One that holds a template
- * (`FieldView.parts`), its linked default or, once the person leaves its
- * box, a value typed with `{{ }}` that renders, draws it as today's chips
- * (`templateValue.tsx`): a chip types over its part alone, as `SetValues`
- * takes it (`parts`), and shows what was typed until the engine has caught
- * up, as a field does; the field's Reset, which a value typed over a part
- * also shows, links the whole of it again; its Clear puts the focus in the
- * control that takes its place. A value typed over a part that reads a
- * secret shows as one (`Hidden`), as the engine's view of it does. A map
- * whose linked default is one template for the whole map draws the entries
- * it comes to, once it comes to some, as a map's rows (`linkedEntries`).
+ * a heading over a rule. After each section, outside its fold, it draws a
+ * mount a block's view may draw into (`SectionMount`). A field the person
+ * can change back to its default has a Reset that sends the default. One
+ * that holds a template (`FieldView.parts`), its linked default or, once
+ * the person leaves its box, a value typed with `{{ }}` that renders,
+ * draws it as today's chips (`templateValue.tsx`): a chip types over its
+ * part alone, as `SetValues` takes it (`parts`), and shows what was typed
+ * until the engine has caught up, as a field does; the field's Reset,
+ * which a value typed over a part also shows, links the whole of it again;
+ * its Clear puts the focus in the control that takes its place. A value
+ * typed over a part that reads a secret shows as one (`Hidden`), as the
+ * engine's view of it does. A map whose linked default is one template
+ * for the whole map draws the entries it comes to, once it comes to some,
+ * as a map's rows (`linkedEntries`).
  *
  * A field's error, a rule's as well as "is required", shows once the person
  * leaves the field, or presses the block's run (`ShownErrors`), as today's.
@@ -46,7 +48,7 @@
  * Field types are a closed set: the switch over them names every one.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
-import { SlotMount, usePlaceholder } from "./fieldSlots.tsx"
+import { SectionMount, SlotMount, usePlaceholder } from "./fieldSlots.tsx"
 import {
   Tooltip,
   TooltipArrow,
@@ -66,7 +68,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react"
-import { type FocusEvent, type ReactNode, useId, useState } from "react"
+import { Fragment, type FocusEvent, type ReactNode, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import {
   type BlockView,
@@ -483,14 +485,16 @@ export function FormView({
         section === undefined ? (
           inRun.map(drawn)
         ) : (
-          <FormSection
-            key={`${index}-${section}`}
-            name={section}
-            shape={sections.find(({ name }) => name === section)}
-            erred={inRun.some((field) => field.error !== undefined)}
-          >
-            {inRun.map(drawn)}
-          </FormSection>
+          <Fragment key={`${index}-${section}`}>
+            <FormSection
+              name={section}
+              shape={sections.find(({ name }) => name === section)}
+              erred={inRun.some((field) => field.error !== undefined)}
+            >
+              {inRun.map(drawn)}
+            </FormSection>
+            <SectionMount section={section} />
+          </Fragment>
         ),
       )}
     </div>

@@ -75,10 +75,14 @@ const { id: _id, ...ANONYMOUS_BLOCK } = Schema.encodeSync(DocumentBlock)(block)
 const anonymous = Schema.decodeUnknownSync(DocumentBlock)(ANONYMOUS_BLOCK)
 
 /** The frame drawing `Own` for a task block, over an engine that answers each lookup when `answer` is called. */
-function drawn(Own: View<Schema.Json, Schema.Json, Schema.Json>, written: DocumentBlock = block) {
+function drawn(
+  Own: View<Schema.Json, Schema.Json, Schema.Json>,
+  written: DocumentBlock = block,
+  shown: BlockView = view,
+) {
   const asked: Asked[] = []
   const live = makeLiveStore()
-  live.set({ blocks: new Map([[view.block, view]]) })
+  live.set({ blocks: new Map([[shown.block, shown]]) })
   const following: Following = {
     live,
     settings: makeSettingsStore(
@@ -236,5 +240,66 @@ describe("a block's own view, drawing in its block's form", () => {
     )
     drawn(Naming)
     expect(screen.getByText("gitUrl")).not.toBeNull()
+  })
+})
+
+describe("a block's own view, drawing after a section of its block's form", () => {
+  const field = (name: string, rest: Record<string, unknown> = {}) => ({
+    name,
+    type: "string",
+    description: { type: "root", children: [] },
+    required: false,
+    sensitive: false,
+    validations: [],
+    reviewed: false,
+    linkedDefault: false,
+    unresolved: [],
+    ...rest,
+  })
+  const sectioned = Schema.decodeUnknownSync(BlockView)({
+    block: "clone",
+    tag: "Example",
+    class: "task",
+    status: { _tag: "Idle" },
+    actions: ["run", "setValues"],
+    outputs: {},
+    fields: [field("Title"), field("Branch", { section: "Commit" })],
+    sections: [{ name: "Commit", collapsed: true }],
+  })
+  const After: View<Schema.Json, Schema.Json, Schema.Json> = ({ sectionSlot }) =>
+    sectionSlot("Commit", { node: <p>files to commit</p> })
+
+  it("draws after the section it names, outside its fold, in a task's form", () => {
+    drawn(After, block, sectioned)
+    const node = screen.getByText("files to commit")
+    expect(screen.queryByRole("textbox", { name: /Branch/ })).toBeNull()
+    expect(node.closest(".form-section")).toBeNull()
+    expect(node.closest("[data-section-slot]")?.previousElementSibling?.className).toBe(
+      "form-section",
+    )
+  })
+
+  it("draws nothing for a block with no form, whose view is drawn alone", () => {
+    const note = Schema.decodeUnknownSync(DocumentBlock)({
+      _tag: "Configured",
+      index: 0,
+      id: "note",
+      tag: "Example",
+      block: "Example",
+      class: "display",
+      span: { start: { line: 3, column: 1 }, end: { line: 3, column: 20 } },
+      step: false,
+      effects: [],
+      props: {},
+    })
+    const Noting: View<Schema.Json, Schema.Json, Schema.Json> = ({ sectionSlot }) => (
+      <div>
+        <p>a note</p>
+        {sectionSlot("Commit", { node: <p>files to commit</p> })}
+      </div>
+    )
+    drawn(Noting, note, sectioned)
+    expect(screen.getByText("a note")).not.toBeNull()
+    expect(screen.queryByText("files to commit")).toBeNull()
   })
 })

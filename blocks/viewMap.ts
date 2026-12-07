@@ -154,6 +154,15 @@ export interface ViewProps<P, F = never, V = never> {
       readonly options?: ReadonlyArray<string>
     },
   ) => ReactNode
+  /**
+   * What the view draws after the section `section` of the block's own
+   * form, outside the section's fold: `node` shows whether the section is
+   * open or folded, for as long as this is drawn. Apart from `slot`, which
+   * names a field: a field and a section of one name do not collide.
+   * Nothing until the form has drawn the section, for a section the form
+   * does not have, and for a block with no form.
+   */
+  readonly sectionSlot: (section: string, content: { readonly node?: ReactNode }) => ReactNode
   readonly hidden: Hidden
   /**
    * A form's fields, or a task's own form's, as the engine has them

@@ -185,7 +185,7 @@ import {
   useSessionFolder,
   useShown,
 } from "./following.ts"
-import { FieldSlot, FieldSlots } from "./fieldSlots.tsx"
+import { FieldSlot, FieldSlots, SectionSlot } from "./fieldSlots.tsx"
 import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
@@ -217,7 +217,7 @@ type ShowCondition = NonNullable<Extract<Configured, { readonly class: "task" }>
  */
 export const ViewsContext = createContext<JsonViews>(views)
 
-/** A display or credential block's `slot`: it has no form to draw in. */
+/** A display or credential block's `slot` and `sectionSlot`: it has no form to draw in. */
 const noSlot = (): ReactNode => null
 
 /** `text` as one line, its invisible characters, tabs and line breaks marked: what each view gets as `oneLine`. */
@@ -1480,6 +1480,9 @@ function Body({
       {...(options === undefined ? {} : { options })}
     />
   )
+  const sectionSlotOf: ViewProps<Schema.Json>["sectionSlot"] = (section, { node }) => (
+    <SectionSlot section={section} {...(node === undefined ? {} : { node })} />
+  )
   // A display or credential block's own view is its whole body.
   if (
     Own !== undefined &&
@@ -1495,6 +1498,7 @@ function Body({
           act={act}
           lookup={lookup}
           slot={noSlot}
+          sectionSlot={noSlot}
           hidden={hidden}
           assetUrl={assetOf}
           blockers={blockersOf}
@@ -1527,6 +1531,7 @@ function Body({
         act={act}
         lookup={lookup}
         slot={slotOf}
+        sectionSlot={sectionSlotOf}
         hidden={hidden}
         assetUrl={assetOf}
         blockers={blockersOf}
@@ -2329,6 +2334,7 @@ function InstructedView({
       act={act}
       lookup={lookup}
       slot={noSlot}
+      sectionSlot={noSlot}
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}
