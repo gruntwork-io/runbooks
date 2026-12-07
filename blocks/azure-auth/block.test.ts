@@ -3008,7 +3008,7 @@ describe("AzureAuth's Change tenant, against the fake", () => {
     })
   })
 
-  it("answers an agent's ChangeTarget at the tenant NotOffered where the window has no Change tenant, whichever way it asks", async () => {
+  it("answers an agent's ChangeTarget at the tenant NotOffered where the block fixes the tenant, whichever way it asks", async () => {
     const SP =
       '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} defaultTab="service_principal" />'
     const PINNED_SUBSCRIPTION = `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${MANAGEMENT}" />`

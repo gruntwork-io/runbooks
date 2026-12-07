@@ -136,7 +136,15 @@ const LOGIN: Saved = {
       targets: { account: { id: "111", name: "acct-111" }, role: null },
       expiresAt: DateTime.makeUnsafe("2026-12-07T12:00:00Z"),
     },
-    values: { CLOUD_TOKEN: { value: "tok-SECRET", secret: true, to: ["env"], file: false } },
+    values: {
+      CLOUD_TOKEN: { value: "tok-SECRET", secret: true, to: ["env"], file: false },
+      CLOUD_CREDENTIALS: {
+        value: "/state/cloud/credentials.json",
+        secret: false,
+        to: ["env", "output"],
+        file: true,
+      },
+    },
   },
 }
 

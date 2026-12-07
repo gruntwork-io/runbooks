@@ -3876,6 +3876,120 @@ describe("resuming a credential", () => {
     expect(after.cloud.credential).toMatchObject({ _tag: "Ready", identity: WHO })
   })
 
+  describe("a saved login's values", () => {
+    /** Values that go to a run's environment, and to the block's outputs, one of which is the path of a file the provider wrote. */
+    const ROUTED: CredentialEnv = {
+      values: [
+        {
+          name: "CLOUD_TOKEN",
+          value: Redacted.make("tok-SECRET"),
+          sensitive: true,
+          to: ["env"],
+          file: false,
+        },
+        {
+          name: "CLOUD_ACCOUNT",
+          value: Redacted.make("111"),
+          sensitive: false,
+          to: ["env"],
+          file: false,
+        },
+        {
+          name: "token",
+          value: Redacted.make("tok-SECRET"),
+          sensitive: true,
+          to: ["output"],
+          file: false,
+        },
+        {
+          name: "account",
+          value: Redacted.make("/state/cloud/credentials.json"),
+          sensitive: false,
+          to: ["output"],
+          file: true,
+        },
+      ],
+      expiresAt: Option.none(),
+    }
+    /** Finds the login in the environment, as on the first start, and gives `ROUTED`. */
+    const routed = (): ScriptedProvider => ({ ...inEnvironment(), env: Effect.succeed(ROUTED) })
+    /** The same provider offline: it cannot check the saved login, and finds none in the environment. */
+    const offline = (): ScriptedProvider => ({
+      ...routed(),
+      detect: (sources) =>
+        sources.some((source) => source.kind === "values")
+          ? Effect.fail(new CredentialError({ kind: "network", message: "Offline." }))
+          : Effect.succeed(Option.none()),
+    })
+
+    /** Where each value of the block's saved login goes, and whether it is a file, as the session store holds it. */
+    const savedRouting = (on: Machine) => {
+      const row = on.database.events().find(({ kind }) => kind === "credential")
+      if (row === undefined) throw new Error("The login was not saved.")
+      const saved = Schema.decodeUnknownSync(
+        Schema.fromJsonString(
+          Schema.Struct({
+            values: Schema.Record(
+              Schema.String,
+              Schema.Struct({ to: Schema.Array(Schema.String), file: Schema.Boolean }),
+            ),
+          }),
+        ),
+      )(Option.getOrThrow(testPlaintext(row.payload)))
+      return saved.values
+    }
+    const WHERE = {
+      CLOUD_TOKEN: { to: ["env"], file: false },
+      CLOUD_ACCOUNT: { to: ["env"], file: false },
+      token: { to: ["output"], file: false },
+      account: { to: ["output"], file: true },
+    }
+
+    it("are saved with where each goes and which is a file, and saved again as they were after a start that could not check them", async () => {
+      const on = machine(PINNED)
+      await start(on, signedIn, { providers: { cloud: routed } })
+      expect(savedRouting(on)).toEqual(WHERE)
+      await start(
+        on,
+        Effect.flatMap(open, (rb) => rb.until("cloud", "Ready")),
+        { providers: { cloud: offline } },
+      )
+      expect(savedRouting(on)).toEqual(WHERE)
+    })
+
+    it("give a block that could not check its saved login the outputs it had, and a run the environment it had", async () => {
+      const on = machine(`${PINNED}\n\n<Echo id="echo" envFrom={["cloud"]} />`)
+      await start(on, signedIn, { providers: { cloud: routed } })
+      const after = await start(
+        on,
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* open
+          yield* rb.until("cloud", "Ready")
+          yield* rb.run("echo")
+          return yield* engine.getOutputs({ session: rb.view.session })
+        }),
+        {
+          providers: {
+            cloud: () => ({
+              ...offline(),
+              env: Effect.fail(
+                new CredentialError({ kind: "notSignedIn", message: "Sign in first." }),
+              ),
+            }),
+          },
+        },
+      )
+      expect(after).toEqual({
+        cloud: {
+          account: { _tag: "Shown", value: "/state/cloud/credentials.json" },
+          token: { _tag: "Hidden" },
+        },
+        echo: { account: { _tag: "Shown", value: "111" } },
+      })
+    })
+  })
+
   it("brings a login that has no role back Ready once trusted, without listing a role", async () => {
     const on = machine('<CloudLogin id="cloud" account="111" />')
     await start(on, signedIn, {

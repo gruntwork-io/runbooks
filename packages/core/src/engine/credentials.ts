@@ -105,8 +105,11 @@
  *   reopens nothing. CheckAgain opens it again in any state but Ready, as
  *   it does from Unavailable.
  * - CheckAgain on a Ready block reads its login's values as a run does and
- *   keeps the block as it is: a login the provider lost is found again, or
- *   signs the block out. It looks in no source.
+ *   keeps the block as it is: a login the provider lost is found again in
+ *   the values it last had. The block stays Ready with them when that check
+ *   cannot be made (`leavesLoginUnchecked`). It is signed out only when the
+ *   provider refuses the login, or Expired for one that ended by expiring.
+ *   It looks in no source.
  * - CheckAgain reads the system's trust store again first, where the entry
  *   point reads it (`CredentialHost.rereadTrust`), in the call it starts,
  *   then closes the provider: the detection after it opens a new one, with

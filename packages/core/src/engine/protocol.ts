@@ -941,8 +941,10 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
  * was offered. CheckAgain looks for a login again, in the block's sources,
  * or on a Ready block reads the login it already has, as a run would, and
  * keeps it and its target. It changes the block only where the provider
- * lost the login and cannot find it again: the block is then signed out, or
- * Expired for a login that ended by expiring. None is in
+ * lost the login and refuses the values it last had: the block is then
+ * signed out, or Expired for a login that ended by expiring. A check that
+ * cannot be made, for the network or a tool that cannot serve the block,
+ * leaves the block Ready. None is in
  * APPROVED_CREDENTIAL_ACTIONS. An action in neither waits, and session.ts's
  * approvedAction does not compile until it is in one.
  */
