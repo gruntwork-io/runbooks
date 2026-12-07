@@ -157,6 +157,9 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
         ...field(names.description, `The ${noun.lower}'s description, in markdown.`),
         type: "string",
         multiline: true,
+        markdown: true,
+        // As today's box had it.
+        placeholder: "Describe the changes...",
         ...startingWith(p.prefilledPullRequestDescription),
       },
       {
