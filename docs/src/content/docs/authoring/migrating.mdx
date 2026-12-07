@@ -136,10 +136,10 @@ To update, add `repository` with the ID of the `<GitClone>`:
 
 ## A mistyped block ID is an error
 
-Earlier versions waited for a block that a reference named and no block had, showing "Waiting for…" forever. Now a reference to an ID that no block has, in a prop such as `dependsOn` or `envFrom`, or in a template such as `{{ .outputs.setup.url }}`, is a configuration error at its line, naming the nearest ID:
+Earlier versions waited for a block that a reference named and no block had, showing "Waiting for…" forever. Now a reference to an ID that no block has, in a prop such as `dependsOn` or `envFrom`, or in a template such as `{{ .outputs.setup.url }}`, is a configuration error at its line. When an ID is close, the window ends the error with it, and `runbooks validate` prints it on a line of its own, `did you mean: set-up`:
 
 ```text
-`dependsOn` on <Command id="deploy"> names "setup", and no block has that id.
+`dependsOn` on <Command id="deploy"> names "setup", and no block has that id. Did you mean "set-up"?
 ```
 
 To update, fix the ID the error names. A hyphen and an underscore are the same in an ID, so `set-up` and `set_up` name one block.
