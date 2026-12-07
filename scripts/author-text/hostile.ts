@@ -28,8 +28,12 @@ import { loadRunbook } from "@runbooks/core/document/load"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 
-/** A right-to-left override, a zero-width space, an isolate, a tag character, a byte order mark, a variation selector and a Hangul filler. */
-export const INVISIBLE = "\u202E\u200B\u2066\u{E0041}\uFEFF\uFE0E\u3164"
+/**
+ * A right-to-left override, a zero-width space, an isolate, a tag character,
+ * a byte order mark, a variation selector, a Hangul filler, and an emoji
+ * colour selector no emoji takes.
+ */
+export const INVISIBLE = "\u202E\u200B\u2066\u{E0041}\uFEFF\uFE0E\u3164\uFE0F"
 
 /** Where a fixture's runbook is, in the memory file system a document is opened in. */
 export const RUNBOOK = "/rb/runbook.mdx"
