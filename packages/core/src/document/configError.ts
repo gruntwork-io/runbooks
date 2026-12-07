@@ -25,6 +25,7 @@ export const Location = Schema.Struct({
   block: Schema.optionalKey(
     Schema.Struct({ tag: Schema.String, id: Schema.optionalKey(Schema.String) }),
   ),
+  /** The prop's name, as the block's tag and id are: cut at 60 characters with `…` after, each invisible character named (`said`). */
   prop: Schema.optionalKey(Schema.String),
 })
 export type Location = typeof Location.Type

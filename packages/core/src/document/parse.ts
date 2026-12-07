@@ -1083,7 +1083,7 @@ class Parse {
         file: file ?? this.options.file,
         span,
         ...(block ? { block: saidBlock(block) } : {}),
-        ...(prop !== undefined ? { prop } : {}),
+        ...(prop !== undefined ? { prop: said(prop) } : {}),
       },
       ...detail,
     })
@@ -1108,7 +1108,7 @@ class Parse {
         file: file ?? this.options.file,
         span,
         ...(block === undefined ? {} : { block: saidBlock(block) }),
-        ...(prop === undefined ? {} : { prop }),
+        ...(prop === undefined ? {} : { prop: said(prop) }),
       },
       ...(typeof suggestion === "string" ? { suggestion } : {}),
     })
