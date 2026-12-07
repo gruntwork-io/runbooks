@@ -1541,7 +1541,6 @@ function Body({
     )
   switch (block.class) {
     case "task": {
-      const ended = task?.status._tag === "Done" || task?.status._tag === "Failed"
       return (
         <FieldSlots>
           <div className="block-body">
@@ -1557,8 +1556,8 @@ function Body({
               }
               row={
                 task?.fields === undefined
-                  ? { _tag: "script", runsProcess: block.effects.includes("process"), ended }
-                  : { _tag: "ownForm", ended }
+                  ? { _tag: "script", runsProcess: block.effects.includes("process") }
+                  : { _tag: "ownForm" }
               }
               act={act}
               tell={tell}
@@ -1586,7 +1585,7 @@ function Body({
             "nestedIn" in block ||
             setByView !== undefined ? null : (
               <>
-                <Actions buttons={buttonsFor(form, { _tag: "form" }, LABELS.form)} act={act} />
+                <Actions buttons={buttonsFor(form, { _tag: "form" }, FORM_WORDS)} act={act} />
                 {held}
               </>
             )}
@@ -1730,21 +1729,18 @@ function runLabel(view: ViewOf<"task"> | undefined, nextFiles: ShownView["nextFi
   return hasEnded(view) || nextFiles !== undefined ? (words.again ?? words.run) : words.run
 }
 
-/** What a default view's run and reset buttons say. */
+/** What a default view's run and reset buttons say: a task's reset only if its block names one. */
 interface ButtonWords {
   readonly run: string
-  readonly reset: string
+  readonly reset: string | undefined
 }
 
 /**
- * What a run and a reset do, as a task's buttons and a form's say it: a
- * form's reset undoes its submit and keeps its values (the engine's
- * `resetBlock`), so it is not called Reset beside the fields' own Resets.
+ * What a form's run and reset do: its reset undoes its submit and keeps its
+ * values (the engine's `resetBlock`), so it is not called Reset beside the
+ * fields' own Resets.
  */
-const LABELS = {
-  task: { run: RUN_WORDS.run, reset: "Reset" },
-  form: { run: "Submit", reset: "Undo Submit" },
-} as const satisfies Record<string, ButtonWords>
+const FORM_WORDS: ButtonWords = { run: "Submit", reset: "Undo Submit" }
 
 /**
  * Which of today's action rows a block draws:
@@ -1760,13 +1756,17 @@ const LABELS = {
  * - `form`: a form's Submit, filled, drawn, off while anything but its
  *   own fields holds it, and Undo Submit once submitted.
  *
- * A task's Reset, which today's has none of, shows only once it has
- * `ended`, done or failed, as a quiet text button: never while it runs,
- * where it would sit by Stop and a misclick would undo the run.
+ * A task's reset button shows only where its block names its words
+ * (`TaskLabels.reset`), which today's tasks have none of but GitClone's
+ * Clone again, and only once a run has ended, never while it runs, where it
+ * would sit by Stop and a misclick would undo the run. In the `script` row
+ * it is a quiet text button after Stop, done or failed. In the `ownForm`
+ * row it is an outline button in place of the run once the task is done, as
+ * today's Clone again is: a failed run keeps its form and its run.
  */
 type ActionRow =
-  | { readonly _tag: "script"; readonly runsProcess: boolean; readonly ended: boolean }
-  | { readonly _tag: "ownForm"; readonly ended: boolean }
+  | { readonly _tag: "script"; readonly runsProcess: boolean }
+  | { readonly _tag: "ownForm" }
   | { readonly _tag: "form" }
 
 /** Today's small outline button (ScriptBlock.tsx). */
@@ -1804,16 +1804,18 @@ function buttonOf(action: BlockAction): "run" | "cancel" | "reset" | undefined {
 /**
  * The buttons `row` draws while the engine offers `actions`, labelled with
  * `words`, in today's order: the run, its stop, then a reset the engine
- * offers. The run is on too while only the block's own fields hold it
- * (`runNeedsInput`): its press shows their errors.
+ * offers and the block names. The run is on too while only the block's own
+ * fields hold it (`runNeedsInput`): its press shows their errors.
  */
 export function buttonsFor(
   // Only a form or a task has buttons a default view draws, and fields that may hold its run.
   {
     actions,
     runNeedsInput,
+    status,
     labels,
-  }: Pick<ViewOf<"form" | "task">, "actions" | "runNeedsInput"> & Pick<ViewOf<"task">, "labels">,
+  }: Pick<ViewOf<"form" | "task">, "actions" | "runNeedsInput" | "status"> &
+    Pick<ViewOf<"task">, "labels">,
   row: ActionRow,
   words: ButtonWords,
 ): ReadonlyArray<Action> {
@@ -1826,7 +1828,7 @@ export function buttonsFor(
     off: !offered.has("run") && runNeedsInput !== true,
   })
   const reset = (look: ButtonLook, shown = true): ReadonlyArray<Action> =>
-    shown && offered.has("reset")
+    shown && words.reset !== undefined && offered.has("reset")
       ? [{ label: words.reset, request: { _tag: "ResetBlock" }, look, off: false }]
       : []
   const stop = (label: string, icon?: LucideIcon): Action => ({
@@ -1840,14 +1842,15 @@ export function buttonsFor(
       return [
         run(OUTLINE),
         ...(row.runsProcess || offered.has("cancel") ? [stop("Stop", Square)] : []),
-        ...reset(QUIET, row.ended),
+        ...reset(QUIET, status._tag === "Done" || status._tag === "Failed"),
       ]
-    case "ownForm":
+    case "ownForm": {
+      const startOver = reset(OUTLINE, status._tag === "Done")
       return [
-        run({ variant: "default", size: "sm" }),
+        ...(startOver.length === 0 ? [run({ variant: "default", size: "sm" })] : startOver),
         ...(offered.has("cancel") ? [stop("Cancel")] : []),
-        ...reset(QUIET, row.ended),
       ]
+    }
     case "form":
       return [run({ variant: "default", size: "default" }), ...reset(OUTLINE)]
     default: {
@@ -1924,7 +1927,7 @@ function TaskView({
       {blockers}
       {view === undefined ? null : view.question === undefined ? (
         <Actions
-          buttons={buttonsFor(view, row, { ...LABELS.task, run }).flatMap((button) =>
+          buttons={buttonsFor(view, row, { run, reset: view.labels?.reset }).flatMap((button) =>
             runButtonFor(button, offer),
           )}
           act={act}

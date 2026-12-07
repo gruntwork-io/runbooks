@@ -2444,12 +2444,12 @@ describe("a task's default view", () => {
     const shown = (
       status: Record<string, unknown>,
       actions: string[],
-      labels: Record<string, unknown> | undefined = RESETTABLE,
+      labels: Record<string, unknown> | null = RESETTABLE,
     ) =>
       rowOf(
         page(
           followingViews(
-            view("setup", status, { actions, ...(labels === undefined ? {} : { labels }) }),
+            view("setup", status, { actions, ...(labels === null ? {} : { labels }) }),
           ),
           placed({ id: "setup", effects: ["process"] }),
         ),
@@ -2477,7 +2477,7 @@ describe("a task's default view", () => {
     // A block that names none has none, whatever its run did and whatever holds its Run now.
     const plain = { run: "Run", running: "Running" }
     for (const ended of [passed, warned, failed])
-      for (const labels of [plain, undefined])
+      for (const labels of [plain, null])
         for (const actions of [["run", "reset"], ["reset"]])
           expect(labelsOf(shown(ended, actions, labels))).toEqual(["Run", "Stop"])
 

@@ -47,6 +47,14 @@ export type MachineEffect = typeof MachineEffect.Type
  * done with a warning says the frame's own words. Its run button is drawn
  * at the window's small size unless `size` says `default`, the kit's
  * default size, one step larger, as Template's Generate is.
+ *
+ * `reset` is the words of the button that sends the engine's reset once a
+ * run has ended, and the window draws it only while the engine offers a
+ * reset. A task with no form of its own draws it as a quiet button after
+ * its stop, once a run has ended, done or failed, as Command's "Reset". One
+ * with a form of its own draws it as an outline button in place of its run
+ * once it is done, as GitClone's "Clone again". A block without it draws no
+ * such button, and the engine's reset stays what an agent or the CLI can do.
  */
 export const TaskLabels = Schema.Struct({
   run: Schema.String,
@@ -54,6 +62,7 @@ export const TaskLabels = Schema.Struct({
   again: Schema.optionalKey(Schema.String),
   done: Schema.optionalKey(Schema.String),
   size: Schema.optionalKey(Schema.Literal("default")),
+  reset: Schema.optionalKey(Schema.String),
 })
 export type TaskLabels = typeof TaskLabels.Type
 
