@@ -10,10 +10,11 @@
  * of Rust 1.100), except printable ASCII and U+FF9E and U+FF9F. Each of those
  * is a Unicode property a regular expression can name, so the rule is Rust's
  * own, with one difference: the tables are the JavaScript runtime's, not
- * Rust's. A character Unicode added after the version they hold is unassigned
- * to this and assigned to Rust, which prints it (or escapes it, if it is a
- * mark) where this does the other. Rust 1.100 holds Unicode 18.0; the runtime's
- * version is `process.versions.unicode`.
+ * Rust's. Rust 1.100 holds Unicode 18.0; the runtime holds the version in
+ * `process.versions.unicode`. A character Unicode added after that version is
+ * unassigned to the runtime, so this escapes it. Rust escapes it only if it is
+ * a mark, default-ignorable or a format character, and prints it otherwise.
+ * That is the one difference left: every class Rust escapes is matched.
  */
 
 /** What Rust writes for these characters by name. */
