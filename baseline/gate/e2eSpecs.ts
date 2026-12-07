@@ -13,16 +13,15 @@
  * focused with `only`. An item that says what
  * a test in e2e/ does cites it the same way, not by a line number. Each
  * thing no test covers is one of three (`Uncovered`): a behaviour the
- * rebuild changes on purpose, which CHANGES names; work an open row of the
- * index's Follow-ups owed holds; or left, which nothing covers and no row
- * holds. The gate exits 1, naming each, while a spec has no counterpart in
- * e2e/, anything is left, or a credit or citation is stale (`faultOf`):
- * it is no assertion, its file can't be read as code, or its test is gone,
- * no longer makes it, makes it twice, or is skipped or left unrun.
+ * rebuild changes on purpose, which CHANGES names; work still owed, said
+ * in a sentence; or left, which nothing covers and nothing owes. The gate
+ * exits 1, naming each, while a spec has no counterpart in e2e/, anything
+ * is left, or a credit or citation is stale (`faultOf`): it is no
+ * assertion, its file can't be read as code, or its test is gone, no
+ * longer makes it, makes it twice, or is skipped or left unrun.
  * e2eSpecs.test.ts checks, with the unit tests, that the map names every
  * spec of the baseline's and only those, that each credit and citation
- * holds, in a spec `just app-test-e2e` runs, and that each row it cites is
- * in the index.
+ * holds, in a spec `just app-test-e2e` runs.
  */
 import { existsSync, readFileSync } from "node:fs"
 import path from "node:path"
@@ -50,9 +49,9 @@ export type OldSpec = (typeof E2E_SPECS)[number] | (typeof STEP_0_E2E_SPECS)[num
 type UncoveredKind =
   /** A behaviour the rebuild changes on purpose, as CHANGES names it. */
   | { readonly what: string; readonly change: BehaviourChange }
-  /** Work an open row of the index's Follow-ups owed holds, by words only that row has. */
-  | { readonly what: string; readonly row: string }
-  /** Nothing in e2e/ covers it, and no row holds it. */
+  /** Work still owed, said in a sentence. */
+  | { readonly what: string; readonly owed: string }
+  /** Nothing in e2e/ covers it, and nothing owes it. */
   | { readonly left: string }
 
 /**
@@ -68,11 +67,8 @@ export interface Counterpart {
   readonly uncovered?: ReadonlyArray<Uncovered>
 }
 
-/** The index of the rebuild, whose Follow-ups owed holds the rows the map cites. */
-export const INDEX = ".more9s/rebuild.md"
-
-/** The rows of the index's Follow-ups owed the map cites, each by words only it has. */
-export const ROWS = {
+/** The work still owed that the map names, each in a sentence. */
+export const OWED = {
   resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
   checkAgain: "While a credential block waits at a source, the window offers no Check again",
   markDone: "instruction mode has no Mark as done",
@@ -1079,8 +1075,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
     ],
     uncovered: [
-      { what: "gh's signed-out and install hints (:331, :367)", row: ROWS.authHelp },
-      { what: "Check again detecting again (:331)", row: ROWS.checkAgain },
+      { what: "gh's signed-out and install hints (:331, :367)", owed: OWED.authHelp },
+      { what: "Check again detecting again (:331)", owed: OWED.checkAgain },
       { what: "the ca_cert harvest (:192)", change: "caCertHarvest" },
       { what: "the glab probe's degraded auth (:294)", change: "degradedSignIn" },
       { what: "recent hosts kept across a restart (:391)", change: "recentHosts" },
@@ -1219,7 +1215,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: "await expect(run).toHaveCount(0)",
       },
     ],
-    uncovered: [{ what: "Mark step as done, and data-completed (:38-41)", row: ROWS.markDone }],
+    uncovered: [{ what: "Mark step as done, and data-completed (:38-41)", owed: OWED.markDone }],
   },
   "web/e2e/prerequisites.spec.ts": {
     covers: [
@@ -1248,7 +1244,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     uncovered: [
       {
         what: "the whole block's size kept through fail, Check again and warn (:20 watches the block's test id, its log and outputs with it): the rebuilt frame opens the log and adds the outputs below the view after a run, so the test watches the view alone",
-        row: ROWS.prerequisitesLog,
+        owed: OWED.prerequisitesLog,
       },
     ],
   },
@@ -1286,7 +1282,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         what: "typing a value in place of the chip, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
         // The chip itself is drawn now (the credits above); the value typed in its place isn't.
-        row: "the engine keeps no value a person types in place of that output",
+        owed: "the engine keeps no value a person types in place of that output",
       },
     ],
   },
@@ -1758,11 +1754,11 @@ function main(): number {
   for (const { spec, left } of verdict.left) console.log(`LEFT ${spec}: ${left}`)
   for (const stale of verdict.stale) console.log(staleLineOf(stale))
   const total = Object.keys(E2E_COUNTERPARTS).length
-  const rows = items.filter((item) => "row" in item).length
+  const owed = items.filter((item) => "owed" in item).length
   const changes = items.filter((item) => "change" in item).length
   const proofs = proofsOf(E2E_COUNTERPARTS).length
   console.log(
-    `${total} old e2e specs: ${total - verdict.withoutCounterpart.length} have a counterpart in e2e/, ${verdict.withoutCounterpart.length} have none; of what they test that e2e/ doesn't, ${verdict.left.length} left, ${rows} held by an index row, ${changes} changed on purpose; ${verdict.stale.length} of ${proofs} credits and citations stale.`,
+    `${total} old e2e specs: ${total - verdict.withoutCounterpart.length} have a counterpart in e2e/, ${verdict.withoutCounterpart.length} have none; of what they test that e2e/ doesn't, ${verdict.left.length} left, ${owed} still owed, ${changes} changed on purpose; ${verdict.stale.length} of ${proofs} credits and citations stale.`,
   )
   return exitCodeOf(verdict)
 }

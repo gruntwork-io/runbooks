@@ -1,5 +1,5 @@
 /**
- * The credential lifecycle (work product 2.6), through the engine: a toy
+ * The credential lifecycle, through the engine: a toy
  * credential block in a trusted session, its provider an in-memory script
  * that notes each call. Every test ends by checking each move the session
  * logged against `TRANSITIONS`. Tests ported from today's auth blocks keep

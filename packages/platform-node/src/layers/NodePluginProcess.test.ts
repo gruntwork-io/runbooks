@@ -857,7 +857,7 @@ describe("standard output closing", () => {
     "",
   ].join("\n")
 
-  // The index row: #636's test did not pin this kill, about 10 s after standard output closes.
+  // #636's test did not pin this kill, about 10 s after standard output closes.
   it("while the plugin ignores standard input closing too, kills its group a grace period after the session ends", async () => {
     writeFileSync(path.join(bin, BINARY), CLOSES_STDOUT_IGNORES_STDIN)
     const kill = process.kill

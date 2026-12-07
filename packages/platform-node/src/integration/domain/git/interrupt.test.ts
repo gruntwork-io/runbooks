@@ -168,7 +168,7 @@ describe("a ref lookup against a remote that never answers (real git)", () => {
   }, 30_000)
 })
 
-// #927's index row: a push had only the http stall bound.
+// A push was bounded only by git's http stall settings (#927); PUSH_DEADLINE_MS bounds it as a whole.
 describe("a push to a remote that never answers (real git)", () => {
   let tmp: string
   // GitCliClient runs git with this process's environment.
