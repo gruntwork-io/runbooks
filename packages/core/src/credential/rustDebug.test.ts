@@ -1,0 +1,48 @@
+import { describe, expect, it } from "bun:test"
+import { debugQuoted } from "./rustDebug.ts"
+
+// The expected text is what `format!("{:?}", text)` prints under Rust 1.100
+// (Unicode 18), the toolchain the credential plugins are built with. Code
+// points are numbers, so a formatter or an editor can't turn an escape into
+// the invisible character itself.
+
+const quoted = (...codes: ReadonlyArray<number>) => debugQuoted(String.fromCodePoint(...codes))
+const written = (code: number) => `"\\u{${code.toString(16)}}"`
+
+describe("debugQuoted", () => {
+  it("escapes the vowel signs that are Grapheme_Extend marks, which a general category does not name", () => {
+    // Bengali, Tamil, Malayalam, Kannada and Sinhala: letters of real text.
+    const codes = [0x09be, 0x0bbe, 0x0d3e, 0x0cc2, 0x0dcf]
+    expect(codes.map((code) => quoted(code))).toEqual(codes.map(written))
+  })
+
+  it("escapes the Hangul fillers, which are default-ignorable letters", () => {
+    const codes = [0x115f, 0x1160, 0x3164, 0xffa0]
+    expect(codes.map((code) => quoted(code))).toEqual(codes.map(written))
+  })
+
+  it("escapes combining marks, controls, format characters, white space other than the space, private use and unassigned code points", () => {
+    const codes = [
+      0x0301, 0x034f, 0x0001, 0x007f, 0x0085, 0x00a0, 0x00ad, 0x1680, 0x200b, 0x2028, 0x202e,
+      0x3000, 0xfeff, 0xe000, 0xf0000, 0x0378, 0xfffe, 0xe0001, 0xe0100, 0x10ffff,
+    ]
+    expect(codes.map((code) => quoted(code))).toEqual(codes.map(written))
+  })
+
+  it("escapes a mark in the middle of a text as well as at its start", () => {
+    expect(debugQuoted(`a${String.fromCodePoint(0x09be)}b`)).toBe('"a\\u{9be}b"')
+  })
+
+  it("keeps the halfwidth katakana marks, which Rust prints though they are Grapheme_Extend", () => {
+    expect(quoted(0xff9e, 0xff9f)).toBe(`"${String.fromCodePoint(0xff9e, 0xff9f)}"`)
+  })
+
+  it("names a quote, a backslash and the line and tab controls as Rust does, and leaves a single quote", () => {
+    expect(debugQuoted(`a"b\\c\nd\re\tf\0g'h`)).toBe(`"a\\"b\\\\c\\nd\\re\\tf\\0g'h"`)
+  })
+
+  it("keeps a space, printable ASCII, letters of other scripts and an emoji", () => {
+    const kept = `a Z~ é ${String.fromCodePoint(0x65e5, 0x672c, 0x1f600, 0x0905)}`
+    expect(debugQuoted(kept)).toBe(`"${kept}"`)
+  })
+})
