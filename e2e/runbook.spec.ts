@@ -5,7 +5,7 @@
  * block within reach whatever its markup does around it, and one nested as
  * deep as a runbook may be, or deeper.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  * Each test launches it through the shared fixture (fixtures.ts), with a
  * runbook from e2e/runbooks/.
  */
@@ -322,7 +322,7 @@ test.describe("a runbook given on the command line", () => {
     await expect
       .poll(output)
       .toContain(
-        `Runbooks could not open ${file}:\n  ${file}:3:${2 * MAX_NESTING + 1}: Nested more than ${MAX_NESTING} levels deep.`,
+        `Runbooks could not open ${file}:\n  ${file}:3:${2 * MAX_NESTING + 1}: Flatten the runbook: it may nest at most ${MAX_NESTING} levels deep.`,
       )
   })
 })

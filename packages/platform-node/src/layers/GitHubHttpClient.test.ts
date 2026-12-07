@@ -686,7 +686,7 @@ describe("GitHubHttpClient pull requests", () => {
 })
 
 // Since 0.34.0 (main's #1602) the app takes the request already open
-// from the branch, so the rebuild does too.
+// from the branch.
 describe("GitHubHttpClient.findOpenPullRequest", () => {
   const query = { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" }
   /** A pull request as GitHub lists one: open, from acme/infra's add-vpc into its main. */

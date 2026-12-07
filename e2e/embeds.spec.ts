@@ -35,7 +35,7 @@
  * The window's page makes the vetting's other attaches itself, as a page
  * with a bug, or one a script took over, could.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import http from "node:http"

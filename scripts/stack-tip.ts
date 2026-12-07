@@ -40,7 +40,7 @@ const RUN_FIELDS = "databaseId,headBranch,headSha"
  * test.yml's push branches (`on.push.branches`), the roots every stack sits
  * on: a pull request whose head is one always tests, and none is below one.
  */
-export const ROOTS: ReadonlySet<string> = new Set(["main", "rebuild/main"])
+export const ROOTS: ReadonlySet<string> = new Set(["main"])
 
 /** A job of a run, as the REST API's jobs list gives it. */
 export interface RunJob {
@@ -148,7 +148,7 @@ export type Decision =
  * Whether the run of the pull request whose head is `head` tests. It
  * doesn't when a tip above it holds its head commit (`holds`): that tip's
  * run tests it. A tip not yet restacked onto it doesn't, and a root's own
- * pull request, such as the cutover of rebuild/main into main, always tests.
+ * pull request, such as one from main into another branch, always tests.
  */
 export const decide = (
   prs: ReadonlyArray<OpenPullRequest>,

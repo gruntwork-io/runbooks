@@ -12,10 +12,10 @@
  * Ported from the old app's electron/e2e/custom-ca.spec.ts. As there, the
  * first launch opens the dialog from the Header's Menu, and the second
  * from the native menu's item. The old dialog shows the path shortened
- * (~/...); the rebuilt one shows it in full, and in full on hover too,
+ * (~/...); this app's shows it in full, and in full on hover too,
  * which is what both check.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import { X509Certificate } from "node:crypto"
 import fs from "node:fs"

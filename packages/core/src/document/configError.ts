@@ -50,9 +50,10 @@ export const RunbookErrorCode = Schema.Literals([
   "versionRequired",
   /**
    * Blocks, elements, quotes or lists nested inside one another past the
-   * depth the parser allows. Nested deeper, the engine and the window run out
-   * of stack showing the runbook, so the parser refuses it before either
-   * walks it.
+   * depth the parser allows, or an expression's `[`, `{` and `(`. Nested
+   * deeper, the engine and the window run out of stack showing the runbook,
+   * and so does the parser reading an expression, so the parser refuses it
+   * before any of them walks it.
    */
   "tooDeep",
   /** The runbook file holds more than `MAX_RUNBOOK_BYTES` (load.ts), so it is not parsed. At its first line. */
@@ -126,9 +127,11 @@ export type BlockErrorCode = typeof BlockErrorCode.Type
 export const ConfigErrorCode = Schema.Union([RunbookErrorCode, BlockErrorCode])
 export type ConfigErrorCode = typeof ConfigErrorCode.Type
 
+const RUNBOOK_ERROR_CODES: ReadonlySet<ConfigErrorCode> = new Set(RunbookErrorCode.literals)
+
 /** Whether an error refuses the whole runbook, rather than stopping one block. */
 export const refusesRunbook = (code: ConfigErrorCode): code is RunbookErrorCode =>
-  Schema.is(RunbookErrorCode)(code)
+  RUNBOOK_ERROR_CODES.has(code)
 
 /**
  * File order for errors and warnings: the runbook's own first, then those in
@@ -158,6 +161,12 @@ export class ConfigError extends Schema.TaggedError<ConfigError>()("ConfigError"
   received: Schema.optionalKey(Schema.String),
   /** The likely fix: the nearest block id or prop name. */
   suggestion: Schema.optionalKey(Schema.String),
+  /**
+   * How many errors this one counts: set only on the error that stands for
+   * the errors a document leaves out past `MAX_ERRORS`, and on no other.
+   * Its message says so for a person.
+   */
+  rest: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 }) {}
 
 /**

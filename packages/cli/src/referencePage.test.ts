@@ -94,4 +94,16 @@ describe("the command line reference page", () => {
     expect(tags).toHaveLength(CliFailure.members.length)
     expect(firstColumn(section("### Failures")).sort()).toEqual(tags.sort())
   })
+
+  it("says in `runbooks mcp --help` and on the page that --app forwards to every session the app has open", async () => {
+    const { stdout } = await runCliForTest(["mcp", "--help"], {
+      registry: TOY_REGISTRY,
+      cwd: import.meta.dirname,
+    })
+    expect(stdout.replace(/\s+/gu, " ")).toMatch(/--app[^-]*every session/u)
+    const row = section("## `runbooks mcp`")
+      .split("\n")
+      .find((line) => line.startsWith("| `--app`"))
+    expect(row).toMatch(/every session/u)
+  })
 })

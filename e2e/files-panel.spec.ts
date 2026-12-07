@@ -18,7 +18,7 @@
  * No network, no credentials: git runs with a sandboxed HOME and
  * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
  *
- * Differences from the patched baseline, for the rebuilt app alone:
+ * Differences from the patched baseline, for this app alone:
  * - each block is `#runbook-block-<id>`, the runbook is trusted through the
  *   trust prompt (`trust`), and a relaunch keeps the test's user data;
  * - a Command's run has ended well once it is Done with success (its
@@ -28,7 +28,7 @@
  *   checkout": it runs with Use This Repo, and says Done, as
  *   e2e/git-clone.spec.ts does.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"

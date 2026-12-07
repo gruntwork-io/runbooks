@@ -13,7 +13,7 @@ import {
   uninstallCliWithDialog,
 } from "./cliInstallDialogs.ts"
 
-/** An unpackaged build, as `just app-dev` and the e2e tests run it. */
+/** An unpackaged build, as `just dev` and the e2e tests run it. */
 const UNPACKAGED: CliHost = {
   platform: "darwin",
   execPath: "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",

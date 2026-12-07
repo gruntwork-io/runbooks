@@ -124,6 +124,22 @@ describe("launchArgument", () => {
     ["a folder named open, written ./open", ["Runbooks", "./open"], false, "./open"],
     ["a folder named open, after open", ["Runbooks", "open", "open"], false, "open"],
     ["the source, with an open after it", ["Runbooks", "./rb", "open"], false, "./rb"],
+    // The CLI's `--runbook` flag is no flag of the app's: it is a switch, so the source is the word after it.
+    ["the word after --runbook", ["Runbooks", "--runbook", "./rb"], false, "./rb"],
+    ["the word after open and --runbook", ["Runbooks", "open", "--runbook", "./rb"], false, "./rb"],
+    [
+      "the word after --watch and --runbook",
+      ["Runbooks", "--watch", "--runbook", "./rb"],
+      false,
+      "./rb",
+    ],
+    ["nothing in --runbook=./rb, one switch", ["Runbooks", "--runbook=./rb"], false, undefined],
+    [
+      "the word after --log-level, not the source after it",
+      ["Runbooks", "--log-level", "debug", "./rb"],
+      false,
+      "debug",
+    ],
   ]
   it.each(cases)("takes %s", (_name, argv, defaultApp, expected) => {
     expect(launchArgument(argv, defaultApp)).toBe(expected)

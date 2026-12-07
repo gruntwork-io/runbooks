@@ -173,7 +173,7 @@ function versionOf(db: DatabaseSync): number {
   const { application_id: mark } = decodeApplicationId(db.prepare("PRAGMA application_id").get())
   if (version > 0 && mark !== SESSIONS_APPLICATION_ID)
     throw new Error(
-      `It is not a sessions database this Runbooks made: its schema version is ${version}, with application id ${mark}. Today's app's sessions.db is one.`,
+      `It is not a sessions database this Runbooks made: its schema version is ${version}, with application id ${mark}. Runbooks 0.35's sessions.db is one.`,
     )
   if (version > MIGRATIONS.length)
     throw new Error(

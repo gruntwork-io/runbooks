@@ -42,7 +42,7 @@ On macOS and Linux, however you started it, Runbooks reads `PATH` again from you
 - each time its window comes to the front;
 - before each [Prerequisites](/authoring/blocks/prerequisites/) check, **Check again** too, which waits for the read.
 
-It adds the folders your login shell's `PATH` has and Runbooks' doesn't to the end of the `PATH` every script starts with. It removes and reorders none, and changes no other variable. So a tool you install in a terminal, even into a folder your profile only now puts on `PATH`, is found once you come back to Runbooks.
+It adds the folders your login shell's `PATH` has and Runbooks' doesn't to the end of the `PATH` every script starts with. It removes and reorders none, and changes no other variable. So a tool you install in a terminal, even into a folder your profile only now puts on `PATH`, is found once you come back to Runbooks. An AWS, Google Cloud or Azure sign-in block finds it too on **Check again**, which opens the block's credential provider again with `PATH` as it is then. A block that is signed in keeps the provider it has.
 
 One read runs at a time. A read asked for while one runs, by the window or by a check, starts when that one ends, and a check waits for it, so it sees what changed before you clicked. A login shell that doesn't finish within 10 seconds, or that prints more than 1 MiB, is stopped, with what its profile started. A read that is stopped or fails leaves `PATH` as it was. A Prerequisites check that waited for it says so under its block's description and in its log, and looks on the `PATH` from before; the app's log says why too.
 

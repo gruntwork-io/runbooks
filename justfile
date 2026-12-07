@@ -136,7 +136,7 @@ clean:
 # --- Test ---
 
 # Run all tests
-test: test-unit app-test-e2e gate-fixtures test-docs
+test: test-unit test-e2e test-runbooks test-docs
 
 # Run the unit tests: every bun test file in the repository but docs/'s
 # (`just test-docs` runs those) and an e2e folder's *.spec.ts, which are
@@ -149,13 +149,20 @@ test: test-unit app-test-e2e gate-fixtures test-docs
 test-unit: _no-nested-node-modules fetch-boilerplate
     mise x bun -- bun test --isolate --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'
 
-# Map each of the old app's e2e specs the baseline names to the specs in
+# Map each e2e spec of 0.35 and earlier that the baseline names to the specs in
 # e2e/ that cover it (baseline/gate/e2eSpecs.ts). Exits 1, naming each, while
 # one has no counterpart or anything it tested is left uncovered.
 gate-e2e-specs:
     mise x bun -- bun baseline/gate/e2eSpecs.ts
 
-# Run the baseline's fixtures through the rebuilt `runbooks test`, with the
+# Run every runbook's tests under testdata/ through `runbooks test`, as
+# `just gate-fixtures` runs them, with no folder: CI's Runbook Tests runs
+# the same. Each block's own runbooks, blocks/<name>/testdata/, run in the
+# unit and e2e tests.
+[doc("Run the runbook tests under testdata/ through `runbooks test`, as gate-fixtures runs them")]
+test-runbooks: gate-fixtures
+
+# Run the baseline's fixtures through `runbooks test`, with the
 # behaviour-change patches applied to a copy (baseline/gate/fixtures.ts).
 # Its credential blocks sign in through the plugins `just fetch-plugins`
 # fetches, never the fakes: it takes RUNBOOKS_FAKE_CREDENTIALS out of the
@@ -256,11 +263,11 @@ typecheck: _no-nested-node-modules
 # Run all checks (lint + format check + unused code + typecheck)
 check: lint fmt-check knip typecheck
 
-# --- The rebuilt app (packages/app-main, packages/app-renderer) ---
+# --- The app (packages/app-main, packages/app-renderer) ---
 # Built by electron.vite.app.config.ts into app-out/.
 
-# Build the rebuilt app into app-out/
-app-build:
+# Build the app into app-out/
+build:
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
 # Compile the `runbooks` CLI (packages/cli) into one executable that runs
@@ -268,13 +275,13 @@ app-build:
 # with scripts/cli/compile.ts. electron-builder's extraResources ships it in
 # the packaged app's bin folder, beside the boilerplate CLI and the plugins
 # it runs. Defaults to the host os/arch; the release cross-compiles, as
-# fetch-boilerplate takes them: `just cli-build darwin amd64`.
+# fetch-boilerplate takes them: `just compile-test-cli darwin amd64`.
 #
 # Compile the `runbooks` CLI into resources/bin/runbooks-test
-cli-build $target_os="" $target_arch="":
+compile-test-cli $target_os="" $target_arch="":
     mise x bun -- bun scripts/cli/compile.ts ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
-# The compiled CLI's file name in a bin folder (cli-build).
+# The compiled CLI's file name in a bin folder (compile-test-cli).
 runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
 
 # Run a packaged app's `runbooks`, runbooks-test in its bin folder (bin_dir,
@@ -289,45 +296,182 @@ check-packaged-cli $bin_dir:
     "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview
     env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
 
-# Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
+# Start the app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
 # It fetches the vendored boilerplate first, which Template and TemplateInline render with, and
 # the credential plugins resources/plugins.lock pins, which AwsAuth, GoogleAuth and AzureAuth sign
 # in through. Each fetch skips a file already there with its pinned hash.
 # Its arguments are the app's command line, each passed as one argument ("$@"):
-# `just app-dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
+# `just dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
 # repo's root or a URL, as the app opens the one it is launched with (launchArgument), and
-# `just app-dev --watch <path>` opens it in watch mode, which reloads it on each save
+# `just dev --watch <path>` opens it in watch mode, which reloads it on each save
 # (watchModeOf). A path that starts with `-` reads as a switch: write it as ./-x. An empty
-# argument is dropped, so `just app-dev ""` opens no runbook, as `just app-dev` does.
+# argument is dropped, so `just dev ""` opens no runbook, as `just dev` does.
 # It keeps its data in runbooks-app-dev in the temp folder ($TMPDIR, else /tmp), not in the
 # installed app's `runbooks`: there it would write into that app's data, and while that app
 # runs it would hand it its arguments and quit. `--user-data-dir=<folder>` picks another.
 [positional-arguments]
-[doc("Start the rebuilt app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
-app-dev *args: _electron-binary fetch-boilerplate fetch-plugins
+[doc("Start the app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
+dev *args: _electron-binary fetch-boilerplate fetch-plugins
     data="${TMPDIR:-/tmp}"; data="${data%/}/runbooks-app-dev"; for arg; do shift; case "$arg" in "") ;; --user-data-dir=*) data=; set -- "$@" "$arg" ;; *) set -- "$@" "$arg" ;; esac; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- ${data:+"--user-data-dir=$data"} "$@"
 
-# Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
-# vendored boilerplate first, which Template and TemplateInline render with.
-[doc("Build the rebuilt app and run its Playwright specs (e2e/)")]
-app-test-e2e: app-build fetch-boilerplate
+# Start the app in dev mode with a runbook open: `just dev-runbook <path>`
+# runs `just dev <path>`, and with no path opens the sample runbook.
+[doc("Start the app in dev mode with a runbook open, the sample runbook by default")]
+dev-runbook path="testdata/sample-runbooks/my-first-runbook": (dev path)
+
+# Build the app and run its Playwright specs (e2e/): `just build`,
+# then `just test-e2e-run`.
+[doc("Build the app and run its Playwright specs (e2e/)")]
+test-e2e: build test-e2e-run
+
+# Run the Playwright specs (e2e/) against the build already in app-out/,
+# without building it first. It fetches the vendored boilerplate first,
+# which Template and TemplateInline render with.
+[doc("Run the Playwright specs (e2e/) against the build in app-out/, without building first")]
+test-e2e-run: fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
 
-# Package the rebuilt app for this host into out/, unsigned and as a folder
-# (electron-builder --dir): app-out/, and in resources/bin the compiled CLI,
-# the boilerplate CLI and the plugins resources/plugins.lock pins, beside
-# resources/wasm. No installer, signing or notarizing: release.yml makes those.
+# Package the app for this host into out/ as a folder (electron-builder
+# --dir): app-out/, and in resources/bin the compiled CLI, the boilerplate
+# CLI and the plugins resources/plugins.lock pins, beside resources/wasm.
+# `just package` makes this host's installers, and release.yml every
+# platform's.
 # Its executable is out/linux-unpacked/runbooks on Linux and
 # out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks on Apple silicon.
-[doc("Package the rebuilt app for this host into out/, unsigned, as a folder")]
-app-package: app-build fetch-boilerplate fetch-plugins cli-build
+#
+# On macOS it then signs the app ad hoc and builds a dmg from it,
+# out/Runbooks-0.1.0-local-<arch>.dmg. electron-builder on a host with no
+# Developer ID certificate skips signing entirely, which leaves each binary
+# with only the linker's ad hoc signature and the bundles unsealed:
+# `codesign --verify --deep --strict` refuses the app ("code has no
+# resources but signature indicates they must be present"). So the app is
+# signed here, each Mach-O file before the bundle that
+# holds it (dylibs and .node addons in Frameworks, each framework's Helpers
+# and Libraries, its main binary, the framework, the helper apps, the app),
+# and the dmg is made after, so it holds the signed app. The plugin
+# binaries in Resources/bin are not signed again: their release signed and
+# notarized them, and a new signature changes the hash resources/plugins.lock
+# pins (mac.signIgnore in package.json), so they are checked after.
+# Linux and Windows stop after electron-builder.
+[doc("Package the app for this host into out/ as a folder, on macOS signed ad hoc and with a dmg")]
+package-local: build fetch-boilerplate fetch-plugins compile-test-cli
+    #!/usr/bin/env bash
+    set -euo pipefail
+
     CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --dir --publish never
 
-# Run the Playwright specs tagged @packaged against the app `just app-package`
+    if [[ "$(uname)" != "Darwin" ]]; then
+        exit 0
+    fi
+
+    ENTITLEMENTS="build/entitlements.mac.plist"
+    INHERIT_ENTITLEMENTS="build/entitlements.mac.inherit.plist"
+
+    # Sign every Mach-O file under a directory.
+    sign_mach_o_files_in() {
+        local dir="$1"
+        [ -d "$dir" ] || return 0
+        find "$dir" -type f -print0 | while IFS= read -r -d '' f; do
+            if file -b "$f" | grep -q "Mach-O"; then
+                codesign --force --sign - --timestamp=none --options runtime "$f"
+            fi
+        done
+    }
+
+    for app in out/mac*/Runbooks.app; do
+        [ -d "$app" ] || continue
+        echo "Ad-hoc signing $app"
+        frameworks_dir="$app/Contents/Frameworks"
+
+        # Loose dylibs and .node addons directly under Frameworks/
+        for f in "$frameworks_dir"/*.dylib "$frameworks_dir"/*.node; do
+            [ -f "$f" ] && codesign --force --sign - --timestamp=none --options runtime "$f"
+        done
+
+        # Framework bundles: Helpers/ and Libraries/, then the main binary, then the bundle.
+        for fw in "$frameworks_dir"/*.framework; do
+            [ -d "$fw" ] || continue
+            versions="$fw/Versions/A"
+            fw_name="$(basename "$fw" .framework)"
+
+            sign_mach_o_files_in "$versions/Helpers"
+            sign_mach_o_files_in "$versions/Libraries"
+
+            if [ -f "$versions/$fw_name" ]; then
+                codesign --force --sign - --timestamp=none --options runtime "$versions/$fw_name"
+            fi
+            codesign --force --sign - --timestamp=none --options runtime "$fw"
+        done
+
+        # Helper apps
+        for helper in "$frameworks_dir"/*.app; do
+            [ -d "$helper" ] || continue
+            helper_name="$(basename "$helper" .app)"
+            if [ -f "$helper/Contents/MacOS/$helper_name" ]; then
+                codesign --force --sign - --timestamp=none --options runtime \
+                    --entitlements "$INHERIT_ENTITLEMENTS" \
+                    "$helper/Contents/MacOS/$helper_name"
+            fi
+            codesign --force --sign - --timestamp=none --options runtime \
+                --entitlements "$INHERIT_ENTITLEMENTS" "$helper"
+        done
+
+        # The app
+        codesign --force --sign - --timestamp=none --options runtime \
+            --entitlements "$ENTITLEMENTS" "$app"
+
+        echo "Verifying $app"
+        codesign --verify --deep --strict --verbose=2 "$app"
+        "{{just_executable()}}" check-plugins "" "$app/Contents/Resources/bin"
+
+        # The dmg, from the signed app
+        arch_suffix="$(basename "$(dirname "$app")")"   # mac-arm64 | mac
+        case "$arch_suffix" in
+            mac-arm64) arch="arm64" ;;
+            mac)       arch="x64"   ;;
+            *)         arch="${arch_suffix#mac-}" ;;
+        esac
+        dmg_out="out/Runbooks-0.1.0-local-${arch}.dmg"
+        rm -f "$dmg_out"
+
+        staging="$(mktemp -d)"
+        cp -R "$app" "$staging/"
+        ln -s /Applications "$staging/Applications"
+        hdiutil create -volname "Runbooks" -srcfolder "$staging" \
+            -ov -format UDZO "$dmg_out" >/dev/null
+        rm -rf "$staging"
+        echo "Built $dmg_out"
+    done
+
+# Build this host's installers into out/ with electron-builder, as
+# release.yml builds that platform's: a dmg and a zip for this Mac's arch
+# (--mac --arm64 or --mac --x64), an AppImage and a deb for Linux x64
+# (--linux), or an nsis installer for Windows x64 (--win). It builds the
+# app, fetches the boilerplate CLI and the plugins, and compiles the CLI
+# for this host first, as package-local does. It passes no signing or
+# notarizing secret: electron-builder signs only with an identity it finds
+# itself (one in the macOS keychain, or CSC_LINK in the environment) and
+# otherwise builds unsigned. `--publish never`: it uploads nothing. The
+# release builds no installer for another host, so neither does this: it
+# exits 1, naming the host, on Linux or Windows on arm64.
+[doc("Build this host's installers into out/, unsigned unless a signing identity is set")]
+package: build fetch-boilerplate fetch-plugins compile-test-cli
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{os()}}-{{arch()}}" in
+        macos-aarch64) target=(--mac --arm64) ;;
+        macos-x86_64) target=(--mac --x64) ;;
+        linux-x86_64) target=(--linux) ;;
+        windows-x86_64) target=(--win) ;;
+        *) echo "[package] release.yml builds installers for macOS on arm64 and x64, and Linux and Windows on x64, not {{os()}} on {{arch()}}" >&2; exit 1 ;;
+    esac
+    mise x node -- npx electron-builder "${target[@]}" --publish never
+
+# Run the Playwright specs tagged @packaged against the app `just package-local`
 # packaged (e2e/playwright.packaged.config.ts). It doesn't package the app
 # itself: on Linux, Chromium's sandbox needs the package's chrome-sandbox
 # owned by root with mode 4755 first, as CI's Packaged E2E Tests sets it
 # between the two. `just check-packaged-cli` runs the package's CLI.
-[doc("Run the specs tagged @packaged against the app app-package packaged")]
-app-test-e2e-packaged:
+[doc("Run the specs tagged @packaged against the app `just package-local` packaged")]
+test-e2e-packaged:
     mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts

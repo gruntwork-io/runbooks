@@ -31,6 +31,7 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import * as markdownModule from "../document/markdown.ts"
+import { MAX_BLOCK_MARKDOWN_CHARS } from "../document/markdown.ts"
 import * as showWhenModule from "../domain/boilerplate/showWhen.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
@@ -4828,6 +4829,50 @@ describe("an agent's run awaiting approval", () => {
       database,
       AGENTS,
     )
+  })
+})
+
+// A task's instruction is built for every view of the block, and its steps of text are the block's
+// words with the values it reads: a tree is up to 23 times the size of its text.
+describe("an instruction's text", () => {
+  /** A `<Show>`, whose instruction is `region=` and the default of the form it reads: `length` characters. */
+  const showing = (value: string) =>
+    [
+      withFields('<Form id="config">', [
+        "- name: region",
+        "  type: string",
+        `  default: "${value}"`,
+      ]),
+      '<Show id="show" command="none" inputsId="config" />',
+    ].join("\n\n")
+  const stepOf = (runbook: string) =>
+    withEngine(
+      runbook,
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const view = yield* rb.task("show")
+        return { step: view.instruction?.[0], size: JSON.stringify(view).length }
+      }),
+    )
+
+  it("is drawn as markdown up to 1,000 characters, and as its text past them, with no tree", async () => {
+    const said = "region=".length
+    const upTo = "a".repeat(MAX_BLOCK_MARKDOWN_CHARS - said)
+    expect((await stepOf(showing(upTo))).step).toEqual({
+      kind: "text",
+      markdown: `region=${upTo}`,
+      tree: expect.anything(),
+    })
+    const over = `${upTo}a`
+    const { step } = await stepOf(showing(over))
+    expect(step).toEqual({ kind: "text", markdown: `region=${over}` })
+    expect(step).not.toHaveProperty("tree")
+  })
+
+  it("makes a view the size of the text for 100,000 characters of emphasis", async () => {
+    const { size } = await stepOf(showing("*a* ".repeat(25_000)))
+    expect(size).toBeLessThan(110_000)
   })
 })
 

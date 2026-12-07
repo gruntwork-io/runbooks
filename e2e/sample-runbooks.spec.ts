@@ -10,8 +10,8 @@
  * demo1, demo3, markdown-only-full and my-first-runbook open in place: the
  * app writes nothing in a runbook's folder. demo2, homepage-demo and
  * next-app open as copies with their baseline/behaviour-changes patches
- * applied (`patchedTestdata`), as the tree holds them once the rebuilt app
- * replaces today's.
+ * applied (`patchedTestdata`): the runbooks as this app needs them, with
+ * the behaviour changes since 0.35 and earlier.
  *
  * What needs a forge or a tool a machine may lack is shown, not run:
  * demo2's gh and mise, and its Commands that create the repository and the
@@ -22,7 +22,7 @@
  * to a local bare repository: no network, and git reads no config of the
  * person's.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"

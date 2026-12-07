@@ -18,7 +18,7 @@
  * switches between saved sessions, are sessions.spec.ts's, ported from
  * today's electron/e2e/sessions.spec.ts.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
