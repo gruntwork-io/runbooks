@@ -4,6 +4,9 @@ import { AZURE_FAKE } from "./fake.ts"
 
 // What the Azure fake answers to a call a block never sends, or to a value
 // it never builds, in the words of the Azure plugin's refusals.
+// The refusal texts that are the plugin's are copied from its source at
+// runbooks-plugins 6cb860a: crates/credential-azure/src/{cloud,params,plugin}.rs and
+// crates/transport/src/{plugin,serve}.rs.
 
 const invalid = (message: string) => ({ kind: "invalidParams", message })
 const refused = async (answer: Promise<FakeAnswer>) => refusalOf(await answer)

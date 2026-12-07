@@ -41,6 +41,8 @@ import { ADMIN_SCOPE, GOOGLE_FAKE, type GcloudMachine, googleFake } from "./fake
 // Google provider, as a window drives it: the real parser and session,
 // over an in-memory file system, with each call the engine makes of the
 // provider recorded.
+// The refusal texts that are the plugin's are copied from its source at
+// runbooks-plugins 6cb860a: crates/credential-google/src/{files,oauth,plugin,session,settings}.rs.
 
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = { ...TOY_REGISTRY, GoogleAuth: googleAuth }

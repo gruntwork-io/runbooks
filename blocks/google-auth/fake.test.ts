@@ -4,6 +4,8 @@ import { GOOGLE_FAKE, googleFake } from "./fake.ts"
 
 // What the Google fake answers to a call a block never sends, in the words
 // of the Google plugin's refusals.
+// The refusal texts that are the plugin's are copied from its source at
+// runbooks-plugins 6cb860a: crates/credential-google/src/{files,oauth,plugin,session,settings}.rs.
 
 const invalid = (message: string) => ({ kind: "invalidParams", message })
 const refused = async (answer: Promise<FakeAnswer>) => refusalOf(await answer)
