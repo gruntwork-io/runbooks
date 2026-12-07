@@ -3078,6 +3078,34 @@ describe("AzureAuth, signing in to the tenant it pins by its domain, which wants
       chosen: { tenant: { id: FABRIKAM } },
     })
   })
+
+  it("refuses a Tenant ID typed in the tab that names the tenant by its id, as the plugin does, and stays signed out", async () => {
+    const view = await trusted(PINNED, (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* act(s, "azure", {
+          _tag: "SignIn",
+          method: "cli",
+          fields: redacted({ tenantId: FABRIKAM }),
+        })
+        return yield* viewWhen(
+          s,
+          "azure",
+          asCredential,
+          (seen) =>
+            seen.credential?._tag === "ChoosingTarget" ||
+            (seen.credential?._tag === "SignedOut" && "lastError" in seen.credential),
+        )
+      }),
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: {
+        kind: "pinMismatch",
+        message: `The block pins tenant fakefabrikam.onmicrosoft.com, but the Tenant ID field says ${FABRIKAM}.`,
+      },
+    })
+  })
 })
 
 describe("AzureAuth's picker, when the tenant it chose wants the person", () => {

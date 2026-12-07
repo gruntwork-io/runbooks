@@ -1337,6 +1337,55 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(result[0]?.status).toBe("reachable")
   })
 
+  describe("with a sign-in field that names the tenant, as the plugin's Tenant ID does", () => {
+    /** A script whose browser tab has the field. */
+    const FIELDED: FakeScript = {
+      ...tenantsScript({ field: "tenantId" }),
+      methods: [
+        ...FAKE_SCRIPT.methods,
+        {
+          name: "named",
+          label: "Named",
+          fields: [{ name: "tenantId", label: "Tenant ID", required: false, secret: false }],
+          prompts: ["waiting"],
+          signsInAs: "fake-browser-token-0001",
+        },
+      ],
+    }
+    /** What a sign-in answers to the field `typed`, with the block pinning `pin`. */
+    const answer = (pin: string, typed: string) =>
+      withFake(
+        (provider) =>
+          Effect.map(
+            Effect.result(
+              signIn(
+                provider,
+                "named",
+                { tenantId: typed },
+                { pins: { tenant: pin }, requirements: [] },
+              ),
+            ),
+            (result) => (Result.isFailure(result) ? result.failure : "signed in"),
+          ),
+        { script: FIELDED },
+      )
+
+    it("refuses a field that names another tenant than the pin, naming both, and a domain for the tenant the pin names by its id", async () => {
+      expect(await answer("billing.example", BILLING)).toMatchObject({
+        kind: "pinMismatch",
+        message: `The block pins tenant billing.example, but the Tenant ID field says ${BILLING}.`,
+      })
+      expect(await answer(BILLING, "billing.example")).toMatchObject({ kind: "pinMismatch" })
+      expect(await answer(BILLING, HOME)).toMatchObject({ kind: "pinMismatch" })
+    })
+
+    it("takes a field that names the tenant the pin does, in either case, and one left blank", async () => {
+      expect(await answer("billing.example", "Billing.Example")).toBe("signed in")
+      expect(await answer(BILLING, BILLING.toUpperCase())).toBe("signed in")
+      expect(await answer("billing.example", " ")).toBe("signed in")
+    })
+  })
+
   it("loses its sign-in with a signInTo given up, as the plugin's process ends with it", async () => {
     const result = await withFake(
       (provider) =>
