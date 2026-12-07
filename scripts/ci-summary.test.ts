@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 
 /**
@@ -252,5 +253,56 @@ describe("Packaged E2E Tests in test.yml", () => {
         step: at(step, "name"),
         continueOnError: undefined,
       })
+  })
+})
+
+describe("The boilerplate pins in test.yml", () => {
+  const root = path.join(import.meta.dir, "..")
+  const cli = at(
+    JSON.parse(readFileSync(path.join(root, "resources/boilerplate.lock"), "utf8")),
+    "cli",
+  )
+  /** Each platform resources/boilerplate.lock pins a CLI for. */
+  const pinned = Object.keys(isRecord(cli) ? cli : {}).sort()
+
+  it("are each fetched by a job, so a bad pin fails the pull request that makes it, not the release", () => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "boilerplate-pins-"))
+    try {
+      const log = path.join(scratch, "just.log")
+      const just = path.join(scratch, "just")
+      writeFileSync(just, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "$JUST_LOG"\n`)
+      chmodSync(just, 0o755)
+      const failed: string[] = []
+      const fetched: string[] = []
+      const jobs = at(workflow, "jobs")
+      for (const [name, job] of Object.entries(isRecord(jobs) ? jobs : {})) {
+        const steps = at(job, "steps")
+        for (const step of Array.isArray(steps) ? steps : []) {
+          const command = at(step, "run")
+          if (typeof command !== "string" || !/\bjust fetch-boilerplate\b/u.test(command)) continue
+          rmSync(log, { force: true })
+          // As the runner runs it: `just` records what it was asked, and jq is the runner's.
+          const result = Bun.spawnSync(["bash", "-e", "-c", command], {
+            cwd: root,
+            env: { PATH: `${scratch}:${process.env.PATH ?? "/usr/bin:/bin"}`, JUST_LOG: log },
+            stdout: "pipe",
+            stderr: "pipe",
+          })
+          if (result.exitCode !== 0) failed.push(`${name}: ${result.stderr.toString()}`)
+          const asked = existsSync(log) ? readFileSync(log, "utf8") : ""
+          for (const line of asked.split("\n")) {
+            const [recipe, os, arch] = line.split(" ")
+            if (recipe !== "fetch-boilerplate") continue
+            // With no os and arch it fetches the runner's: Linux on amd64.
+            const host = at(job, "runs-on") === "ubuntu-latest" ? "linux-amd64" : "unknown"
+            fetched.push(os === undefined ? host : `${os}-${arch}`)
+          }
+        }
+      }
+      expect(failed).toEqual([])
+      expect([...new Set(fetched)].sort()).toEqual(pinned)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 })
