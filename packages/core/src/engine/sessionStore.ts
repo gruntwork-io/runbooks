@@ -1,5 +1,5 @@
 /**
- * The session store (work product 2.8): what a session saves, so a person
+ * The session store: what a session saves, so a person
  * who closes the app and opens the same runbook again finds it as they left
  * it, and what a resumed session may take back.
  *

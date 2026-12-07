@@ -267,7 +267,7 @@ describe("citations of rulings, decisions, reviews and audits", () => {
     expect(performance.now() - started).toBeLessThan(1_000)
   })
 
-  it("aren't written in any tracked file outside the index: say the reason instead", () => {
+  it("aren't written in any tracked file: say the reason instead", () => {
     const found = trackedText(REPO)
       .filter(([file]) => !LEFT_OUT(file))
       .flatMap(([file, text]) => citationsIn(text).map((line) => `${file}:${line}`))
