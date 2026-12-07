@@ -19,7 +19,10 @@
  * name; the pull request opened, its outputs and what origin got; then a
  * second run with the same branch, which adds the new commit to the open
  * request, which GitHub's list of open requests from the branch gives, and
- * ends with its outputs. And the GitLab alias's form and button.
+ * ends with its outputs. And the GitLab alias's form and button. Along the
+ * way, the disclosure "What files will be committed?" after Customize
+ * commit: not drawn while the block waits, then what the change comes to,
+ * the commit the first run made, and the second change on top of it.
  *
  * Then the Labels field, on a page the test writes with a GitHubAuth signed in
  * to under Other instance… with a typed token (`gitAuthId`): the typed list
@@ -43,6 +46,9 @@ import { filesHolding, secretsIn } from "./secrets.ts"
 
 const testdata = (name: string) =>
   path.join(import.meta.dirname, "..", "blocks", "git-pull-request", "testdata", name)
+
+/** What a test waits for a summary that is asked for again every 3 seconds, with time for the answer. */
+const POLLED = 15_000
 
 /** The fake token the runbook's `github` gives. */
 const TOKEN = "fake-token-for-the-stand-in"
@@ -180,6 +186,10 @@ test.describe("GitPullRequest in the window", () => {
       await expect(pr.getByRole("textbox", { name: "Branch Name" })).toHaveValue("add-vpc")
       // pr waits for the change it carries.
       await expect(pr.getByText("Waiting for:")).toBeVisible()
+      // The summary of what it will commit is not drawn while it waits.
+      const summary = pr.locator('[data-section-slot="Customize commit"]')
+      const disclosure = summary.getByRole("button", { name: "What files will be committed?" })
+      await expect(disclosure).toHaveCount(0)
 
       await run("origin")
       await block("infra")
@@ -188,6 +198,14 @@ test.describe("GitPullRequest in the window", () => {
       await run("infra", "Clone")
       await run("change")
       await run("github")
+
+      // Ready, the summary is there, folded; opened, it says the change's one file and its line.
+      await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+      await disclosure.click()
+      await expect(summary).toContainText(
+        "This pull request will commit 1 file (+1, \u22120) from the Changed files tab in the workspace panel. Review your changes there before creating the pull request.",
+      )
+      await expect(summary).not.toContainText("It will also include")
 
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
@@ -235,7 +253,18 @@ test.describe("GitPullRequest in the window", () => {
 
       // Running it again with the same branch adds the new commit to the open
       // request, which the block then gives, as today's app does.
+      // The change is committed: what is left is the commit the branch has that main hasn't, within the poll's 3 seconds.
+      await expect(summary).toContainText(
+        "There are no uncommitted file changes. This pull request will include the 1 commit already on this branch that the base branch does not have.",
+        { timeout: POLLED },
+      )
       await run("more")
+      await expect(summary).toContainText("This pull request will commit 1 file (+1, \u22120)", {
+        timeout: POLLED,
+      })
+      await expect(summary).toContainText(
+        "It will also include the 1 commit already on this branch that the base branch does not have.",
+      )
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
       await expect(pr).toHaveAttribute("data-outcome", "success")

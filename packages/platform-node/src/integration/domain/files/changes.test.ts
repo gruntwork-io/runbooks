@@ -4,7 +4,7 @@ import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Layer, Schema } from "effect"
-import { readRepositoryChanges } from "@runbooks/core/domain/files/changes"
+import { readRepositoryChanges, repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import { LIMITS, RepositoryChanges } from "@runbooks/core/protocol"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
@@ -63,29 +63,30 @@ afterEach(() => {
 /** The arguments of each git the read runs. */
 const spawned: Array<ReadonlyArray<string>> = []
 
-/** The repository's changes, read with real git and the real filesystem. */
-const reading = Effect.suspend(() => readRepositoryChanges(at("repo"))).pipe(
-  Effect.provide(
-    Layer.merge(
-      NodeFileSystemLive,
-      GitCliClientLive.pipe(
-        Layer.provide(
-          Layer.effect(
-            ProcessSpawner,
-            Effect.gen(function* () {
-              const inner = yield* ProcessSpawner
-              return {
-                spawn: (command: string, args: string[], options?: SpawnOptions) => {
-                  if (command === "git") spawned.push(args)
-                  return inner.spawn(command, args, options)
-                },
-              }
-            }),
-          ).pipe(Layer.provide(ChildProcessSpawnerLive)),
-        ),
-      ),
+/** Real git, each git noted in `spawned`, and the real filesystem. */
+const realGit = Layer.merge(
+  NodeFileSystemLive,
+  GitCliClientLive.pipe(
+    Layer.provide(
+      Layer.effect(
+        ProcessSpawner,
+        Effect.gen(function* () {
+          const inner = yield* ProcessSpawner
+          return {
+            spawn: (command: string, args: string[], options?: SpawnOptions) => {
+              if (command === "git") spawned.push(args)
+              return inner.spawn(command, args, options)
+            },
+          }
+        }),
+      ).pipe(Layer.provide(ChildProcessSpawnerLive)),
     ),
   ),
+)
+
+/** The repository's changes, read with real git and the real filesystem. */
+const reading = Effect.suspend(() => readRepositoryChanges(at("repo"))).pipe(
+  Effect.provide(realGit),
 )
 const read = () => Effect.runPromise(reading)
 
@@ -195,5 +196,49 @@ describe("reading a repository's changed files with real git", () => {
     const failed = await Effect.runPromise(Effect.flip(reading))
     expect(failed._tag).toBe("RepositoryUnreadable")
     expect(failed.message).toStartWith(`git could not list the changes in ${at("repo")}`)
+  })
+})
+
+describe("summarizing a repository's changes with real git", () => {
+  const summarize = (base: string | undefined) =>
+    Effect.runPromise(
+      Effect.suspend(() => repositoryChangeSummary(at("repo"), base)).pipe(Effect.provide(realGit)),
+    )
+  /** A commit of `file` on the branch `work`, which main doesn't have. */
+  const commit = (file: string) => {
+    nodeFs.writeFileSync(at("repo", file), `${file}\n`)
+    git("add", file)
+    git("commit", "-q", "-m", file)
+  }
+
+  it("counts the files and lines the commit would carry, names a repository of its own it leaves out, and counts the commits the branch has that main hasn't", async () => {
+    git("switch", "-q", "-c", "work")
+    commit("a.txt")
+    commit("b.txt")
+    nodeFs.writeFileSync(at("repo", "main.tf"), MAIN_TF.replace("us-east-1", "eu-west-1"))
+    nodeFs.writeFileSync(at("repo", "new.txt"), "one\ntwo\n")
+    nodeFs.rmSync(at("repo", "old.txt"))
+    // A repository of its own, which git lists as one folder, and the run does not commit.
+    nodeFs.mkdirSync(at("repo", "vendor", "lib"), { recursive: true })
+    nodeFs.writeFileSync(at("repo", "vendor", "lib", "x.txt"), "x\n")
+    execFileSync("git", ["init", "-q"], { cwd: at("repo", "vendor", "lib"), stdio: "pipe" })
+    expect(await summarize("main")).toEqual({
+      files: 3,
+      counted: 3,
+      // main.tf +1 -1, new.txt +2, old.txt -1.
+      additions: 3,
+      deletions: 2,
+      nested: ["vendor/lib"],
+      nestedCount: 1,
+      ahead: 2,
+    })
+  })
+
+  it("counts no commits for a base git has no branch for, or none", async () => {
+    git("switch", "-q", "-c", "work")
+    commit("a.txt")
+    expect(await summarize("nope")).toMatchObject({ files: 0, ahead: 0 })
+    expect(await summarize(undefined)).toMatchObject({ files: 0, ahead: 0 })
+    expect(await summarize("main")).toMatchObject({ files: 0, ahead: 1 })
   })
 })
