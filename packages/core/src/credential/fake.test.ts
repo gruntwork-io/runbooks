@@ -1320,6 +1320,23 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(result[0]?.status).toBe("reachable")
   })
 
+  it("signs a browser sign-in in to a tenant it pins by its domain, which then wants no more", async () => {
+    const result = await withFake(
+      (provider) =>
+        Effect.gen(function* () {
+          yield* signIn(
+            provider,
+            "browser",
+            {},
+            { pins: { tenant: "billing.example" }, requirements: [] },
+          )
+          return yield* reach(provider, [BILLING])
+        }),
+      { script: TENANTS },
+    )
+    expect(result[0]?.status).toBe("reachable")
+  })
+
   it("loses its sign-in with a signInTo given up, as the plugin's process ends with it", async () => {
     const result = await withFake(
       (provider) =>

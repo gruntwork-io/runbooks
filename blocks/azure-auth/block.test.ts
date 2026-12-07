@@ -3053,6 +3053,33 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
   })
 })
 
+describe("AzureAuth, signing in to the tenant it pins by its domain, which wants the person", () => {
+  const PINNED =
+    '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} tenantId="fakefabrikam.onmicrosoft.com" />'
+
+  it("is signed in by the Azure CLI tab, which signs in to that tenant, so the person goes on to its subscriptions", async () => {
+    const view = await trusted(PINNED, (s) =>
+      Effect.gen(function* () {
+        yield* once(s, "azure", "SignedOut")
+        yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+        return yield* viewWhen(
+          s,
+          "azure",
+          asCredential,
+          (seen) =>
+            seen.credential?._tag === "ChoosingTarget" ||
+            (seen.credential?._tag === "SignedOut" && "lastError" in seen.credential),
+        )
+      }),
+    )
+    expect(view.credential).toMatchObject({
+      _tag: "ChoosingTarget",
+      level: { name: "subscription" },
+      chosen: { tenant: { id: FABRIKAM } },
+    })
+  })
+})
+
 describe("AzureAuth's picker, when the tenant it chose wants the person", () => {
   const CLI = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />'
   /** The fake's script with the sign-in to a tenant waiting for the person, who never finishes it. */
