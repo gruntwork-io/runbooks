@@ -60,6 +60,24 @@
  * names a cloud (the plugin gives the cloud `az` is in), and gives a run
  * none of the other Azure names: no AZURE_CONFIG_DIR, ARM_USE_CLI or
  * AZURE_AUTH_TYPE.
+ *
+ * It also answers differently from the plugin where:
+ *
+ * - The plugin lower-cases a pinned domain in what detect and signIn answer
+ *   (an interaction's id, a refusal's words); the fake keeps it as written.
+ * - A Tenant ID typed with no pin signs `az` in to that tenant, so the
+ *   plugin's `reach` then says it is reachable; the fake records a sign-in
+ *   to a tenant only where the block pins it, so `reach` still says needsMfa.
+ * - For a domain pin of another tenant that wants MFA, the plugin says az
+ *   could not get a token for the tenant without signing in again, with az's
+ *   words (AADSTS50076) in brackets; the fake says the sign-in holds no
+ *   account there.
+ * - When the login's default tenant wants MFA, the plugin's `first_token`
+ *   falls back to another tenant the login holds, answers found, and signs
+ *   in with a warning; the fake refuses with interactionRequired.
+ * - The plugin refuses with pinMismatch a subscription pin that is not in
+ *   the pinned tenant or the login's own; the fake takes a subscription
+ *   from any tenant.
  */
 import type { FakeScript } from "@runbooks/core/credential/fake"
 
