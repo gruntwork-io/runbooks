@@ -26,7 +26,12 @@ import {
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { installDom } from "@runbooks/ui/test-dom"
 import { blocksIn, type HostileDocument, hostileDocuments, INVISIBLE, RUNBOOK } from "./hostile.ts"
-import { hostileProviders, PROVIDER_LABELS } from "./hostileProvider.ts"
+import {
+  type Hostility,
+  hostileProviders,
+  PROVIDER_LABELS,
+  TOOL_LABELS,
+} from "./hostileProvider.ts"
 
 // Every block of the registry, opened in the window with a runbook that
 // hides characters in each text the block takes (hostile.ts), through the
@@ -251,7 +256,7 @@ function shownIn(box: Element): string {
 function drawn(
   document: HostileDocument,
   instructionMode: boolean,
-  providerText = false,
+  provider?: Hostility,
 ): Promise<{ raw: ReadonlyArray<string>; shown: string }> {
   const files = testFileSystem({ ...document.files }, ["/rb", ...document.folders])
   // Each task runs twice, a failure and then an end that writes its outputs: `exit` is what the next spawn does.
@@ -281,7 +286,7 @@ function drawn(
     appVersion: "0.31.0",
     workingFolders: "/rb",
     stateFolders: "/state",
-    processEnvironment: providerText ? LOGIN_ENVIRONMENT : {},
+    processEnvironment: provider === "words" ? LOGIN_ENVIRONMENT : {},
   }).pipe(
     Layer.provideMerge(testSettingsStore({ agentAccess: false, instructionMode })),
     Layer.provideMerge(makeTestBoilerplate()),
@@ -292,8 +297,8 @@ function drawn(
       Layer.succeed(ProcessSpawner, checkingBash(scripts.spawner, prints, ending)),
     ),
     Layer.provide(
-      providerText
-        ? hostileProviders(fakeCredentialProviders(fakeScripts))
+      provider !== undefined
+        ? hostileProviders(fakeCredentialProviders(fakeScripts), provider)
         : fakeCredentialProviders(fakeScripts),
     ),
     Layer.provide(testSessionStore({ database: memorySessionDatabase() })),
@@ -333,7 +338,8 @@ function drawn(
         OUTPUT_LABEL,
         ...PLAN_LABELS,
         PATH_LABEL,
-        ...(providerText ? PROVIDER_LABELS : []),
+        ...(provider === "words" ? PROVIDER_LABELS : []),
+        ...(provider === "missingTool" ? TOOL_LABELS : []),
       ]
       const scan = (phase: string) => {
         for (const place of rawIn(body, labels)) raw.add(`${phase}: ${place}`)
@@ -350,7 +356,7 @@ function drawn(
         )
       yield* settle
       scan("the page")
-      if (providerText) {
+      if (provider === "words") {
         // A sign-in block that found a login asks to use it: the card it shows after draws the same identity again.
         for (const use of buttons(/^Use this login$/u)) {
           yield* Effect.promise(() => user.click(use))
@@ -447,9 +453,9 @@ function drawn(
 }
 
 /** What the window draws of `document` in each mode: the page, and instruction mode, which says each block's condition and shows its script. */
-async function drawnInBothModes(document: HostileDocument, providerText = false) {
-  const page = await drawn(document, false, providerText)
-  const instructions = await drawn(document, true, providerText)
+async function drawnInBothModes(document: HostileDocument, provider?: Hostility) {
+  const page = await drawn(document, false, provider)
+  const instructions = await drawn(document, true, provider)
   return {
     raw: [
       ...page.raw.map((place) => `the page: ${place}`),
@@ -554,12 +560,12 @@ describe("a runbook that hides characters in every text a block takes", () => {
 /** The blocks whose fixture the guard opened with a provider whose text hides characters, and the labels of that text it saw drawn. */
 const drewProviderText = new Map<string, ReadonlyArray<string>>()
 
-describe("a sign-in block whose provider's text hides characters", () => {
-  // The providers here are the fake plugins' (blocks/fakes.ts): a provider served in process, such as GitAuth's, has none.
-  const signIns = documents.filter(
-    ({ block }) => block.class === "credential" && Object.hasOwn(fakeScripts, block.provider),
-  )
+// The providers here are the fake plugins' (blocks/fakes.ts): a provider served in process, such as GitAuth's, has none.
+const signIns = documents.filter(
+  ({ block }) => block.class === "credential" && Object.hasOwn(fakeScripts, block.provider),
+)
 
+describe("a sign-in block whose provider's text hides characters", () => {
   it("has a sign-in block to open", () => {
     expect(signIns.map(({ block }) => block.name)).toEqual(
       expect.arrayContaining(["AwsAuth", "AzureAuth", "GoogleAuth"]),
@@ -570,7 +576,7 @@ describe("a sign-in block whose provider's text hides characters", () => {
     "draws none of $name's provider's principal, targets, warnings, choices or rows with a character a reader doesn't see as it is",
     async (document) => {
       // The runbook as its author wrote it: a block whose props hold hidden characters may not be one that signs in.
-      const { raw, shown } = await drawnInBothModes({ ...document, files: document.plain }, true)
+      const { raw, shown } = await drawnInBothModes({ ...document, files: document.plain }, "words")
       drewProviderText.set(
         document.block.name,
         PROVIDER_LABELS.filter((label) => shown.includes(label)),
@@ -594,6 +600,26 @@ describe("a sign-in block whose provider's text hides characters", () => {
       ),
     )
   })
+})
+
+describe("a sign-in block whose provider needs a tool that hides characters", () => {
+  it.each(signIns.map((document) => ({ ...document, name: document.block.name })))(
+    "draws none of $name's missing tool's name or address with a character a reader doesn't see as it is",
+    async (document) => {
+      const { raw, shown } = await drawnInBothModes(
+        { ...document, files: document.plain },
+        "missingTool",
+      )
+      expect({ block: document.block.name, fixture: document.fixture, raw }).toEqual({
+        block: document.block.name,
+        fixture: document.fixture,
+        raw: [],
+      })
+      // The card names the tool and where to get it, or the guard looked at nothing.
+      expect(TOOL_LABELS.filter((label) => shown.includes(label))).toEqual([...TOOL_LABELS])
+    },
+    120_000,
+  )
 })
 
 describe("the guard", () => {
