@@ -1068,10 +1068,8 @@ function makeGitClient(deps: Deps): GitClientShape {
     hasLocalBranch: (repoPath: string, branch: string) =>
       runGit(deps, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repoPath).pipe(
         Effect.as(true),
-        // Exit 1: no such branch. Anything else is a repository git couldn't read.
-        Effect.catchTag("GitError", (e) =>
-          e.exitCode === 1 ? Effect.succeed(false) : Effect.fail(e),
-        ),
+        // git said no: no such branch. Anything else is a repository git couldn't read.
+        Effect.catchTag("GitError", (e) => (saidNo(e) ? Effect.succeed(false) : Effect.fail(e))),
       ),
 
     getRepoRoot: (repoPath: string) =>
