@@ -24,8 +24,8 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
+# No job holds a permission it doesn't name: each sets its own.
+permissions: {}
 
 jobs:
   # Validate the release is an existing release with a valid semver tag,
@@ -33,6 +33,8 @@ jobs:
   validate:
     name: Validate Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # gh release view reads the draft, shown only to a token that can write
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       ref: ${{ steps.resolve.outputs.ref }}
@@ -71,6 +73,8 @@ jobs:
     name: Build macOS
     needs: validate
     runs-on: macos-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,6 +230,8 @@ jobs:
     name: Build Linux
     needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,6 +286,8 @@ jobs:
     name: Build Windows
     needs: validate
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -341,6 +349,8 @@ jobs:
     name: Upload Release Assets
     needs: [validate, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # gh release upload attaches the installers to the draft
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
