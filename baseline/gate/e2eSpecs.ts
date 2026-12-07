@@ -13,11 +13,12 @@
  * focused with `only`. An item that says what
  * a test in e2e/ does cites it the same way, not by a line number. Each
  * thing no test covers is one of three (`Uncovered`): a behaviour the
- * rebuild changes on purpose, which CHANGES names; work still owed, said in
- * a sentence; or left, which nothing covers and nothing owes. The gate exits 1, naming each, while a spec has no counterpart in
- * e2e/, anything is left, or a credit or citation is stale (`faultOf`):
- * it is no assertion, its file can't be read as code, or its test is gone,
- * no longer makes it, makes it twice, or is skipped or left unrun.
+ * rebuild changes on purpose, which CHANGES names; work still owed, said
+ * in a sentence; or left, which nothing covers and nothing owes. The gate
+ * exits 1, naming each, while a spec has no counterpart in e2e/, anything
+ * is left, or a credit or citation is stale (`faultOf`): it is no
+ * assertion, its file can't be read as code, or its test is gone, no
+ * longer makes it, makes it twice, or is skipped or left unrun.
  * e2eSpecs.test.ts checks, with the unit tests, that the map names every
  * spec of the baseline's and only those, that each credit and citation
  * holds, in a spec `just app-test-e2e` runs.

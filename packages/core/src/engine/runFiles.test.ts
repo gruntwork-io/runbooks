@@ -1,5 +1,5 @@
 /**
- * Reading `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV` (work product 2.5). The tests
+ * Reading `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`. The tests
  * named as in today's src/domain/exec/script.test.ts are ported from its
  * `parseBlockOutputs` tests. Today's parser skipped a line it could not
  * read; this one rejects it, naming the line, so the tests that said
