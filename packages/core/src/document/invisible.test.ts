@@ -88,6 +88,53 @@ describe("which characters are invisible", () => {
     expect(markedOneLine("x\uFE0F\n\u26A0\uFE0F")).toBe("x[U+FE0F][U+000A]\u26A0\uFE0F")
   })
 
+  // Unicode's emoji-sequences.txt lists a digit, # and * as an emoji only in a
+  // keycap, with U+20E3 after U+FE0F. `1` with U+FE0F and no keycap draws as
+  // the digit, so the selector is as invisible as it is after a letter.
+  // \u00A9, \u00AE and the rest of `\p{Emoji}` are emoji with U+FE0F alone.
+  it("passes U+FE0F after a digit, # or * only before a keycap, and after any other emoji character", () => {
+    const marked = (text: string) => markedInvisible(text)
+    const unmarked = [
+      "1\uFE0F\u20E3",
+      "#\uFE0F\u20E3",
+      "*\uFE0F\u20E3",
+      "0\uFE0F\u20E3",
+      "9\uFE0F\u20E3",
+      "\u2764\uFE0F",
+      "\u26A0\uFE0F",
+      "\u00A9\uFE0F",
+      "\u00AE\uFE0F",
+      "\u203C\uFE0F",
+      "\u{1F1FA}\u{1F1F8}",
+      "\u{1F44D}\u{1F3FD}",
+      "\u{1F3F3}\uFE0F",
+    ]
+    expect(unmarked.map(marked)).toEqual(unmarked)
+    // The same characters with no keycap after them, and a keycap with another character between.
+    expect([
+      marked("1\uFE0F"),
+      marked("#\uFE0F"),
+      marked("*\uFE0F"),
+      marked("0\uFE0F9\uFE0F"),
+      marked("id1\uFE0F"),
+      marked("1\uFE0F\uFE0F\u20E3"),
+      marked("1\uFE0Fx\u20E3"),
+      marked("a\uFE0F\u20E3"),
+    ]).toEqual([
+      "1[U+FE0F]",
+      "#[U+FE0F]",
+      "*[U+FE0F]",
+      "0[U+FE0F]9[U+FE0F]",
+      "id1[U+FE0F]",
+      "1[U+FE0F ×2]\u20E3",
+      "1[U+FE0F]x\u20E3",
+      "a[U+FE0F]\u20E3",
+    ])
+    expect(markedOneLine("build1\uFE0F")).toBe("build1[U+FE0F]")
+    // A rainbow flag is a flag, U+FE0F and a joiner, which is marked as it is anywhere.
+    expect(marked("\u{1F3F3}\uFE0F\u200D\u{1F308}")).toBe("\u{1F3F3}\uFE0F[U+200D]\u{1F308}")
+  })
+
   it("is the rule the protocol gives a window, which marks a script's with it", () => {
     expect(PROTOCOL_INVISIBLE_CHARACTER).toBe(INVISIBLE_CHARACTER)
   })
