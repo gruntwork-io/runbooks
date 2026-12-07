@@ -381,6 +381,7 @@ describe("Validate Release in release.yml: each script that reads GitHub at the 
     [`${SHA}0`, `${SHA}0`],
     [`${SHA}/../x`, `${SHA}/../x`],
     [`${SHA}\n`, `$'${SHA}\\n'`],
+    ["", "''"],
   ]
 
   for (const [script, args] of Object.entries(SCRIPTS))
