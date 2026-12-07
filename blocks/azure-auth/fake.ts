@@ -61,7 +61,7 @@
  * none of the other Azure names: no AZURE_CONFIG_DIR, ARM_USE_CLI or
  * AZURE_AUTH_TYPE.
  *
- * It also answers differently from the plugin where:
+ * It also answers differently from the plugin in these ways, among others:
  *
  * - The plugin lower-cases a pinned domain in what detect and signIn answer
  *   (an interaction's id, a refusal's words); the fake keeps it as written.
