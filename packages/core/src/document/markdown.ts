@@ -105,8 +105,11 @@ const tooDeep = (at: Position | undefined): PreviewRefused => ({
  * it is refused where a runbook's would be: past `MAX_LIST_ITEMS` list
  * items or `MAX_INLINE_MARKS` of the characters that make links, emphasis
  * and tables, which take too long to read, or nested past `MAX_NESTING`
- * levels. It is plain markdown, not MDX (`markdownTree`), so a tag comes
- * back as an `html` part, which the walk draws as text.
+ * levels. Unlike a runbook's, its fenced code counts: plain markdown reads
+ * four spaces before three backticks as indented code, and ends a fence in
+ * a list item with the item, so a line that looks fenced can be markdown to
+ * the parser (`FencedCode`). It is plain markdown, not MDX (`markdownTree`),
+ * so a tag comes back as an `html` part, which the walk draws as text.
  *
  * Its tree is at most `mostTreeChars` characters as JSON. A tree is up to
  * 23 times the size of its text, but the limits above hold it well under
@@ -116,7 +119,7 @@ export function previewTree(
   text: string,
   mostTreeChars: number,
 ): Result.Result<TreeNode, PreviewRefused> {
-  const crowded = tooMuchMarkdown(text, MAX_NESTING)
+  const crowded = tooMuchMarkdown(text, MAX_NESTING, "counted")
   if (crowded !== undefined) {
     switch (crowded.of) {
       case "nesting":
@@ -129,7 +132,7 @@ export function previewTree(
       case "marks":
         return Result.fail({
           reason: "tooMuch",
-          message: `The text holds more than ${most(MAX_INLINE_MARKS)} of the characters [, *, ~, | and _ (not an _ inside a word, nor any in fenced code), the most a preview reads: the first past them is at ${placeOf(crowded.at)}, so it isn't previewed.`,
+          message: `The text holds more than ${most(MAX_INLINE_MARKS)} of the characters [, *, ~, | and _ (not an _ inside a word), the most a preview reads: the first past them is at ${placeOf(crowded.at)}, so it isn't previewed.`,
         })
       default: {
         const unhandled: never = crowded

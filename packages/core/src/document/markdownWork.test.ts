@@ -2,8 +2,11 @@ import { describe, expect, it } from "bun:test"
 import { MAX_INLINE_MARKS, MAX_LIST_ITEMS, tooMuchMarkdown } from "./markdownWork.ts"
 import { MAX_NESTING } from "./mdx.ts"
 
-/** What `source` holds more of than a runbook may, with the nesting a runbook may have. */
-const tooMuchMarkdownOf = (source: string) => tooMuchMarkdown(source, MAX_NESTING)
+/** What `source` holds more of than a runbook may, with the nesting a runbook may have, as a runbook's MDX is read. */
+const tooMuchMarkdownOf = (source: string) => tooMuchMarkdown(source, MAX_NESTING, "skipped")
+
+/** The same for a text read as plain markdown, as a preview's is. */
+const tooMuchPlainMarkdownOf = (source: string) => tooMuchMarkdown(source, MAX_NESTING, "counted")
 
 /** A runbook of `lines` repeated `count` times, after a heading and a blank line. */
 const repeated = (lines: string, count: number) => `# Deploy\n\n${lines.repeat(count)}`
@@ -51,6 +54,61 @@ describe("tooMuchMarkdown", () => {
         of: "listItems",
         at: { line: FIRST + 2 + 6_000 + 1 + MAX_LIST_ITEMS - 1, column: 1 },
       })
+    })
+  })
+
+  describe("a fenced block whose list item ends before it does", () => {
+    /** Emphasis of `count` repeats, which micromark reads as markdown once the fence has ended. */
+    const emphasis = (count: number) => "*a_".repeat(count)
+
+    it.each([
+      // What opens the fence, the start of a line the item or quote it is in no longer holds, and of one it does.
+      ["a list item", "- a\n  ```\n", "", "  "],
+      ["a numbered list item", "1. a\n   ```\n", "", "   "],
+      ["a list item in a list item", "- a\n  - b\n    ```\n", "  ", "    "],
+      ["a list item in a quote", "> - a\n>   ```\n", "> ", ">   "],
+      ["a quote in a list item", "- a\n  > ```\n", "> ", "  > "],
+    ])(
+      "counts the lines after a fence in %s that are indented less than it is",
+      (_what, opening, outside, inside) => {
+        expect(
+          tooMuchMarkdownOf(repeated(`${opening}${outside}${emphasis(MAX_INLINE_MARKS)}\n`, 1)),
+        ).toMatchObject({ of: "marks" })
+        expect(
+          tooMuchMarkdownOf(repeated(`${opening}${inside}${emphasis(MAX_INLINE_MARKS)}\n`, 1)),
+        ).toBeUndefined()
+      },
+    )
+
+    it("names where the first line past the limit is", () => {
+      expect(
+        tooMuchMarkdownOf(repeated(`- a\n  \`\`\`\n${"*a ".repeat(MAX_INLINE_MARKS + 1)}\n`, 1)),
+      ).toEqual({
+        of: "marks",
+        // The 3,001st `*`, the first of the three characters of its repeat.
+        at: { line: FIRST + 2, column: 3 * MAX_INLINE_MARKS + 1 },
+      })
+    })
+
+    it("counts every line from then on, as it cannot tell whether the fence's container ended", () => {
+      // At the top level a fence indented by two holds a line indented by none, and ends at its closing fence.
+      // Counted from the short line, the closing fence opens no fence for the text after it, as it would if the item had ended.
+      const closed = `  \`\`\`\nx\n  \`\`\`\n${emphasis(MAX_INLINE_MARKS)}\n`
+      expect(tooMuchMarkdownOf(repeated(closed, 1))).toMatchObject({ of: "marks" })
+      // Fenced code far after it counts too.
+      const later = `  \`\`\`\nx\n  \`\`\`\n\`\`\`\n${emphasis(MAX_INLINE_MARKS)}\n\`\`\`\n`
+      expect(tooMuchMarkdownOf(repeated(later, 1))).toMatchObject({ of: "marks" })
+    })
+
+    it("holds as code a line indented more than the fence, and a blank one", () => {
+      const code = `- a\n  \`\`\`\n\n   \n      ${emphasis(MAX_INLINE_MARKS)}\n  \`\`\`\n`
+      expect(tooMuchMarkdownOf(repeated(code, 1))).toBeUndefined()
+    })
+
+    it("counts a tab as moving to the next multiple of four columns", () => {
+      const tabbed = (indent: string) => `- a\n    \`\`\`\n${indent}${emphasis(MAX_INLINE_MARKS)}\n`
+      expect(tooMuchMarkdownOf(repeated(tabbed("\t"), 1))).toBeUndefined()
+      expect(tooMuchMarkdownOf(repeated(tabbed("   "), 1))).toMatchObject({ of: "marks" })
     })
   })
 
@@ -273,6 +331,49 @@ describe("tooMuchMarkdown", () => {
     it("reads a fenced block's lines as code, however many markers they start with", () => {
       expect(
         crowded(`\`\`\`\n${"- ".repeat(MAX_NESTING)}a\n${">".repeat(MAX_NESTING + 1)}\n\`\`\``),
+      ).toBeUndefined()
+    })
+  })
+
+  describe("fenced code of a text read as plain markdown", () => {
+    /** Emphasis of `count` repeats, and the same behind a fence a plain markdown parser reads as indented code. */
+    const emphasis = (count: number) => "*a_".repeat(count)
+
+    it.each([
+      ["a fence indented by four spaces", `    \`\`\`\n${emphasis(21_000)}`],
+      ["a fence in a list item", `- a\n  \`\`\`\n${emphasis(21_000)}`],
+      ["a fence in a quote in a list item", `- a\n  > \`\`\`\n> ${emphasis(21_000)}`],
+      [
+        "links behind a fence indented by four spaces",
+        `    \`\`\`\n${"[".repeat(8_000)}a${"](x)".repeat(8_000)}`,
+      ],
+    ])("counts the marks behind %s", (_what, source) => {
+      expect(tooMuchPlainMarkdownOf(source)?.of).toBe("marks")
+    })
+
+    it("counts the marks, list items and levels of a fence's lines, which a runbook's MDX holds as code", () => {
+      const fenced = (lines: string) => repeated(`\`\`\`sh\n${lines}\`\`\`\n`, 1)
+      const marks = "* a | [b]\n".repeat(MAX_INLINE_MARKS)
+      expect(tooMuchMarkdownOf(fenced(marks))).toBeUndefined()
+      expect(tooMuchPlainMarkdownOf(fenced(marks))).toMatchObject({ of: "marks" })
+      const items = "- a\n".repeat(MAX_LIST_ITEMS + 1)
+      expect(tooMuchMarkdownOf(fenced(items))).toBeUndefined()
+      expect(tooMuchPlainMarkdownOf(fenced(items))).toEqual({
+        of: "listItems",
+        // The 5,001st item, after the opening fence.
+        at: { line: FIRST + 1 + MAX_LIST_ITEMS, column: 1 },
+      })
+      const quotes = `${">".repeat(MAX_NESTING + 1)}\n`
+      expect(tooMuchMarkdownOf(fenced(quotes))).toBeUndefined()
+      expect(tooMuchPlainMarkdownOf(fenced(quotes))).toEqual({
+        of: "nesting",
+        at: { line: FIRST + 1, column: MAX_NESTING + 1 },
+      })
+    })
+
+    it("reads a short fenced block as the text it holds, which is within the limits", () => {
+      expect(
+        tooMuchPlainMarkdownOf(repeated("```sh\necho *.log | wc -l\n```\n", 100)),
       ).toBeUndefined()
     })
   })

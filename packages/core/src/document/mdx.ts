@@ -73,7 +73,7 @@ export function parseMdx(
   | { readonly tooDeep: Span }
   | { readonly tooSlow: TooSlow }
   | { readonly problem: SyntaxProblem } {
-  const crowded = tooMuchMarkdown(source, MAX_NESTING)
+  const crowded = tooMuchMarkdown(source, MAX_NESTING, "skipped")
   if (crowded !== undefined)
     return crowded.of === "nesting"
       ? { tooDeep: { start: crowded.at, end: crowded.at } }

@@ -14,17 +14,29 @@
  * start, a list item as two levels, its list and itself, and refuses a line
  * that opens more than a runbook may nest, as the parse would.
  *
- * A fenced code block holds no markdown to resolve, so its lines are not
- * counted. A line is read after the `>` markers of the quotes that hold it,
- * and a fence in a quote ends where the quote does. A fence may be indented
- * as far as it likes, as MDX reads no indented code, so one under a list
- * item holds code too. Three things are not caught. A fence in a list item
- * that is never closed ends with the item to micromark, and at the end of
- * the runbook here. A line that is text to micromark and a fence here, in a
- * JSX attribute or a comment in an expression, leaves the rest of the
- * runbook uncounted. And a shape that is slow with no list item or mark in
- * it, such as a long run of autolink literals (`a.b.c.`), has no count. So
- * this is a guard on the shapes measured, not a bound on the time of a parse.
+ * A fenced code block holds no markdown to resolve, so a runbook's lines in
+ * one are not counted (`FencedCode`). A line is read after the `>` markers
+ * of the quotes that hold it, and a fence in a quote ends where the quote
+ * does. A fence may be indented as far as it likes, as MDX reads no
+ * indented code. A fence in a list item ends where the item does, at a line
+ * indented less than the item's text, and that line is no less indented
+ * than the fence is, so a line indented less than its fence may be one the
+ * fence does not hold. The pass cannot tell whether the fence's container
+ * ended there, and a wrong guess would skip text micromark reads as
+ * markdown, so from that line on it counts every line, fenced or not.
+ *
+ * A text read as plain markdown (CommonMark), such as a pull request's
+ * description in a preview, counts every line. There four spaces before
+ * three backticks are indented code, no fence, and a fence in a list item
+ * ends with the item, so a line taken for code can be markdown to the
+ * parser: such a text took 2 to 15 s to read with its marks skipped.
+ *
+ * Two things are not caught. A line that is text to micromark and a fence
+ * here, in a JSX attribute or a comment in an expression, leaves the rest of
+ * the runbook uncounted. And a shape that is slow with no list item or mark
+ * in it, such as a long run of autolink literals (`a.b.c.`), has no count.
+ * So this is a guard on the shapes measured, not a bound on the time of a
+ * parse.
  */
 import type { Position } from "./configError.ts"
 
@@ -41,6 +53,13 @@ export const MAX_LIST_ITEMS = 5_000
  * repository's runbooks hold at most 300, and its docs pages 902.
  */
 export const MAX_INLINE_MARKS = 3_000
+
+/**
+ * How the lines of a fenced code block are read: `skipped`, as a runbook's
+ * MDX holds no markdown there, or `counted`, for a text the parser reads as
+ * plain markdown, where a line taken for code can be markdown.
+ */
+export type FencedCode = "skipped" | "counted"
 
 /** What a runbook holds too many of, and where it passes the limit. */
 export interface TooMuchMarkdown {
@@ -95,6 +114,22 @@ function quoteMarkers(
 }
 
 /**
+ * The column where `text` has its first character that is not a space, tab
+ * or carriage return, at or after `from`, a tab counting to the next
+ * multiple of four. Infinity when the rest of the line is blank, which no
+ * line is indented less than.
+ */
+function contentColumn(text: string, from: number): number {
+  let column = 0
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]
+    if (at >= from && char !== " " && char !== "\t" && char !== "\r") return column
+    column = char === "\t" ? column + 4 - (column % 4) : column + 1
+  }
+  return Infinity
+}
+
+/**
  * Where a thematic break that ends `text` starts, if one does: three or
  * more of one of `-`, `*` and `_`, with spaces and tabs between and after
  * them. A list marker there starts the break, not a list.
@@ -116,14 +151,20 @@ function thematicBreakFrom(text: string): number | undefined {
 /**
  * The first place `source` holds more of something than a runbook may, if
  * it does, or where a line opens more quotes and list items than
- * `mostLevels`, the levels a runbook may nest.
+ * `mostLevels`, the levels a runbook may nest. `fencedCode` says whether the
+ * lines of a fenced code block count.
  */
 export function tooMuchMarkdown(
   source: string,
   mostLevels: number,
+  fencedCode: FencedCode,
 ): TooMuchMarkdown | NestedTooDeep | undefined {
-  /** The fence a line is in: what closes it, and how many quotes hold it. */
-  let fence: { readonly marker: string; readonly depth: number } | undefined
+  /** The fence a line is in: what closes it, how many quotes hold it, and where its text starts in the line. */
+  let fence:
+    | { readonly marker: string; readonly depth: number; readonly column: number }
+    | undefined
+  /** Whether a fence's lines are skipped. Turns off for good at a line the fence may not hold. */
+  let skipsFences = fencedCode === "skipped"
   let items = 0
   let marks = 0
   let line = 0
@@ -138,9 +179,13 @@ export function tooMuchMarkdown(
       if (inside.depth === fence.depth) {
         // A closing fence: the same character, at least as long, and nothing after it.
         const closes = FENCE.exec(text.slice(inside.end))
-        if (closes !== null && closes[1]!.startsWith(fence.marker) && closes[2]!.trim() === "")
+        if (closes !== null && closes[1]!.startsWith(fence.marker) && closes[2]!.trim() === "") {
           fence = undefined
-        continue
+          continue
+        }
+        if (contentColumn(text, inside.end) >= fence.column) continue
+        // Indented less than the fence: the list item that held it may have ended here.
+        skipsFences = false
       }
       // A line without the quote's marker is no part of it, nor of the fence it held.
       fence = undefined
@@ -150,8 +195,12 @@ export function tooMuchMarkdown(
     if (quoted.depth > mostLevels) return { of: "nesting", at: { line, column: quoted.end } }
     const rest = text.slice(quoted.end)
     const opens = FENCE.exec(rest)
-    if (opens !== null && !(opens[1]!.startsWith("`") && opens[2]!.includes("`"))) {
-      fence = { marker: opens[1]!, depth: quoted.depth }
+    if (skipsFences && opens !== null && !(opens[1]!.startsWith("`") && opens[2]!.includes("`"))) {
+      fence = {
+        marker: opens[1]!,
+        depth: quoted.depth,
+        column: contentColumn(text, quoted.end),
+      }
       continue
     }
 
