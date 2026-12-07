@@ -612,27 +612,48 @@ const withTargetFilled = (
   )
 }
 
+/** The most fields `fieldsTooLong` names; it counts the rest. */
+const MAX_NAMED_FIELDS = 5
+
+/** How many code points `text` has, as `longerThan` counts them. */
+function codePointCount(text: string): number {
+  const points = text[Symbol.iterator]()
+  let count = 0
+  while (points.next().done !== true) count++
+  return count
+}
+
 /**
- * Why a sign-in's field goes to no provider: the first of `fields` that
- * holds more than MAX_SIGN_IN_FIELD characters, by the label the form
- * shows, cut as a name is (`said`), and the limit. A provider's label may
- * be any length, and a message is cut at MAX_PROVIDER_WORDS: the limit
- * comes after the label, and a label that fills the message would take it
- * with it. Never the text of the field: it may be a secret.
+ * Why a sign-in's fields go to no provider: each of `fields` that holds more
+ * than MAX_SIGN_IN_FIELD characters, by the label the form shows, cut as a
+ * name is (`said`), with its length, and the limit. At most
+ * MAX_NAMED_FIELDS are named, in the order they came, then how many more.
+ * A provider's label may be any length, and a message is cut at
+ * MAX_PROVIDER_WORDS: the limit comes after the labels, and labels that fill
+ * the message would take it with it. Never the text of a field: it may be a
+ * secret.
  */
-const fieldTooLong = (
+const fieldsTooLong = (
   method: MethodView | undefined,
   fields: Fields,
 ): CredentialError | undefined => {
-  for (const [name, value] of Object.entries(fields)) {
-    if (!longerThan(Redacted.value(value), MAX_SIGN_IN_FIELD)) continue
+  const over = Object.entries(fields).filter(([, value]) =>
+    longerThan(Redacted.value(value), MAX_SIGN_IN_FIELD),
+  )
+  if (over.length === 0) return undefined
+  const named = over.slice(0, MAX_NAMED_FIELDS).map(([name, value]) => {
     const label = said(method?.fields.find((field) => field.name === name)?.label ?? name)
-    return new CredentialError({
-      kind: "invalidParams",
-      message: `${label} is longer than ${MAX_SIGN_IN_FIELD.toLocaleString("en-US")} characters, the most a sign-in takes. Shorten it and sign in again.`,
-    })
-  }
-  return undefined
+    return `${label} (${codePointCount(Redacted.value(value)).toLocaleString("en-US")})`
+  })
+  const more = over.length - named.length
+  const listed = [...named, ...(more > 0 ? [`${more.toLocaleString("en-US")} more`] : [])]
+  const last = listed.pop()
+  const subject = listed.length === 0 ? last : `${listed.join(", ")} and ${last}`
+  const single = over.length === 1
+  return new CredentialError({
+    kind: "invalidParams",
+    message: `${subject} ${single ? "is" : "are"} longer than ${MAX_SIGN_IN_FIELD.toLocaleString("en-US")} characters, the most a sign-in takes. Shorten ${single ? "it" : "them"} and sign in again.`,
+  })
 }
 
 /**
@@ -2236,7 +2257,7 @@ export function makeCredentials(
   ) =>
     start(credential, (turn) =>
       Effect.gen(function* () {
-        const tooLong = fieldTooLong(
+        const tooLong = fieldsTooLong(
           opened.methods.find((candidate) => candidate.name === method),
           fields,
         )
