@@ -1,5 +1,5 @@
 /**
- * The forty behaviour changes the rebuild makes on purpose
+ * The forty-one behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -60,6 +60,7 @@ export type BehaviourChange =
   | "inheritedVariable"
   | "templateInputWait"
   | "keyOfKeylessField"
+  | "earlierSessionsRemoved"
 
 interface Change {
   readonly before: string
@@ -507,6 +508,19 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A configuration error at the place it is written, naming the field, its form and its type; runbooks validate doesn't report it",
     unpinned:
       "No baseline fixture reads a key of a field (testdata/ has no {{ .inputs.X.Y }}), and no old e2e spec does. packages/core/src/engine/engine.test.ts, blocks/template/block.test.ts and blocks/template-inline/block.test.ts test the error.",
+  },
+  /**
+   * The rebuilt app keeps its sessions in `v1`, in a database of its own,
+   * and reads nothing of today's, which sit in `v0` in the same user data
+   * folder (packages/app-main/src/system/userData.ts). Left there, they
+   * would sit on the disk unread, with the sign-in files of each session.
+   */
+  earlierSessionsRemoved: {
+    before: "An earlier version's saved sessions stay in the user data folder's v0",
+    after:
+      "The first start of the packaged app removes v0, with each session's working folder and sign-in files, and the saved sessions don't carry over. An app that isn't packaged never removes it",
+    unpinned:
+      "No baseline fixture or old e2e spec keeps sessions across versions. packages/app-main/src/system/todaysSessions.test.ts tests what is removed and what never is, and e2e/saved-sessions.spec.ts launches the app, packaged and not, on a user data folder that holds a v0.",
   },
 }
 
