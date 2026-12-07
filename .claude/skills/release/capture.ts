@@ -30,6 +30,8 @@
  *   as it is shot, and a recording's whole page at every change to it,
  *   from before the first frame to after the last: the text shown and the
  *   fields' values.
+ * - A SIGINT or SIGTERM closes the app and removes its folder before the
+ *   script exits.
  *
  * It prints the file it wrote, its size in pixels and its size in bytes,
  * tab-separated. Exit codes: 0 written, 1 failed, 2 usage.
@@ -77,6 +79,8 @@ const BUTTON_MS = 30_000
 const ENABLED_MS = 10_000
 /** How long one block's run may take before the capture gives up on it. */
 const RUN_MS = 180_000
+/** How long the app may take to close before it is killed. */
+const CLOSE_MS = 5_000
 
 /** The app's environment, but for HOME. `--env`, or `openHidden`'s `env`, adds to it or replaces. */
 const BASE_ENV = {
@@ -150,6 +154,47 @@ export const frameOf = (page: Page, block: string): Locator =>
   page.locator(`[id="${frameIdOf(block)}"]`)
 
 /**
+ * The close of each app open now, which a SIGINT or SIGTERM runs before the
+ * script exits, and each scratch folder the script holds, which any exit
+ * removes.
+ */
+const OPEN = new Set<() => Promise<void>>()
+const FOLDERS = new Set<string>()
+process.on("exit", () => {
+  for (const folder of FOLDERS) fs.rmSync(folder, { recursive: true, force: true })
+})
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.once(signal, () => {
+    void Promise.allSettled(Array.from(OPEN, (close) => close())).then(() =>
+      process.exit(128 + os.constants.signals[signal]),
+    )
+  })
+
+/**
+ * Closes `app`, or kills it and the processes it started when it hasn't
+ * closed in CLOSE_MS: Playwright starts it as the leader of its own
+ * process group.
+ */
+async function closeApp(app: ElectronApplication): Promise<void> {
+  // Read first: Playwright no longer knows the process once the app has closed.
+  const { pid } = app.process()
+  const closed = await Promise.race([
+    app.close().then(
+      () => true,
+      () => false,
+    ),
+    // Unreferenced, so the script needn't wait it out once the app has closed.
+    sleep(CLOSE_MS, undefined, { ref: false }).then(() => false),
+  ])
+  if (!closed && pid !== undefined)
+    try {
+      process.kill(-pid, "SIGKILL")
+    } catch {
+      // It exited meanwhile.
+    }
+}
+
+/**
  * Launches the build in app-out/ with `runbook` open, its window never
  * shown, on a folder of its own under /tmp that holds its user data, with
  * the `theme` setting, and an empty home folder; lays the page out at
@@ -168,6 +213,7 @@ export async function openHidden(
     throw new Error(`No build at ${path.relative(ROOT, MAIN)}: run \`just build\` first.`)
   // Under /tmp, not the per-user temporary folder macOS names, which a block may show.
   const root = fs.realpathSync(fs.mkdtempSync("/tmp/runbooks-capture-"))
+  FOLDERS.add(root)
   const userData = path.join(root, "user-data")
   // Empty, so a script the runbook runs reads none of your dotfiles, such as git's identity.
   const home = path.join(root, "home")
@@ -177,25 +223,34 @@ export async function openHidden(
     path.join(userData, "settings.json"),
     `${JSON.stringify({ version: 1, settings: { theme: options.theme } })}\n`,
   )
-  let app: ElectronApplication | undefined
-  const close = async () => {
-    await app?.close()
-    fs.rmSync(root, { recursive: true, force: true })
+  const launching = electron.launch({
+    args: [
+      "-r",
+      START_GATE,
+      MAIN,
+      "--use-mock-keychain",
+      `--user-data-dir=${userData}`,
+      ...RENDER_HIDDEN,
+      runbook,
+    ],
+    env: { HOME: home, ...BASE_ENV, ...options.env },
+    chromiumSandbox: true,
+  })
+  let closing: Promise<void> | undefined
+  // Once, though both the caller and a SIGTERM may ask; a launch under way is waited for, then closed.
+  const close = () => {
+    closing ??= (async () => {
+      const launched = await launching.catch(() => undefined)
+      if (launched) await closeApp(launched)
+      fs.rmSync(root, { recursive: true, force: true })
+      FOLDERS.delete(root)
+      OPEN.delete(close)
+    })()
+    return closing
   }
+  OPEN.add(close)
   try {
-    app = await electron.launch({
-      args: [
-        "-r",
-        START_GATE,
-        MAIN,
-        "--use-mock-keychain",
-        `--user-data-dir=${userData}`,
-        ...RENDER_HIDDEN,
-        runbook,
-      ],
-      env: { HOME: home, ...BASE_ENV, ...options.env },
-      chromiumSandbox: true,
-    })
+    const app = await launching
     // The app makes its window only once start-gate.mjs lets it start, so the patch is in place first.
     await runInMain(
       app,
@@ -427,12 +482,14 @@ export async function stillOf(
   if (picture.format === "png") fs.writeFileSync(staged, png)
   else {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-still-"))
+    FOLDERS.add(scratch)
     try {
       const source = path.join(scratch, "still.png")
       fs.writeFileSync(source, png)
       execFileSync("cwebp", ["-quiet", "-lossless", "-z", "9", source, "-o", staged])
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true })
+      FOLDERS.delete(scratch)
     }
   }
   fs.renameSync(staged, picture.file)
@@ -495,6 +552,7 @@ export async function record(
   act: (pointer: Pointer) => Promise<void>,
 ): Promise<Written> {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-recording-"))
+  FOLDERS.add(scratch)
   let cdp: CDPSession | undefined
   try {
     const pointer = await pointerIn(page)
@@ -561,6 +619,7 @@ export async function record(
   } finally {
     await cdp?.detach().catch(() => undefined)
     fs.rmSync(scratch, { recursive: true, force: true })
+    FOLDERS.delete(scratch)
   }
 }
 
