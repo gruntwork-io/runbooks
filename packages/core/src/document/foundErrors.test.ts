@@ -134,6 +134,23 @@ describe("FoundErrors", () => {
     expect(first.map(({ error }) => error.message)).toEqual(["says 1", "says 2"])
   })
 
+  // 1.28 million reads of a missing output are as many errors added, and ranking each against
+  // those kept took about a microsecond when ranking built a validator for every comparison.
+  it("takes a million errors, all but 100 of them past those it lists, in under half a second", () => {
+    const pool = Array.from({ length: 1_000 }, (_, index) => found(1 + index))
+    const errors = new FoundErrors(RUNBOOK)
+    const start = performance.now()
+    for (let added = 0; added < 1_000_000; added++) {
+      const next = pool[added % pool.length]
+      if (next !== undefined) errors.add(next)
+    }
+    const took = performance.now() - start
+    expect(errors.list().more?.error.message).toBe(
+      `And ${1_000_000 - MAX_ERRORS} more errors from here on, not listed one by one.`,
+    )
+    expect(took).toBeLessThan(500)
+  })
+
   it("gives an error no suggestion when its search finds none", () => {
     const errors = new FoundErrors(RUNBOOK)
     errors.add(found(1, { suggestion: () => undefined }))
