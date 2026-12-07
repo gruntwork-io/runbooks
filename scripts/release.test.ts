@@ -68,11 +68,12 @@ const answerFile = (key: string) => key.replace(/[^A-Za-z0-9._-]/gu, "_")
  * A release script, run with bash as its step runs it, given `args` and
  * `env` in repository o/r, with a fake `gh` on PATH. The fake answers
  * `gh api <endpoint>` and `gh <command> <subcommand>` from `answers`, with
- * only the fields a `--json` call asks for, as gh does, and with a listing's
- * first page alone unless the call asks for every page with `--paginate`,
- * when it prints each page in turn. It fails as GitHub does for an endpoint
- * `answers` doesn't hold, and succeeds silently at any other command. It records each call's arguments, a line a call, and the
- * script's step outputs.
+ * only the fields a `--json` call asks for, as gh does (an answer jq can't
+ * read, as given), and with a listing's first page alone unless the call
+ * asks for every page with `--paginate`, when it prints each page in turn.
+ * It fails as GitHub does for an endpoint `answers` doesn't hold, and
+ * succeeds silently at any other command. It records each call's
+ * arguments, a line a call, and the script's step outputs.
  */
 const runScript = (
   script: string,
@@ -108,7 +109,7 @@ const runScript = (
       "done",
       "file=\"$GH_ANSWERS/$(printf '%s' \"$key\" | tr -c 'A-Za-z0-9._-' '_')\"",
       'if [[ -f "$file.fail" ]]; then cat "$file.fail" >&2; exit 1; fi',
-      `if [[ -f "$file" && -n "$fields" ]]; then jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $key | any($asked[]; . == $key)))' "$file"; exit 0; fi`,
+      `if [[ -f "$file" && -n "$fields" ]]; then jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $key | any($asked[]; . == $key)))' "$file" 2>/dev/null || cat "$file"; exit 0; fi`,
       'if [[ -f "$file" && -n "$paginate" && -f "$file.more" ]]; then cat "$file"; echo; cat "$file.more"; exit 0; fi',
       'if [[ -f "$file" ]]; then cat "$file"; exit 0; fi',
       'if [[ "$1" == api ]]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
@@ -1019,6 +1020,35 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
       ...refusal(unread, ["Could not read the draft release v0.35.1"]),
       writes: writes(unread.calls),
     }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("refuses a release it can't read in full, naming what it couldn't read, changing nothing", () => {
+    const draft = { isDraft: true, targetCommitish: SHA, assets: [{ name: "SHA256SUMS" }] }
+    const { isDraft: _isDraft, ...withoutIsDraft } = draft
+    const { targetCommitish: _target, ...withoutTarget } = draft
+    const { assets: _assets, ...withoutAssets } = draft
+    /** What gh prints, and the field the refusal names. */
+    const shown: ReadonlyArray<readonly [string, string]> = [
+      [JSON.stringify(withoutAssets), "assets"],
+      [JSON.stringify(withoutIsDraft), "isDraft"],
+      [JSON.stringify(withoutTarget), "targetCommitish"],
+      [JSON.stringify(draft).slice(0, -2), "isDraft"],
+      ["", "isDraft"],
+    ]
+    const results = shown.map(([out, field]) => {
+      const result = upload({ out })
+      return {
+        out,
+        ...refusal(result, [
+          "Could not read",
+          field,
+          "the release v0.35.1",
+          "Nothing was uploaded or deleted",
+        ]),
+        writes: writes(result.calls),
+      }
+    })
+    expect(results).toEqual(shown.map(([out]) => ({ out, ...REFUSED, writes: [] })))
   })
 
   it("is given the commit validate passed", () => {
