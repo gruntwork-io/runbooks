@@ -24,6 +24,7 @@ import { TestClock } from "effect/testing"
 import {
   BlockId,
   CredentialError,
+  CredentialErrorKind,
   defineCredential,
   defineTask,
   endWithExitCode,
@@ -3767,6 +3768,76 @@ describe("resuming a credential", () => {
     )
     expect(state).toMatchObject({ _tag: "Ready", source: "env", identity: WHO })
     expect(detectedIn(calls)).toEqual([["values"]])
+  })
+
+  /** The kinds of failure that leave a login's check unmade: the network, or a provider that cannot serve the block. */
+  const UNCHECKED = [
+    "network",
+    "timedOut",
+    "tlsError",
+    "toolMissing",
+    "notConfigured",
+    "providerFailed",
+    "unsupportedProtocolVersion",
+  ] as const satisfies ReadonlyArray<CredentialErrorKind>
+  /** Every other kind: the provider refuses the login, or fails in a way that says nothing of it. */
+  const REFUSED = CredentialErrorKind.literals.filter(
+    (kind) => !(UNCHECKED as ReadonlyArray<CredentialErrorKind>).includes(kind),
+  )
+
+  /** Finds the login in the environment, as on the first start, and fails the check of its saved values with `kind`. */
+  const failsToCheck =
+    (kind: CredentialErrorKind, script: Partial<ScriptedProvider> = {}) =>
+    (): ScriptedProvider => ({
+      ...inEnvironment(),
+      detect: (sources) =>
+        sources.some((source) => source.kind === "values")
+          ? Effect.fail(new CredentialError({ kind, message: "The check could not be made." }))
+          : Effect.succeed(Option.none()),
+      ...script,
+    })
+
+  it("keeps a saved login Ready, with the identity and values it had, when the check of it could not be made", async () => {
+    for (const kind of UNCHECKED) {
+      const on = machine(PINNED)
+      await start(on, signedIn, { providers: { cloud: inEnvironment } })
+      const calls: ProviderCall[] = []
+      const state = await start(
+        on,
+        Effect.flatMap(open, (rb) =>
+          Effect.race(rb.until("cloud", "Ready"), rb.until("cloud", "SignedOut")),
+        ),
+        { providers: { cloud: failsToCheck(kind) }, calls },
+      )
+      expect({ kind, state: state._tag }).toEqual({ kind, state: "Ready" })
+      expect(state).toMatchObject({ identity: WHO, source: "env" })
+      // It looked in no source, so what it signed in with is not asked for again.
+      expect({ kind, detected: detectedIn(calls) }).toEqual({ kind, detected: [["values"]] })
+      expect(on.database.events().filter(({ kind: saved }) => saved === "credential")).toHaveLength(
+        1,
+      )
+    }
+  })
+
+  it("detects anew, and forgets the saved login, when the provider refuses it or fails in a way that says nothing of the check", async () => {
+    expect(REFUSED).toContain("notSignedIn")
+    expect(REFUSED).toContain("accessDenied")
+    for (const kind of REFUSED) {
+      const on = machine(PINNED)
+      await start(on, signedIn, { providers: { cloud: inEnvironment } })
+      const calls: ProviderCall[] = []
+      const state = await start(
+        on,
+        Effect.flatMap(open, (rb) => rb.until("cloud", "SignedOut")),
+        { providers: { cloud: failsToCheck(kind) }, calls },
+      )
+      expect({ kind, state: state._tag }).toEqual({ kind, state: "SignedOut" })
+      expect({ kind, detected: detectedIn(calls) }).toEqual({
+        kind,
+        detected: [["values"], ["env"]],
+      })
+      expect(on.database.events().filter(({ kind: saved }) => saved === "credential")).toEqual([])
+    }
   })
 
   it("brings a login that has no role back Ready once trusted, without listing a role", async () => {
