@@ -86,14 +86,18 @@ const argvOf = (file: string): ReadonlyArray<ReadonlyArray<string>> => {
  * It fails as GitHub does for an endpoint `answers` doesn't hold, and
  * succeeds silently at any other command. It records each call's
  * arguments, a line a call and as the list gh was given, and the script's
- * step outputs.
+ * step outputs. `bash` runs the script, and `tools` are more fake commands
+ * on PATH, each a name and its bash body.
  */
 const runScript = (
   script: string,
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string>> = {},
   answers: Readonly<Record<string, Answer>> = {},
-  bash = "bash",
+  {
+    bash = "bash",
+    tools = {},
+  }: { readonly bash?: string; readonly tools?: Readonly<Record<string, string>> } = {},
 ) => {
   const run = mkdtempSync(path.join(scratch, "run-"))
   const bin = path.join(run, "bin")
@@ -131,6 +135,7 @@ const runScript = (
       "exit 0",
     ].join("\n"),
   )
+  for (const [name, body] of Object.entries(tools)) writeTool(bin, name, body)
   const calls = path.join(run, "calls")
   const argv = path.join(run, "argv")
   const output = path.join(run, "output")
@@ -952,17 +957,25 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
   })
   /**
    * upload-assets.sh on this run's installers, with `gh release view`
-   * answering `shown`, run by `bash`.
+   * answering `shown`, run by `bash` with more fake `tools`, and with a
+   * folder of its own as its TMPDIR.
    */
-  const upload = (shown: Answer, bash = "bash") => {
+  const upload = (
+    shown: Answer,
+    {
+      bash = "bash",
+      tools = {},
+    }: { readonly bash?: string; readonly tools?: Readonly<Record<string, string>> } = {},
+  ) => {
+    const tmp = mkdtempSync(path.join(scratch, "tmp-"))
     const artifacts = mkdtempSync(path.join(scratch, "artifacts-"))
     for (const name of BUILT) writeFileSync(path.join(artifacts, name), `${name} of this run`)
     return runScript(
       SCRIPT,
       [artifacts],
-      { VERSION: "v0.35.1", COMMIT: SHA, CLOBBER: "true" },
+      { VERSION: "v0.35.1", COMMIT: SHA, CLOBBER: "true", TMPDIR: tmp },
       { "release view": shown },
-      bash,
+      { bash, tools },
     )
   }
   const writes = (calls: ReadonlyArray<string>) =>
@@ -1038,7 +1051,7 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
     // bash before 4.4 calls an empty array unbound under set -u. Only
     // macOS's /bin/bash is that old: on Linux this runs bash 5.
     const empty = view({ isDraft: true, targetCommitish: SHA, assets: [] })
-    const { code, calls } = upload(empty, "/bin/bash")
+    const { code, calls } = upload(empty, { bash: "/bin/bash" })
     expect({ code, writes: writes(calls) }).toEqual({
       code: 0,
       writes: [...BUILT].sort().map((name) => `release upload v0.35.1 ${name} --clobber`),
@@ -1084,6 +1097,21 @@ describe("Upload Release Assets in release.yml: a rerun replaces what an earlier
     )
     expect({
       ...refusal(result, [`targets ${SAME_SHORT}`, SHA]),
+      writes: writes(result.calls),
+    }).toEqual({ ...REFUSED, writes: [] })
+  })
+
+  it("refuses when it can't make the file for the asset names, changing nothing", () => {
+    const shown = view({ isDraft: true, targetCommitish: SHA, assets: ["SHA256SUMS"] })
+    const result = upload(shown, {
+      tools: { mktemp: 'echo "mktemp: mkstemp failed: No space left on device" >&2; exit 1' },
+    })
+    expect({
+      ...refusal(result, [
+        "Could not make a temporary file",
+        "the release v0.35.1",
+        "Nothing was uploaded or deleted",
+      ]),
       writes: writes(result.calls),
     }).toEqual({ ...REFUSED, writes: [] })
   })
