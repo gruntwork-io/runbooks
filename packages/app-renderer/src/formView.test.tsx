@@ -1211,6 +1211,8 @@ describe("FormView's Write and Preview", () => {
       ["Write", 0],
       ["Preview", -1],
     ])
+    expect(tab("Write").getAttribute("aria-controls")).toBe(panel().id)
+    expect(tab("Preview").hasAttribute("aria-controls")).toBe(false)
     tab("Write").focus()
     await user.keyboard("{ArrowRight}")
     expect(chosen()).toEqual(["Preview"])
