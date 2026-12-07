@@ -342,6 +342,11 @@ describe("tooMuchMarkdown", () => {
     it.each([
       ["a fence indented by four spaces", `    \`\`\`\n${emphasis(21_000)}`],
       ["a fence in a list item", `- a\n  \`\`\`\n${emphasis(21_000)}`],
+      // The fence line continues the paragraph above it, and so does the line as indented as it.
+      [
+        "a fence indented by four spaces under a paragraph",
+        `x\n    \`\`\`\n    ${emphasis(21_000)}`,
+      ],
       ["a fence in a quote in a list item", `- a\n  > \`\`\`\n> ${emphasis(21_000)}`],
       [
         "links behind a fence indented by four spaces",

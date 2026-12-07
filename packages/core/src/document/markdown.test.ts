@@ -238,6 +238,10 @@ describe("previewTree", () => {
         `- a\n  \`\`\`\n${"*a_".repeat(21_000)}`,
       ],
       [
+        "emphasis as indented as a fence under a paragraph, which continues it",
+        `x\n    \`\`\`\n    ${"*a_".repeat(21_000)}`,
+      ],
+      [
         "links behind a fence indented by four spaces",
         `    \`\`\`\n${"[".repeat(8_000)}a${"](x)".repeat(8_000)}`,
       ],
