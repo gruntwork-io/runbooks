@@ -493,6 +493,55 @@ describe("GitCliClientLive.getInfo (real repo)", () => {
   })
 })
 
+describe("GitCliClientLive.getInfo on a repository with no commit yet", () => {
+  let repoPath: string
+  sandboxGitConfig()
+
+  beforeEach(() => {
+    repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitinfo-unborn-"))
+    git(repoPath, "init")
+  })
+
+  afterEach(() => {
+    fs.rmSync(repoPath, { recursive: true, force: true })
+  })
+
+  it("reports the branch HEAD names, with no commit", async () => {
+    const info = await runInfo(repoPath)
+
+    expect(info).toMatchObject({ branch: "main", refType: "branch" })
+    expect(info.commitSha).toBeUndefined()
+  })
+
+  it("reports the origin it already has", async () => {
+    git(repoPath, "remote", "add", "origin", "https://github.com/acme/infra.git")
+
+    expect(await runInfo(repoPath)).toMatchObject({
+      branch: "main",
+      remoteUrl: "https://github.com/acme/infra.git",
+    })
+  })
+
+  it("still fails for a folder that is not a repository", async () => {
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-gitinfo-none-"))
+    const saved = process.env.GIT_CEILING_DIRECTORIES
+    process.env.GIT_CEILING_DIRECTORIES = path.dirname(elsewhere)
+    try {
+      const result = await Effect.runPromise(
+        Effect.flatMap(GitClient, (client) => client.getInfo(elsewhere)).pipe(
+          Effect.provide(layer),
+          Effect.result,
+        ),
+      )
+      expect(result._tag).toBe("Failure")
+      if (result._tag === "Failure") expect(result.failure).toMatchObject({ _tag: "GitError" })
+    } finally {
+      restoreEnv("GIT_CEILING_DIRECTORIES", saved)
+      fs.rmSync(elsewhere, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("GitCliClientLive.hasCommits (real repo)", () => {
   let dir: string
   let savedCeiling: string | undefined
