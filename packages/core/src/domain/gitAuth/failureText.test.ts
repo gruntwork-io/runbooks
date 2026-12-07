@@ -184,6 +184,16 @@ const firstLeakInSignInErrors = async (hidden: Hidden): Promise<Leak | undefined
   return undefined
 }
 
+/**
+ * How long a kind's test may take, which grows with its characters: for each
+ * one, the provider signs in with every answer, at each host and in a poll,
+ * about 1.2 ms a character in CI, where the 4,037 other invisible characters
+ * took 4.7 s and, on a loaded runner, more than bun's default of 5 s. 5 ms a
+ * character, and no less than that default.
+ */
+const timeoutOf = (kind: (typeof SPLIT_KINDS)[number]): number =>
+  Math.max(5_000, kind.codePoints.length * 5)
+
 const expectNone = (problem: string | undefined): void => {
   if (problem !== undefined) throw new Error(problem)
 }
@@ -196,8 +206,13 @@ describe("the git credential provider's sign-in error", () => {
       )
     })
 
+  // Its length is set by the kind's characters, as many sign-ins each: `timeoutOf`.
   for (const kind of SPLIT_KINDS)
-    it(`leaves no run of a secret split by ${kind.title}`, async () => {
-      expectNone(await splitsProblemWith("gitCredentialProvider", kind, firstLeakInSignInErrors))
-    })
+    it(
+      `leaves no run of a secret split by ${kind.title}`,
+      async () => {
+        expectNone(await splitsProblemWith("gitCredentialProvider", kind, firstLeakInSignInErrors))
+      },
+      timeoutOf(kind),
+    )
 })
