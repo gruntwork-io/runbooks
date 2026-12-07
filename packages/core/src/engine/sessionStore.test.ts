@@ -129,8 +129,14 @@ const LOGIN: Saved = {
   payload: {
     provider: "cloud",
     source: "sso",
-    targets: { account: { id: "111", name: "acct-111" }, role: null },
-    values: { CLOUD_TOKEN: { value: "tok-SECRET", secret: true } },
+    identity: {
+      principal: "arn:cloud::111:role/Admin",
+      kind: "role",
+      method: "sso",
+      targets: { account: { id: "111", name: "acct-111" }, role: null },
+      expiresAt: DateTime.makeUnsafe("2026-12-07T12:00:00Z"),
+    },
+    values: { CLOUD_TOKEN: { value: "tok-SECRET", secret: true, to: ["env"], file: false } },
   },
 }
 
