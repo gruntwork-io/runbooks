@@ -1219,6 +1219,12 @@ describe("parseRunbook", () => {
       expect(codes).not.toContain("syntax")
     })
 
+    it("refuses a chain of arrow functions in an ESM block as too deep, at its first character", () => {
+      const found = errors(`export const a = ${"a=>".repeat(20_000)}c\n\n# Deploy\n`)
+      expect(found.map((error) => error.code)).toEqual(["tooDeep"])
+      expect(found[0]?.location.span.start).toEqual({ line: 1, column: 1 })
+    })
+
     it("reads a list of 500 options, which is long and nests little", () => {
       const options = Array.from({ length: 500 }, (_, i) => `{ value: "v${i}", label: [("L")] }`)
       expect(codesOf(`<Run id="a" args={[${options.join(", ")}]} />`)).not.toContain("tooDeep")

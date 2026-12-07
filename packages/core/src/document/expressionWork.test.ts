@@ -95,6 +95,14 @@ describe("expressionReader", () => {
       },
     )
 
+    it("leaves a chain in a program unread the same way, as it does one in an expression", () => {
+      const over = expressionReader()
+      const program = over.acorn.parse(`export const a = ${"a=>".repeat(20_000)}c`, OPTIONS)
+      expect(program.body).toEqual([])
+      program.loc = PLACE
+      expect(over.unreadAt()?.why).toBe("tooDeep")
+    })
+
     it("leaves a program unread the same way", () => {
       const over = expressionReader()
       const program = over.acorn.parse(
