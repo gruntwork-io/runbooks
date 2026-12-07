@@ -57,6 +57,10 @@ describe("capture.ts's launch", () => {
     expect(source).not.toMatch(/HOME: os\.homedir\(\)/u)
   })
 
+  it("signs in against the fakes, never a real account", () => {
+    expect(BASE_ENV.RUNBOOKS_FAKE_CREDENTIALS).toBe("1")
+  })
+
   it("commits as a made-up person, whom a picture of a commit may show", () => {
     // The home folder holds no git identity, and git would make one from the account's full name.
     expect(BASE_ENV).toMatchObject({
