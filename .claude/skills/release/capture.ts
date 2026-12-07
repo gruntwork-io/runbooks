@@ -31,7 +31,8 @@
  *   name or host name, and says where it saw it. It reads a still's block
  *   as it is shot, and a recording's whole page at every change to it,
  *   from before the first frame to after the last: the text shown and the
- *   fields' values.
+ *   fields' values. It reads only the app's own page, not an iframe's
+ *   page, a shadow root, a canvas or an image.
  * - It checks that ffmpeg (a recording) or cwebp (a WebP) runs before it
  *   launches the app. A SIGINT or SIGTERM closes the app and removes its
  *   folder before the script exits.

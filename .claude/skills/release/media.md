@@ -106,7 +106,7 @@ Match the last releases:
 
 ## No private data
 
-`capture.ts` refuses to write a picture whose text holds the machine's home folder, user name or host name, and names each line it saw one on, masked. For a still it reads the block as it is shot. For a recording it reads the whole page, the text shown and the fields' values, before the first frame, after every change to the page until the last, and once more at the end: a line a block shows only while it runs, then folds away, is refused too. It knows no other private data, and can't read text drawn into an image, so look at every picture too:
+`capture.ts` refuses to write a picture whose text holds the machine's home folder, user name or host name, and names each line it saw one on, masked. For a still it reads the block as it is shot. For a recording it reads the whole page, the text shown and the fields' values, before the first frame, after every change to the page until the last, and once more at the end: a line a block shows only while it runs, then folds away, is refused too. It knows no other private data, and it reads only the app's own page: not the page an iframe shows, such as an Iframe block's, nor what a shadow root holds, nor text drawn on a canvas or in an image. An Iframe block whose page shows the home folder is recorded and written. So look at every picture too:
 
 - A still: open it with the Read tool.
 - A recording: tile one frame a second into images of nine, numbered, and open each. A 25 second clip gives three.

@@ -245,7 +245,7 @@ Each change a reader would want to see gets a picture:
 | It shows in one frame: a new field, label, layout or style | A still (`.png`) |
 | Nothing visible, or a fix whose "after" looks like any other screen | None |
 
-Read [media.md](media.md) before taking any: it builds the release commit and runs `capture.ts`, which launches the app with its window never shown, a mock keychain, its own user data and an empty home folder, and signs auth blocks in against the fakes. It refuses a picture whose text holds the machine's home folder, user name or host name: a still's block as it is shot, and a recording's whole page, text and field values, at every change from before its first frame to after its last. It can't read text drawn into an image, and knows no other private data, so look at every picture yourself too (media.md, "No private data"). Keep the files in the scratch folder: never commit them or attach them to the release.
+Read [media.md](media.md) before taking any: it builds the release commit and runs `capture.ts`, which launches the app with its window never shown, a mock keychain, its own user data and an empty home folder, and signs auth blocks in against the fakes. It refuses a picture whose text holds the machine's home folder, user name or host name: a still's block as it is shot, and a recording's whole page, text and field values, at every change from before its first frame to after its last. It knows no other private data, and reads only the app's own page, not an iframe's page, a shadow root, a canvas or an image, so look at every picture yourself too (media.md, "No private data"). Keep the files in the scratch folder: never commit them or attach them to the release.
 
 ## 7. Hand over
 
