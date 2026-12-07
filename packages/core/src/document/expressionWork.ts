@@ -1,6 +1,6 @@
 /**
  * The JavaScript parser MDX reads each `{...}` with, held to a budget of
- * work for the whole runbook.
+ * work for the whole runbook, and to a depth its brackets may nest to.
  *
  * MDX parses an expression at each `}` it meets, with all of the expression
  * so far, until one of those parses. An expression of `n` closing braces
@@ -10,10 +10,15 @@
  * its nodes times its lines. The budget counts the characters each parse
  * is given, and those walks. Once it is spent, each expression is accepted
  * unread, which ends it where it stands, so the rest of the runbook reads
- * as fast as a runbook of short expressions, and `refusedAt` says where the
+ * as fast as a runbook of short expressions, and `unreadAt` says where the
  * first was left unread, for the parse to refuse the runbook there.
+ *
+ * acorn reads a `[`, `{`, `(` or `${` inside another by calling itself, so
+ * an expression that nests thousands runs it out of stack, as soon as 1,000
+ * levels down under Node. An expression that nests more than a limit the
+ * parse gives is left unread in the same way, before acorn reads it.
  */
-import { Parser } from "acorn"
+import { Parser, tokTypes } from "acorn"
 import acornJsx from "acorn-jsx"
 import type remarkMdx from "remark-mdx"
 import type { Position } from "./configError.ts"
@@ -33,19 +38,77 @@ export const MAX_EXPRESSION_WORK = 5_000_000
 /** How many steps of a walk of the lines cost as much as reading a character. */
 const STEPS_PER_CHARACTER = 12
 
-const parser = Parser.extend(acornJsx())
+declare module "acorn" {
+  /** What a plugin reads of the parser it extends: the type of the token it is at, and the move past it. */
+  interface Parser {
+    type: TokenType
+    next(ignoreEscapeSequenceInKeyword?: boolean): void
+  }
+}
+
+const jsx = Parser.extend(acornJsx())
+
+const OPENING = new Set([
+  tokTypes.bracketL,
+  tokTypes.braceL,
+  tokTypes.parenL,
+  tokTypes.dollarBraceL,
+])
+const CLOSING = new Set([tokTypes.bracketR, tokTypes.braceR, tokTypes.parenR])
+
+/** Thrown out of a parse that nests more than it may. */
+class NestsTooDeep extends Error {}
+
+/**
+ * A parser that stops, as it moves past the `[`, `{`, `(` or `${` that opens
+ * a level more than `most`, before it calls itself once more for it. One
+ * class for each `most`, kept: a class made for each parse is one the
+ * engine's compiled code for the parser doesn't know, and reads about 40%
+ * slower.
+ */
+const nestingAtMost =
+  (most: number) =>
+  (Base: typeof Parser): typeof Parser =>
+    class extends Base {
+      private depth = 0
+
+      override next(ignoreEscapeSequenceInKeyword?: boolean): void {
+        if (OPENING.has(this.type)) {
+          if (++this.depth > most) throw new NestsTooDeep()
+        } else if (CLOSING.has(this.type)) this.depth--
+        super.next(ignoreEscapeSequenceInKeyword)
+      }
+    }
+
+const parsers = new Map<number, typeof Parser>()
+
+/** The parser that reads at most `nesting` levels deep. */
+function parserFor(nesting: number): typeof Parser {
+  const kept = parsers.get(nesting)
+  if (kept !== undefined) return kept
+  const made = jsx.extend(nestingAtMost(nesting))
+  parsers.set(nesting, made)
+  return made
+}
+
+/** Why an expression was left unread: it costs too much to read, or nests too deep. */
+export type Unread = "tooSlow" | "tooDeep"
 
 /** The acorn to give the MDX parser, and where it left an expression unread, if it did. */
 export interface ExpressionReader {
   readonly acorn: Acorn
-  /** The `{` of the first expression left unread. */
-  readonly unreadAt: () => Position | undefined
+  /** The `{` of the first expression left unread, and why. */
+  readonly unreadAt: () => { readonly at: Position; readonly why: Unread } | undefined
 }
 
-/** A new budget of `MAX_EXPRESSION_WORK`, for one parse. */
-export function expressionReader(): ExpressionReader {
+/**
+ * A new budget of `MAX_EXPRESSION_WORK` for one parse, and a limit of
+ * `nesting` levels of brackets in one expression.
+ */
+export function expressionReader(nesting: number): ExpressionReader {
+  const parser = parserFor(nesting)
   let spent = 0
-  let unread: Expression | Program | undefined
+  let unread: { readonly node: Expression | Program; readonly why: Unread } | undefined
 
   /** How many nodes `tree` holds, counted no further than `most`. */
   const nodesIn = (tree: object, most: number): number => {
@@ -71,38 +134,56 @@ export function expressionReader(): ExpressionReader {
     return spent <= MAX_EXPRESSION_WORK
   }
 
-  /** `node`, which stands for an expression left unread; the first is remembered. */
-  const standIn = <Node extends Expression | Program>(node: Node): Node => {
-    unread ??= node
+  /** `node`, which stands for an expression left unread for `why`; the first is remembered. */
+  const standIn = <Node extends Expression | Program>(node: Node, why: Unread): Node => {
+    unread ??= { node, why }
     return node
   }
 
   const acorn: Acorn = {
     parse(value, options) {
-      const empty = () =>
-        standIn<Program>({
-          type: "Program",
-          body: [],
-          sourceType: "module",
-          start: 0,
-          end: value.length,
-        })
-      if (unread !== undefined || (spent += value.length) > MAX_EXPRESSION_WORK) return empty()
-      const program = parser.parse(value, options)
-      return fits(value, program) ? program : empty()
+      const empty = (why: Unread) =>
+        standIn<Program>(
+          {
+            type: "Program",
+            body: [],
+            sourceType: "module",
+            start: 0,
+            end: value.length,
+          },
+          why,
+        )
+      if (unread !== undefined || (spent += value.length) > MAX_EXPRESSION_WORK)
+        return empty("tooSlow")
+      try {
+        const program = parser.parse(value, options)
+        return fits(value, program) ? program : empty("tooSlow")
+      } catch (error) {
+        if (error instanceof NestsTooDeep) return empty("tooDeep")
+        throw error
+      }
     },
     parseExpressionAt(value, index, options) {
-      const empty = () =>
-        standIn<Expression>({
-          type: "Literal",
-          value: null,
-          raw: "null",
-          start: index,
-          end: value.length,
-        })
-      if (unread !== undefined || (spent += value.length) > MAX_EXPRESSION_WORK) return empty()
-      const expression = parser.parseExpressionAt(value, index, options)
-      return fits(value, expression) ? expression : empty()
+      const empty = (why: Unread) =>
+        standIn<Expression>(
+          {
+            type: "Literal",
+            value: null,
+            raw: "null",
+            start: index,
+            end: value.length,
+          },
+          why,
+        )
+      if (unread !== undefined || (spent += value.length) > MAX_EXPRESSION_WORK)
+        return empty("tooSlow")
+      try {
+        const expression = parser.parseExpressionAt(value, index, options)
+        return fits(value, expression) ? expression : empty("tooSlow")
+      } catch (error) {
+        if (error instanceof NestsTooDeep) return empty("tooDeep")
+        throw error
+      }
     },
   }
 
@@ -110,10 +191,10 @@ export function expressionReader(): ExpressionReader {
     acorn,
     // MDX places a node's column from 0, and an expression starts after its `{`.
     unreadAt: () => {
-      const start = unread?.loc?.start
-      return start === undefined
+      const start = unread?.node.loc?.start
+      return unread === undefined || start === undefined
         ? undefined
-        : { line: start.line, column: Math.max(start.column, 1) }
+        : { why: unread.why, at: { line: start.line, column: Math.max(start.column, 1) } }
     },
   }
 }

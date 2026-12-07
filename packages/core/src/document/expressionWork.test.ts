@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test"
-import { expressionReader, MAX_EXPRESSION_WORK } from "./expressionWork.ts"
+import { expressionReader as readerWith, MAX_EXPRESSION_WORK } from "./expressionWork.ts"
+import { MAX_NESTING } from "./mdx.ts"
 
 const OPTIONS = { ecmaVersion: "latest", sourceType: "module", locations: true } as const
+
+const expressionReader = () => readerWith(MAX_NESTING)
 
 type Reader = ReturnType<typeof expressionReader>
 
@@ -61,6 +64,66 @@ describe("expressionReader", () => {
         SyntaxError,
       )
       expect(read(expressionReader(), `(${"a".repeat(MAX_EXPRESSION_WORK)}`)).toBe(false)
+    })
+  })
+
+  describe("the nesting of an expression", () => {
+    const down = (open: string, close: string, levels: number) =>
+      `${open.repeat(levels)}1${close.repeat(levels)}`
+
+    /** Where MDX places a node it was given, which it does for the stand-in of an expression left unread. */
+    const PLACE = { start: { line: 1, column: 0 }, end: { line: 1, column: 1 } }
+
+    /** Why `reader` left the expression `text` unread: undefined if it read it. */
+    const whyUnread = (reader: Reader, text: string) => {
+      const node = reader.acorn.parseExpressionAt(text, 0, OPTIONS)
+      if (node.type === "Literal" && node.raw === "null") node.loc = PLACE
+      return reader.unreadAt()?.why
+    }
+
+    it.each([
+      ["arrays", "[", "]"],
+      ["objects", "{a:", "}"],
+      ["parentheses", "(", ")"],
+      ["templates", "`${", "}`"],
+    ])(
+      "reads %s nested as deep as it is given, and leaves one level more unread",
+      (_what, open, close) => {
+        expect(whyUnread(expressionReader(), down(open, close, MAX_NESTING))).toBeUndefined()
+        expect(whyUnread(expressionReader(), down(open, close, MAX_NESTING + 1))).toBe("tooDeep")
+      },
+    )
+
+    it("leaves a program unread the same way", () => {
+      const over = expressionReader()
+      const program = over.acorn.parse(
+        `export const a = ${down("[", "]", MAX_NESTING + 1)}`,
+        OPTIONS,
+      )
+      expect(program.body).toEqual([])
+      program.loc = PLACE
+      expect(over.unreadAt()?.why).toBe("tooDeep")
+      const fits = expressionReader()
+      expect(
+        fits.acorn.parse(`export const a = ${down("[", "]", MAX_NESTING)}`, OPTIONS).body,
+      ).toHaveLength(1)
+      expect(fits.unreadAt()).toBeUndefined()
+    })
+
+    it("counts what is nested where the text stops, as MDX reads an expression one closing brace at a time", () => {
+      expect(whyUnread(expressionReader(), "[".repeat(MAX_NESTING + 1))).toBe("tooDeep")
+    })
+
+    it("counts no bracket in a string or a template's text", () => {
+      const quoted = `["${"[{(".repeat(MAX_NESTING)}", '${"(".repeat(MAX_NESTING)}', \`${"{".repeat(MAX_NESTING)}\`]`
+      expect(whyUnread(expressionReader(), quoted)).toBeUndefined()
+    })
+
+    it("remembers the first it left unread, whatever the reason", () => {
+      const reader = expressionReader()
+      expect(whyUnread(reader, "[".repeat(MAX_NESTING + 1))).toBe("tooDeep")
+      expect(whyUnread(reader, "1")).toBe("tooDeep")
+      expect(whyUnread(expressionReader(), literal(MAX_EXPRESSION_WORK + 1))).toBe("tooSlow")
     })
   })
 })

@@ -1229,12 +1229,13 @@ describe("parseRunbook", () => {
       expect(error?.location.span.start).toEqual({ line: 3, column: 17 })
     }, 90_000)
 
-    it("refuses an env of thousands of references, 130 KB, and braces nested thousands deep", () => {
+    it("refuses an env of thousands of references, 130 KB, and braces nested thousands deep, each within a moment", () => {
       const keys = Array.from({ length: 4_000 }, (_, i) => `K${i}: "{{ .outputs.b.v${i} }}"`)
       expect(timed(`<Run id="a" env={{ ${keys.join(", ")} }} />\n`).codes).toEqual(["tooSlow"])
+      // Nested deeper than an expression may be, it is refused for that and not for its time.
       const nested = `<Run id="a" env={{ A: ${"{a:".repeat(8_000)}1${"}".repeat(8_000)} }} />\n`
       const { codes, millis } = timed(nested)
-      expect(codes).toEqual(["tooSlow"])
+      expect(codes).toEqual(["tooDeep"])
       expect(millis).toBeLessThan(MOST_MILLIS)
     }, 90_000)
 
