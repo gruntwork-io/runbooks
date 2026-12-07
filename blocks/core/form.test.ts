@@ -140,6 +140,29 @@ describe("Field", () => {
     ).toContain('at ["markdown"]')
   })
 
+  it("refuses markdown without multiline, which a one-line box has no preview of", () => {
+    expect(strict(Field, { ...COMMON, type: "string", markdown: true })).not.toBe("decoded")
+    expect(strict(Field, { ...COMMON, type: "string", multiline: true, markdown: true })).toBe(
+      "decoded",
+    )
+  })
+
+  it("refuses markdown on a sensitive field, whose preview would show its value in clear", () => {
+    expect(
+      strict(Field, {
+        ...COMMON,
+        type: "string",
+        sensitive: true,
+        multiline: true,
+        markdown: true,
+      }),
+    ).not.toBe("decoded")
+    // A sensitive field may still be several lines, and not markdown.
+    expect(strict(Field, { ...COMMON, type: "string", sensitive: true, multiline: true })).toBe(
+      "decoded",
+    )
+  })
+
   it("gives an enum options, written out with at least one, or from an output", () => {
     expect(strict(Field, { ...COMMON, type: "enum" })).toContain('at ["options"]')
     expect(
