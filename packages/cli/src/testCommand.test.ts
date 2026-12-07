@@ -2522,20 +2522,25 @@ tests:
       expect(text.stdout).toContain("Results: 0 passed, 2 failed")
     })
 
+    // Its one error is the engine's: it opens the session to find that the form has no `missing` field.
+    const ENGINE_ONLY = [
+      "# Engine",
+      '<Script id="fine" say={["fine"]} />',
+      [
+        '<Publisher id="pick" outputs={{ PATH: "missing" }}>',
+        "```yaml",
+        "- name: path",
+        "  type: string",
+        "```",
+        "</Publisher>",
+      ].join("\n"),
+    ].join("\n\n")
+    const ENGINE_ONLY_ERROR =
+      'The output "PATH" carries the field "missing", which the form does not have. Its fields: path.'
+
     it("fails a test case with no config_error step on an error only the engine finds, which the parser doesn't", async () => {
       runbook(
-        [
-          "# Engine",
-          '<Script id="fine" say={["fine"]} />',
-          [
-            '<Publisher id="pick" outputs={{ PATH: "missing" }}>',
-            "```yaml",
-            "- name: path",
-            "  type: string",
-            "```",
-            "</Publisher>",
-          ].join("\n"),
-        ].join("\n\n"),
+        ENGINE_ONLY,
         `version: 1
 tests:
   - name: fine only
@@ -2548,10 +2553,34 @@ tests:
       const [fineOnly] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
       expect(fineOnly).toMatchObject({ outcome: "failed", steps: [] })
       expect(fineOnly!.message).toStartWith("The runbook has 1 configuration error")
-      expect(fineOnly!.message).toContain(
-        '\n[Publisher] Line 5: The output "PATH" carries the field "missing", which the form does not have. Its fields: path.',
-      )
+      expect(fineOnly!.message).toContain(`\n[Publisher] Line 5: ${ENGINE_ONLY_ERROR}`)
       expect(seen.runs).toBe(0)
+    })
+
+    it("reports an error only the engine finds as it does the parser's: in the runbook's errors, and under its name", async () => {
+      runbook(
+        ENGINE_ONLY,
+        `version: 1
+tests:
+  - name: expects it
+    steps:
+      - block: fine
+      - block: pick
+        expect: config_error
+        error_contains: which the form does not have
+`,
+      )
+      const json = await runTest(["rb", "--output", "json"])
+      expect(json.code).toBe(0)
+      const [runbookReport] = decodeReport(JSON.parse(json.stdout)).runbooks
+      expect(runbookReport!.errors.map((found) => [found.code, found.message])).toEqual([
+        ["badProp", ENGINE_ONLY_ERROR],
+      ])
+      expect(runbookReport!.tests.map((test) => test.outcome)).toEqual(["passed"])
+      const text = await runTest(["rb"])
+      expect(text.stdout).toMatch(
+        new RegExp(`^ {2}rb/runbook\\.mdx:\\d+:\\d+: error badProp: ${ENGINE_ONLY_ERROR}`, "m"),
+      )
     })
 
     it("passes a test case of a runbook that has warnings and no errors", async () => {
