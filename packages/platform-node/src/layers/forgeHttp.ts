@@ -20,7 +20,11 @@ export const FORGE_HTTP = {
   requestMillis: 30_000,
   /** The most bytes of one answer read: one longer fails the request. */
   maxBodyBytes: 8 * 1024 * 1024,
-  /** The most pages one list reads: one with more fails, rather than reading on. */
+  /**
+   * The most pages one list reads: one with more fails, rather than reading
+   * on, or, for a list a caller takes cut (a repository's labels), is the
+   * pages read, marked `truncated`.
+   */
   maxPages: 100,
   /**
    * How long one list may take, all its pages included, on top of

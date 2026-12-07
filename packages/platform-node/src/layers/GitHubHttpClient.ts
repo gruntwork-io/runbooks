@@ -150,6 +150,33 @@ const githubJson = <A>(
 const PER_PAGE = 100
 
 /**
+ * The pages of a list of `what`, up to `FORGE_HTTP.maxPages` and
+ * `FORGE_HTTP.maxListBytes`, read within `FORGE_HTTP.listMillis` (a list
+ * with more, or slower, fails, in either mode). A list with more pages is
+ * `truncated`, or with `past: "fail"` fails once the last page is full.
+ */
+const paginate = <A>(
+  baseUrl: string,
+  token: string,
+  item: Schema.Codec<A, unknown>,
+  what: string,
+  past: "truncate" | "fail",
+): Effect.Effect<{ items: A[]; truncated: boolean }, GitHubApiError> =>
+  http.list(what, item, (readPage) =>
+    Effect.gen(function* () {
+      const sep = baseUrl.includes("?") ? "&" : "?"
+      const results: A[] = []
+      for (let number = 1; number <= FORGE_HTTP.maxPages; number++) {
+        const url = `${baseUrl}${sep}per_page=${PER_PAGE}&page=${number}`
+        const items = yield* githubSend(url, { token }).pipe(Effect.flatMap(readPage))
+        results.push(...items)
+        if (items.length < PER_PAGE) return { items: results, truncated: false }
+      }
+      return past === "fail" ? yield* http.tooManyPages(what) : { items: results, truncated: true }
+    }),
+  )
+
+/**
  * Every page of a list of `what`, up to `FORGE_HTTP.maxPages` and
  * `FORGE_HTTP.maxListBytes`, read within `FORGE_HTTP.listMillis`: a list
  * with more, or slower, fails.
@@ -160,19 +187,7 @@ const paginateAll = <A>(
   item: Schema.Codec<A, unknown>,
   what: string,
 ): Effect.Effect<A[], GitHubApiError> =>
-  http.list(what, item, (readPage) =>
-    Effect.gen(function* () {
-      const sep = baseUrl.includes("?") ? "&" : "?"
-      const results: A[] = []
-      for (let number = 1; number <= FORGE_HTTP.maxPages; number++) {
-        const url = `${baseUrl}${sep}per_page=${PER_PAGE}&page=${number}`
-        const items = yield* githubSend(url, { token }).pipe(Effect.flatMap(readPage))
-        results.push(...items)
-        if (items.length < PER_PAGE) return results
-      }
-      return yield* http.tooManyPages(what)
-    }),
-  )
+  Effect.map(paginate(baseUrl, token, item, what, "fail"), ({ items }) => items)
 
 /** A field GitHub sends as null when it is not set. */
 const Nullable = <A>(schema: Schema.Codec<A, unknown>) => Schema.optional(Schema.NullOr(schema))
@@ -470,8 +485,14 @@ export const makeGitHubHttpClient = (
       Effect.gen(function* () {
         const API_BASE = yield* apiBaseFor(host)
         const path = yield* repoPath(owner, repo)
-        const labels = yield* paginateAll(`${API_BASE}/${path}/labels`, token, Named, "labels")
-        return labels.map((l) => l.name)
+        const { items, truncated } = yield* paginate(
+          `${API_BASE}/${path}/labels`,
+          token,
+          Named,
+          "labels",
+          "truncate",
+        )
+        return { names: items.map((l) => l.name), truncated }
       }),
 
     createPullRequest: (token, params, host) =>

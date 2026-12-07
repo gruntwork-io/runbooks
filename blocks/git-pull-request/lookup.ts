@@ -12,7 +12,9 @@
  *   a lookup is never given.
  * - Where it may not ask, it says so (`NoLabels`) and asks nothing.
  * - The reply holds names alone, at most `MAX_LABELS` of them, sorted
- *   without regard to case, each once. A name over `MAX_LABEL_CHARS`
+ *   without regard to case, each once, and says when there are more (a
+ *   repository whose labels fill more pages than the provider's client
+ *   reads is `truncated` too, not a failure). A name over `MAX_LABEL_CHARS`
  *   characters, or blank, or with a control character or half a surrogate
  *   pair, is left out: the window draws the rest with their invisible
  *   characters marked.
@@ -26,6 +28,7 @@ import { repositoryChangeSummary } from "@runbooks/core/domain/files/changes"
 import type { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { lookupFailureText, quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
+import type { ForgeLabels } from "@runbooks/core/services/ForgeClient"
 import { GitClient } from "@runbooks/core/services/GitClient"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -132,10 +135,13 @@ const failureText = (
     }),
   )
 
-/** The names of the repository's labels, as the provider lists them: its failure as the lookup's. */
+/**
+ * The names of the repository's labels, as the provider lists them, and
+ * whether it has more than its client read: its failure as the lookup's.
+ */
 const listed = (
   found: Located,
-): Effect.Effect<ReadonlyArray<string>, LookupFailed, GitHubClient | GitLabClient> => {
+): Effect.Effect<ForgeLabels, LookupFailed, GitHubClient | GitLabClient> => {
   const failed = (error: GitHubApiError | GitLabApiError) =>
     Effect.flatMap(failureText(error, found), (message) =>
       Effect.fail(new LookupFailed({ message })),
@@ -162,15 +168,21 @@ const byName = (a: string, b: string): number => {
   return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0
 }
 
-/** The names a reply lists of `names`: those it takes, sorted, each once in any case, the first `MAX_LABELS`. */
-const tidy = (names: ReadonlyArray<string>) => {
+/**
+ * The names a reply lists of what the provider listed: those it takes,
+ * sorted, each once in any case, the first `MAX_LABELS`. It is `truncated`
+ * when more were left out, or when the provider has more than its client
+ * read (`ForgeLabels.truncated`): the names sorted are those of the pages
+ * read.
+ */
+const tidy = ({ names, truncated }: ForgeLabels) => {
   const kept = new Map<string, string>()
   for (const name of names.filter(listable).sort(byName)) {
     const key = name.toLowerCase()
     if (!kept.has(key)) kept.set(key, name)
   }
   const all = [...kept.values()]
-  return { names: all.slice(0, MAX_LABELS), truncated: all.length > MAX_LABELS }
+  return { names: all.slice(0, MAX_LABELS), truncated: truncated || all.length > MAX_LABELS }
 }
 
 /**
@@ -212,7 +224,7 @@ export const pullRequestLookup = defineLookup({
       case "Labels":
         return locate(p, input).pipe(
           Effect.flatMap(listed),
-          Effect.map((names): PullRequestReply => ({ _tag: "Labels", ...tidy(names) })),
+          Effect.map((labels): PullRequestReply => ({ _tag: "Labels", ...tidy(labels) })),
           Effect.catchTag("NoLabels", (reply) => Effect.succeed<PullRequestReply>(reply)),
         )
       case "Changes":

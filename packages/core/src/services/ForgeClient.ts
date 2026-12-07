@@ -38,6 +38,12 @@ export interface TokenValidation {
   readonly expiresAt?: string | undefined
 }
 
+/** The names of a repository's labels, and whether the forge has more than were read. */
+export interface ForgeLabels {
+  readonly names: string[]
+  readonly truncated: boolean
+}
+
 /** A branch or tag of a repository. */
 export interface ForgeRef {
   readonly ref: string
@@ -93,13 +99,18 @@ export interface PullRequestResult {
  */
 export interface ForgeClientShape<E> {
   readonly validateToken: (token: string, host?: string) => Effect.Effect<TokenValidation, E>
-  /** The names of a repository's labels. On GitLab, `owner` is the project's namespace path. */
+  /**
+   * The names of a repository's labels. On GitLab, `owner` is the
+   * project's namespace path. A repository with more labels than the
+   * pages the client reads hold (`FORGE_HTTP.maxPages` of 100) is not a
+   * failure: the names of the pages it read, and `truncated`.
+   */
   readonly listLabels: (
     token: string,
     owner: string,
     repo: string,
     host?: string,
-  ) => Effect.Effect<string[], E>
+  ) => Effect.Effect<ForgeLabels, E>
   /** A repository's branches, then its tags; with a `query`, those whose name holds it, in any case. */
   readonly listRefs: (
     token: string,
