@@ -23,9 +23,11 @@
  * it; a package specifier (`@`); and a word holding `:`, `=`, `$`, `{` or
  * `}`, such as a URL, `node:path`, an assignment or a template.
  *
- * README.md and the docs pages (the site's and each block's `docs.mdx`)
- * name only recipes the justfile has, by the same rule. Their paths and
- * file names are often a runbook's or a reader's, so they are not checked.
+ * README.md, the docs pages (the site's and each block's `docs.mdx`) and
+ * the skills (`.claude/skills/<name>/SKILL.md`) name only recipes the
+ * justfile has, by the same rule. Their paths are not checked: a page's are
+ * often a runbook's or a reader's, and a skill's code holds git refs and
+ * branch names (`origin/main...HEAD`) a path check would take for paths.
  * The rule reads all code, so English in code that reads as `just <word>`
  * (`just in time`, `echo just kidding`) fails it: rephrase it.
  */
@@ -125,13 +127,14 @@ function recipesOf(root: string): ReadonlySet<string> {
   return new Set(Object.keys(recipes))
 }
 
-/** README.md and every docs page: the site's, and each block's `docs.mdx`. */
+/** README.md, every docs page (the site's, and each block's `docs.mdx`), and each skill's SKILL.md. */
 function docsOf(root: string): ReadonlyArray<string> {
   const pages = (pattern: string) => [...new Bun.Glob(pattern).scanSync({ cwd: root })]
   return [
     "README.md",
     ...pages("docs/src/content/docs/**/*.{md,mdx}"),
     ...pages("blocks/*/docs.mdx"),
+    ...pages(".claude/skills/*/SKILL.md"),
   ].sort()
 }
 
@@ -169,13 +172,14 @@ describe("AGENTS.md", () => {
   })
 })
 
-describe("README.md and the docs pages", () => {
+describe("README.md, the docs pages and the skills", () => {
   it("name only recipes the justfile has", () => {
     const recipes = recipesOf(ROOT)
     const pages = docsOf(ROOT)
     expect(pages).toContain("README.md")
     expect(pages).toContain("docs/src/content/docs/development/workflow.md")
     expect(pages).toContain("blocks/command/docs.mdx")
+    expect(pages).toContain(".claude/skills/new-block/SKILL.md")
     const problems = pages.flatMap((page) =>
       codeOf(readFileSync(path.join(ROOT, page), "utf8")).flatMap((code) =>
         recipeProblemsOf(code, recipes).map((problem) => `${page}: ${problem}`),
