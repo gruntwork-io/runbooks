@@ -96,9 +96,10 @@ interface Answer {
   readonly writtenBy: string
 }
 
-/** A bad request, a missing page, no gateway, a certificate it can't trust, and a rate limit. */
+/** The function that writes the provider's message for a refusal, with its file. */
 const REFUSAL_OF = "refusalOf (packages/core/src/domain/gitAuth/live.ts)"
 
+/** A bad request, a missing page, no gateway, a certificate it can't trust, and a rate limit. */
 const ANSWERS: ReadonlyArray<Answer> = [
   { label: "400", status: 400, writtenBy: REFUSAL_OF },
   { label: "404", status: 404, writtenBy: REFUSAL_OF },
