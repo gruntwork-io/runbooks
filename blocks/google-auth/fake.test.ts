@@ -186,6 +186,35 @@ describe("the Google fake's refusal of a gcloud configuration set up for another
   })
 })
 
+describe("the Google fake's answer when each source holds a login it refuses", () => {
+  const cannotRead = (principal: string) =>
+    `The block uses project locked-9999, which ${principal} can't read. Sign in as an identity with access to it.`
+
+  it("joins the refusals with a semicolon, each led by the variable it was read from, in the order the sources are given", async () => {
+    const { session } = await openFake(GOOGLE_FAKE, {
+      environment: {
+        A_GOOGLE_CREDENTIALS: "fake-google-key-0001",
+        B_GOOGLE_CREDENTIALS: "fake-google-user-0001",
+      },
+    })
+    const pins = { project: "locked-9999" }
+    expect(
+      await refused(
+        session.detect(
+          [
+            { kind: "env", prefix: "A_" },
+            { kind: "env", prefix: "B_" },
+          ],
+          { pins },
+        ),
+      ),
+    ).toEqual({
+      kind: "pinMismatch",
+      message: `Credentials were found but can't be used: A_GOOGLE_CREDENTIALS: ${cannotRead("fake-deployer@fake-project-prod.iam.gserviceaccount.com")}; B_GOOGLE_CREDENTIALS: ${cannotRead("fake-user@example.com")}`,
+    })
+  })
+})
+
 describe("the Google fake's gcloud source", () => {
   const gcloud = { kind: "named", name: "gcloud" }
 
