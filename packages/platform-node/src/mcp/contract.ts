@@ -92,9 +92,12 @@ const RUNS: ToolHints = {
 const TYPED_TARGET =
   "At a ChoosingTarget `level` with `typed`, or a SignIn's `targets` at a level SignedOut's `choices` lists, an agent chooses only an `id` in `options`: only the person types one it does not list, such as a self-hosted instance's host, and an agent's SignIn `typed` is NotOffered."
 
-/** What ChangeTarget does to a Ready block, and when it is refused. */
-const CHANGE_TARGET =
-  "ChangeTarget at a `level` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as `current`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with `InUse` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block. Either answers `ListingFailed`, with the provider's words, when the level's targets can't be listed: the block stays as it was."
+/**
+ * What ChangeTarget does to a Ready block, and when it is refused, and what
+ * an agent reads of a call that waited for approval (`words.listingAfterApproval`).
+ */
+const changeTarget = (words: { readonly listingAfterApproval: string }) =>
+  `ChangeTarget at a \`level\` after sign-in that the block does not pin takes a Ready block out of Ready: it lists the level's targets, marks the one it has as \`current\`, and waits for a ChooseTarget. Cancel gives the change up, back to the Ready block as it was. It is refused with \`InUse\` while a run that uses the block's login is running, as is a ChooseTarget on a Ready block. Either answers \`ListingFailed\`, with the provider's words, when the call is answered at once and the level's targets can't be listed: the block stays as it was.${words.listingAfterApproval}`
 
 /** What a signed-in block's rows are, and the action that fixes one. */
 const TENANT_ROWS =
@@ -135,6 +138,8 @@ const WORDS: {
     readonly credentialWaits: string
     /** What AwaitingApproval means, or that none is asked. */
     readonly awaitingApproval: string
+    /** Where an agent reads what came of a ChangeTarget the person approved, after "the block stays as it was"; empty where none is asked. */
+    readonly listingAfterApproval: string
     /** Who answers a block's question, and how. */
     readonly question: string
     /** What wait_for_block waits for of that question, after its own words: nothing more, or that no one answers. */
@@ -149,6 +154,8 @@ const WORDS: {
     credentialWaits: ", so an agent's may await the person's approval.",
     awaitingApproval:
       "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",
+    listingAfterApproval:
+      " A call that waits for approval is answered `AwaitingApproval`, never `ListingFailed`: once the person approves it, read_events gives `ApprovalResolved` with `approved: true`, then a `CredentialChanged` when the block moves to `ChoosingTarget`. When the targets can't be listed, no `CredentialChanged` follows and get_block's `credential` stays `Ready`: nothing shows the provider's words.",
     question:
       "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
@@ -161,6 +168,7 @@ const WORDS: {
     credentialWaits: ".",
     awaitingApproval:
       "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
+    listingAfterApproval: "",
     question:
       "No window is open to answer, so you do: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or change the values that led to it, or withdraw the question with cancel_block.",
     heldQuestion:
@@ -283,7 +291,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     ActOnCredential: {
       name: "act_on_block",
       title: "Act on a sign-in block",
-      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${CHANGE_TARGET} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${changeTarget(words)} ${TYPED_TARGET} ${TENANT_ROWS} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     ReadEvents: {
