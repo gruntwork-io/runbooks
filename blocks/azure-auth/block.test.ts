@@ -14,7 +14,11 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ReachRow } from "@runbooks/core/credential/lifecycle"
 import { type FakeScript, fakeCredentialPlugin } from "@runbooks/core/credential/fake"
 import { MAX_REACH_IDS, pluginCredentialProviders } from "@runbooks/core/credential/plugin"
-import { type CredentialProvider, CredentialProviders } from "@runbooks/core/credential/provider"
+import {
+  type CredentialProvider,
+  CredentialProviders,
+  IdentityKind,
+} from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -2958,10 +2962,12 @@ describe("AzureAuth's Change tenant, against the fake", () => {
   })
 
   it("offers no change of tenant where the subscription is pinned and the tenant is not, as today's app doesn't, since the pair may not exist", async () => {
-    expect(request(props({ subscriptionId: MANAGEMENT })).offersChange).toBe(false)
-    expect(request(props({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).offersChange).toBe(
-      true,
-    )
+    expect(request(props({ subscriptionId: MANAGEMENT })).changeFixedFor).toEqual({
+      tenant: IdentityKind.literals,
+    })
+    expect(
+      request(props({ subscriptionId: MANAGEMENT, tenantId: CONTOSO })).changeFixedFor,
+    ).toEqual({ tenant: ["servicePrincipal"] })
     const seen = await trusted(
       `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="${MANAGEMENT}" />`,
       (s) =>

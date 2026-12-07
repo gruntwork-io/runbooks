@@ -1382,9 +1382,23 @@ export function makeCredentials(
   ]
 
   /**
+   * Whether the request fixes the target `identity`'s login has at `level`
+   * (`changeFixedFor`): the view offers no change of it, and the engine
+   * takes none.
+   */
+  const changeFixed = (request: CredentialRequest, level: string, identity: Identity): boolean => {
+    const fixed = request.changeFixedFor
+    return (
+      fixed !== undefined &&
+      Object.hasOwn(fixed, level) &&
+      fixed[level]?.includes(identity.kind) === true
+    )
+  }
+
+  /**
    * The level a Ready block's view offers a button to change, for a block
    * whose request asks for one: the first level after sign-in it does not
-   * pin, unless the identity's login fixes it (`changeFixedFor`).
+   * pin, unless the identity's login fixes it (`changeFixed`).
    */
   const changeOffered = (credential: Credential, identity: Identity): Pick<Ready, "change"> => {
     const { request, opened } = credential
@@ -1393,14 +1407,7 @@ export function makeCredentials(
       (candidate) =>
         candidate.chosen === "afterSignIn" && !Object.hasOwn(request.pins, candidate.name),
     )
-    if (level === undefined) return {}
-    const fixed = request.changeFixedFor
-    if (
-      fixed !== undefined &&
-      Object.hasOwn(fixed, level.name) &&
-      fixed[level.name]?.includes(identity.kind)
-    )
-      return {}
+    if (level === undefined || changeFixed(request, level.name, identity)) return {}
     return { change: { level: level.name, label: level.label } }
   }
 
@@ -2697,15 +2704,23 @@ export function makeCredentials(
     return option === undefined ? unlisted(state.level, id, offered, origin) : { option }
   }
 
-  /** The level `name` after sign-in, which the block does not pin, that a Ready block may change; or the levels it may. */
+  /**
+   * The level `name` after sign-in, which the block does not pin and its
+   * request does not fix for `identity`'s login (`changeFixed`), that a
+   * Ready block may change; or the levels it may.
+   */
   const levelChangeable = (
     credential: Credential,
     opened: Opened,
+    identity: Identity,
     name: string,
   ): { readonly refused: ActResult } | { readonly level: Level } => {
-    const { pins } = requestOf(credential)
+    const request = requestOf(credential)
     const changeable = opened.info.levels.filter(
-      (level) => level.chosen === "afterSignIn" && !Object.hasOwn(pins, level.name),
+      (level) =>
+        level.chosen === "afterSignIn" &&
+        !Object.hasOwn(request.pins, level.name) &&
+        !changeFixed(request, level.name, identity),
     )
     const level = changeable.find((candidate) => candidate.name === name)
     return level === undefined
@@ -2827,10 +2842,11 @@ export function makeCredentials(
   const changeableLevel = (
     credential: Credential,
     opened: Opened,
+    identity: Identity,
     name: string,
     id: string | null,
   ): { readonly refused: ActResult } | { readonly level: Level } => {
-    const named = levelChangeable(credential, opened, name)
+    const named = levelChangeable(credential, opened, identity, name)
     if ("refused" in named) return named
     const { level } = named
     if (id === null)
@@ -2889,10 +2905,14 @@ export function makeCredentials(
         if (state._tag === "ChoosingTarget")
           return refused(offeredChoice(state, action.level, action.id, origin))
         if (state._tag === "Ready")
-          return refused(changeableLevel(credential, opened.value, action.level, action.id))
+          return refused(
+            changeableLevel(credential, opened.value, state.identity, action.level, action.id),
+          )
         return undefined
       case "ChangeTarget":
-        return refused(levelChangeable(credential, opened.value, action.level))
+        return state._tag === "Ready"
+          ? refused(levelChangeable(credential, opened.value, state.identity, action.level))
+          : undefined
       case "SignInTo": {
         // A role is a Ready block's row to sign in to; a level and id, the choice that named it.
         if ("role" in action) {
@@ -3058,7 +3078,7 @@ export function makeCredentials(
     Effect.gen(function* () {
       const { pins } = requestOf(credential)
       const { levels } = opened.info
-      const changeable = changeableLevel(credential, opened, name, id)
+      const changeable = changeableLevel(credential, opened, state.identity, name, id)
       if ("refused" in changeable) return changeable.refused
       const { level } = changeable
       const { identity, source } = state
@@ -3103,7 +3123,7 @@ export function makeCredentials(
    */
   const changeLevel = (credential: Credential, opened: Opened, state: Ready, name: string) =>
     Effect.gen(function* () {
-      const changeable = levelChangeable(credential, opened, name)
+      const changeable = levelChangeable(credential, opened, state.identity, name)
       if ("refused" in changeable) return changeable.refused
       const { level } = changeable
       const from = readyOf(credential, state)

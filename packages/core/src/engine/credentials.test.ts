@@ -5837,6 +5837,36 @@ describe("changing a ready block's target", () => {
     expect(argsOf("cloud", "targets")).toEqual([])
   })
 
+  it("refuses a level the request fixes for the login's kind, to ChangeTarget and to ChooseTarget alike, and takes it for another kind", async () => {
+    const fixedFor = (kind: string) =>
+      `<CloudLogin id="cloud" account="111" changeFixedFor={{ role: ["${kind}"] }} />`
+    // The login is a role's.
+    await withCloud(fixedFor("role"), { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        for (const action of [
+          changeRole,
+          { _tag: "ChooseTarget", level: "role", id: "ReadOnly" } as const,
+        ])
+          expect(yield* rb.act("cloud", action)).toEqual({
+            _tag: "NotOffered",
+            field: "level",
+            value: "role",
+            offered: [],
+          })
+        expect((yield* credentialOf(rb, "cloud")).credential?._tag).toBe("Ready")
+      }),
+    )
+    expect(argsOf("cloud", "targets")).toEqual([])
+    await withCloud(fixedFor("user"), { cloud: changing() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("cloud", "Ready")
+        expect(yield* rb.act("cloud", changeRole)).toEqual({ _tag: "Accepted" })
+        yield* rb.until("cloud", "ChoosingTarget")
+      }),
+    )
+  })
+
   it("stays Ready, saying why, when the provider cannot list the level, and a run still gets the values", async () => {
     await withCloud(
       runbookOf(BLOCK, DEPLOY),
