@@ -13,6 +13,17 @@ default:
 _no-nested-node-modules:
     @mise x bun -- bun scripts/no-nested-node-modules.ts
 
+# Install the dependencies bun.lock pins into node_modules, so a checkout
+# that was just cloned or pulled has every package that package.json now
+# names. Each recipe that runs the repo's code or a tool from node_modules
+# depends on it (scripts/justfile.test.ts). bun only checks the lockfile when
+# node_modules is already current, which takes well under a second and needs
+# no network. mise installs the pinned bun first if it is missing. In CI
+# (CI set) the install is frozen, so a recipe never rewrites bun.lock there:
+# a package.json change that bun.lock doesn't record fails it.
+_bun-install:
+    mise x bun -- bun install ${CI:+--frozen-lockfile}
+
 # Download the Electron binary into node_modules/electron/dist. Since Electron
 # 42, `bun install` no longer does this (the package has no postinstall), and
 # electron-vite dev/preview fail with "Electron uninstall" until it is there.
@@ -20,7 +31,7 @@ _no-nested-node-modules:
 # The installer asks GitHub's release CDN once, and the CDN answers with an
 # error at times (618), so a failed run is run again up to 3 more times, 1, 2
 # then 4 seconds apart, as fetch-boilerplate and fetch-plugins ask again.
-_electron-binary:
+_electron-binary: _bun-install
     #!/usr/bin/env bash
     set -euo pipefail
     for wait in 1 2 4; do
@@ -51,7 +62,7 @@ _electron-binary:
 # hash is not downloaded again.
 #
 # Fetch the boilerplate CLI and WASM resources/boilerplate.lock pins, verified
-fetch-boilerplate $target_os="" $target_arch="":
+fetch-boilerplate $target_os="" $target_arch="": _bun-install
     mise x bun -- bun scripts/boilerplate/lock.ts fetch ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
 # Check that every hash resources/boilerplate.lock pins is the digest GitHub's
@@ -59,7 +70,7 @@ fetch-boilerplate $target_os="" $target_arch="":
 # file). Exits 1, naming each file and both hashes, when it is not. CI runs it.
 #
 # Check resources/boilerplate.lock's pins against the release's digests
-check-boilerplate-pins:
+check-boilerplate-pins: _bun-install
     mise x bun -- bun scripts/boilerplate/lock.ts pins
 
 # Pin another release of gruntwork-io/boilerplate, e.g.
@@ -69,7 +80,7 @@ check-boilerplate-pins:
 # already names has changed, the lock is left as it was.
 #
 # Rewrite resources/boilerplate.lock for another boilerplate release
-bump-boilerplate $version:
+bump-boilerplate $version: _bun-install
     mise x bun -- bun scripts/boilerplate/lock.ts bump "$version"
 
 # Fetch the plugin binaries resources/plugins.lock pins, at the version it
@@ -82,7 +93,7 @@ bump-boilerplate $version:
 # resources/bin holds one platform's at a time, as with boilerplate.
 #
 # Fetch the plugin binaries resources/plugins.lock pins, verified, into resources/bin
-fetch-plugins $platform="":
+fetch-plugins $platform="": _bun-install
     mise x bun -- bun scripts/plugins/lock.ts fetch ${platform:+--platform "$platform"}
 
 # Check that a bin folder holds exactly the plugin binaries the lock pins
@@ -91,7 +102,7 @@ fetch-plugins $platform="":
 # app's. Exits 1, naming each file, when it does not.
 #
 # Check a bin folder against the plugin binaries resources/plugins.lock pins
-check-plugins $platform="" $bin_dir="":
+check-plugins $platform="" $bin_dir="": _bun-install
     mise x bun -- bun scripts/plugins/lock.ts check ${platform:+--platform "$platform"} ${bin_dir:+--bin-dir "$bin_dir"}
 
 # Pin another release of gruntwork-io/runbooks-plugins, e.g.
@@ -100,7 +111,7 @@ check-plugins $platform="" $bin_dir="":
 # GitHub's API gives for it. On any disagreement the lock is left as it was.
 #
 # Rewrite resources/plugins.lock for another plugins release
-bump-plugins $version:
+bump-plugins $version: _bun-install
     mise x bun -- bun scripts/plugins/lock.ts bump "$version"
 
 # Check that plugin/*.schema.json are byte for byte the schemas the release
@@ -109,7 +120,7 @@ bump-plugins $version:
 # each file and both hashes, when they are not. CI runs it.
 #
 # Check plugin/*.schema.json against the pinned plugins release's schemas
-check-plugin-schemas:
+check-plugin-schemas: _bun-install
     mise x bun -- bun scripts/plugins/lock.ts schemas
 
 # Check that every hash resources/plugins.lock pins is the one its release
@@ -118,7 +129,7 @@ check-plugin-schemas:
 # Exits 1, naming each binary and both hashes, when it does not. CI runs it.
 #
 # Check resources/plugins.lock's pins against the release's SHA256SUMS
-check-plugin-pins:
+check-plugin-pins: _bun-install
     mise x bun -- bun scripts/plugins/lock.ts pins
 
 # Remove build artifacts
@@ -146,13 +157,13 @@ test: test-unit test-e2e test-runbooks test-docs
 # finds every file at its pinned hash downloads nothing. Each test file runs
 # in a global of its own (--isolate), so none depends on what ran before it.
 [doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs")]
-test-unit: _no-nested-node-modules fetch-boilerplate
+test-unit: _no-nested-node-modules _bun-install fetch-boilerplate
     mise x bun -- bun test --isolate --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'
 
 # Map each e2e spec of 0.35 and earlier that the baseline names to the specs in
 # e2e/ that cover it (baseline/gate/e2eSpecs.ts). Exits 1, naming each, while
 # one has no counterpart or anything it tested is left uncovered.
-gate-e2e-specs:
+gate-e2e-specs: _bun-install
     mise x bun -- bun baseline/gate/e2eSpecs.ts
 
 # Run every runbook's tests under testdata/ through `runbooks test`, as
@@ -170,7 +181,7 @@ test-runbooks: gate-fixtures
 # does not pass, when a test with no steps skipped a block no step says to
 # skip, or when it can't read a fixture's test file to tell. With fixture
 # folders, it runs only those.
-gate-fixtures *folders: fetch-boilerplate fetch-plugins
+gate-fixtures *folders: _bun-install fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
 # Print the block coverage matrix as markdown: each block in the registry by
@@ -179,33 +190,33 @@ gate-fixtures *folders: fetch-boilerplate fetch-plugins
 # be read, the ledger names a test that doesn't run and assert or isn't its
 # block's, a block covers no interaction but a client running it, or a cell
 # nothing covers.
-gate-coverage:
+gate-coverage: _bun-install
     mise x bun -- bun baseline/gate/coverage.ts
 
 # Count the lines each of the baseline gate's toy blocks adds outside its
 # folder (baseline/gate/toyBlock.ts). Exits 1 if one's are more than two:
 # its line in blocks/index.ts, and one in blocks/views.ts or
 # blocks/inProcess.ts.
-gate-toy-block-count:
+gate-toy-block-count: _bun-install
     mise x bun -- bun baseline/gate/toyBlock.ts count
 
 # Add the baseline gate's toy blocks to the tree, check they run in the
 # typecheck, lint, `runbooks test`, `runbooks mcp` and the window, then take
 # them out again (baseline/gate/toyBlock.ts). It launches the app: run it
 # under xvfb, or with --no-window where e2e would take the screen.
-gate-toy-block *flags: fetch-boilerplate
+gate-toy-block *flags: _bun-install fetch-boilerplate
     mise x bun -- bun baseline/gate/toyBlock.ts run {{flags}}
 
 # Put one of the baseline gate's toy blocks, blocks/<name>/, in the tree from
 # its patch, to change it (baseline/gate/toyBlock.ts).
-gate-toy-block-put name:
+gate-toy-block-put name: _bun-install
     mise x bun -- bun baseline/gate/toyBlock.ts put {{name}}
 
 # Write a toy block's patch, baseline/gate/toys/<name>.patch, from its folder
 # and its lines in the registry's files as the tree has them, then take it
 # out (baseline/gate/toyBlock.ts). One toy at a time: it refuses a registry
 # line that is not the toy's.
-gate-toy-block-patch name:
+gate-toy-block-patch name: _bun-install
     mise x bun -- bun baseline/gate/toyBlock.ts patch {{name}}
 
 # Check that each entry that runs blocks picks the real credential providers
@@ -214,7 +225,7 @@ gate-toy-block-patch name:
 # the agent port, the trash folder), so a packaged app ignores them
 # (baseline/gate/fakes.ts). Exits 1, naming each entry and the imports to the
 # file, or the switch, while one does not.
-gate-fakes:
+gate-fakes: _bun-install
     mise x bun -- bun baseline/gate/fakes.ts
 
 # Run docs tests (spellcheck + link check). --frozen-lockfile, like every other
@@ -233,31 +244,31 @@ test-docs:
 # nothing.
 #
 # Write each block's props table into its docs page
-props-tables:
+props-tables: _bun-install
     mise x bun -- bun scripts/docs/write-props-tables.ts
 
 # --- Code Quality ---
 
 # Lint with oxlint
-lint:
+lint: _bun-install
     mise x bun -- bun run lint
 
 # Format with oxfmt (config and ignored paths: .oxfmtrc.json)
-fmt:
+fmt: _bun-install
     mise x bun -- bun run fmt
 
 # Check formatting without writing
-fmt-check:
+fmt-check: _bun-install
     mise x bun -- bun run fmt:check
 
 # Find unused files, exports and dependencies (config: knip.json)
-knip:
+knip: _bun-install
     mise x bun -- bun run knip
 
 # Type check with `bun check`. The root tsconfig.json has no files of its own,
 # so `bun check` checks the projects it references. Same check as
 # `bun run typecheck` and CI.
-typecheck: _no-nested-node-modules
+typecheck: _no-nested-node-modules _bun-install
     mise x bun -- bun check
 
 # Run all checks (lint + format check + unused code + typecheck)
@@ -267,7 +278,7 @@ check: lint fmt-check knip typecheck
 # Built by electron.vite.app.config.ts into app-out/.
 
 # Build the app into app-out/
-build:
+build: _bun-install
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
 # Compile the `runbooks` CLI (packages/cli) into one executable that runs
@@ -278,7 +289,7 @@ build:
 # fetch-boilerplate takes them: `just compile-test-cli darwin amd64`.
 #
 # Compile the `runbooks` CLI into resources/bin/runbooks-test
-compile-test-cli $target_os="" $target_arch="":
+compile-test-cli $target_os="" $target_arch="": _bun-install
     mise x bun -- bun scripts/cli/compile.ts ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
 # The compiled CLI's file name in a bin folder (compile-test-cli).
@@ -297,9 +308,11 @@ check-packaged-cli $bin_dir:
     env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
 
 # Start the app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
-# It fetches the vendored boilerplate first, which Template and TemplateInline render with, and
-# the credential plugins resources/plugins.lock pins, which AwsAuth, GoogleAuth and AzureAuth sign
-# in through. Each fetch skips a file already there with its pinned hash.
+# Before it starts, it installs everything it needs, so a fresh clone, or a pull that changed
+# package.json, needs no other step: the dependencies bun.lock pins (bun install), the Electron
+# binary, the vendored boilerplate, which Template and TemplateInline render with, and the
+# credential plugins resources/plugins.lock pins, which AwsAuth, GoogleAuth and AzureAuth sign
+# in through. Each step skips what is already there at its pinned version.
 # Its arguments are the app's command line, each passed as one argument ("$@"):
 # `just dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
 # repo's root or a URL, as the app opens the one it is launched with (launchArgument), and
@@ -311,7 +324,7 @@ check-packaged-cli $bin_dir:
 # runs it would hand it its arguments and quit. `--user-data-dir=<folder>` picks another.
 [positional-arguments]
 [doc("Start the app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
-dev *args: _electron-binary fetch-boilerplate fetch-plugins
+dev *args: _bun-install _electron-binary fetch-boilerplate fetch-plugins
     data="${TMPDIR:-/tmp}"; data="${data%/}/runbooks-app-dev"; for arg; do shift; case "$arg" in "") ;; --user-data-dir=*) data=; set -- "$@" "$arg" ;; *) set -- "$@" "$arg" ;; esac; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- ${data:+"--user-data-dir=$data"} "$@"
 
 # Start the app in dev mode with a runbook open: `just dev-runbook <path>`
@@ -328,7 +341,7 @@ test-e2e: build test-e2e-run
 # without building it first. It fetches the vendored boilerplate first,
 # which Template and TemplateInline render with.
 [doc("Run the Playwright specs (e2e/) against the build in app-out/, without building first")]
-test-e2e-run: fetch-boilerplate
+test-e2e-run: _bun-install fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
 
 # Package the app for this host into out/ as a folder (electron-builder
@@ -354,7 +367,7 @@ test-e2e-run: fetch-boilerplate
 # pins (mac.signIgnore in package.json), so they are checked after.
 # Linux and Windows stop after electron-builder.
 [doc("Package the app for this host into out/ as a folder, on macOS signed ad hoc and with a dmg")]
-package-local: build fetch-boilerplate fetch-plugins compile-test-cli
+package-local: _bun-install build fetch-boilerplate fetch-plugins compile-test-cli
     #!/usr/bin/env bash
     set -euo pipefail
 
@@ -455,7 +468,7 @@ package-local: build fetch-boilerplate fetch-plugins compile-test-cli
 # release builds no installer for another host, so neither does this: it
 # exits 1, naming the host, on Linux or Windows on arm64.
 [doc("Build this host's installers into out/, unsigned unless a signing identity is set")]
-package: build fetch-boilerplate fetch-plugins compile-test-cli
+package: _bun-install build fetch-boilerplate fetch-plugins compile-test-cli
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{os()}}-{{arch()}}" in
@@ -473,5 +486,5 @@ package: build fetch-boilerplate fetch-plugins compile-test-cli
 # owned by root with mode 4755 first, as CI's Packaged E2E Tests sets it
 # between the two. `just check-packaged-cli` runs the package's CLI.
 [doc("Run the specs tagged @packaged against the app `just package-local` packaged")]
-test-e2e-packaged:
+test-e2e-packaged: _bun-install
     mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts

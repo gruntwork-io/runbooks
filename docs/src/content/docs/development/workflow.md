@@ -28,7 +28,7 @@ just dev
 
 It keeps its settings and sessions in `runbooks-app-dev` in the temp folder (`$TMPDIR`, else `/tmp`), not in the installed app's [user data folder](/commands/mcp/), `runbooks`. There it would write into the installed app's data, and while the installed app runs, it would hand that app its arguments and quit. To use another folder, pass `--user-data-dir=<folder>`, with the `=`.
 
-Before it starts the app, it fetches what a release ships beside it into `resources/`: the boilerplate CLI and its WASM build, which Template and TemplateInline render with, and the credential plugins `resources/plugins.lock` pins, which AwsAuth, GoogleAuth and AzureAuth sign in through. Each file is checked against its pinned SHA-256, and one already there with that hash isn't downloaded again, so only the first start needs the network.
+Before it starts the app, it runs `bun install`, and fetches what a release ships beside it into `resources/`: the boilerplate CLI and its WASM build, which Template and TemplateInline render with, and the credential plugins `resources/plugins.lock` pins, which AwsAuth, GoogleAuth and AzureAuth sign in through. Each file is checked against its pinned SHA-256, and one already there with that hash isn't downloaded again, so only the first start needs the network.
 
 This runs `electron-vite` in dev mode with hot module replacement (HMR) for the renderer process.
 
@@ -197,6 +197,8 @@ just check
 ## Adding dependencies
 
 The app has one `package.json` and one `bun.lock`, both at the repo root. They cover every package under `packages/` and `blocks/`: the Electron main process, the preload scripts, the renderer, the `runbooks` CLI and the blocks. None of these has a `package.json` of its own, so run `bun add` from the repo root. The docs site in `docs/` is the one exception: it is a separate project with its own `package.json` and `bun.lock`.
+
+Each `just` recipe that runs the repo's code or a tool in `node_modules` runs `bun install` first, so after a pull that changes `package.json` the next recipe installs what it added, and a fresh clone needs only `mise install`. When nothing changed, the install only checks `bun.lock`, in well under a second. In CI it runs `bun install --frozen-lockfile`, which fails on a `package.json` change that `bun.lock` doesn't record. Running `bun` directly, such as `bun test` or `bun packages/cli/src/main.ts`, installs nothing.
 
 Delete any `node_modules` with packages in it from a folder at the repo root that has no `package.json`, such as a `web/node_modules` left from the tree of 0.35 and earlier. It shadows the root packages for imports from that folder. These commands stop with an error until it is gone:
 

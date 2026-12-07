@@ -57,10 +57,7 @@ Prerequisites:
 # Install pinned tool versions (Node.js, bun, just)
 mise install
 
-# Install dependencies
-bun install
-
-# Build the app into app-out/
+# Build the app into app-out/. Each recipe runs `bun install` first.
 just build
 
 # Package it for this machine into out/ as a folder, on macOS signed ad hoc and with a dmg
@@ -85,8 +82,9 @@ The release workflow (`.github/workflows/release.yml`) builds the installers: ma
    git clone https://github.com/gruntwork-io/runbooks.git
    cd runbooks
    mise install    # Installs Node.js, bun and just
-   bun install     # Installs npm dependencies
    ```
+
+   There is no `bun install` step: each `just` recipe that runs the repo's code runs it first.
 
 3. Set up pre-commit hooks (recommended):
 

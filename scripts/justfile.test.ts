@@ -13,6 +13,28 @@ const RUN_FROM_RESOURCES = ["dev", "package-local", "package", "gate-fixtures"]
 /** What each of those fetches first, so a fresh checkout runs as a release does. */
 const FETCHES = ["fetch-boilerplate", "fetch-plugins"]
 
+/** The recipe that installs the dependencies bun.lock pins. */
+const INSTALL = "_bun-install"
+
+/**
+ * The recipes that run nothing from node_modules or the repo's packages, so
+ * need no install. Every other recipe reaches INSTALL through its
+ * dependencies, so a checkout just cloned or pulled needs no `bun install`.
+ */
+const NEEDS_NO_INSTALL = [
+  // Lists the recipes.
+  "default",
+  // Removes what the build and the fetches wrote.
+  "clean",
+  INSTALL,
+  // Reads folders with Node's own modules, and runs before an install.
+  "_no-nested-node-modules",
+  // Runs the CLI a package holds, which needs no node_modules.
+  "check-packaged-cli",
+  // Installs docs/'s own dependencies, from docs/bun.lock.
+  "test-docs",
+]
+
 /** Each recipe's dependencies, by name, as just dumps them. */
 function dependenciesOf(root: string): ReadonlyMap<string, ReadonlyArray<string>> {
   const dumped = Bun.spawnSync(
@@ -42,4 +64,21 @@ describe("the justfile", () => {
       expect(FETCHES.filter((fetch) => !dependencies?.includes(fetch))).toEqual([])
     },
   )
+
+  it("installs the dependencies before each recipe that runs the repo's code", () => {
+    const dependencies = dependenciesOf(ROOT)
+    const installs = (recipe: string, seen: Set<string>): boolean => {
+      if (seen.has(recipe)) return false
+      seen.add(recipe)
+      return (dependencies.get(recipe) ?? []).some(
+        (dependency) => dependency === INSTALL || installs(dependency, seen),
+      )
+    }
+    expect(NEEDS_NO_INSTALL.filter((recipe) => !dependencies.has(recipe))).toEqual([])
+    expect(
+      [...dependencies.keys()].filter(
+        (recipe) => !NEEDS_NO_INSTALL.includes(recipe) && !installs(recipe, new Set()),
+      ),
+    ).toEqual([])
+  })
 })
