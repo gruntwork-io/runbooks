@@ -276,11 +276,6 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
 
 const RequirementsData = Schema.Array(Requirement)
 const ToolData = Schema.Struct({ tool: Schema.String, installUrl: Schema.String })
-const InteractionData = Schema.Struct({
-  level: Schema.String,
-  id: Schema.String,
-  name: Schema.optionalKey(Schema.String),
-})
 const decodeIdentity = Schema.decodeUnknownEffect(Schema.toCodecJson(Identity))
 const decodeInfo = Schema.decodeUnknownEffect(Schema.toCodecJson(ProviderInfo))
 const decodeExpiry = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.DateTimeUtc))
@@ -295,7 +290,9 @@ const decodeExpiry = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.DateTi
  * client gets what is kept here.
  */
 function interactionOf(data: unknown): NonNullable<CredentialError["interaction"]> | undefined {
-  const named = Option.getOrUndefined(Schema.decodeUnknownOption(InteractionData)(data))
+  const named = Option.getOrUndefined(
+    Schema.decodeUnknownOption(Wire.InteractionRequiredData)(data),
+  )
   if (named === undefined) return undefined
   const { level, id, name } = named
   if (

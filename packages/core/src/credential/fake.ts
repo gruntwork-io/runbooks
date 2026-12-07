@@ -39,7 +39,6 @@
  */
 import path from "node:path"
 import { Clock, Effect, Layer, Option, Result, Schema } from "effect"
-import { MAX_REACH_ID } from "@runbooks/blocks-core/contract"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   memoryPluginProcess,
@@ -579,9 +578,9 @@ export interface FakeScript {
    * What it answers for what is not listed or refused, as the plugin does:
    * an id or a domain the level does not list is `noAccess` (az says it has
    * never heard of the tenant), and a service principal's refusal is
-   * `noAccess`, for it has no person to sign in again. An id of more than
-   * `MAX_REACH_ID` characters, which the plugin's schema refuses, refuses
-   * the whole check with `invalidParams`.
+   * `noAccess`, for it has no person to sign in again. Params the schema
+   * refuses, such as an id of more than 256 characters, refuse the whole
+   * check with `invalidParams`.
    *
    * Unlike the plugin, it answers at once: no concurrency limit, no
    * overall deadline, and no `az` to ask, so it sorts no text az gives.
@@ -1539,11 +1538,6 @@ export const fakeCredentialPlugin =
           if (asked > MAX_REACH_IDS)
             return yield* invalid(`reach: ids holds ${asked} ids, more than ${MAX_REACH_IDS}`)
           const wire = yield* decodeParams(Wire.ReachParams, params, "reach")
-          // The plugin's schema caps an id, and refuses the whole call for one past it.
-          if (wire.ids.some((id) => id.length > MAX_REACH_ID))
-            return yield* invalid(
-              "the params of reach do not match credential.schema.json#/$defs/reachParams",
-            )
           const pattern = checks.idPattern === undefined ? undefined : new RegExp(checks.idPattern)
           const state = signedIn
           if (state === undefined) return yield* refusal("notSignedIn", notSignedInWords(script))

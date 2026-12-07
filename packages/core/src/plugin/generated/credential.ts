@@ -50,7 +50,7 @@ export const Field = /* @__PURE__ */ Schema.StructWithRest(
       )
         .annotate({
           description:
-            "The values the view offers to pick from: AWS profiles. Never on a secret field. The plugin answers invalidParams for a value it did not list.",
+            "The values the view offers to pick from, such as AWS profiles or gcloud configurations. Never on a secret field. When the field is optional, the first choice is what the plugin uses if the field is absent. A value that names nothing the plugin has fails with invalidParams.",
         })
         .check(
           Schema.isMaxLength(1000).annotate({ expected: "a value with a length of at most 1000" }),
@@ -108,7 +108,7 @@ export const Method = /* @__PURE__ */ Schema.StructWithRest(
         Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
       ]).annotate({
         description:
-          "Why the method cannot be used now: no az installed. Runbooks still lists it, with this reason, and refuses a sign-in with it.",
+          "Why the method cannot be used now: no az installed. Runbooks still lists it, with this reason, and refuses a sign-in with it. A method whose kind is notConfigured is still offered, since the block or the person can give what is missing; a sign-in that still lacks it fails with invalidParams.",
       }),
     ),
   }),
@@ -245,7 +245,7 @@ export const Identity = /* @__PURE__ */ Schema.StructWithRest(
       Schema.Union([Target, Schema.Null], { mode: "oneOf" }),
     ).annotate({
       description:
-        "What is selected at each level, by level name: null at an optional level that has none.",
+        "What is selected at each level, by level name. Null means this identity has no target at that level, whether or not the level is optional: it is settled, and Runbooks does not ask `targets` for it. A level that is absent is not chosen yet.",
     }),
     expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
     warnings: Schema.optionalKey(
@@ -344,7 +344,7 @@ export const SignInResult = /* @__PURE__ */ Schema.StructWithRest(
       Schema.Union([Target, Schema.Null], { mode: "oneOf" }),
     ).annotate({
       description:
-        "What is selected at each level, by level name: null at an optional level that has none.",
+        "What is selected at each level, by level name. Null means this identity has no target at that level, whether or not the level is optional: it is settled, and Runbooks does not ask `targets` for it. A level that is absent is not chosen yet.",
     }),
     expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
     warnings: Schema.optionalKey(
@@ -411,7 +411,7 @@ export const SelectResult = /* @__PURE__ */ Schema.StructWithRest(
       Schema.Union([Target, Schema.Null], { mode: "oneOf" }),
     ).annotate({
       description:
-        "What is selected at each level, by level name: null at an optional level that has none.",
+        "What is selected at each level, by level name. Null means this identity has no target at that level, whether or not the level is optional: it is settled, and Runbooks does not ask `targets` for it. A level that is absent is not chosen yet.",
     }),
     expiresAt: Schema.optionalKey(Schema.String.annotate({ format: "date-time" })),
     warnings: Schema.optionalKey(
@@ -435,9 +435,11 @@ export type SelectResult = typeof SelectResult.Type
 export const ReachParams = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     level: Schema.String,
-    ids: Schema.Array(Schema.String).check(
-      Schema.isMaxLength(100).annotate({ expected: "a value with a length of at most 100" }),
-    ),
+    ids: Schema.Array(
+      Schema.String.check(
+        Schema.isMaxCodePoints(256).annotate({ expected: "a string with at most 256 code points" }),
+      ),
+    ).check(Schema.isMaxLength(100).annotate({ expected: "a value with a length of at most 100" })),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "reachParams" })
@@ -539,6 +541,9 @@ export const InteractionRequiredData = /* @__PURE__ */ Schema.StructWithRest(
     kind: Schema.Literal("interactionRequired"),
     level: Schema.String,
     id: Schema.String,
+    name: Schema.optionalKey(
+      Schema.String.annotate({ description: "The target's name, when the plugin knows it." }),
+    ),
   }),
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({

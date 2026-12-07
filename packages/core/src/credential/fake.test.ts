@@ -8,6 +8,7 @@ import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import {
+  Cause,
   DateTime,
   Effect,
   Exit,
@@ -1049,14 +1050,14 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
     expect(answers[1]?.message).toBe("ids[1] is neither a tenant id nor a domain")
   })
 
-  it("refuses the whole check with invalidParams for an id of more than 256 characters, as the plugin's schema does, and answers one of 256", async () => {
+  it("answers an id of 256 characters, the most the plugin's schema takes, and the app sends none longer: the engine bounds each id first, so one would be a bug in Runbooks", async () => {
     const result = await withFake(
       (provider) =>
         Effect.gen(function* () {
           yield* signIn(provider, "token", { token: TOKEN })
           return {
             fits: yield* reach(provider, [HOME, "a".repeat(256)]),
-            tooLong: yield* kindOf(
+            tooLong: yield* Effect.exit(
               provider.reach?.("tenant", [HOME, "a".repeat(257)]) ?? Effect.die("no reach"),
             ),
           }
@@ -1067,7 +1068,8 @@ describe("the fake plugin's answers as the Azure plugin gives them", () => {
       [HOME.length, "reachable"],
       [256, "unknown"],
     ])
-    expect(result.tooLong).toBe("invalidParams")
+    if (!Exit.isFailure(result.tooLong)) throw new Error("the app sent an id of 257 characters")
+    expect(Cause.hasDies(result.tooLong.cause)).toBe(true)
   })
 
   it("answers a tenant named by its domain, in whatever case, with the id as it was asked, and its name only once the token came back", async () => {
