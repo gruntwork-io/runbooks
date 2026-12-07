@@ -179,13 +179,19 @@ describe("a recording's watch for private text", () => {
 })
 
 describe("the wait for a block's run button", () => {
-  /** A clock whose waits end at once, and how long it has waited. */
+  /**
+   * A clock whose waits end at once, and how long it has waited. Its waits
+   * yield only to promises, so a wait that never gives up would never let
+   * bun's timeout run: past a minute of its time, it fails the wait.
+   */
   const fakeClock = () => {
     let now = 0
     const clock: Clock = {
       now: () => now,
       sleep: async (ms) => {
         now += ms
+        if (now > 60_000)
+          throw new Error("enabledInTime still waits after 60 s of the clock's time")
       },
     }
     return { clock, waited: () => now }
