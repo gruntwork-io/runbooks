@@ -6697,6 +6697,31 @@ describe("signing out", () => {
     )
   })
 
+  it("answers other blocks' commands while the provider signs out, and signs the block out once it answers", async () => {
+    const asked = Effect.runSync(Deferred.make<void>())
+    const give = Effect.runSync(Deferred.make<void>())
+    await withCloud(
+      runbookOf(pinned, UNRELATED),
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          signOut: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(give)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          const signingOut = yield* Effect.forkChild(rb.act("cloud", { _tag: "SignOut" }))
+          yield* Deferred.await(asked)
+          const open = yield* sessionStaysOpen(rb)
+          yield* Deferred.succeed(give, undefined)
+          expect(yield* Fiber.join(signingOut)).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "SignedOut")
+          expect(open).toBe(true)
+        }),
+    )
+  })
+
   it("signs out even when the provider cannot, and says why", async () => {
     await withCloud(
       pinned,
