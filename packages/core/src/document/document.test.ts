@@ -1,6 +1,12 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Schema } from "effect"
-import { ConfigError, refusesRunbook } from "./configError.ts"
+import {
+  BlockErrorCode,
+  ConfigError,
+  ConfigErrorCode,
+  refusesRunbook,
+  RunbookErrorCode,
+} from "./configError.ts"
 import {
   type ConfiguredNode,
   type MisconfiguredNode,
@@ -106,6 +112,34 @@ describe("ConfigError", () => {
     })
     expect(error.code).toBe("tooDeep")
     expect(refusesRunbook(error.code)).toBe(true)
+  })
+})
+
+describe("the codes that refuse a runbook", () => {
+  // A document lists the errors that refuse it ahead of the others, and a
+  // runbook with one opens nothing: a code left out of this list is one the
+  // parse would list last, and open the runbook past.
+  it("are the seven of a runbook's own text and size, and no code of a block", () => {
+    expect(RunbookErrorCode.literals.filter(refusesRunbook)).toEqual([
+      "syntax",
+      "notAllowed",
+      "unknownBlock",
+      "versionRequired",
+      "tooDeep",
+      "tooLarge",
+      "tooSlow",
+    ])
+    expect(BlockErrorCode.literals.filter(refusesRunbook)).toEqual([])
+  })
+
+  it("are decided for every code a configuration error has", () => {
+    const decided = Object.fromEntries(
+      ConfigErrorCode.members
+        .flatMap((member) => member.literals)
+        .map((code) => [code, refusesRunbook(code)]),
+    )
+    expect(Object.keys(decided)).toEqual([...RunbookErrorCode.literals, ...BlockErrorCode.literals])
+    expect(Object.values(decided).filter(Boolean)).toHaveLength(RunbookErrorCode.literals.length)
   })
 })
 
