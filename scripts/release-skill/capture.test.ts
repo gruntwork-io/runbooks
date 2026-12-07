@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { readFileSync } from "node:fs"
 import path from "node:path"
+import { BASE_ENV } from "../../.claude/skills/release/capture-checks.ts"
 
 /**
  * The release skill's capture script, .claude/skills/release/capture.ts.
@@ -36,6 +37,16 @@ describe("capture.ts's launch", () => {
   it("gives the app that home folder, unless the caller names another", () => {
     expect(launch).toMatch(/env: \{ HOME: home, \.\.\.BASE_ENV, \.\.\.options\.env \}/u)
     expect(source).not.toMatch(/HOME: os\.homedir\(\)/u)
+  })
+
+  it("commits as a made-up person, whom a picture of a commit may show", () => {
+    // The home folder holds no git identity, and git would make one from the account's full name.
+    expect(BASE_ENV).toMatchObject({
+      GIT_AUTHOR_NAME: "Ada",
+      GIT_AUTHOR_EMAIL: "ada@example.com",
+      GIT_COMMITTER_NAME: "Ada",
+      GIT_COMMITTER_EMAIL: "ada@example.com",
+    })
   })
 
   it("never shows the window, before the app is let start", () => {
