@@ -132,7 +132,7 @@ const field = (name: string, description: string) => ({
   descriptionAsTip: true as const,
   required: false,
   validations: [],
-  sensitive: false,
+  sensitive: false as const,
   locked: false,
   hidden: false,
 })
