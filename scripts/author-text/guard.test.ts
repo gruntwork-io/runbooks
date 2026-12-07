@@ -66,8 +66,13 @@ const drewRunWords = new Map<string, ReadonlyArray<string>>()
 /** The fields a block's tabs hold that its first one doesn't, each a text its author gives, which of the texts below the guard saw drawn, by block. */
 const drewTabbed = new Map<string, ReadonlyArray<string>>()
 
-/** A text behind a tab: a clone's remote URL behind the other way to clone, a sign-in's SSO address behind its method. */
-const TABBED = ["GitClone.prefilledUrl", "AwsAuth.ssoStartUrl", "GoogleAuth.project"]
+/** The fields behind a clone's "Clone from remote" tab, which the first tab, a local checkout, leaves out. */
+const TABBED = [
+  "GitClone.prefilledUrl",
+  "GitClone.prefilledRef",
+  "GitClone.prefilledRepoPath",
+  "GitClone.prefilledLocalPath",
+]
 
 /** The texts a block's author gives for a run that goes on and for one that ends with a warning. */
 const RUN_WORDS = [
@@ -441,15 +446,20 @@ function drawn(
           yield* settle
           scan("a login used")
         }
-        // Each sign-in method's tab draws its own fields, a select of the machine's choices among them.
-        const tabs = [...body.querySelectorAll<HTMLElement>("[role='tab']")]
-        for (const tab of new Set(tabs.map((each) => each.textContent))) {
-          const [first] = tabs.filter((each) => each.textContent === tab)
-          if (first === undefined) continue
-          yield* Effect.promise(() => user.click(first))
-          yield* settle
-          scan(`the method ${tab}`)
-        }
+      }
+      // Each tab draws its own fields: a sign-in method's, with a select of the machine's choices among them, or a clone's remote URL. The first is opened again after.
+      const tabs = [...body.querySelectorAll<HTMLElement>("[role='tab']")]
+      for (const tab of new Set(tabs.map((each) => each.textContent))) {
+        const [first] = tabs.filter((each) => each.textContent === tab)
+        if (first === undefined) continue
+        yield* Effect.promise(() => user.click(first))
+        yield* settle
+        scan(`the tab ${tab}`)
+      }
+      const [opening] = tabs
+      if (opening !== undefined) {
+        yield* Effect.promise(() => user.click(opening))
+        yield* settle
       }
       // A map whose entries have a schema opens a form for a new entry, which Add asks for.
       for (const add of buttons(/^Add$/u)) {
@@ -812,9 +822,9 @@ describe("the guard", () => {
   })
 
   it("opened each tab of a block that has some, and drew the fields behind them", () => {
-    expect(drewTabbed.get("GitClone")).toEqual(expect.arrayContaining(["GitClone.prefilledUrl"]))
-    expect(drewTabbed.get("AwsAuth")).toEqual(expect.arrayContaining(["AwsAuth.ssoStartUrl"]))
-    expect(drewTabbed.get("GoogleAuth")).toEqual(expect.arrayContaining(["GoogleAuth.project"]))
+    // The sign-in blocks' tabs hold the fake providers' methods, which have none of the SSO or project fields.
+    expect(drewTabbed.get("GitClone")).toEqual(TABBED)
+    expect(drewTabbed.get("GitPullRequest")).toEqual(TABBED)
   })
 
   it("held a run of the blocks that say something while one goes on or ends with a warning, and drew what they say", () => {
