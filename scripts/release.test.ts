@@ -314,6 +314,27 @@ describe("Validate Release in release.yml: the commit is a full SHA of a commit 
   })
 })
 
+describe("Validate Release in release.yml: each script that reads GitHub at the commit, run alone", () => {
+  it("refuses a commit that isn't a full SHA before it builds a path from it", () => {
+    const HOSTILE = "abc/../../releases"
+    const run = {
+      "enforce-commit-on-main.sh": [HOSTILE],
+      "enforce-ci-passed.sh": [HOSTILE],
+      "enforce-app-user-data.sh": [HOSTILE],
+      "enforce-package-version.sh": ["v0.35.1", HOSTILE],
+    }
+    const results = Object.entries(run).map(([script, args]) => {
+      const result = runScript(`.github/scripts/release/${script}`, args)
+      return {
+        script,
+        ...refusal(result, [`Input commit is ${HOSTILE}:`, "the full 40-character SHA"]),
+        calls: result.calls,
+      }
+    })
+    expect(results).toEqual(Object.keys(run).map((script) => ({ script, ...REFUSED, calls: [] })))
+  })
+})
+
 describe("Validate Release in release.yml: the commit is on main", () => {
   const SCRIPT = ".github/scripts/release/enforce-commit-on-main.sh"
   const COMPARE = `repos/o/r/compare/${SHA}...main?per_page=1`
