@@ -1976,9 +1976,9 @@ describe("parseRunbook", () => {
         ]),
       )
 
-    /** A line of each of `count` reads of a block no block has, by its own key. */
-    const reads = (count: number) =>
-      Array.from({ length: count }, (_, index) => `{{ .outputs.gone.k${index} }}`).join("\n")
+    /** A line of each of `count` reads of an output of `block`, a block no block has unless a test makes it, by its own key. */
+    const reads = (count: number, block = "gone") =>
+      Array.from({ length: count }, (_, index) => `{{ .outputs.${block}.k${index} }}`).join("\n")
 
     // The count says how many, at the first of them, as a warning's does.
     const more = (count: number) => `And ${count} more errors from here on, not listed one by one.`
@@ -2124,23 +2124,57 @@ describe("parseRunbook", () => {
 
     // A message says the block, the file's name and the output it names, each cut as
     // a message cuts it (`said`), and a read past the errors listed gets no error to say them in.
-    it("builds the message of a read of a missing output only for an error it lists", () => {
+    // Each place the graph reports a reference builds its message the same way.
+    it.each([
+      [
+        "a read of an output of a block no block has",
+        "missingReference",
+        (count: number) => withFile(reads(count)),
+      ],
+      [
+        "a read of an output a block doesn't declare",
+        "undeclaredOutput",
+        (count: number) =>
+          withFile(
+            reads(count, "build"),
+            '<Run id="build" command="true" />\n\n<Run id="t" path="files/t.txt" />',
+          ),
+      ],
+      [
+        "a prop that names a block that doesn't give what it needs",
+        "missingCapability",
+        (count: number) =>
+          parse(
+            [
+              '<Run id="build" command="true" />',
+              ...Array.from(
+                { length: count },
+                (_, index) => `<Run id="r${index}" command="x" inputsId="build" />`,
+              ),
+            ].join("\n\n"),
+          ),
+      ],
+    ])("builds the message of %s only for an error it lists", (_what, code, source) => {
       const saysFor = (reading: number) => {
         const say = spyOn(saidModule, "said")
         try {
-          const result = withFile(reads(reading))
-          const listed = configErrors(result)
-          return { listed: listed.length, said: say.mock.calls.length }
+          const listed = configErrors(source(reading))
+          return {
+            codes: [...new Set(listed.slice(0, MAX_ERRORS).map((error) => String(error.code)))],
+            listed: listed.length,
+            said: say.mock.calls.length,
+          }
         } finally {
           say.mockRestore()
         }
       }
       // One read past the errors it lists, which it counts.
       const one = saysFor(MAX_ERRORS + 1)
+      expect(one.codes).toEqual([code])
       expect(one.listed).toBe(MAX_ERRORS + 1)
       expect(one.said).toBeGreaterThan(0)
       // 49 more reads are counted, and said no more.
-      expect(saysFor(MAX_ERRORS + 50)).toEqual({ listed: MAX_ERRORS + 1, said: one.said })
+      expect(saysFor(MAX_ERRORS + 50)).toEqual(one)
     })
 
     // A file of a MiB holds tens of thousands of reads, most of the same few
