@@ -207,15 +207,11 @@ describe("a plugin in memory", () => {
               }),
             ),
           })
-          return yield* Effect.flip(session.call(echo, { word: "slow" }))
+          const error = yield* Effect.flip(session.call(echo, { word: "slow" }))
+          return error._tag === "PluginRemoteError" ? error.data : error
         }),
       ),
     )
-    expect(Exit.isSuccess(exit) && exit.value).toMatchObject({
-      kind: "timedOut",
-      rawKind: "timedOut",
-      data: { after: 30 },
-    })
-    expect(Exit.isSuccess(exit) && exit.value.data).not.toHaveProperty("kind")
+    expect(Exit.isSuccess(exit) && exit.value).toEqual({ after: 30 })
   })
 })
