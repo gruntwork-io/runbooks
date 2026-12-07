@@ -30,8 +30,9 @@
  *   as it is shot, and a recording's whole page at every change to it,
  *   from before the first frame to after the last: the text shown and the
  *   fields' values.
- * - A SIGINT or SIGTERM closes the app and removes its folder before the
- *   script exits.
+ * - It checks that ffmpeg (a recording) or cwebp (a WebP) runs before it
+ *   launches the app. A SIGINT or SIGTERM closes the app and removes its
+ *   folder before the script exits.
  *
  * It prints the file it wrote, its size in pixels and its size in bytes,
  * tab-separated. Exit codes: 0 written, 1 failed, 2 usage.
@@ -440,6 +441,17 @@ async function watchText(
   }
 }
 
+/** Fails, before the app is launched, when `tool` doesn't run: `picture` is made with it. */
+export function requireTool(tool: "ffmpeg" | "cwebp", picture: string): void {
+  try {
+    execFileSync(tool, ["-version"], { stdio: "ignore" })
+  } catch {
+    throw new Error(
+      `${tool} doesn't run, and ${picture} is made with it: install it (media.md, "Before taking any") and run again.`,
+    )
+  }
+}
+
 /** Scrolls the runbook so `block`'s top sits just below the title bar, which would cover it. */
 export async function scrollTo(page: Page, block: string): Promise<void> {
   await frameOf(page, block).evaluate((element) => {
@@ -469,6 +481,7 @@ export async function stillOf(
   picture: { readonly file: string; readonly format: "png" | "webp" },
   refused: ReadonlyArray<PrivateText>,
 ): Promise<Written> {
+  if (picture.format === "webp") requireTool("cwebp", "a WebP still")
   const frame = frameOf(page, block)
   await scrollTo(page, block)
   await page.mouse.move(0, 0)
@@ -551,6 +564,7 @@ export async function record(
   refused: ReadonlyArray<PrivateText>,
   act: (pointer: Pointer) => Promise<void>,
 ): Promise<Written> {
+  requireTool("ffmpeg", "a recording")
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-recording-"))
   FOLDERS.add(scratch)
   let cdp: CDPSession | undefined
@@ -739,6 +753,8 @@ export async function main(argv: ReadonlyArray<string>, context: Context): Promi
   const { picture } = request
   let opened: Opened | undefined
   try {
+    if (picture._tag === "Recording") requireTool("ffmpeg", "a recording")
+    else if (picture.format === "webp") requireTool("cwebp", "a WebP still")
     opened = await openHidden(request.runbook, {
       env: request.env,
       theme: request.theme,

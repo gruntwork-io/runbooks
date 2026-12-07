@@ -2,6 +2,14 @@
 
 Stills and recordings come from the app built at the release commit, taken by `capture.ts` beside this file. Its header comment is the reference for what it does; this page says how to use it for a release.
 
+## Before taking any
+
+- **The app, built at the release commit**: the next section.
+- **ffmpeg**, for recordings, and for looking through one (below). `ffmpeg -version` must print its version; on macOS, `brew install ffmpeg`.
+- **cwebp**, for a WebP still, which only docs pages take. `cwebp -version` must print its version; on macOS, `brew install webp`.
+
+`capture.ts` checks for the tool a picture needs before it launches the app, and stops, naming it, when it doesn't run.
+
 ## Build the release commit
 
 In a scratch folder, never the shared checkout:
