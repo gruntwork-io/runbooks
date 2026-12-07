@@ -428,6 +428,10 @@ describe("a word of a command a person pastes", () => {
     expect(namedWord("ab\u001Bcd", 10)).toBe("ab<U+001B>…")
     expect(namedWord("ab\u001B", 10)).toBe("ab<U+001B>")
     expect(namedWord("\u001B", 8)).toBe("<U+001B>")
+    // Text between two names that overruns what the first name left is cut to fit, not in half an emoji.
+    expect(namedWord("\u001Babcd\u001B", 10)).toBe("<U+001B>ab…")
+    expect(namedWord("\u001B\u{1F600}x\u001B", 10)).toBe("<U+001B>\u{1F600}…")
+    expect(namedWord("\u001B\u{1F600}x\u001B", 9)).toBe("<U+001B>…")
     // Text after the last name that overruns the limit is cut to fit, not in half an emoji.
     expect(namedWord("\u001Babc", 10)).toBe("<U+001B>ab…")
     expect(namedWord("\u001B\u{1F600}", 9)).toBe("<U+001B>…")
