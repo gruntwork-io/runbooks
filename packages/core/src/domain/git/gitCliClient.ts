@@ -594,17 +594,23 @@ function nulFields(lines: string[]): string[] {
 }
 
 /**
+ * Whether `error` is git's own answer "no", exit 1, to a query such as
+ * `rev-parse --verify --quiet`. The error Runbooks makes when it stops a git
+ * at its deadline carries exit 1 too, and is no answer.
+ */
+const saidNo = (error: GitError): boolean =>
+  error.exitCode === 1 && error.stoppedByRunbooks !== true
+
+/**
  * Resolve HEAD to a commit SHA, or undefined on an unborn branch (a repo with
  * no commits yet). `--verify --quiet` exits 1 only when HEAD resolves to
- * nothing; any other failure (not a repo, dubious ownership, spawn error)
- * propagates.
+ * nothing; any other failure (not a repo, dubious ownership, spawn error, a
+ * git Runbooks stopped) propagates.
  */
 function resolveHead(deps: Deps, repoPath: string) {
   return runGit(deps, ["rev-parse", "--verify", "--quiet", "HEAD"], repoPath).pipe(
-    // Exit 1: HEAD resolves to nothing, so no line names a commit.
-    Effect.catchTag("GitError", (e) =>
-      e.exitCode === 1 ? Effect.succeed<string[]>([]) : Effect.fail(e),
-    ),
+    // HEAD resolves to nothing, so no line names a commit.
+    Effect.catchTag("GitError", (e) => (saidNo(e) ? Effect.succeed<string[]>([]) : Effect.fail(e))),
     Effect.map((lines): string | undefined => lines[0]?.trim() || undefined),
   )
 }
