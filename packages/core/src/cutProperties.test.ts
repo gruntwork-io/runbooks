@@ -193,7 +193,7 @@ const PROPERTIES: ReadonlyArray<Property> = [
   },
   {
     name: "markedOneLineWithin is the marked longest start that fits, then …, when it cuts",
-    fix: "make markedOneLineWithin (packages/core/src/document/invisible.ts) keep the longest start whose marks fit in max less one, then …, a keycap whole or not at all",
+    fix: "make markedOneLineWithin (packages/core/src/document/invisible.ts) keep the longest start whose marks fit in max less one, then …, never ending between a keycap's U+FE0F and its U+20E3: cut before the U+FE0F, or keep the keycap whole",
     broken: (text, max) =>
       // A max of 0 has no start to keep: no contract holds, and the first exemption names it.
       max >= 1 && markedOneLine(text).length > max
@@ -210,7 +210,7 @@ const PROPERTIES: ReadonlyArray<Property> = [
   },
   {
     name: NAMED_WRITES_NOTHING_RAW,
-    fix: "make namedWord (packages/core/src/domain/exec/blockEnv.ts) name each line break, tab, invisible character and lone surrogate it keeps, and keep a keycap whole or drop it whole",
+    fix: "make namedWord (packages/core/src/domain/exec/blockEnv.ts) name each line break, tab, invisible character and lone surrogate it keeps, and never end between a keycap's U+FE0F and its U+20E3: cut before the U+FE0F, or keep the keycap whole",
     broken: (text, max) => {
       const named = namedWord(text, max)
       return LINE_OR_TAB.test(named) ||
@@ -231,7 +231,7 @@ const PROPERTIES: ReadonlyArray<Property> = [
   },
   {
     name: NAMED_IS_LONGEST_START,
-    fix: "make namedWord (packages/core/src/domain/exec/blockEnv.ts) return the whole word named when it fits in max, else its longest start whose names fit in max, then …, a keycap whole or not at all",
+    fix: "make namedWord (packages/core/src/domain/exec/blockEnv.ts) return the whole word named when it fits in max, else its longest start whose names fit in max, then …, never ending between a keycap's U+FE0F and its U+20E3: cut before the U+FE0F, or keep the keycap whole",
     broken: (text, max) => differs(namedWord(text, max), namedWithin(text, max)),
   },
 ]
@@ -268,7 +268,8 @@ const CUT_EXEMPTIONS: ReadonlyArray<Exemption> = [
     name: "namedWord cuts a keycap after its U+FE0F, which it writes as it is",
     exempts: ({ property, result }) =>
       property === NAMED_WRITES_NOTHING_RAW && endsInHalfKeycap(result),
-    reason: "namedWord's cut splits a keycap sequence; it should keep or drop the keycap whole",
+    reason:
+      "namedWord's cut ends between a keycap's U+FE0F and its U+20E3; it should never end there: cut before the U+FE0F, or keep the keycap whole",
   },
   {
     name: "namedWord cuts a keycap after its U+FE0F, so it is not the longest start",
@@ -277,7 +278,8 @@ const CUT_EXEMPTIONS: ReadonlyArray<Exemption> = [
       expected !== undefined &&
       endsInHalfKeycap(result) &&
       `${result.slice(0, -2)}…` === expected,
-    reason: "namedWord's cut splits a keycap sequence; it should keep or drop the keycap whole",
+    reason:
+      "namedWord's cut ends between a keycap's U+FE0F and its U+20E3; it should never end there: cut before the U+FE0F, or keep the keycap whole",
   },
 ]
 

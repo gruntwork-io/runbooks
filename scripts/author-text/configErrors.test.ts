@@ -274,19 +274,30 @@ const check = (tag: string, test: Listed): void => {
     throw new Error(`remove this entry from CONFIG_ERROR_EXEMPTIONS: ${name} now passes`)
 }
 
-/** Whether a case that writes a prop lists something: one for a prop that takes any text, with a title beside it, doesn't. */
+/** Whether a case lists something: one that writes a prop which takes any text, a list of any strings or a template the parser can't resolve doesn't. */
 const reachesMessage = ({ problems }: Listed): boolean =>
   problems instanceof Error || problems.length > 0
+
+/**
+ * The most cases that write a prop and list no error or warning, which have
+ * nothing to check and are dropped: those on the tree today. This bound only
+ * goes down. A case that listed a message and lists none (a parser that
+ * stops refusing a value) makes one more, and fails; a case that starts
+ * listing one makes one fewer, and fails until the bound is lowered to it.
+ */
+const DROPPED_AT_MOST = 306
+
+/** The full name of each prop case dropped for listing no message. */
+const DROPPED: Array<string> = []
 
 /** The full name of each test below, which an exemption must be one of. */
 const NAMES = new Set<string>()
 
 for (const [tag, entry] of Object.entries(registry satisfies Registry)) {
   describe(tag, () => {
-    const tests = [
-      ...propCases(tag, propsOf(registry, entry)).map(listed).filter(reachesMessage),
-      ...otherCases(tag).map(listed),
-    ]
+    const props = propCases(tag, propsOf(registry, entry)).map(listed)
+    for (const test of props) if (!reachesMessage(test)) DROPPED.push(`${tag} ${test.name}`)
+    const tests = [...props.filter(reachesMessage), ...otherCases(tag).map(listed)]
     for (const test of tests) {
       NAMES.add(`${tag} ${test.name}`)
       it(test.name, () => check(tag, test))
@@ -299,6 +310,19 @@ describe("deprecated ids", () => {
     NAMES.add(`deprecated ids ${test.name}`)
     it(test.name, () => check("deprecated ids", test))
   }
+})
+
+describe("cases that list no message", () => {
+  it(`are at most ${DROPPED_AT_MOST}, and no fewer`, () => {
+    if (DROPPED.length > DROPPED_AT_MOST)
+      throw new Error(
+        `${DROPPED.length} cases list no message, more than ${DROPPED_AT_MOST}: a case that listed a message now lists none, one of: ${DROPPED.join(", ")}. Restore the check that gave it, and don't raise DROPPED_AT_MOST: this bound only goes down`,
+      )
+    if (DROPPED.length < DROPPED_AT_MOST)
+      throw new Error(
+        `${DROPPED.length} cases list no message, fewer than ${DROPPED_AT_MOST}: lower DROPPED_AT_MOST to ${DROPPED.length}`,
+      )
+  })
 })
 
 describe("exemptions", () => {
