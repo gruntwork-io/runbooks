@@ -73,6 +73,9 @@ const OUTPUT_END = "RUN_OUTPUT_END"
  */
 const ONE_LINE = [".block-output-value"]
 
+/** The most characters a tooltip says: a name past them is cut, so a tooltip stays a line. */
+const TOOLTIP_MAX = 200
+
 /**
  * What a script that leaves a plan in `$RUNBOOK_PLAN_DIR` writes: a unit's
  * name, a resource's address and an attribute's value, each a label then a
@@ -81,7 +84,8 @@ const ONE_LINE = [".block-output-value"]
  */
 const PLAN_LABELS = ["plan.unit", "plan.address", "plan.value"]
 const PLAN_HIDDEN = "\u202E\u200B\u0000\n"
-const PLAN_UNIT = `${PLAN_LABELS[0]}${PLAN_HIDDEN}`
+/** A unit's name runs on past what a tooltip says of it (`TOOLTIP_MAX`). */
+const PLAN_UNIT = `${PLAN_LABELS[0]}${PLAN_HIDDEN}${"u".repeat(300)}`
 const PLAN_JSON = JSON.stringify({
   format_version: "1.2",
   resource_changes: [
@@ -181,6 +185,9 @@ function rawIn(box: Element, labels: ReadonlyArray<string>): ReadonlyArray<strin
   for (const element of box.querySelectorAll(ONE_LINE.join(",")))
     if (/[\r\n]/u.test(element.textContent ?? ""))
       found.add(`line break in <${element.tagName.toLowerCase()} class="${element.className}">`)
+  for (const tip of box.querySelectorAll("[role='tooltip']"))
+    if ((tip.textContent ?? "").length > TOOLTIP_MAX)
+      found.add(`a tooltip of ${tip.textContent?.length} characters, over ${TOOLTIP_MAX}`)
   return [...found]
 }
 
@@ -344,6 +351,12 @@ function drawn(
           yield* settle
           scan(`the plan, ${step}`)
         }
+      }
+      // A bar segment says its count and its unit's name in a tooltip, at once on focus.
+      for (const segment of body.querySelectorAll<HTMLElement>("[role='toolbar'] button")) {
+        act(() => segment.focus())
+        yield* settle
+        scan("a bar segment's tooltip")
       }
       // What a click draws that the page doesn't: an Iframe's page, which the person asks for.
       for (const load of buttons(/^Load page$/u)) {
