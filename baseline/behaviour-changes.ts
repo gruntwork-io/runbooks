@@ -518,7 +518,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   earlierSessionsRemoved: {
     before: "An earlier version's saved sessions stay in the user data folder's v0",
     after:
-      "The first start of the packaged app removes v0, with each session's working folder and sign-in files, and the saved sessions don't carry over. An app that isn't packaged never removes it",
+      "The first start of the packaged app removes v0, with each session's folder (which holds the repositories its blocks cloned, so a commit not pushed from one is deleted with it) and sign-in files, and the saved sessions don't carry over. An app that isn't packaged never removes it",
     unpinned:
       "No baseline fixture or old e2e spec keeps sessions across versions. packages/app-main/src/system/todaysSessions.test.ts tests what is removed and what never is, and e2e/saved-sessions.spec.ts launches the app, packaged and not, on a user data folder that holds a v0.",
   },
