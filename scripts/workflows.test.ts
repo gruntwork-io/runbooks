@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 
 /**
@@ -13,6 +13,9 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
 
 const DIR = path.join(import.meta.dir, "../.github/workflows")
+const FILES = readdirSync(DIR)
+  .filter((file) => file.endsWith(".yml"))
+  .sort()
 
 const parse = (file: string): unknown => Bun.YAML.parse(readFileSync(path.join(DIR, file), "utf8"))
 
@@ -20,6 +23,12 @@ const parse = (file: string): unknown => Bun.YAML.parse(readFileSync(path.join(D
 const jobsOf = (file: string): ReadonlyArray<readonly [string, unknown]> => {
   const jobs = at(parse(file), "jobs")
   return isRecord(jobs) ? Object.entries(jobs) : []
+}
+
+/** A job's steps. */
+const stepsOf = (job: unknown): ReadonlyArray<unknown> => {
+  const steps = at(job, "steps")
+  return Array.isArray(steps) ? steps : []
 }
 
 describe("the workflows' jobs", () => {
@@ -31,5 +40,27 @@ describe("the workflows' jobs", () => {
       })
       .map(([name]) => name)
     expect(unbounded).toEqual([])
+  })
+})
+
+describe("the workflows' checkouts", () => {
+  /** Each checkout step, as `<file> <job>`, with whether it keeps the token in .git/config. */
+  const checkouts = FILES.flatMap((file) =>
+    jobsOf(file).flatMap(([job, body]) =>
+      stepsOf(body)
+        .filter((step) => {
+          const uses = at(step, "uses")
+          return typeof uses === "string" && uses.startsWith("actions/checkout@")
+        })
+        .map((step) => ({
+          where: `${file} ${job}`,
+          keepsToken: at(at(step, "with"), "persist-credentials") !== false,
+        })),
+    ),
+  )
+
+  it("leave the job's token out of .git/config, where every later step's code could read it", () => {
+    expect(checkouts.length).toBeGreaterThan(0)
+    expect(checkouts.filter(({ keepsToken }) => keepsToken).map(({ where }) => where)).toEqual([])
   })
 })
