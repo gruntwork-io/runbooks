@@ -91,6 +91,9 @@ describe("the renderer bundle of the window's client of the engine and its event
   it("imports nothing, from Node or anywhere else", () => {
     expect(chunk.imports).toEqual([])
     expect(chunk.dynamicImports).toEqual([])
+    // Vite stands an empty module in for each of Node's that a browser
+    // bundle imports, so a Node import shows here, not in `imports`.
+    expect(chunk.moduleIds.filter((id) => id.includes("__vite-browser-external"))).toEqual([])
   })
 
   it("has no eval or Function call in its source", () => {
@@ -131,7 +134,14 @@ describe("the renderer bundle of the window's client of the engine and its event
 
   it(`stays under ${MAX_GZIP_BYTES} gzipped bytes`, () => {
     const gzipped = gzipSync(chunk.code).length
-    expect(gzipped).toBeLessThan(MAX_GZIP_BYTES)
+    const largest = Object.entries(chunk.modules)
+      .sort(([, a], [, b]) => b.renderedLength - a.renderedLength)
+      .slice(0, 15)
+      .map(([id, module]) => `  ${module.renderedLength}  ${path.relative(ROOT, id)}`)
+    expect(
+      gzipped,
+      [`The largest modules, in rendered bytes before minifying:`, ...largest].join("\n"),
+    ).toBeLessThan(MAX_GZIP_BYTES)
   })
 
   // The protocol reads a few things from these two, from the small modules
