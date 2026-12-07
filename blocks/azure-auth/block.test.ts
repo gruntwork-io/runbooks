@@ -3051,6 +3051,45 @@ describe("AzureAuth, when the login it detects is in a tenant that wants the per
     }
   })
 
+  it("keeps each tab's Tenant ID as the block pins the tenant, so signing in with that form is not refused", async () => {
+    for (const pinned of ["fakefabrikam.onmicrosoft.com", FABRIKAM, FABRIKAM.toUpperCase()]) {
+      const seen = await trusted(
+        `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${pinned}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const asked = yield* once(s, "azure", "SignedOut")
+            // The window sends the fields as its form shows them, the tab's defaults as the view gives them.
+            const form =
+              asked.credential?._tag === "SignedOut"
+                ? asked.credential.methods.find((method) => method.name === "cli")?.defaults
+                : undefined
+            yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: redacted(form ?? {}) })
+            const after = yield* viewWhen(
+              s,
+              "azure",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "ChoosingTarget" ||
+                (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+            )
+            return { asked, after }
+          }),
+        { ARM_CLIENT_SECRET: MFA },
+      )
+      expect(seen.after.credential).toMatchObject({
+        _tag: "ChoosingTarget",
+        chosen: { tenant: { id: FABRIKAM } },
+      })
+      expect(
+        seen.asked.credential?._tag === "SignedOut" && seen.asked.credential.methods,
+      ).toMatchObject([
+        { name: "cli", defaults: { tenantId: pinned } },
+        { name: "device_code", defaults: { tenantId: pinned } },
+        { name: "service_principal", defaults: { tenantId: pinned } },
+      ])
+    }
+  })
+
   it("fills each tab's Tenant ID with that tenant's id, where the person signs in to it", async () => {
     const view = await trusted(DETECTING, (s) => once(s, "azure", "SignedOut"), {
       ARM_CLIENT_SECRET: MFA,

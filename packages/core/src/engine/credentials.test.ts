@@ -1603,6 +1603,24 @@ describe("confirming a found login", () => {
       )
     })
 
+    it("fills nothing for a level the block pins: the field keeps the pin as the block wrote it", async () => {
+      await withCloud(
+        '<CloudLogin id="cloud" account="staging.example" levelFields={{ account: "startUrl" }} defaults={{ sso: { startUrl: "staging.example" } }} />',
+        { cloud: wantingAccount("Staging") },
+        (rb) =>
+          Effect.gen(function* () {
+            const state = yield* rb.until("cloud", "SignedOut")
+            expect(
+              state._tag === "SignedOut" &&
+                state.methods.map(({ name, defaults }) => [name, defaults]),
+            ).toEqual([
+              ["sso", { startUrl: "staging.example" }],
+              ["keys", {}],
+            ])
+          }),
+      )
+    })
+
     it("fills nothing for a level the block names no field for, or a secret field", async () => {
       for (const attributes of [
         "",
