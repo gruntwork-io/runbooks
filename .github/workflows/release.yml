@@ -24,8 +24,8 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
+# No job holds a permission it doesn't name: each sets its own.
+permissions: {}
 
 jobs:
   # Validate the release is an existing release with a valid semver tag,
@@ -33,12 +33,16 @@ jobs:
   validate:
     name: Validate Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # gh release view reads the draft, shown only to a token that can write
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       ref: ${{ steps.resolve.outputs.ref }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Resolve version and ref
         id: resolve
@@ -69,10 +73,13 @@ jobs:
     name: Build macOS
     needs: validate
     runs-on: macos-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.validate.outputs.ref }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
@@ -83,7 +90,7 @@ jobs:
       # app-out/, which package.json's `main` and `build.files` name. Both
       # arches package the same build: it is JavaScript.
       - name: Build the app
-        run: just app-build
+        run: just build
 
       # Build both arches in a single job, one arch at a time. This must NOT be
       # a matrix and must NOT be a single `electron-builder --mac` that emits
@@ -92,7 +99,7 @@ jobs:
       #      (fetch-boilerplate deletes the alternate). Each arch must be
       #      packaged with its matching boilerplate, so we re-fetch between
       #      passes — a both-at-once build would bundle the wrong-arch CLI.
-      #      So is `resources/bin/runbooks-test`, which cli-build compiles
+      #      So is `resources/bin/runbooks-test`, which compile-test-cli compiles
       #      again for each pass.
       #      The plugin binaries are arch-specific too: fetch-plugins
       #      replaces them per pass, and check-plugins refuses the pass if
@@ -118,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           # electron-builder alone gets the signing and notarizing secrets:
-          # every other command here runs the repository's code, cli-build's
+          # every other command here runs the repository's code, compile-test-cli's
           # Bun among them. They move out of the environment into `signing`,
           # which `package` exports in a subshell that runs only
           # electron-builder: exported, not passed as arguments, so they never
@@ -147,7 +154,7 @@ jobs:
           just fetch-boilerplate darwin arm64
           just fetch-plugins darwin-arm64
           just check-plugins darwin-arm64
-          just cli-build darwin arm64
+          just compile-test-cli darwin arm64
           package --mac --arm64 --publish never
           # Signing must leave the plugin binaries as their release signed
           # them (mac.signIgnore), or their pinned hashes no longer match.
@@ -172,7 +179,7 @@ jobs:
           # or AMD Bulldozer, or newer) and runs AVX2 code only on a CPU that
           # has it, as Bun 1.4.3's docs say (bun-types' docs/installation.mdx);
           # not tried on a CPU without AVX2.
-          just cli-build darwin amd64
+          just compile-test-cli darwin amd64
           package --mac --x64 --publish never
           just check-plugins darwin-amd64 out/mac/Runbooks.app/Contents/Resources/bin
 
@@ -223,10 +230,13 @@ jobs:
     name: Build Linux
     needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.validate.outputs.ref }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
@@ -236,7 +246,7 @@ jobs:
 
       # app-out/, which package.json's `main` and `build.files` name.
       - name: Build the app
-        run: just app-build
+        run: just build
 
       - name: Fetch boilerplate
         run: just fetch-boilerplate linux amd64
@@ -249,7 +259,7 @@ jobs:
         run: just check-plugins linux-amd64
 
       - name: Compile the CLI
-        run: just cli-build linux amd64
+        run: just compile-test-cli linux amd64
 
       # `--publish never`: the upload-assets job is the sole uploader.
       - name: Package for Linux
@@ -276,10 +286,13 @@ jobs:
     name: Build Windows
     needs: validate
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.validate.outputs.ref }}
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
@@ -290,7 +303,7 @@ jobs:
       # app-out/, which package.json's `main` and `build.files` name.
       - name: Build the app
         shell: bash
-        run: just app-build
+        run: just build
 
       - name: Fetch boilerplate
         shell: bash
@@ -307,7 +320,7 @@ jobs:
 
       - name: Compile the CLI
         shell: bash
-        run: just cli-build windows amd64
+        run: just compile-test-cli windows amd64
 
       # `--publish never`: the upload-assets job is the sole uploader.
       - name: Package for Windows
@@ -336,10 +349,13 @@ jobs:
     name: Upload Release Assets
     needs: [validate, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # gh release upload attaches the installers to the draft
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.validate.outputs.ref }}
 
       - name: Check if release exists

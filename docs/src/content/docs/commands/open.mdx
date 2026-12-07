@@ -25,13 +25,13 @@ It ignores every other flag, and reads each flag whole: `--watch=true` doesn't t
 - With `--runbook=<source>`, the app finds no source and shows the welcome screen.
 - With `--log-level debug <source>`, the app reads `debug` as the source. `--runbook <source>` works only because the source is then the first such word.
 
-Start a packaged app's executable with the source. In a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install`, then `just app-package` writes one to `out/`, such as this on an Apple silicon Mac:
+Start a packaged app's executable with the source. In a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install`, then `just package-local` writes one to `out/`, such as this on an Apple silicon Mac:
 
 ```bash
 out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks --watch /path/to/runbook
 ```
 
-Or run `bun install`, `just fetch-boilerplate`, `just _electron-binary` and `just app-build` once, then start the unpackaged app with Electron, the app's entry first, from the checkout:
+Or run `bun install`, `just fetch-boilerplate`, `just _electron-binary` and `just build` once, then start the unpackaged app with Electron, the app's entry first, from the checkout:
 
 ```bash
 mise x node -- npx electron app-out/main/index.js --watch /path/to/runbook
@@ -142,7 +142,7 @@ These tokens are used only for HTTPS sources. SSH sources (`git@...` or `ssh://.
 
 | Flag | Effect |
 |------|--------|
-| `--runbook <source>` | Names the runbook to open, as the positional `<source>` does. |
+| `--runbook <source>` | The command's flag for the runbook to open, as the positional `<source>` is, for when the CLI builds it. The app ignores it: write the source as a plain argument. |
 | `--watch` | Turns on [watch mode](/commands/watch/), which reloads the runbook when you save it. |
 | `--disable-live-file-reload` | With `--watch`, reloads the runbook but keeps the files its blocks name as Runbooks first read them. See [Flags](/commands/watch/#flags). |
 | `--no-telemetry` | Has no effect, because Runbooks sends no usage data (see [Telemetry](/security/telemetry/)). It is still accepted so existing launch commands keep working. |

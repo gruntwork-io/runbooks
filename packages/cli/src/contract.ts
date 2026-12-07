@@ -230,7 +230,7 @@ export const mcpConfig = {
   ),
   app: Flag.Boolean("app").pipe(
     Flag.withDescription(
-      "Attach to the running app's session instead of starting a headless one. The same tools either way.",
+      "Forward each call to the running app, and so to every session open in it, instead of starting a headless one. The same tools either way.",
     ),
     withEnv("app", Config.Boolean),
     Flag.withDefault(false),

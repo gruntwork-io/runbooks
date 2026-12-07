@@ -11,7 +11,7 @@
  * each run lasts. Each state asserted here was first read from the app's
  * engine on the same runbook.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

@@ -6,8 +6,8 @@ Recordings and screenshots come from the built app, driven by a Playwright scrip
 
 1. Add a worktree at the release commit.
 2. `mise trust`, then `mise exec -- bun install --frozen-lockfile`.
-3. `mise exec -- just fetch-boilerplate`. Without it every script block fails. Don't copy `resources/` from another checkout: it may hold a different boilerplate version.
-4. `mise exec -- just app-build`. The app lands in `app-out/main/index.js`.
+3. `mise exec -- just fetch-boilerplate` and `mise exec -- just fetch-plugins`. Without the boilerplate every script block fails, and without the plugins AwsAuth, GoogleAuth and AzureAuth can't detect or sign in. Don't copy `resources/` from another checkout: it may hold other versions.
+4. `mise exec -- just build`. The app lands in `app-out/main/index.js`.
 5. If `node_modules/electron/dist` is missing, run `mise exec -- just _electron-binary`.
 
 ## Launch
@@ -53,4 +53,6 @@ Keep a clip to one feature and under about 20 seconds.
 
 ## Blocks that need an account
 
-To show an auth block signed in without a real account, launch a wrapper entry instead of `index.js`. Copy it next to `app-out/main/index.js`; it patches `globalThis.fetch` (GitHub and GitLab validation) and `https.request` for `*.googleapis.com` to answer from an in-process stub, then does `await import("./index.js")`. GitLab detection reads `GLAB_CONFIG_DIR/config.yml` when `glab` isn't on PATH.
+AwsAuth, GoogleAuth and AzureAuth sign in through plugin processes, not the main process. To show one signed in without a real account, launch with `RUNBOOKS_FAKE_CREDENTIALS=1` in the environment: an unpackaged app then signs them in against their fakes (`blocks/fakes.ts`).
+
+GitAuth signs in inside the main process and has no fake. To show it signed in, launch a wrapper entry instead of `index.js`. Copy it next to `app-out/main/index.js`; it patches `globalThis.fetch` (GitHub and GitLab validation) to answer from an in-process stub, then does `await import("./index.js")`. GitLab detection reads `GLAB_CONFIG_DIR/config.yml` when `glab` isn't on PATH.

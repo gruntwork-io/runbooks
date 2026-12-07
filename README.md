@@ -61,10 +61,13 @@ mise install
 bun install
 
 # Build the app into app-out/
-just app-build
+just build
 
 # Package it for this machine into out/, unsigned and as a folder
-just app-package
+just package-local
+
+# Or build this machine's installers into out/
+just package
 ```
 
 The release workflow (`.github/workflows/release.yml`) builds the installers: macOS's, signed and notarized when its `MACOS_CERTIFICATE` secret is set, and Linux's and Windows', which aren't signed.
@@ -96,13 +99,13 @@ The release workflow (`.github/workflows/release.yml`) builds the installers: ma
    ```bash
    # HMR reloads the renderer. The main process and the preload scripts are
    # built once: after changing code they run, stop it and run it again.
-   just app-dev
+   just dev
 
    # Or open a specific runbook
-   just app-dev testdata/sample-runbooks/my-first-runbook
+   just dev testdata/sample-runbooks/my-first-runbook
 
    # Or open it in watch mode, which reloads it each time you save runbook.mdx
-   just app-dev --watch testdata/sample-runbooks/my-first-runbook
+   just dev --watch testdata/sample-runbooks/my-first-runbook
    ```
 
    The [development workflow](docs/src/content/docs/development/workflow.md) page says what each change needs, and covers testing, building and dependencies.
@@ -111,11 +114,11 @@ The release workflow (`.github/workflows/release.yml`) builds the installers: ma
 
 ```bash
 just                 # List all available recipes
-just app-dev         # Dev mode with HMR
-just app-build       # Build the app
+just dev             # Dev mode with HMR
+just build           # Build the app
 just test            # Run all tests
 just test-unit       # bun unit tests
-just app-test-e2e    # Playwright E2E tests
+just test-e2e        # Playwright E2E tests
 just lint            # oxlint
 just typecheck       # bun check
 just check           # lint, fmt-check, knip and typecheck

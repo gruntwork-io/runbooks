@@ -1,6 +1,6 @@
 /**
  * Linked defaults in the window, end to end: the old app's
- * web/e2e/template-defaults.spec.ts on the rebuilt window, on the same
+ * web/e2e/template-defaults.spec.ts on this app's window, on the same
  * feature demo (testdata/feature-demos/template-defaults). A field that
  * holds a default that uses other values draws it as today's chips: its
  * text, and a chip for each value it uses, which shows what that comes to
@@ -13,7 +13,7 @@
  * A default as written with no place to break wraps inside the form, and
  * shows on hover.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Locator } from "@playwright/test"

@@ -14,7 +14,7 @@
  * path, which this file makes; and Browse… beside the checkout fields,
  * over a folder dialog main is made to answer.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"

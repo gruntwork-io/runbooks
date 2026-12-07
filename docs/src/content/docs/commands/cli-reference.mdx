@@ -72,7 +72,7 @@ Without `--app`, it opens and trusts each runbook you name, as you, before it se
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
-| `--app` | `RUNBOOKS_APP` | off | Forwards each call to the running app instead of serving with an engine of its own. Name no runbooks with it: the app opens its own. |
+| `--app` | `RUNBOOKS_APP` | off | Forwards each call to the running app, and so to every session open in it, instead of serving with an engine of its own. Name no runbooks with it: the app opens its own. |
 | `--user-data-dir DIR` | `RUNBOOKS_USER_DATA_DIR` | the app's folder | With `--app`, the app's user data folder, when you started the app with `--user-data-dir`. Without `--app`, the command refuses it and fails. |
 
 ## `runbooks open`
@@ -85,7 +85,7 @@ runbooks open [flags] [<source>]
 
 | Flag | Variable | Default | What it does |
 |------|----------|---------|--------------|
-| `--runbook SOURCE` | | | The runbook to open, as a flag. The same as the source. |
+| `--runbook SOURCE` | | | The runbook to open, as a flag, for when this CLI builds `open`. The app ignores it: write the source as an argument. |
 | `--watch` | | off | Reloads the runbook each time you save it. See [watch mode](/commands/watch/). |
 | `--disable-live-file-reload` | | off | With `--watch`, reloads the runbook but not the scripts it names. |
 | `--no-telemetry` | | off | Has no effect: Runbooks sends no usage data. |

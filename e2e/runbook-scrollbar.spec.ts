@@ -1,6 +1,6 @@
 /**
  * Where the runbook's scrollbar sits, end to end: the old app's
- * electron/e2e/runbook-scrollbar.spec.ts on the rebuilt window. The pane
+ * electron/e2e/runbook-scrollbar.spec.ts on this app's window. The pane
  * (`.app-main`, the window's `main`) scrolls, not the runbook's bordered
  * box, so the scrollbar sits at the pane's right edge, outside the box. The
  * box keeps the same border and padding on both sides, and the pane leaves
@@ -26,7 +26,7 @@
  * it is launched with --hide-scrollbars, which stands in for macOS overlay
  * scrollbars: they take no width.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

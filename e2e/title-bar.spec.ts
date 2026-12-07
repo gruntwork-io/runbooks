@@ -7,7 +7,7 @@
  * A count and a bar along its bottom edge say how many of the runbook's
  * steps are done, and the count goes to the next step not done.
  *
- * Runs against the build in app-out/: `just app-build` builds it first.
+ * Runs against the build in app-out/: `just build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"

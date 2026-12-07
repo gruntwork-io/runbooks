@@ -7,7 +7,7 @@
  * shows them. The old app's Inputs checks (kitchen-sink, demo3, next-app and
  * homepage-demo) run on these runbooks.
  *
- * Runs against the build in app-out/: `just app-test-e2e` builds it first.
+ * Runs against the build in app-out/: `just test-e2e` builds it first.
  */
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
