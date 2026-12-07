@@ -51,6 +51,15 @@ describe("a runbook's errors as its document lists them", () => {
     )
   })
 
+  it("counts the errors an error says it counts, whatever its words are", () => {
+    const counts = Object.assign(error(2, { message: "Several more are not listed." }), { rest: 3 })
+    const listing = documentErrors([block(error(1)), block(counts)], RUNBOOK)
+    expect(listing.total).toBe(1 + 3)
+    expect(listing.lines.at(-1)).toBe(
+      "[Widget] Line 2: And 3 more errors from here on, not listed one by one.",
+    )
+  })
+
   it("adds up the counts of the parser's and the engine's errors into one line", () => {
     const listing = documentErrors(
       [
