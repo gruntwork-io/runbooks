@@ -1923,7 +1923,8 @@ describe("the MCP tools", () => {
           text: [read.text, JSON.stringify(await block())].join("\n"),
         }
       })
-      return seen!
+      if (seen === undefined) throw new Error("the tools ran no call")
+      return seen
     }
     const listed = await afterApproval(CHANGING, "swap")
     expect(listed.events).toContain("CredentialChanged")
