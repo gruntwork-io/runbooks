@@ -2,8 +2,8 @@
  * testdata/kitchen-sink in the window, end to end: the old app's
  * electron/e2e/kitchen-sink.spec.ts, on a copy of the runbook with
  * baseline/behaviour-changes/kitchen-sink.patch applied
- * (`patchedTestdata`), as the tree holds it once the rebuilt app replaces
- * today's.
+ * (`patchedTestdata`): the runbook as this app needs it, with the behaviour
+ * changes since 0.35 and earlier.
  *
  * It opens clean but for the three warnings the patch leaves (its Commands
  * that still name their credentials by *AuthId), with no console error (the

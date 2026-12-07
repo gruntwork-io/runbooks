@@ -7,8 +7,8 @@
  * find bar. View > Command Palette… opens and closes it, and Escape
  * closes it; a theme command applies.
  *
- * Today's spec opens the palette by the menu item, as Cmd/Ctrl+K would,
- * since there the native accelerator is the only binding. The rebuilt
+ * The old spec opens the palette by the menu item, as Cmd/Ctrl+K would,
+ * since there the native accelerator is the only binding. This app's
  * window has the shortcut itself, so these open it by the key and keep
  * the menu item's check, and they add that the key toggles it, and that
  * Go to chapter… and Jump to section follow the chapter shown (index line

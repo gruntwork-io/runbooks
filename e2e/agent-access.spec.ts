@@ -1,6 +1,6 @@
 /**
  * Agent access, end to end: the old app's electron/e2e/agent-access.spec.ts
- * as the rebuild's MCP tools change it (`agentTools` and `unsubmittedReader`
+ * as the app's MCP tools change it (`agentTools` and `unsubmittedReader`
  * in baseline/behaviour-changes.ts, which baseline/gate/e2eSpecs.ts names for
  * it): the tools take the engine's arguments and give its results, and the
  * person answers an agent's request in the block, with Approve or Deny. As

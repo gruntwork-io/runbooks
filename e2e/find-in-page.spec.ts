@@ -1,6 +1,6 @@
 /**
  * Find in page, end to end: the old app's electron/e2e/find-in-page.spec.ts
- * on the rebuilt window (packages/app-renderer/src/find). No behaviour change
+ * on this app's window (packages/app-renderer/src/find). No behaviour change
  * touches what it tests, so it has no behaviour-change patch. What differs:
  *
  * - Find…, Find Next and Find Previous are the Edit menu's items, clicked

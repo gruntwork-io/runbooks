@@ -1,5 +1,5 @@
 /**
- * The rebuilt app's Electron main process. It opens one window, secure by
+ * The app's Electron main process. It opens one window, secure by
  * default:
  *
  * - The window is sandboxed and context-isolated, runs no Node, and keeps
