@@ -3245,6 +3245,67 @@ describe("AzureAuth, pinned to a tenant by its domain or by its id in capitals",
   })
 })
 
+describe("AzureAuth, pinned to a subscription by its name", () => {
+  /** The name of a subscription the plugin matches, as it matches its id, without regard to case. */
+  const NAMES = ["Fake Workload", "fake WORKLOAD"]
+
+  const readyOrRefused = (s: Opened) =>
+    viewWhen(
+      s,
+      "azure",
+      asCredential,
+      (view) =>
+        view.credential?._tag === "Ready" ||
+        (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+    )
+
+  it("is Ready with the subscription's id when a login found in its tenant holds it", async () => {
+    for (const name of NAMES) {
+      const seen = await trusted(
+        `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${CONTOSO}" subscriptionId="${name}" />`,
+        readyOrRefused,
+        { ARM_CLIENT_SECRET: SECRET },
+      )
+      expect(seen.credential).toMatchObject({
+        _tag: "Ready",
+        identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: WORKLOAD } } },
+      })
+      expect(seen.outputs).toEqual(
+        shown({ AZURE_TENANT_ID: CONTOSO, AZURE_SUBSCRIPTION_ID: WORKLOAD }),
+      )
+    }
+  })
+
+  it("is Ready with the subscription's id once the person signs in and chooses its tenant", async () => {
+    const seen = await trusted(
+      '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} subscriptionId="Fake Management" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* once(s, "azure", "SignedOut")
+          yield* act(s, "azure", { _tag: "SignIn", method: "cli", fields: {} })
+          yield* choose(s, "azure", "tenant", CONTOSO)
+          return yield* readyOrRefused(s)
+        }),
+    )
+    expect(seen.credential).toMatchObject({
+      _tag: "Ready",
+      identity: { targets: { tenant: { id: CONTOSO }, subscription: { id: MANAGEMENT } } },
+    })
+  })
+
+  it("is refused, naming the pin, when the login can use no subscription of that name", async () => {
+    const seen = await trusted(
+      `<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={["env"]} tenantId="${CONTOSO}" subscriptionId="Fake Nothing" />`,
+      readyOrRefused,
+      { ARM_CLIENT_SECRET: SECRET },
+    )
+    expect(seen.credential).toMatchObject({
+      _tag: "SignedOut",
+      lastError: { kind: "pinMismatch" },
+    })
+  })
+})
+
 describe("AzureAuth's picker, when the tenant it chose wants the person", () => {
   const CLI = '<AzureAuth id="azure" title="Sign in to Azure" detectCredentials={false} />'
   /** The fake's script with the sign-in to a tenant waiting for the person, who never finishes it. */

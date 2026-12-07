@@ -855,6 +855,28 @@ describe("the fake credential plugin", () => {
     })
   })
 
+  it("takes a pin by a target's name, in any case, at a level its script names, and at no other", async () => {
+    const pinned: Constraints = { pins: { account: "PRODUCTION" }, requirements: [] }
+    const answers = (script: FakeScript) =>
+      withFake(
+        (provider) =>
+          Effect.gen(function* () {
+            const signedIn = yield* Effect.result(
+              signIn(provider, "token", { token: TOKEN }, pinned),
+            )
+            if (Result.isFailure(signedIn)) return signedIn.failure.kind
+            const selected = yield* Effect.result(provider.select({ account: "111111111111" }))
+            return Result.isSuccess(selected) ? "signed in" : selected.failure.kind
+          }),
+        { script },
+      )
+    const naming = { ...FAKE_SCRIPT, pinnedByName: ["account"] }
+    expect([await answers(naming), await answers(FAKE_SCRIPT)]).toEqual([
+      "signed in",
+      "pinMismatch",
+    ])
+  })
+
   it("answers any error a script names, one this app does not know included", async () => {
     const kinds = await withFake(
       (provider) => Effect.all([kindOf(provider.detect([], NONE)), kindOf(provider.env)]),
