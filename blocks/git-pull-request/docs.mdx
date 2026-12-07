@@ -59,6 +59,13 @@ The block's form has these fields. The `prefilled*` props set their starting val
 
 A `\n` in `prefilledPullRequestTitle` or `prefilledPullRequestDescription` starts a new line.
 
+**PR Description** (**MR Description**) has two tabs over its box. **Write** is the box. **Preview** shows the description as markdown in its place, as the block will send it: a value with `{{ }}` in it shows as it comes to. **Write** gives the box back with its text. Preview draws it as the rest of a runbook's markdown is drawn, with tables, task lists and strikethrough:
+
+- HTML shows as text. `<b>bold</b>` shows its tags, and nothing in it runs.
+- An image shows its alt text and address, and is never loaded, whether its address is remote or a file.
+- A link is clickable only to an `http`, `https` or `mailto` address or a `#` anchor. Any other link shows its text and address.
+- A description of up to 65,536 characters, GitHub's limit for one, is previewed. A longer one, or one with more list items or marks than a preview reads, or nested more deeply than it takes, says why it isn't previewed. The block sends it as written either way.
+
 A branch name git wouldn't take for a new branch fails the run before any git runs, and the message says why: one that starts with `-`, holds a space, `..`, `~`, `^`, `:`, `?`, `*`, `[` or `\`, or ends with `.lock`, for example. In `prefilledBranchName`, such a name is a configuration error.
 
 ## Values in the title and description
@@ -206,7 +213,6 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - The block needs `repository`, naming the block whose repository it opens the request from. Before, it used the workspace's active repository, the first one a GitClone added until the user picked another.
 - Without `provider`, the provider is the `gitAuthId` login's, or else the one whose token the block has, and with both tokens or none the run fails. Before, it came from the `gitAuthId` block, then the host of the repository's `origin` (`github.com`, `*.ghe.com`, `gitlab.com`), then GitHub.
 - The token is the `gitAuthId` login's, or else the provider's from the block's variables, as GitClone's is. A login of another provider fails the run. Before, the named block's token was used, and without one the session's token for the provider; and a named block for another provider than the locked one was a blocking error shown in the form.
-- **PR Description** is a plain box of several lines. Before, it had Write and Preview tabs.
 - The form has no **What files will be committed?** disclosure. Before, it showed how many files the request would commit, with the lines added and removed, before the request was opened.
 - **Labels** is a list the user types. Before, it was a dropdown of the repository's labels, fetched from the provider, and hidden when the repository had none.
 - **Branch Name** starts empty, and an empty one is `runbook/<the time, in seconds>` when the run starts. Before, the form started with `runbook/<the time>` filled in.
