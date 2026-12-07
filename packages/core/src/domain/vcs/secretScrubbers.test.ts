@@ -57,7 +57,7 @@ for (const name of CHECKED) {
       })
     if (splits)
       for (const kind of SPLIT_KINDS)
-        it(`leaves no run of a token split by a ${kind.name}`, async () => {
+        it(`leaves no run of a token split by ${kind.title}`, async () => {
           expectNone(
             await splitsProblemWith(name, kind, (hidden) =>
               firstLeak(scrub(hidden), hidden.secrets),

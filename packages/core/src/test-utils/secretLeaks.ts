@@ -275,8 +275,10 @@ const OTHER_INVISIBLE_CHARACTER = "other invisible character"
 
 /** A set of characters that split a token, and what an exemption calls each. */
 interface SplitKind {
-  /** What the case titles and the exemptions call one of its characters: `<name> U+XXXX`. */
+  /** What the exemptions call one of its characters: `<name> U+XXXX`. */
   readonly name: string
+  /** What a case's title calls one of its characters, after "split by". */
+  readonly title: string
   /** What a failure calls its characters, in the plural. */
   readonly plural: string
   /** Its characters, as code points. */
@@ -313,18 +315,34 @@ export const SPLIT_KINDS: ReadonlyArray<SplitKind> = (() => {
     else found.other.push(codePoint)
   }
   return [
-    { name: WHITESPACE_CHARACTER, plural: "whitespace characters", codePoints: found.whitespace },
-    { name: CONTROL_CHARACTER, plural: "control characters", codePoints: found.control },
-    { name: FORMAT_CHARACTER, plural: "format characters", codePoints: found.format },
+    {
+      name: WHITESPACE_CHARACTER,
+      title: "a whitespace character",
+      plural: "whitespace characters",
+      codePoints: found.whitespace,
+    },
+    {
+      name: CONTROL_CHARACTER,
+      title: "a control character",
+      plural: "control characters",
+      codePoints: found.control,
+    },
+    {
+      name: FORMAT_CHARACTER,
+      title: "a format character",
+      plural: "format characters",
+      codePoints: found.format,
+    },
     {
       name: OTHER_INVISIBLE_CHARACTER,
+      title: "any other invisible character",
       plural: "other invisible characters",
       codePoints: found.other,
     },
   ]
 })()
 
-/** What names a split by one character of `kind` in the exemptions and the case titles. */
+/** What names a split by one character of `kind` in the exemptions. */
 const splitName = (kind: SplitKind, codePoint: number): string =>
   `${kind.name} ${codePointName(codePoint)}`
 
@@ -350,8 +368,8 @@ interface Scrubber {
   readonly cases: ReadonlyArray<Hidden>
   /** Whether it is also given the token split by each character of each kind in `SPLIT_KINDS`. */
   readonly splits: boolean
-  /** What to change when it lets the token through when it is `how`. */
-  readonly fix: (how: string) => string
+  /** What to change when it lets the token through, when it is `how`, in an output `writtenBy` wrote. */
+  readonly fix: (how: string, writtenBy: string | undefined) => string
 }
 
 export const SCRUBBERS = {
@@ -395,8 +413,8 @@ export const SCRUBBERS = {
     file: "packages/core/src/domain/gitAuth/live.ts",
     cases: HIDDEN,
     splits: true,
-    fix: (how) =>
-      `make refusalOf quote the host's words only through something that leaves out a token that is ${how}`,
+    fix: (how, writtenBy) =>
+      `make ${writtenBy ?? "refusalOf (packages/core/src/domain/gitAuth/live.ts)"} quote the host's words only through something that leaves out a token that is ${how}`,
   },
 } as const satisfies Record<string, Scrubber>
 
@@ -495,6 +513,8 @@ export interface Leak {
   readonly seenWhen: string
   /** Which output of the scrubber, when it gave more than one. */
   readonly at?: string | undefined
+  /** The function that wrote that output, with its file, when the scrubber's outputs come from more than one. */
+  readonly writtenBy?: string | undefined
 }
 
 const SEEN_AS_WRITTEN = ""
@@ -541,7 +561,7 @@ const exemptionFor = (
 const leakMessage = (scrubber: ScrubberName, leak: Leak, how: string): string => {
   const { label, file, fix } = SCRUBBERS[scrubber]
   const at = leak.at === undefined ? "" : ` in the message for ${leak.at}`
-  return `${label} (${file}) let '${leak.run}' through${at}${leak.seenWhen} when the token is ${how}: ${fix(how)}.`
+  return `${label} (${file}) let '${leak.run}' through${at}${leak.seenWhen} when the token is ${how}: ${fix(how, leak.writtenBy)}.`
 }
 
 /**

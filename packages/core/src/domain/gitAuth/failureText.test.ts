@@ -92,15 +92,29 @@ interface Answer {
   readonly status: number
   readonly tls?: true
   readonly rateLimited?: true
+  /** The function that writes the provider's message for this answer, with its file. */
+  readonly writtenBy: string
 }
 
 /** A bad request, a missing page, no gateway, a certificate it can't trust, and a rate limit. */
+const REFUSAL_OF = "refusalOf (packages/core/src/domain/gitAuth/live.ts)"
+
 const ANSWERS: ReadonlyArray<Answer> = [
-  { label: "400", status: 400 },
-  { label: "404", status: 404 },
-  { label: "502", status: 502 },
-  { label: "a certificate it can't trust", status: 0, tls: true },
-  { label: "a rate limit", status: 429, rateLimited: true },
+  { label: "400", status: 400, writtenBy: REFUSAL_OF },
+  { label: "404", status: 404, writtenBy: REFUSAL_OF },
+  { label: "502", status: 502, writtenBy: REFUSAL_OF },
+  {
+    label: "a certificate it can't trust",
+    status: 0,
+    tls: true,
+    writtenBy: "certificateFailureText (packages/core/src/domain/vcs/forge-failure.ts)",
+  },
+  {
+    label: "a rate limit",
+    status: 429,
+    rateLimited: true,
+    writtenBy: "rateLimitText (packages/core/src/domain/vcs/forge-failure.ts)",
+  },
 ]
 
 /** The error's fields for `answer`, whose message is `message`. */
@@ -151,12 +165,20 @@ const firstLeakInSignInErrors = async (hidden: Hidden): Promise<Leak | undefined
       const error = Option.getOrThrow(await signInError(provider, at, hidden.token))
       const leak = firstLeak(error.message, hidden.secrets)
       if (leak !== undefined)
-        return { ...leak, at: `${at}'s check of a token, answering ${answer.label}` }
+        return {
+          ...leak,
+          at: `${at}'s check of a token, answering ${answer.label}`,
+          writtenBy: answer.writtenBy,
+        }
     }
     const polled = Option.getOrThrow(await deviceFlowError(answer, hidden.text, hidden.token))
     const leak = firstLeak(polled.message, hidden.secrets)
     if (leak !== undefined)
-      return { ...leak, at: `github's poll of a device code, answering ${answer.label}` }
+      return {
+        ...leak,
+        at: `github's poll of a device code, answering ${answer.label}`,
+        writtenBy: answer.writtenBy,
+      }
   }
   return undefined
 }
@@ -174,7 +196,7 @@ describe("the git credential provider's sign-in error", () => {
     })
 
   for (const kind of SPLIT_KINDS)
-    it(`leaves no run of a secret split by a ${kind.name}`, async () => {
+    it(`leaves no run of a secret split by ${kind.title}`, async () => {
       expectNone(await splitsProblemWith("gitCredentialProvider", kind, firstLeakInSignInErrors))
     })
 })
