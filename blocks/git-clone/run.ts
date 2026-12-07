@@ -117,6 +117,14 @@ const QUERY_TIMEOUT_MS = 30_000
 const failed = (message: string) => new TaskFailed({ message })
 
 /**
+ * A path as a message names it: the runbook author's text, or the
+ * repository's, so each control or invisible character in it is its code
+ * point, and one past `MAX_SHELL_WORD` characters, a path no system opens,
+ * is cut (`namedWord`).
+ */
+const namedPath = (path: string): string => namedWord(path, MAX_SHELL_WORD)
+
+/**
  * The failure of a clone from Git URL into `folder` that holds more than
  * `bound` allows, naming the bound, or the path too long to measure under,
  * and what the person can do instead: clone less, with Repo Path, when
@@ -143,7 +151,7 @@ const pastBound = (
       `${passed} ${left} Delete it, then ${repoPath === undefined ? `set Repo Path to the one folder you need, to clone less; or ${yours}` : yours}`,
     )
   }
-  const yours = `the repository into ${namedWord(folder, MAX_SHELL_WORD)} yourself, then ${useExisting}`
+  const yours = `the repository into ${namedPath(folder)} yourself, then ${useExisting}`
   return failed(
     `${passed} ${repoPath === undefined ? `To clone less, set Repo Path to the one folder you need. Or clone ${yours}` : `Clone ${yours}`}`,
   )
@@ -300,7 +308,7 @@ const counted = (files: number | undefined): string =>
 const hasCommits = (folder: string, env: GitEnvironment) =>
   gitQuery(["-C", folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], env).pipe(
     Effect.map(({ exitCode }) => exitCode === 0),
-    Effect.mapError(() => failed(`Runbooks could not ask git about ${folder}.`)),
+    Effect.mapError(() => failed(`Runbooks could not ask git about ${namedPath(folder)}.`)),
   )
 
 /** The branch HEAD names: `""` when it is detached, undefined when git can't say. */
@@ -563,19 +571,19 @@ const deleteCheckout = (folder: string, working: string) =>
       PathTraversalError: () =>
         Effect.fail(
           failed(
-            `Runbooks deleted nothing: ${folder} now leads out of ${working} through a symbolic link, or the links on its way can't be followed.`,
+            `Runbooks deleted nothing: ${namedPath(folder)} now leads out of ${namedPath(working)} through a symbolic link, or the links on its way can't be followed.`,
           ),
         ),
       GitAsideError: ({ cause }) =>
         Effect.fail(
           failed(
-            `Runbooks deleted nothing: it could not move ${folder}/.git aside, which goes first: ${errorMessage(cause)}.`,
+            `Runbooks deleted nothing: it could not move ${namedPath(folder)}/.git aside, which goes first: ${errorMessage(cause)}.`,
           ),
         ),
       FileWriteError: ({ cause }) =>
         Effect.fail(
           failed(
-            `Runbooks could not delete all of ${folder}: ${errorMessage(cause)}. Part of it may be deleted already, but its .git went first, so it is no longer a checkout Use existing would take. Delete what is left, or run the block again to delete it once it can be deleted.`,
+            `Runbooks could not delete all of ${namedPath(folder)}: ${errorMessage(cause)}. Part of it may be deleted already, but its .git went first, so it is no longer a checkout Use existing would take. Delete what is left, or run the block again to delete it once it can be deleted.`,
           ),
         ),
     }),
@@ -594,7 +602,11 @@ const madeAnew = (folder: string, working: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const couldNot = ({ cause }: { readonly cause: unknown }) =>
-      Effect.fail(failed(`Runbooks could not make ${folder} to clone into: ${errorMessage(cause)}`))
+      Effect.fail(
+        failed(
+          `Runbooks could not make ${namedPath(folder)} to clone into: ${errorMessage(cause)}`,
+        ),
+      )
     yield* fs.mkdir(parentOf(folder), { recursive: true }).pipe(Effect.catch(couldNot))
     yield* fs
       .mkdir(folder)
@@ -603,7 +615,7 @@ const madeAnew = (folder: string, working: string) =>
           Predicate.hasProperty(error.cause, "code") && error.cause.code === "EEXIST"
             ? Effect.fail(
                 failed(
-                  `${folder} is there again: something made it after the run looked, so it isn't the run's to clone into or delete. Runbooks deleted nothing. Run the block again to say what to do with it.`,
+                  `${namedPath(folder)} is there again: something made it after the run looked, so it isn't the run's to clone into or delete. Runbooks deleted nothing. Run the block again to say what to do with it.`,
                 ),
               )
             : couldNot(error),
@@ -611,7 +623,7 @@ const madeAnew = (folder: string, working: string) =>
       )
     if (!(yield* fs.isContainedInReal(folder, working)))
       return yield* failed(
-        `Runbooks cloned nothing: ${folder} now leads out of ${working} through a symbolic link, or the links on its way can't be followed.`,
+        `Runbooks cloned nothing: ${namedPath(folder)} now leads out of ${namedPath(working)} through a symbolic link, or the links on its way can't be followed.`,
       )
   })
 
@@ -654,11 +666,11 @@ const removedAfter = (
       onFailure: (refused) => {
         const why =
           refused._tag === "PathTraversalError"
-            ? `it now leads out of ${working} through a symbolic link, or the links on its way can't be followed`
+            ? `it now leads out of ${namedPath(working)} through a symbolic link, or the links on its way can't be followed`
             : refused._tag === "GitAsideError"
               ? `its .git, which goes first, could not be moved aside: ${namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)}`
               : namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)
-        return `Runbooks could not remove ${namedWord(folder, MAX_SHELL_WORD)}, so it is still there, in whole or in part: ${why}.`
+        return `Runbooks could not remove ${namedPath(folder)}, so it is still there, in whole or in part: ${why}.`
       },
     }),
     (left) => {
@@ -699,7 +711,7 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
         const choice = Option.getOrUndefined(input.answer)
         if (choice === undefined)
           return yield* failed(
-            `${folder} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
+            `${namedPath(folder)} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
           )
         if (choice === "use")
           return adopting === ""
@@ -707,7 +719,7 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
             : Stream.concat(
                 Stream.make(
                   log(
-                    `Adopt Checkout (${adopting}) is left aside: Use existing uses the folder already there, as it is, and adopts nothing.`,
+                    `Adopt Checkout (${namedPath(adopting)}) is left aside: Use existing uses the folder already there, as it is, and adopts nothing.`,
                   ),
                 ),
                 useExisting(input, folder, url),
@@ -751,10 +763,10 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
         Stream.make(
           adopted === undefined
             ? log(
-                `Cloning ${shown} into ${folder}${auth ? `, with the token for ${parseGitRemoteUrl(url)?.host}` : ""}`,
+                `Cloning ${shown} into ${namedPath(folder)}${auth ? `, with the token for ${parseGitRemoteUrl(url)?.host}` : ""}`,
               )
             : log(
-                `Adopting the checkout at ${adopting}, a checkout of ${shown}: cloning its commits into ${folder}, with no network. ${
+                `Adopting the checkout at ${namedPath(adopting)}, a checkout of ${shown}: cloning its commits into ${namedPath(folder)}, with no network. ${
                   adopted.changes === undefined
                     ? "Changes not committed there, if any, aren't cloned: they stay there."
                     : adopted.changes === 0
@@ -779,7 +791,7 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
               : gitStep(
                   step.args,
                   env,
-                  adopted === undefined ? `clone ${shown}` : `clone ${adopting}`,
+                  adopted === undefined ? `clone ${shown}` : `clone ${namedPath(adopting)}`,
                   unsecret,
                   adopted === undefined
                     ? (failure) =>
@@ -827,11 +839,11 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
             const lacking = yield* unwritten(folder, env)
             if (lacking === undefined)
               return yield* failed(
-                `Runbooks could not check that the clone of ${adopting} checked out every file: git could not list the files missing from ${folder}.`,
+                `Runbooks could not check that the clone of ${namedPath(adopting)} checked out every file: git could not list the files missing from ${namedPath(folder)}.`,
               )
             if (lacking > 0)
               return yield* failed(
-                `The clone of ${adopting} lacks ${lacking === 1 ? "1 file" : `${lacking} files`} its commits name: the checkout lacks their objects, as a partial clone does, so its clone can't check them out. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
+                `The clone of ${namedPath(adopting)} lacks ${lacking === 1 ? "1 file" : `${lacking} files`} its commits name: the checkout lacks their objects, as a partial clone does, so its clone can't check them out. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
               )
           }
           const files = yield* trackedFiles(folder, env)
@@ -891,7 +903,7 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
     const shown = stripUrlCredentials(url)
     if (!/^(?:[/\\]|[A-Za-z]:[/\\])/.test(source))
       return yield* failed(
-        `Adopt Checkout takes a checkout's full path on this machine, such as /Users/you/src/infra, not ${source}.`,
+        `Adopt Checkout takes a checkout's full path on this machine, such as /Users/you/src/infra, not ${namedPath(source)}.`,
       )
     const fs = yield* FileSystem
     const [real, into] = yield* Effect.all([
@@ -900,13 +912,13 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
     ]).pipe(
       Effect.mapError((error) =>
         failed(
-          `Runbooks can't follow the links in ${source} or ${folder}, so it can't tell that the clone stays out of the checkout: ${errorMessage(error.cause)}`,
+          `Runbooks can't follow the links in ${namedPath(source)} or ${namedPath(folder)}, so it can't tell that the clone stays out of the checkout: ${errorMessage(error.cause)}`,
         ),
       ),
     )
     if (overlaps(real, into))
       return yield* failed(
-        `Runbooks can't adopt ${source} into ${folder}: one is in the other, and a clone never deletes or writes anything in the checkout it adopts. Set Local Path to another folder.`,
+        `Runbooks can't adopt ${namedPath(source)} into ${namedPath(folder)}: one is in the other, and a clone never deletes or writes anything in the checkout it adopts. Set Local Path to another folder.`,
       )
     const env = yield* checkedOut(source, gitVariables(input.env), {
       written: source,
@@ -917,7 +929,7 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
     })
     if (yield* isPartialClone(source, env))
       return yield* failed(
-        `${source} is a partial clone, such as a sparse clone, that lacks files its commits name, and a clone of it would lack them too. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
+        `${namedPath(source)} is a partial clone, such as a sparse clone, that lacks files its commits name, and a clone of it would lack them too. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
       )
     const remotes = yield* storedRemotes(source, env)
     // Its origin when that names the repository, as it usually does.
@@ -930,7 +942,7 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
           ? "it has no remote"
           : `its ${urls.length === 1 ? "remote is" : "remotes are"} ${urls.join(", ")}`
       return yield* failed(
-        `${source} isn't a checkout of ${shown}: ${found}. Adopt a checkout of the repository Git URL names, or empty Adopt Checkout to clone from Git URL.`,
+        `${namedPath(source)} isn't a checkout of ${shown}: ${found}. Adopt a checkout of the repository Git URL names, or empty Adopt Checkout to clone from Git URL.`,
       )
     }
     return {
@@ -993,7 +1005,9 @@ const promisorConfig = (folder: string, env: GitEnvironment) =>
   Effect.gen(function* () {
     const keys = (args: ReadonlyArray<string>) =>
       gitQuery(["-C", folder, "config", ...args], env).pipe(
-        Effect.mapError(() => failed(`Runbooks could not ask git about the config of ${folder}.`)),
+        Effect.mapError(() =>
+          failed(`Runbooks could not ask git about the config of ${namedPath(folder)}.`),
+        ),
         Effect.flatMap(({ exitCode, stdout, stderr }) => {
           // git config exits 1 when no key matches.
           if (exitCode === 1) return Effect.succeed([])
@@ -1002,7 +1016,7 @@ const promisorConfig = (folder: string, env: GitEnvironment) =>
             const said = quoted(stderr.filter((line) => line !== "").at(-1) ?? "", undefined)
             return Effect.fail(
               failed(
-                `git could not read the config of ${folder} (exit ${exitCode})${said ? `: ${said}` : ""}.`,
+                `git could not read the config of ${namedPath(folder)} (exit ${exitCode})${said ? `: ${said}` : ""}.`,
               ),
             )
           }
@@ -1022,7 +1036,7 @@ const promisorConfig = (folder: string, env: GitEnvironment) =>
 /** Whether the checkout's `objects/pack` holds a pack a promisor remote sent (`*.promisor`). */
 const promisorPacks = (folder: string, env: GitEnvironment) =>
   Effect.gen(function* () {
-    const cant = `Runbooks could not look for a partial clone's packs in ${folder}`
+    const cant = `Runbooks could not look for a partial clone's packs in ${namedPath(folder)}`
     const { exitCode, stdout } = yield* gitQuery(
       ["-C", folder, "rev-parse", "--path-format=absolute", "--git-path", "objects/pack"],
       env,
@@ -1109,27 +1123,31 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
     yield* requireSafeGit(yield* (yield* GitClient).environment(inherited), words.using)
     const fs = yield* FileSystem
     const cantRead = (cause: unknown) =>
-      failed(`Runbooks can't read ${written}${words.where}: ${errorMessage(cause)}`)
+      failed(`Runbooks can't read ${namedPath(written)}${words.where}: ${errorMessage(cause)}`)
     const stat = yield* fs
       .stat(folder)
       .pipe(
         Effect.mapError((error) =>
           error._tag === "FileNotFoundError"
-            ? failed(`There is no folder ${written}${words.where}.`)
+            ? failed(`There is no folder ${namedPath(written)}${words.where}.`)
             : cantRead(error.cause),
         ),
       )
     if (!stat.isDirectory)
-      return yield* failed(`${written} is a file, not a checkout's folder.${words.notCheckout}`)
+      return yield* failed(
+        `${namedPath(written)} is a file, not a checkout's folder.${words.notCheckout}`,
+      )
     // The checkout's config, read first: no git that runs in it runs a
     // hook, filter or other command that config names.
     const env = yield* (yield* GitClient).environmentIn(folder, inherited).pipe(
       Effect.mapError((error) => {
         if (error._tag === "SpawnError")
-          return failed(`Runbooks can't run git in ${written}: git could not start there.`)
+          return failed(
+            `Runbooks can't run git in ${namedPath(written)}: git could not start there.`,
+          )
         // Runbooks' own sentence, its paths marked: git didn't fail.
         if (isStoppedByRunbooks(gitFailureOf(error)))
-          return failed(`Runbooks can't run git in ${written}: ${error.stderr}`)
+          return failed(`Runbooks can't run git in ${namedPath(written)}: ${error.stderr}`)
         // The checkout's config and index, in git's words, are the checkout's text.
         const said = quoted(
           error.stderr
@@ -1139,7 +1157,7 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
           undefined,
         )
         return failed(
-          `Runbooks can't run git in ${written}: ${error.command} failed there (exit ${error.exitCode})${said ? `: ${said}` : ""}.`,
+          `Runbooks can't run git in ${namedPath(written)}: ${error.command} failed there (exit ${error.exitCode})${said ? `: ${said}` : ""}.`,
         )
       }),
     )
@@ -1164,19 +1182,21 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
       isDubiousOwnership(gitFailureOf({ stderr: asked.stderr.join("\n") }))
     )
       return yield* failed(
-        `${written} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
+        `${namedPath(written)} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
       )
     if (top === undefined)
       return yield* failed(
-        `${written} is not a git checkout: git finds no repository there.${words.notCheckout}`,
+        `${namedPath(written)} is not a git checkout: git finds no repository there.${words.notCheckout}`,
       )
     const realTop = yield* resolve(top, (cause) =>
       failed(
-        `Runbooks can't read the top folder of the checkout ${written} is in, ${top}: ${errorMessage(cause)}`,
+        `Runbooks can't read the top folder of the checkout ${namedPath(written)} is in, ${namedPath(top)}: ${errorMessage(cause)}`,
       ),
     )
     if (realTop !== real)
-      return yield* failed(`${written} is a folder inside the checkout at ${top}. ${words.notTop}`)
+      return yield* failed(
+        `${namedPath(written)} is a folder inside the checkout at ${namedPath(top)}. ${words.notTop}`,
+      )
     if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
     return env
   })
@@ -1189,7 +1209,7 @@ const checkout = (
       const folder = input.paths.clone
       const env = yield* checkedOut(folder, gitVariables(input.env), {
         written: textOf(input.values, FIELD.localCheckout),
-        where: ` in the session's working folder (${folder})`,
+        where: ` in the session's working folder (${namedPath(folder)})`,
         using: "Using a local checkout",
         notCheckout: "",
         notTop: "Set Local Checkout to the checkout's top folder.",
@@ -1219,7 +1239,7 @@ const checkout = (
       }
       return Stream.fromIterable([
         log(
-          `Using the checkout at ${folder}${counted(files)}${shown === undefined ? ", which has no remote" : `, from ${shown}`}.`,
+          `Using the checkout at ${namedPath(folder)}${counted(files)}${shown === undefined ? ", which has no remote" : `, from ${shown}`}.`,
         ),
         ...outputEvents({ clone_path: folder, ...ownerAndName(remote), org_id: "", repo_id: "" }),
         ...branch,
@@ -1255,13 +1275,15 @@ const sameRepository = (a: string, b: string): boolean => {
  */
 const storedRemotes = (folder: string, env: GitEnvironment) =>
   gitQuery(["-C", folder, "config", "--local", "--get-regexp", "^remote\\..*\\.url$"], env).pipe(
-    Effect.mapError(() => failed(`Runbooks could not ask git about the remotes of ${folder}.`)),
+    Effect.mapError(() =>
+      failed(`Runbooks could not ask git about the remotes of ${namedPath(folder)}.`),
+    ),
     Effect.flatMap(({ exitCode, stdout }) => {
       // git config exits 1 when no key matches: a checkout with no remote.
       if (exitCode === 1) return Effect.succeed([])
       if (exitCode !== 0)
         return Effect.fail(
-          failed(`git could not read the remotes of ${folder} (exit ${exitCode}).`),
+          failed(`git could not read the remotes of ${namedPath(folder)} (exit ${exitCode}).`),
         )
       // `remote.<name>.url <url>`: a name may hold dots.
       return Effect.succeed(
@@ -1294,7 +1316,7 @@ const useExisting = (
         "Choose Delete & Clone to clone in its place, or set Local Path to another folder."
       const env = yield* checkedOut(folder, gitVariables(input.env), {
         written: folder,
-        where: ` in the session's working folder (${folder})`,
+        where: ` in the session's working folder (${namedPath(folder)})`,
         using: "Using a folder already there",
         notCheckout: ` ${otherwise}`,
         notTop: otherwise,
@@ -1306,7 +1328,7 @@ const useExisting = (
             ? "it has no remote"
             : `its ${remotes.length === 1 ? "remote is" : "remotes are"} ${remotes.map(stripUrlCredentials).join(", ")}`
         return yield* failed(
-          `${folder} is already there, and it isn't a checkout of ${shown}: ${found}. ${otherwise}`,
+          `${namedPath(folder)} is already there, and it isn't a checkout of ${shown}: ${found}. ${otherwise}`,
         )
       }
       const files = yield* trackedFiles(folder, env)
@@ -1320,7 +1342,7 @@ const useExisting = (
             : `On branch ${branch}. `
       return Stream.fromIterable([
         log(
-          `Using the checkout already at ${folder}${counted(files)}, from ${shown}, as it is: nothing is fetched or checked out.`,
+          `Using the checkout already at ${namedPath(folder)}${counted(files)}, from ${shown}, as it is: nothing is fetched or checked out.`,
         ),
         log(
           `${on}${
@@ -1362,7 +1384,7 @@ export const checkResumed = (
     const gone = (why: string) =>
       Option.some({
         heading: GONE_HEADING,
-        message: `The repository at ${folder} is gone: ${why}. Clone it again, or select another checkout.`,
+        message: `The repository at ${namedPath(folder)} is gone: ${why}. Clone it again, or select another checkout.`,
       })
     const fs = yield* FileSystem
     const found = yield* fs.stat(folder).pipe(
@@ -1382,7 +1404,9 @@ export const checkResumed = (
     const top = exitCode === 0 ? stdout.find((l) => l !== "") : undefined
     if (top === undefined) return gone("git finds no repository there")
     const [real, realTop] = yield* Effect.all([fs.realpath(folder), fs.realpath(top)])
-    return realTop === real ? Option.none() : gone(`git finds it inside the checkout at ${top}`)
+    return realTop === real
+      ? Option.none()
+      : gone(`git finds it inside the checkout at ${namedPath(top)}`)
   }).pipe(Effect.orElseSucceed(() => Option.none()))
 
 /** A clone, or a local checkout, as the form's source says. */
