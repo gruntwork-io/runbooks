@@ -84,16 +84,20 @@ just compile-test-cli darwin amd64
 # Builds the app, fetches the boilerplate CLI and the plugin binaries, and compiles the CLI first.
 just package-local
 
-# Run the Playwright specs tagged @packaged against that package
+# Build this machine's installers into out/, as the release workflow builds its platform's:
+# a dmg and a zip on macOS, an AppImage and a deb on Linux, an nsis installer on Windows.
+just package
+
+# Run the Playwright specs tagged @packaged against the package-local package
 just test-e2e-packaged
 
 # Run the package's runbooks-test on fixtures that use the bin and wasm folders beside it
 just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 ```
 
-`just package-local` makes no installer and signs nothing. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just test-e2e-packaged` launches the app, as CI sets it.
+`just package-local` makes no installer and signs nothing. `just package` signs the macOS app only with an identity electron-builder finds itself, one in your keychain or `CSC_LINK`, notarizes nothing, and on Linux or Windows builds only for x64, as the release does. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. It reads no `bunfig.toml` or `.env` from the folder it runs in. On x64, on macOS, Linux and Windows alike, it needs a CPU with SSE4.2 (Intel Nehalem or AMD Bulldozer, or newer), as Bun's documentation says of its x64 runtime. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just test-e2e-packaged` launches the app, as CI sets it.
 
-The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run.
+The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder. electron-builder signs and notarizes the macOS app when the workflow's `MACOS_CERTIFICATE` secret is set, and builds it unsigned when it isn't; the Linux and Windows packages are never signed. The workflow then checks the packaged plugins and runs `check-packaged-cli` on each package but the Intel Mac's, whose CLI the Apple silicon runner can't run. Each job holds only the token permission it uses: Validate Release and Upload Release Assets call `gh release`, so they can write to the release, and the build jobs can only read the repository.
 
 CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it in every CI run that tests: a push to `main`, and a pull request at the tip of its stack. A pull request below the tip passes on the tip's run, whose tree holds it (the Stack tip job, `scripts/stack-tip.ts`).
 
@@ -115,7 +119,7 @@ just check-boilerplate-pins
 
 `fetch-boilerplate` downloads into a temporary folder and starts moving the files into `resources/bin` and `resources/wasm` only when every hash matches the lock. On a mismatch it prints the file, the expected hash and the actual one, moves nothing, and exits non-zero. A file already there with its pinned hash isn't downloaded again. It asks again after a failed download as `fetch-plugins` does.
 
-Boilerplate's releases publish no checksums file, so `bump-boilerplate` takes each hash from the digest GitHub's API gives for that file, which GitHub computes as the file is uploaded. It prints every pin it changes, the old hash and the new, says when the release is older than the lock's, and refuses to change a pin of the release the lock already names. CI runs `check-boilerplate-pins`, so a lock edited by hand fails it.
+Boilerplate's releases publish no checksums file, so `bump-boilerplate` takes each hash from the digest GitHub's API gives for that file, which GitHub computes as the file is uploaded. It prints every pin it changes, the old hash and the new, says when the release is older than the lock's, and refuses to change a pin of the release the lock already names. CI runs `check-boilerplate-pins`, so a lock edited by hand fails it. It also fetches the CLI of every platform the lock pins, in its Boilerplate Binaries job, so a pin that doesn't match its file fails the pull request that sets it, not the release run.
 
 A bump is trust on first use: GitHub set each digest when the file was uploaded, and nothing else vouches for it unless the release is immutable or attested, so read the release, whether it is either, and the bump's diff before you commit it. A pin protects against a download that was tampered with or corrupted, and against a file swapped in the release after the pin. It doesn't protect against a release that was malicious before the pin: one published by anyone who can publish gruntwork-io/boilerplate's releases, or from an account of theirs someone else took over.
 

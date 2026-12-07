@@ -334,12 +334,37 @@ test-e2e-run: fetch-boilerplate
 # Package the app for this host into out/, unsigned and as a folder
 # (electron-builder --dir): app-out/, and in resources/bin the compiled CLI,
 # the boilerplate CLI and the plugins resources/plugins.lock pins, beside
-# resources/wasm. No installer, signing or notarizing: release.yml makes those.
+# resources/wasm. No installer, signing or notarizing: `just package` makes
+# this host's installers, and release.yml every platform's.
 # Its executable is out/linux-unpacked/runbooks on Linux and
 # out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks on Apple silicon.
 [doc("Package the app for this host into out/, unsigned, as a folder")]
 package-local: build fetch-boilerplate fetch-plugins compile-test-cli
     CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --dir --publish never
+
+# Build this host's installers into out/ with electron-builder, as
+# release.yml builds that platform's: a dmg and a zip for this Mac's arch
+# (--mac --arm64 or --mac --x64), an AppImage and a deb for Linux x64
+# (--linux), or an nsis installer for Windows x64 (--win). It builds the
+# app, fetches the boilerplate CLI and the plugins, and compiles the CLI
+# for this host first, as package-local does. It passes no signing or
+# notarizing secret: electron-builder signs only with an identity it finds
+# itself (one in the macOS keychain, or CSC_LINK in the environment) and
+# otherwise builds unsigned. `--publish never`: it uploads nothing. The
+# release builds no installer for another host, so neither does this: it
+# exits 1, naming the host, on Linux or Windows on arm64.
+[doc("Build this host's installers into out/, unsigned unless a signing identity is set")]
+package: build fetch-boilerplate fetch-plugins compile-test-cli
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{os()}}-{{arch()}}" in
+        macos-aarch64) target=(--mac --arm64) ;;
+        macos-x86_64) target=(--mac --x64) ;;
+        linux-x86_64) target=(--linux) ;;
+        windows-x86_64) target=(--win) ;;
+        *) echo "[package] release.yml builds installers for macOS on arm64 and x64, and Linux and Windows on x64, not {{os()}} on {{arch()}}" >&2; exit 1 ;;
+    esac
+    mise x node -- npx electron-builder "${target[@]}" --publish never
 
 # Run the Playwright specs tagged @packaged against the app `just package-local`
 # packaged (e2e/playwright.packaged.config.ts). It doesn't package the app

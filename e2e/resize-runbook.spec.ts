@@ -1,12 +1,12 @@
 /**
  * The divider between the runbook and the Files panel, end to end: the old
  * app's web/e2e/resize-runbook.spec.ts, which no behaviour change touches,
- * in the rebuilt app's window. Runs in the real window, as the widths come from
+ * in the app's window. Runs in the real window, as the widths come from
  * its layout: the runbook follows the dragged divider, the width persists
  * across a reload (the engine's `runbookWidth` setting), and a double-click
  * puts back the width the layout gives the runbook itself.
  *
- * Differences from the baseline, for the rebuilt app alone: the app's
+ * Differences from the baseline, for this app alone: the app's
  * window, at the size of the old spec's page (1280 wide, the panel's
  * layout from 1250); the runbook's pane is `.app-main`, the window's
  * scroller, where the old one was `runbook-scroller`.
