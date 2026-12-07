@@ -217,12 +217,23 @@ describe("Validate Release in release.yml: the inputs, the gates and the draft",
           GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
         },
       },
+      {
+        script: "enforce-uptick.sh",
+        env: { VERSION: "${{ inputs.version }}", GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" },
+      },
       { script: "enforce-app-user-data.sh", env: { COMMIT: "${{ inputs.commit }}" } },
       {
         script: "create-draft.sh",
-        env: { VERSION: "${{ inputs.version }}", COMMIT: "${{ inputs.commit }}" },
+        env: {
+          VERSION: "${{ inputs.version }}",
+          COMMIT: "${{ inputs.commit }}",
+          PREVIOUS: "${{ steps.uptick.outputs.previous }}",
+        },
       },
     ])
+    expect(
+      stepsOf("validate").find((step) => String(at(step, "run")).includes("enforce-uptick.sh")),
+    ).toMatchObject({ id: "uptick" })
     expect(gates.length).toBe(stepsOf("validate").length - 1)
   })
 
@@ -364,10 +375,114 @@ describe("Validate Release in release.yml: package.json's version at the commit 
   })
 })
 
+describe("Validate Release in release.yml: the version is an uptick from the published releases", () => {
+  const SCRIPT = ".github/scripts/release/enforce-uptick.sh"
+  const tags = (version: string) => `repos/o/r/git/matching-refs/tags/${version}`
+  /** The releases as GitHub lists them, newest first: v0.9.0 is the newest, v0.35.0 the highest. */
+  const PUBLISHED = [
+    release("v0.9.0", "published"),
+    release("v0.50.0", "draft"),
+    release("v0.40.0", "prerelease"),
+    release("v0.35.0", "published"),
+    release("beta-v1.0.0", "published"),
+    release("v0.36.0-rc1", "published"),
+    release("v0.34.0", "published"),
+  ]
+  const uptick = (
+    version: string,
+    releases: ReadonlyArray<ReturnType<typeof release>> = PUBLISHED,
+    refs: ReadonlyArray<string> = [],
+  ) =>
+    runScript(
+      SCRIPT,
+      [version],
+      {},
+      {
+        [RELEASES]: listing(...releases),
+        [tags(version)]: { out: JSON.stringify(refs.map((ref) => ({ ref }))) },
+      },
+    )
+
+  it("passes the next patch, minor or major of the highest published vX.Y.Z release by semver, and hands on its tag", () => {
+    for (const version of ["v0.35.1", "v0.36.0", "v1.0.0"]) {
+      const { code, outputs } = uptick(version)
+      expect({ version, code, outputs }).toEqual({
+        version,
+        code: 0,
+        outputs: { previous: "v0.35.0" },
+      })
+    }
+  })
+
+  it("refuses any other version, naming the input, its value, the highest published release and the three it allows", () => {
+    for (const version of [
+      "v0.34.9",
+      "v0.37.0",
+      "v0.35.2",
+      "v0.10.0",
+      "v0.41.0",
+      "v0.51.0",
+      "v2.0.0",
+    ])
+      expect({
+        version,
+        ...refusal(uptick(version), [
+          `Input version is ${version}:`,
+          "v0.35.0",
+          "v0.35.1, v0.36.0 or v1.0.0",
+        ]),
+      }).toEqual({ version, ...REFUSED })
+  })
+
+  it("passes over a draft of the version, which a rerun reuses", () => {
+    expect(uptick("v0.35.1", [...PUBLISHED, release("v0.35.1", "draft")]).code).toBe(0)
+  })
+
+  it("refuses a version with a published release or a tag, naming it", () => {
+    const published = uptick("v0.35.0")
+    expect(refusal(published, ["Input version is v0.35.0:", "already published"])).toEqual(REFUSED)
+    const prerelease = uptick("v0.35.1", [...PUBLISHED, release("v0.35.1", "prerelease")])
+    expect(refusal(prerelease, ["Input version is v0.35.1:", "already published"])).toEqual(REFUSED)
+    const tagged = uptick("v0.35.1", PUBLISHED, ["refs/tags/v0.35.1"])
+    expect(refusal(tagged, ["Input version is v0.35.1:", "tag v0.35.1 already exists"])).toEqual(
+      REFUSED,
+    )
+    expect(uptick("v0.35.1", PUBLISHED, ["refs/tags/v0.35.10"]).code).toBe(0)
+  })
+
+  it("refuses when no vX.Y.Z release is published, saying so", () => {
+    const none = uptick("v0.35.1", [
+      release("v0.35.0", "draft"),
+      release("v0.34.0", "prerelease"),
+      release("beta-v0.10.0", "published"),
+    ])
+    expect(refusal(none, ["Input version is v0.35.1:", "no published vX.Y.Z release"])).toEqual(
+      REFUSED,
+    )
+  })
+
+  it("refuses when GitHub can't list the releases or the tags", () => {
+    const unlisted = runScript(SCRIPT, ["v0.35.1"], {}, { [RELEASES]: { fail: "gh: HTTP 502" } })
+    expect(refusal(unlisted, ["Input version is v0.35.1:", "could not list"])).toEqual(REFUSED)
+    const untagged = runScript(
+      SCRIPT,
+      ["v0.35.1"],
+      {},
+      { [RELEASES]: listing(...PUBLISHED), [tags("v0.35.1")]: { fail: "gh: HTTP 502" } },
+    )
+    expect(refusal(untagged, ["Input version is v0.35.1:", "could not list"])).toEqual(REFUSED)
+  })
+})
+
 describe("Validate Release in release.yml: create the draft, or reuse it on a rerun", () => {
   const SCRIPT = ".github/scripts/release/create-draft.sh"
   const create = (...releases: ReadonlyArray<ReturnType<typeof release>>) =>
-    runScript(SCRIPT, [], { VERSION: "v0.35.1", COMMIT: SHA }, { [RELEASES]: listing(...releases) })
+    runScript(
+      SCRIPT,
+      [],
+      { VERSION: "v0.35.1", COMMIT: SHA, PREVIOUS: "v0.35.0" },
+      { [RELEASES]: listing(...releases) },
+    )
   const created = (calls: ReadonlyArray<string>) =>
     calls.filter((call) => call.startsWith("release create"))
 
@@ -375,7 +490,9 @@ describe("Validate Release in release.yml: create the draft, or reuse it on a re
     const { code, calls } = create(release("v0.35.0", "published", OTHER))
     expect({ code, created: created(calls) }).toEqual({
       code: 0,
-      created: [`release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --generate-notes`],
+      created: [
+        `release create v0.35.1 --draft --target ${SHA} --title v0.35.1 --generate-notes --notes-start-tag v0.35.0`,
+      ],
     })
   })
 
