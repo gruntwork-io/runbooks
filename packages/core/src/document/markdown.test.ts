@@ -221,7 +221,8 @@ describe("previewTree", () => {
     expect(refusalOf(marks(MAX_INLINE_MARKS))).toBeUndefined()
     const source = `intro\n\n${marks(MAX_INLINE_MARKS + 1)}`
     expect(refusalOf(source)).toMatchObject({ reason: "tooMuch" })
-    expect(refusalOf(source)?.message).toContain("line 3")
+    // The 3,001st `*`, the first of the three characters of its repeat, after the heading's two lines.
+    expect(refusalOf(source)?.message).toContain(`line 3, column ${3 * MAX_INLINE_MARKS + 1}`)
   })
 
   describe("fenced code that plain markdown does not read as code", () => {
@@ -254,6 +255,10 @@ describe("previewTree", () => {
   it("refuses a text that holds more list items than a runbook may", () => {
     expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS))).toBeUndefined()
     expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS + 1))).toMatchObject({ reason: "tooMuch" })
+    // The 5,001st item, the first of its line.
+    expect(refusalOf("- a\n".repeat(MAX_LIST_ITEMS + 1))?.message).toContain(
+      `line ${MAX_LIST_ITEMS + 1}, column 1`,
+    )
   })
 
   it("refuses a text nested deeper than a runbook may, at any depth, and draws one as deep as it may", () => {
@@ -261,6 +266,15 @@ describe("previewTree", () => {
     expect(refusalOf(quoted(MAX_NESTING - 2))).toBeUndefined()
     expect(refusalOf(quoted(MAX_NESTING - 1))).toMatchObject({ reason: "tooDeep" })
     expect(refusalOf(quoted(60_000))).toMatchObject({ reason: "tooDeep" })
+    // A line that opens more levels than a runbook may names where, and the 101st quote opens at its 201st character.
+    expect(refusalOf(quoted(60_000))?.message).toContain(
+      `first at line 1, column ${2 * MAX_NESTING + 1}`,
+    )
+    // Nesting that builds up over lines, no one of them deep, is found when the tree is read, and names no place.
+    const lists = Array.from({ length: MAX_NESTING }, (_, level) => `${"  ".repeat(level)}- a`)
+    const deep = refusalOf(lists.join("\n"))
+    expect(deep).toMatchObject({ reason: "tooDeep" })
+    expect(deep?.message).not.toContain("first at")
   })
 
   it("refuses a text whose tree is larger than the limit given, and draws one of exactly that size", () => {

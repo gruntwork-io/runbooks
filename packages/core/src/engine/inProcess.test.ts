@@ -22,6 +22,7 @@ import {
   Scope,
   Stream,
   SubscriptionRef,
+  Tracer,
 } from "effect"
 import { FetchHttpClient, HttpEffect } from "effect/http"
 import { type Rpc, RpcClient, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
@@ -2526,6 +2527,61 @@ describe("a person's preview of markdown", () => {
         expect(yield* refused(`${"> ".repeat(MAX_NESTING)}x`)).toBe("tooDeep")
       }),
     )
+  })
+
+  it("refuses a tree larger than a preview draws, whatever the text's own limits, and draws one a little under it", async () => {
+    // A `>a` and a blank line, 4 characters of text, come to 97 of tree: a quote, a
+    // paragraph and a text. The most text a preview takes comes to 1.59 million
+    // characters, past the 1.57 million the engine draws, and no limit on the
+    // text's list items, marks or nesting is passed.
+    const quotes = (count: number) => ">a\n\n".repeat(count)
+    const atMost = LIMITS.maxPreviewMarkdownChars / 4
+    expect(quotes(atMost)).toHaveLength(LIMITS.maxPreviewMarkdownChars)
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const outcome = yield* Effect.result(person.PreviewMarkdown({ text: quotes(atMost) }))
+        expect(
+          Result.isFailure(outcome) && outcome.failure instanceof MarkdownNotPreviewed
+            ? outcome.failure.reason
+            : "drawn",
+        ).toBe("tooLarge")
+        const tree = yield* person.PreviewMarkdown({ text: quotes(atMost * 0.75) })
+        expect(tree.children).toHaveLength(atMost * 0.75)
+      }),
+    )
+  })
+
+  it("never puts the text in a span's attributes or events, or in the failure that ends one, as the text may hold a secret filled into it", async () => {
+    const SECRET = "ghp-fake-token-for-the-preview-test"
+    const spans: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      },
+    })
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        yield* person.PreviewMarkdown({ text: `token ${SECRET}` })
+        yield* Effect.flip(
+          person.PreviewMarkdown({ text: `${SECRET} ${"*a ".repeat(MAX_INLINE_MARKS + 1)}` }),
+        )
+      }).pipe(Effect.provideService(Tracer.Tracer, tracer)),
+    )
+    // The tracer saw the preview's span, so an empty search of the spans is not a pass.
+    expect(spans.filter(({ name }) => name === "Engine.previewMarkdown")).toHaveLength(2)
+    // A span that succeeds ends with the tree the person asked for, which holds the text: the
+    // attributes and events are what an exporter sends, and a failure ends a span with its cause.
+    const recorded = spans.map((span) => ({
+      attributes: [...span.attributes],
+      events: span.events,
+      failure:
+        span.status._tag === "Ended" && Exit.isFailure(span.status.exit)
+          ? span.status.exit.cause
+          : undefined,
+    }))
+    expect(inspect(recorded, { depth: 10 })).not.toContain(SECRET)
   })
 
   it("never writes the text to the log, or into a refusal, as the text may hold a secret filled into it", async () => {
