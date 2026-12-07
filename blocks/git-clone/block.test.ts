@@ -2854,6 +2854,37 @@ describe("a local checkout", () => {
     }
   })
 
+  // Runbooks' own sentence about the gitlinks it stops at names the checkout's folder and a
+  // submodule's path: each as a message names a path, since the author and the repository chose them.
+  it("names the checkout's folder and a submodule's path in where it stops at the gitlinks by their code points", async () => {
+    const folder = "in\u202Efra"
+    for (const [gitlinks, says] of [
+      [
+        Array.from({ length: MAX_GITLINKS + 1 }, (_, i) => `g${i}`),
+        [
+          "Runbooks can't run git in in<U+202E>fra: Runbooks reads the config of at most",
+          "<U+202E>fra holds more.",
+        ],
+      ],
+      [
+        ["vendor\u202E\u200Bx"],
+        [
+          "The index of /work/",
+          "in<U+202E>fra lists a submodule at vendor<U+202E><U+200B>x (as git ls-files prints it), a form of path",
+        ],
+      ],
+    ] as const) {
+      const ended = await withSession(
+        `<GitClone id="c" title="Use it" prefilledRepoDir={"${folder}"} />`,
+        (s) => Effect.andThen(made(s, folder), s.run("c")),
+        { checkouts: { [folder]: { gitlinks } } },
+      )
+      const message = ended?._tag === "Failed" ? messageOf(ended) : ""
+      for (const part of says) expect(message).toContain(part)
+      expectNamed(message)
+    }
+  })
+
   // The system's reason names the path it could not read, which the author chose.
   it("refuses a checkout it can't read, naming the system's reason as a message names a path", async () => {
     for (const [served, checkout] of [
