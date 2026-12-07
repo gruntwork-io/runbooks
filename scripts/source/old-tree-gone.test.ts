@@ -1,5 +1,5 @@
 /**
- * The released app's tree is deleted (work product 6.5): its folders at
+ * The released app's tree is deleted: its folders at
  * the repository's root hold no tracked file. A file added there would
  * bring back a layout the rebuild replaced, which no build, lint or test
  * reads.
