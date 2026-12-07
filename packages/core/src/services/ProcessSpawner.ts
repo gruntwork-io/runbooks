@@ -409,8 +409,8 @@ const quotedSource = (bounds: TextBounds) => {
   return {
     add: (piece: OutputLine): void => {
       const before = open ?? { line: "", cut: 0 }
-      // Half a character at the cut goes when `kept.add` cuts the line.
-      const text = piece.line.slice(0, Math.max(0, bounds.lineChars - before.line.length))
+      // A piece cut here never ends in half a character, as `kept.add` cuts a whole line.
+      const text = cutText(piece.line, bounds.lineChars - before.line.length)
       open = { line: before.line + text, cut: before.cut + piece.line.length - text.length }
       if (piece.continues) return
       kept.add(open.line, open.cut)
