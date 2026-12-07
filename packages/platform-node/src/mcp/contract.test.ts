@@ -51,6 +51,20 @@ describe("the MCP tools' contract", () => {
     }
   })
 
+  it("tells an agent that act_on_block answers ListingFailed to a call answered at once, and beside the window where it reads the outcome of one the person approved", () => {
+    const window = toolsFor("window").ActOnCredential.description
+    const headless = toolsFor("headless").ActOnCredential.description
+    for (const text of [window, headless])
+      expect(text).toMatch(/`ListingFailed`[^.]*when the call is answered at once/)
+    // Beside the window a call that waits for approval is answered AwaitingApproval: the agent reads the rest in read_events and get_block.
+    expect(window).toMatch(
+      /`AwaitingApproval`[^.]*`ApprovalResolved`[^.]*`approved: true`[^.]*`CredentialChanged`/,
+    )
+    expect(window).toMatch(/no `CredentialChanged`[^.]*`Ready`/)
+    // Where no window is open nothing waits for approval, so none of that.
+    expect(headless).not.toContain("CredentialChanged")
+  })
+
   it("sends no agent to a window where none is open, in act_on_block and set_inputs", () => {
     const headless = toolsFor("headless")
     for (const tool of [headless.ActOnCredential, headless.SetValues])

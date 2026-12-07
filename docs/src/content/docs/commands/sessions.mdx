@@ -154,6 +154,8 @@ Runbooks saves an entry in the session's history each time you act on a block:
 - An auth block signs in, or you sign it out.
 - You [review](/intro/files_workspace/#reviewing-changed-files) generated files, or a file you reviewed is gone. The entry has what you last reviewed of each generated file: a hash of it and, up to 524,288 characters of JSON in total, what it was, so a resumed session highlights the lines a later change made. Past that, a modified file is highlighted without its lines. A file past the first 262,144 characters of JSON of paths and hashes is highlighted as added.
 
+Every limit on this page in characters counts as JavaScript counts a string's length, in UTF-16 code units, not bytes: an emoji counts as two.
+
 A new entry replaces the block's last of its kind (its values, its run or its sign-in), so the history holds the latest of each, not every entry in order. A resumed session shows those.
 
 A block also resumes from its latest entry when the runbook is closed and opened again without quitting the app, and when it is reloaded in [watch mode](/commands/watch/), unless the reload [starts it over](/commands/watch/#what-a-reload-keeps).

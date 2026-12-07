@@ -574,11 +574,10 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * isn't sensitive.
    */
   waitingChipMask: {
-    before: "A value typed in place of a chip that waits for a block's output shows as typed",
+    before:
+      "A value typed in place of a chip that waits for a block's output shows as typed, in a text box",
     after:
-      "It goes in a password box and is hidden until the block has run; once it has, and the output isn't a secret, the value shows",
-    unpinned:
-      "No baseline fixture or old e2e spec reads the typed value as text: web/e2e/template-defaults.spec.ts types one in place of a waiting chip and checks the box's value, which a password box holds too. packages/app-renderer/src/formView.test.tsx tests the password box, and e2e/template-defaults.spec.ts checks the box is one.",
+      "It goes in a password box, which the window gets back empty, until the block has run; once it has, and the output isn't a secret, the value shows",
   },
 }
 
