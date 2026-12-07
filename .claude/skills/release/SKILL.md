@@ -100,7 +100,7 @@ gh run list --workflow release.yml --limit 5 --json databaseId,headSha,url \
   --jq ".[] | select(.databaseId > $before) | [.headSha, .url] | @tsv"
 ```
 
-Don't add `--ref`: the run takes `main`'s copy of the workflow, and builds `<sha>`. The last command prints the head commit and URL of each run started since `before`, the URL's last part its id; GitHub can take a few seconds to list a new run, so until it prints one, run it again. `--limit 1` alone, right after the dispatch, can list the previous release's run.
+Don't add `--ref`: the run takes `main`'s copy of the workflow, and builds `<sha>`. A run of another branch stops at Validate Release, because the `release` environment takes deployments from `main` only. The last command prints the head commit and URL of each run started since `before`, the URL's last part its id; GitHub can take a few seconds to list a new run, so until it prints one, run it again. `--limit 1` alone, right after the dispatch, can list the previous release's run.
 
 When it prints more than one, another person started a run too: take the one whose head commit is `<sha>`. A dispatched run's head is `main`'s tip when it started, not its `commit` input, so it is `<sha>` only while nothing has merged since the uptick. When none matches, add `--user "$(gh api user --jq .login)"` to the last command, which then lists only the runs of the account `gh` signs in as.
 

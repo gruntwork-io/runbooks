@@ -60,6 +60,9 @@ jobs:
   validate:
     name: Validate Release
     runs-on: ubuntu-latest
+    # The release environment takes deployments from main only, so a run of a
+    # branch's copy of this file stops here, before anything is built.
+    environment: release
     # About three times its run: at most 14 s in the last four releases,
     # before the gates, which add about 6 s.
     timeout-minutes: 2
@@ -137,6 +140,7 @@ jobs:
     name: Build macOS
     needs: validate
     runs-on: macos-latest
+    environment: release # holds the signing and notarization secrets
     # Notarization on Apple's side has no known upper bound: on a slow day
     # this job can pass its limit and fail, and a rerun reuses the draft.
     timeout-minutes: 43 # three times its longest of the last four releases, 858 s
@@ -418,6 +422,7 @@ jobs:
     name: Upload Release Assets
     needs: [validate, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 7 # three times its longest of the last four releases, 137 s
     permissions:
       contents: write # gh release upload attaches the installers to the draft
