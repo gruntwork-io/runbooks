@@ -345,6 +345,12 @@ test.describe("GitClone in the window", () => {
     expect(await clonePathOf(again)).toBe(folder)
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
 
+    // Clone again brings the form back, as today's does, and leaves the folder as it is.
+    await expect(again.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
+    await again.getByRole("button", { name: "Clone again", exact: true }).click()
+    await expect(again).toHaveAttribute("data-status", "Idle")
+    expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
+
     // Delete & Clone: asked again, as the folder is still there, then a fresh clone, with no marker.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
     await question.getByRole("button", { name: "Delete & Clone", exact: true }).click()
