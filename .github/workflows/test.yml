@@ -163,8 +163,9 @@ jobs:
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     # fetch-boilerplate asks for each of its 3 files up to 4 times, 5 minutes a
-    # try. The job takes 4 to 12 minutes.
-    timeout-minutes: 25
+    # try. The job took 18 to 22 minutes on this tree's runs, most of it the
+    # author-text guard and the memory and time tests.
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
