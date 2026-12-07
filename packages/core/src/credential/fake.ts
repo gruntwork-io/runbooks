@@ -12,7 +12,9 @@
  * list (a setting it doesn't name is ignored, unless `settingChecks` says
  * what a plugin refuses of them), and for a bad method, field, pin, source
  * prefix or requirement before it does anything else; `notSignedIn` for `env`, `targets` and
- * `select` before a sign-in; a credential that expires by `Clock`, so a
+ * `select` before a sign-in; `pinMismatch` for a login, or a `select`, that
+ * leaves a pin of the sign-in, which the engine takes a provider's word on;
+ * a credential that expires by `Clock`, so a
  * test moves it with `TestClock`, and that `env` refreshes within 5 minutes
  * of its expiry when it can be; a sign-in that waits for the person
  * answers `timedOut` a second before its method's limit; and `signOut`
@@ -27,9 +29,9 @@
  * - An unknown sign-in method: the plugin lists its methods, the fake says
  *   it has no method.
  * - Params that fail the schema are refused in the words the plugin gives
- *   params it can't read. The plugin reads them with serde, which checks no
- *   length or count the schema sets, so it answers some such calls in other
- *   words, or takes them.
+ *   params it can't read. The plugin reads them with serde, which checks a
+ *   reach id's length (256) and no other length or count the schema sets, so
+ *   it answers some such calls in other words, or takes them.
  * - A requirement the login does not meet: the plugin names the scopes or
  *   roles it lacks, the fake says it lacks what the block requires.
  * - A value a refusal quotes is escaped as Rust's `{:?}` does, by the
@@ -515,6 +517,12 @@ export interface FakeScript {
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
   readonly targets: { readonly [level: string]: ReadonlyArray<FakeTarget> }
+  /**
+   * The levels whose pin may be a target's name as well as its id, without
+   * regard to case, as an Azure subscription's is. At any other level a name
+   * is no target, as a tenant's pin is its id or its domain.
+   */
+  readonly pinnedByName?: ReadonlyArray<string>
   /** The detection sources it names itself, each with the token of the login it finds there. */
   readonly named?: { readonly [source: string]: string }
   /**
@@ -781,6 +789,8 @@ interface SignedIn {
   }
   /** What the sign-in method, or the named source the login was found in, chose: by part. */
   readonly chosen?: { readonly [part: string]: string }
+  /** The pins the sign-in or detection was given, which a later `select` is held to. */
+  readonly pins: Wire.Pins
   issuedAt: number
   /** A `signInTo` left no target chosen as the default: `env` waits for a `select`. */
   lost: boolean
@@ -1064,6 +1074,7 @@ export const fakeCredentialPlugin =
         login: FakeLogin,
         method: string,
         selected: Map<string, Wire.Target | null>,
+        pins: Wire.Pins,
         fields: ReadonlyMap<string, string> = new Map(),
         notes: ReadonlyArray<string> = [],
         read?: SignedIn["read"],
@@ -1075,6 +1086,7 @@ export const fakeCredentialPlugin =
             method,
             selected,
             fields,
+            pins,
             notes,
             issuedAt: now,
             lost: false,
@@ -1281,6 +1293,7 @@ export const fakeCredentialPlugin =
               login,
               found.method,
               selected,
+              wire.pins,
               read.fields,
               [],
               {
@@ -1445,6 +1458,7 @@ export const fakeCredentialPlugin =
               login,
               method.name,
               selected,
+              wire.pins,
               held,
               gone === undefined ? [] : [gone.warning],
               undefined,
@@ -1496,14 +1510,22 @@ export const fakeCredentialPlugin =
           for (const [name, id] of Object.entries(wire.targets)) {
             const level = script.levels.find((declared) => declared.name === name)
             if (level === undefined) return yield* invalid(`The fake has no level ${name}.`)
+            const pin = state.pins[name]
             if (id === null) {
               if (level.optional !== true) return yield* invalid(`Choose a ${level.label}.`)
+              if (pin !== undefined)
+                return yield* refusal("pinMismatch", `The block pins ${name} ${pin}: choose it.`)
               state.selected.set(name, null)
               continue
             }
             const target = targetOf(script, name, id)
             if (target === undefined || !mayReach(script, state.login, name, id))
               return yield* invalid(`${id} is not a ${level.label} the login can choose.`)
+            if (
+              pin !== undefined &&
+              lowerCase(namedTarget(script, name, pin)?.id ?? pin) !== lowerCase(id)
+            )
+              return yield* refusal("pinMismatch", `The block pins ${name} ${pin}, not ${id}.`)
             yield* needsInteraction(script, state.login, name, target)
             state.selected.set(name, target)
           }
@@ -2123,12 +2145,16 @@ const mayReach = (script: FakeScript, login: FakeLogin, level: string, id: strin
 
 const lowerCase = (id: string): string => id.toLowerCase()
 
-/** The target `text` names at `level`, by its id or its domain, without regard to case. */
+/**
+ * The target `text` names at `level`, by its id, its domain, or at a level
+ * `pinnedByName` lists its name, without regard to case.
+ */
 const namedTarget = (script: FakeScript, level: string, text: string): FakeTarget | undefined =>
   script.targets[level]?.find(
     (listed) =>
       lowerCase(listed.id) === lowerCase(text) ||
-      (listed.domain !== undefined && lowerCase(listed.domain) === lowerCase(text)),
+      (listed.domain !== undefined && lowerCase(listed.domain) === lowerCase(text)) ||
+      (script.pinnedByName?.includes(level) === true && lowerCase(listed.name) === lowerCase(text)),
   )
 
 /**

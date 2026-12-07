@@ -227,6 +227,11 @@ describe("the Azure fake's words for reach, signInTo and a block that is not sig
   })
 
   it("refuses more ids than a reach takes, and an id past the schema's length, in the plugin's words", async () => {
+    // 100 ids pass the count, and the call goes on to need a sign-in.
+    expect(await callOf("reach", { level: "tenant", ids: Array(100).fill(TENANT) })).toEqual({
+      kind: "notSignedIn",
+      message: "This block isn't signed in to Azure. Sign in first.",
+    })
     expect(await callOf("reach", { level: "tenant", ids: Array(101).fill(TENANT) })).toEqual(
       invalid("reach: ids holds 101 ids, more than 100"),
     )

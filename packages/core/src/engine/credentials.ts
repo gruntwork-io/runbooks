@@ -25,7 +25,10 @@
  *   Confirming while the provider checks it. Cancel there starts detection
  *   over, at Detecting, as CheckAgain does: stopping the check can stop a
  *   plugin that held the found login. Ready always means every pinned
- *   level's target is the pin: the engine checks, not only the provider.
+ *   level has a target. Whether it is the pin's is the provider's to say,
+ *   as it matches a pin its own way (Azure takes a tenant by its domain
+ *   and a subscription by its name), so the engine takes the target it
+ *   answers and refuses only an answer with none.
  * - A provider's null in an identity's `targets` settles that level, at any
  *   level: the identity has no target there, as an IAM user has no role.
  *   The engine neither lists nor selects it, and a pin on it is a
@@ -707,9 +710,16 @@ const settledIdentity = (levels: ReadonlyArray<Level>, identity: Identity): Iden
 const targetAt = (identity: Identity, level: string): Target | null | undefined =>
   identity.noTarget?.includes(level) === true ? null : identity.targets[level]
 
-/** The pinned levels whose target, in `identity`, is not the pin. */
+/**
+ * The pinned levels `identity` has no target at. A target at a pinned level
+ * meets its pin whatever its id: the provider is given the pins and refuses
+ * a login that does not meet them, matching each its own way, as Azure takes
+ * a tenant by its domain or its id in either case and a subscription by its
+ * name. The engine cannot resolve a domain or a name to an id, so it takes
+ * what the provider answered and refuses only an answer with no target.
+ */
 const unmetPins = (pins: CredentialRequest["pins"], identity: Identity) =>
-  Object.entries(pins).filter(([level, pin]) => targetAt(identity, level)?.id !== pin)
+  Object.entries(pins).filter(([level]) => (targetAt(identity, level) ?? null) === null)
 
 /** A pin at a level the login has no target at says so: these credentials have no such level. */
 const pinMismatch = (unmet: ReadonlyArray<readonly [string, string]>, identity: Identity) =>
@@ -719,7 +729,7 @@ const pinMismatch = (unmet: ReadonlyArray<readonly [string, string]>, identity: 
       .map(([level, pin]) =>
         identity.noTarget?.includes(level) === true
           ? `The block pins ${level} ${pin}; these credentials have no ${level} level (${identity.principal}).`
-          : `The block pins ${level} ${pin}; ${identity.principal} is at ${targetAt(identity, level)?.id ?? "no " + level}.`,
+          : `The block pins ${level} ${pin}; ${identity.principal} is at no ${level}.`,
       )
       .join(" "),
   })
@@ -1899,10 +1909,10 @@ export function makeCredentials(
   /**
    * Takes an identity the block may use, with the targets chosen so far:
    * selects each pinned level after sign-in they do not name, and stops to
-   * choose one that is neither chosen nor pinned; checks the pins; then gets
-   * the values a run will have, and is Ready. A null the provider gave at
-   * any level settles it: the identity has no target there, and the level
-   * is neither listed nor selected.
+   * choose one that is neither chosen nor pinned; refuses an identity with no
+   * target at a pinned level; then gets the values a run will have, and is
+   * Ready. A null the provider gave at any level settles it: the identity has
+   * no target there, and the level is neither listed nor selected.
    */
   const accept = (
     credential: Credential,
